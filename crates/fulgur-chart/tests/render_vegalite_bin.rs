@@ -91,8 +91,8 @@ fn histogram_counts_records_per_bin() {
     assert!(matches!(
         data.shape,
         VegaRuleShape::Rect {
-            x_spacing: 1.0,
-            y_spacing: 0.0,
+            x_spacing: Some(1.0),
+            y_spacing: None,
             ..
         }
     ));

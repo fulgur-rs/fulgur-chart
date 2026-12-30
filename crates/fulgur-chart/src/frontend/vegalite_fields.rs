@@ -73,9 +73,11 @@ fn write_view(view: &mut Value, depth: usize, budget: &mut usize) -> Result<Colu
             _ => {}
         }
     }
+    let split_color = splits_color(view);
     if let Some(Value::Object(encoding)) = view.get_mut("encoding") {
         for (channel, definition) in encoding.iter_mut() {
-            if CONSTANT_CHANNELS.contains(&channel.as_str())
+            if !(split_color && channel == "color")
+                && CONSTANT_CHANNELS.contains(&channel.as_str())
                 && (is_placed || !POSITIONS.contains(&channel.as_str()))
                 && let Value::Object(definition) = definition
             {
@@ -136,6 +138,23 @@ pub(in crate::frontend) fn drop_empty_positions(view: &mut Value) {
             }
         }
     }
+}
+
+/// Whether a `fill` or `stroke` constant paints a line or an area while the points or the
+/// line drawn over it keep the color channel, whose constant the overlay does not draw yet.
+fn splits_color(view: &Map<String, Value>) -> bool {
+    let is_set = |value: Option<&Value>| {
+        value.is_some_and(|value| !matches!(value, Value::Null | Value::Bool(false)))
+    };
+    let mark = view.get("mark");
+    let channel = |name: &str| view.get("encoding").and_then(|encoding| encoding.get(name));
+    [("point", "stroke", "fill"), ("line", "fill", "stroke")]
+        .iter()
+        .any(|(overlay, own, over)| {
+            is_set(mark.and_then(|mark| mark.get(*overlay)))
+                && is_set(channel(own))
+                && !is_set(channel(over))
+        })
 }
 
 fn only_placed_marks(view: &Value, depth: usize) -> bool {

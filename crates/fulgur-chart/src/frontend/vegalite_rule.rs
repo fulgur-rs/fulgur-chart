@@ -1448,6 +1448,7 @@ mod tests {
             &limits,
             &overrides,
             None,
+            &RecordStyles::default(),
         )
         .expect_err("the full shared color domain must honor max_series");
 

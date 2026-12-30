@@ -148,20 +148,19 @@ fn color_and_fill_color_single_color_marks() {
 }
 
 #[test]
-fn a_color_field_wins_over_mark_color() {
-    let plain = parse_both(&spec("bar", "", true));
-    let styled = parse_both(&spec("bar", r#","color":"red","fill":"green""#, true));
+fn mark_fill_wins_over_a_color_field_and_mark_color_does_not() {
+    let fills = |props: &str| {
+        let parsed = parse_both(&spec("bar", props, true));
+        let fills = parsed.series.iter().map(|s| s.fill.clone());
+        fills.collect::<Vec<_>>()
+    };
+    let plain = fills("");
+    assert_ne!(plain[0], plain[1]);
+    assert_eq!(fills(r#","color":"red""#), plain);
+    let green = vec![GREEN];
     assert_eq!(
-        plain
-            .series
-            .iter()
-            .map(|s| s.fill.clone())
-            .collect::<Vec<_>>(),
-        styled
-            .series
-            .iter()
-            .map(|s| s.fill.clone())
-            .collect::<Vec<_>>()
+        fills(r#","color":"red","fill":"green""#),
+        [green.clone(), green]
     );
 }
 
@@ -227,7 +226,7 @@ fn unfilled_symbols_keep_only_their_outline() {
         );
     }
 
-    // On hollow symbols a color field owns the stroke, as on lines.
+    // A mark stroke wins over the color field of hollow symbols, as on lines.
     let plain = parse_both(&encoded(
         "circle",
         r#","filled":false"#,
@@ -244,8 +243,9 @@ fn unfilled_symbols_keep_only_their_outline() {
             .map(|series| series.stroke.clone())
             .collect::<Vec<_>>()
     };
-    assert_eq!(strokes(&plain), strokes(&stroked));
     assert_ne!(strokes(&plain)[0], strokes(&plain)[1]);
+    let red = vec![with_alpha(RED, 0.7)];
+    assert_eq!(strokes(&stroked), [red.clone(), red]);
 }
 
 #[test]
@@ -311,8 +311,7 @@ fn invalid_style_values_are_rejected_in_both_modes() {
 #[test]
 fn strict_mode_rejects_mark_properties_it_does_not_draw() {
     for (mark, props, key) in [
-        ("bar", r#","cornerRadius":3"#, "mark.cornerRadius"),
-        ("bar", r#","stroke":"red""#, "mark.stroke"),
+        ("bar", r#","strokeDash":[2,2]"#, "mark.strokeDash"),
         ("area", r#","strokeWidth":2"#, "mark.strokeWidth"),
         ("point", r#","aria":false"#, "mark.aria"),
         ("circle", r#","shape":"cross""#, "mark.shape"),
@@ -469,10 +468,10 @@ fn invalid_encoding_values_are_rejected_in_both_modes() {
         "encoding.strokeWidth.value must be a number from 0 to 100"
     );
     // Channels a mark does not draw stay unsupported in strict mode.
-    let json = encoded("bar", "", r#","strokeWidth":{"value":2}"#);
+    let json = encoded("bar", "", r#","strokeDash":{"value":[2]}"#);
     assert_eq!(
         vegalite::parse(&json, true).expect_err(&json),
-        "unknown key: encoding.strokeWidth"
+        "unknown key: encoding.strokeDash"
     );
     assert!(serde_json::from_str::<VegaLiteSpec>(&json).is_err());
 }
@@ -511,7 +510,7 @@ fn encoding_fill_and_stroke_win_over_a_color_field() {
     assert_eq!(sparse.series.len(), 1);
     assert_eq!(sparse.series[0].stroke, vec![RED]);
 
-    // A mark `stroke` does not beat a line's color field, an encoding `stroke` does.
+    // A mark `stroke` paints every line of a color field, an encoding `stroke` drops the field.
     // Color-split lines need every category at every x.
     let line = |mark_props: &str, channels: &str| {
         parse_both(&format!(
@@ -523,20 +522,9 @@ fn encoding_fill_and_stroke_win_over_a_color_field() {
                 "color":{{"field":"c","type":"nominal"}}{channels}}}}}"#
         ))
     };
-    let plain = line("", "");
     let marked = line(r#","stroke":"red""#, "");
-    assert_eq!(
-        plain
-            .series
-            .iter()
-            .map(|s| s.stroke.clone())
-            .collect::<Vec<_>>(),
-        marked
-            .series
-            .iter()
-            .map(|s| s.stroke.clone())
-            .collect::<Vec<_>>()
-    );
+    let strokes = marked.series.iter().map(|s| s.stroke.clone());
+    assert_eq!(strokes.collect::<Vec<_>>(), [vec![RED], vec![RED]]);
     let encoded_stroke = line("", r#","stroke":{"value":"red"}"#);
     assert_eq!(encoded_stroke.series.len(), 1);
     assert_eq!(encoded_stroke.series[0].stroke, vec![RED]);

@@ -1705,19 +1705,15 @@ fn temporal_line_requires_color_field_in_both_modes() {
 }
 
 #[test]
-fn strict_categorical_line_rejects_temporal_only_options() {
-    let base = r#"{
+fn categorical_line_takes_a_color_title() {
+    let json = r#"{
         "mark":{"type":"line"},
-        "data":{"values":[{"x":"a","y":1},{"x":"b","y":2}]},
-        "encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"}}
+        "data":{"values":[{"x":"a","y":1,"g":"p"},{"x":"b","y":2,"g":"p"}]},
+        "encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"},
+            "color":{"field":"g","type":"nominal","title":"group"}}
     }"#;
-    let (needle, replacement, expected) = (
-        r#""y":{"field":"y","type":"quantitative"}"#,
-        r#""y":{"field":"y","type":"quantitative"},"color":{"field":"group","type":"nominal","title":"group"}"#,
-        "encoding.color.title",
-    );
-    let err = vegalite::parse(&base.replace(needle, replacement), true).unwrap_err();
-    assert!(err.contains(expected), "{expected}: {err}");
+    let spec = vegalite::parse(json, true).unwrap();
+    assert_eq!(spec.legend_title.as_deref(), Some("group"));
 }
 
 #[test]
@@ -2116,7 +2112,7 @@ fn dogfood_categorical_area_is_accepted_by_typed_schema_and_strict_parser() {
 }
 
 #[test]
-fn strict_categorical_area_rejects_temporal_only_options() {
+fn categorical_area_takes_interpolation_and_a_color_title() {
     let json = CATEGORICAL_AREA_STACKED.replace(
         r#""mark": "area""#,
         r#""mark": {"type": "area", "interpolate": "monotone"}"#,
@@ -2128,14 +2124,15 @@ fn strict_categorical_area_rejects_temporal_only_options() {
             == LineInterpolation::Vega(fulgur_chart::ir::VegaCurve::MonotoneX)));
     }
 
-    let (replacement, updated, expected) = (
+    // So do titles of the color legend.
+    let json = CATEGORICAL_AREA_STACKED.replace(
         r#""color": {"field": "kind", "type": "nominal"}"#,
         r#""color": {"field": "kind", "type": "nominal", "title": "Group"}"#,
-        "encoding.color.title",
     );
-    let json = CATEGORICAL_AREA_STACKED.replace(replacement, updated);
-    let err = vegalite::parse(&json, true).unwrap_err();
-    assert!(err.contains(expected), "{expected}: {err}");
+    for strict in [false, true] {
+        let spec = vegalite::parse(&json, strict).unwrap();
+        assert_eq!(spec.legend_title.as_deref(), Some("Group"));
+    }
 }
 
 #[test]

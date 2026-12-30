@@ -4098,6 +4098,13 @@
               "type": "null"
             }
           ]
+        },
+        "title": {
+          "description": "Legend title, or `null` for none. The default names the field.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
@@ -6975,6 +6982,13 @@
               "type": "null"
             }
           ]
+        },
+        "title": {
+          "description": "Legend title, or `null` for none. The default names the field.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
@@ -7204,6 +7218,73 @@
               "type": "null"
             }
           ]
+        },
+        "stroke": {
+          "description": "Line color, over `color` and a `color` channel.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "size": {
+          "description": "Line width where `strokeWidth` sets none.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "strokeOpacity": {
+          "description": "Line opacity, 0 to 1.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "xOffset": {
+          "description": "Moves the start of the mark on x, in pixels.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": -32768.0,
+          "maximum": 32768.0
+        },
+        "yOffset": {
+          "description": "Moves the start of the mark on y, in pixels.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": -32768.0,
+          "maximum": 32768.0
+        },
+        "x2Offset": {
+          "description": "Moves the end of the mark on x, in pixels.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": -32768.0,
+          "maximum": 32768.0
+        },
+        "y2Offset": {
+          "description": "Moves the end of the mark on y, in pixels.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": -32768.0,
+          "maximum": 32768.0
         }
       },
       "additionalProperties": false,
@@ -7217,7 +7298,7 @@
         "x": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlSortedAxisChannel"
+              "$ref": "#/$defs/VlRulePosition"
             },
             {
               "type": "null"
@@ -7227,7 +7308,7 @@
         "y": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlSortedAxisChannel"
+              "$ref": "#/$defs/VlRulePosition"
             },
             {
               "type": "null"
@@ -7237,7 +7318,7 @@
         "x2": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlErrorAxisChannel"
+              "$ref": "#/$defs/VlRuleEnd"
             },
             {
               "type": "null"
@@ -7247,7 +7328,7 @@
         "y2": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlErrorAxisChannel"
+              "$ref": "#/$defs/VlRuleEnd"
             },
             {
               "type": "null"
@@ -7257,7 +7338,70 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlErrorColorChannel"
+              "$ref": "#/$defs/VlFieldOrValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stroke": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlFieldOrValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "strokeWidth": {
+          "description": "Width of the lines.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPixelsValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "size": {
+          "description": "Width of the lines, over `strokeWidth`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPixelsValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "opacity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlConditionalNumber"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "strokeOpacity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlConditionalNumber"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "detail": {
+          "description": "Splits the groups of an aggregate.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRuleDetail"
             },
             {
               "type": "null"
@@ -7266,6 +7410,207 @@
         }
       },
       "additionalProperties": false
+    },
+    "VlRulePosition": {
+      "description": "Where a rule stands: a field, an aggregate of the records or a constant.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlSortedAxisChannel"
+        },
+        {
+          "$ref": "#/$defs/VlRuleMeasureChannel"
+        },
+        {
+          "$ref": "#/$defs/VlDatumPosition"
+        }
+      ]
+    },
+    "VlRuleMeasureChannel": {
+      "type": "object",
+      "properties": {
+        "aggregate": {
+          "$ref": "#/$defs/VlAggregate"
+        },
+        "field": {
+          "description": "Not needed to count records.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlQuantitativeType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "description": "Axis title: a string, or `null` for none.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axis": {
+          "description": "The axis: `null` for none (see [`VlPositionAxis`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scale": {
+          "description": "Scale of the channel's type (see [`VlAnyPositionScale`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAnyPositionScale"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "aggregate"
+      ]
+    },
+    "VlAggregate": {
+      "description": "`encoding.<channel>.aggregate`: an operator name, or `{\"argmin\": field}` /\n`{\"argmax\": field}` for the channel field of the record with the smallest /\nlargest `field`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlAggregateOp"
+        },
+        {
+          "$ref": "#/$defs/VlArgAggregate"
+        }
+      ]
+    },
+    "VlArgAggregate": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "argmin": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "argmin"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "argmax": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "argmax"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "VlDatumPosition": {
+      "description": "A position at a constant of the scale: `{\"datum\": 5}`.",
+      "type": "object",
+      "properties": {
+        "datum": {
+          "$ref": "#/$defs/VlDatum"
+        },
+        "type": {
+          "description": "Quantitative for numbers and nominal for others unless given.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlErrorAxisType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "description": "Axis title: a string, or `null` for none.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axis": {
+          "description": "The axis: `null` for none (see [`VlPositionAxis`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scale": {
+          "description": "Scale of the channel's type (see [`VlAnyPositionScale`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAnyPositionScale"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "datum"
+      ]
+    },
+    "VlDatum": {
+      "description": "A constant on the scale of the channel, the same for every record.",
+      "anyOf": [
+        {
+          "type": "number",
+          "format": "double"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "boolean"
+        }
+      ]
+    },
+    "VlRuleEnd": {
+      "description": "Where a rule ends.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlErrorAxisChannel"
+        },
+        {
+          "$ref": "#/$defs/VlRuleEndMeasure"
+        },
+        {
+          "$ref": "#/$defs/VlDatumEnd"
+        }
+      ]
     },
     "VlErrorAxisChannel": {
       "type": "object",
@@ -7299,6 +7644,652 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "field"
+      ]
+    },
+    "VlRuleEndMeasure": {
+      "type": "object",
+      "properties": {
+        "aggregate": {
+          "$ref": "#/$defs/VlAggregate"
+        },
+        "field": {
+          "description": "Not needed to count records.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "aggregate"
+      ]
+    },
+    "VlDatumEnd": {
+      "description": "The end of a mark at a constant of the scale.",
+      "type": "object",
+      "properties": {
+        "datum": {
+          "$ref": "#/$defs/VlDatum"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "datum"
+      ]
+    },
+    "VlFieldOrValue": {
+      "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlFieldOrValue2"
+        },
+        {
+          "$ref": "#/$defs/VlFieldOrValue3"
+        }
+      ]
+    },
+    "VlFieldOrValue2": {
+      "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlLegendColorChannel"
+        },
+        {
+          "$ref": "#/$defs/VlColorValueDef"
+        }
+      ]
+    },
+    "VlLegendColorChannel": {
+      "description": "`encoding.color` of bar, point, circle and square marks: a field channel with an\noptional legend.",
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "timeUnit": {
+          "description": "Time unit that truncates a temporal field (see [`VlTimeUnit`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTimeUnit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sort": {
+          "description": "Discrete sort: \"ascending\" (default) / \"descending\", null (data order), an\narray of values, \"x\" / \"-y\" (by another channel) or `{field, op, order}`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlSort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "legend": {
+          "description": "Color legend: `null` hides it (see [`VlLegend`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLegend"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scale": {
+          "description": "The colors and the domain (see [`VlColorScale`]). `null` paints the values themselves.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlColorScale"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "description": "Legend title, or `null` for none. The default names the field.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "field"
+      ]
+    },
+    "VlColorValueDef": {
+      "description": "`{\"value\": <color>}`: a constant color.",
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "value"
+      ]
+    },
+    "VlFieldOrValue3": {
+      "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlConditionalColor"
+        },
+        {
+          "$ref": "#/$defs/VlDatumColor"
+        }
+      ]
+    },
+    "VlConditionalColor": {
+      "description": "A color with a `condition`, over a field, a constant or the color of the mark.",
+      "type": "object",
+      "properties": {
+        "condition": {
+          "$ref": "#/$defs/VlConditions"
+        },
+        "value": {
+          "description": "`null` paints nothing.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "field": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeUnit": {
+          "description": "Time unit that truncates a temporal field (see [`VlTimeUnit`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTimeUnit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sort": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlSort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "legend": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLegend"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scale": {
+          "description": "The colors and the domain (see [`VlColorScale`]). `null` paints the values themselves.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlColorScale"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "description": "Legend title, or `null` for none. The default names the field.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "condition"
+      ],
+      "not": {
+        "required": [
+          "field",
+          "value"
+        ]
+      },
+      "dependentRequired": {
+        "type": [
+          "field"
+        ],
+        "timeUnit": [
+          "field"
+        ],
+        "sort": [
+          "field"
+        ],
+        "legend": [
+          "field"
+        ]
+      }
+    },
+    "VlConditions": {
+      "description": "`condition`: one or more tests; the first that holds decides.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlCondition"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VlCondition"
+          }
+        }
+      ]
+    },
+    "VlCondition": {
+      "description": "What a channel becomes for the records that pass `test`: a constant or a field.",
+      "type": "object",
+      "properties": {
+        "test": {
+          "$ref": "#/$defs/VlPredicate"
+        },
+        "value": true,
+        "field": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "aggregate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAggregate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "timeUnit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTimeUnit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sort": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlSort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scale": {
+          "description": "The scale of a channel of numbers.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlNumberScale"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "legend": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLegend"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "test"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "value"
+          ]
+        },
+        {
+          "required": [
+            "field"
+          ]
+        },
+        {
+          "required": [
+            "aggregate"
+          ]
+        }
+      ]
+    },
+    "VlNumberScale": {
+      "description": "The `scale` of a channel of numbers.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlNumberScaleType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "exponent": {
+          "description": "The exponent of a `pow` scale, 1 by default.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "maximum": 100.0,
+          "exclusiveMinimum": 0
+        },
+        "domain": {
+          "description": "Two or more sorted numbers. The extent of the data (from zero for `size`) by default.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2
+        },
+        "domainMin": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "domainMax": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "range": {
+          "description": "Two or more numbers.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2
+        },
+        "rangeMin": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "rangeMax": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "zero": {
+          "description": "Whether the domain includes zero.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "clamp": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "reverse": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "nice": {
+          "description": "Only the default for now.",
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "const": false
+        },
+        "round": {
+          "description": "Only the default for now.",
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "const": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "VlNumberScaleType": {
+      "type": "string",
+      "enum": [
+        "linear",
+        "sqrt",
+        "pow"
+      ]
+    },
+    "VlDatumColor": {
+      "description": "The color that the scale gives to a constant: `{\"datum\": \"Average\"}` names a series.",
+      "type": "object",
+      "properties": {
+        "datum": {
+          "$ref": "#/$defs/VlDatum"
+        },
+        "type": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "description": "Legend title, or `null` for none. A constant has none by default.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "legend": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLegend"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scale": {
+          "description": "The colors and the domain (see [`VlColorScale`]). `null` paints the value itself.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlColorScale"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "datum"
+      ]
+    },
+    "VlPixelsValueDef": {
+      "description": "`{\"value\": <0 to 32768>}`: a constant number of pixels.",
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "number",
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "value"
+      ]
+    },
+    "VlConditionalNumber": {
+      "description": "An opacity with an optional `condition`.",
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "condition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlConditions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "value"
+          ]
+        },
+        {
+          "required": [
+            "condition"
+          ]
+        }
+      ],
+      "allOf": [
+        {
+          "properties": {
+            "value": {
+              "type": "number"
+            },
+            "condition": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": "number"
+                    }
+                  }
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "properties": {
+                      "value": {
+                        "type": "number"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "VlRuleDetail": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlRuleDetailField"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VlRuleDetailField"
+          }
+        }
+      ]
+    },
+    "VlRuleDetailField": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "type": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlErrorAxisType"
             },
             {
               "type": "null"
@@ -7886,6 +8877,13 @@
               "type": "null"
             }
           ]
+        },
+        "title": {
+          "description": "Legend title, or `null` for none. The default names the field.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
@@ -8328,6 +9326,176 @@
             "boolean",
             "null"
           ]
+        },
+        "size": {
+          "description": "Thickness of the bars in pixels.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositivePixels"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "width": {
+          "description": "Thickness of vertical bars, over the `size` of a bar where bins are.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBarExtent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "height": {
+          "description": "Thickness of horizontal bars.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBarExtent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "binSpacing": {
+          "description": "Gap between the bars of bins (default 1).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "cornerRadius": {
+          "description": "Radius of all corners in pixels.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "cornerRadiusTopLeft": {
+          "description": "Radius of the top left corner.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "cornerRadiusTopRight": {
+          "description": "Radius of the top right corner.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "cornerRadiusBottomRight": {
+          "description": "Radius of the bottom right corner.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "cornerRadiusBottomLeft": {
+          "description": "Radius of the bottom left corner.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "cornerRadiusEnd": {
+          "description": "Radius of the corners at the end that shows the value.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "stroke": {
+          "description": "Color of the outline.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "strokeWidth": {
+          "description": "Width of the outline (default 1).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "strokeOpacity": {
+          "description": "Opacity of the outline, 0 to 1.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "xOffset": {
+          "description": "Moves the start of the mark on x, in pixels.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": -32768.0,
+          "maximum": 32768.0
+        },
+        "yOffset": {
+          "description": "Moves the start of the mark on y, in pixels.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": -32768.0,
+          "maximum": 32768.0
+        },
+        "x2Offset": {
+          "description": "Moves the end of the mark on x, in pixels.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": -32768.0,
+          "maximum": 32768.0
+        },
+        "y2Offset": {
+          "description": "Moves the end of the mark on y, in pixels.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": -32768.0,
+          "maximum": 32768.0
         }
       },
       "additionalProperties": false,
@@ -8340,6 +9508,39 @@
       "enum": [
         "horizontal",
         "vertical"
+      ]
+    },
+    "VlPositivePixels": {
+      "description": "More than 0 and at most 32768 pixels.",
+      "type": "number",
+      "format": "double",
+      "maximum": 32768.0,
+      "exclusiveMinimum": 0
+    },
+    "VlBarExtent": {
+      "description": "A thickness: pixels, or `{\"band\": <share>}` of the band.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlPositivePixels"
+        },
+        {
+          "$ref": "#/$defs/VlBarBand"
+        }
+      ]
+    },
+    "VlBarBand": {
+      "type": "object",
+      "properties": {
+        "band": {
+          "type": "number",
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 100.0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "band"
       ]
     },
     "VlBarEncoding": {
@@ -8366,7 +9567,7 @@
           "description": "Grouped bars: splits each x band by this field (vertical bars).",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlChannel"
+              "$ref": "#/$defs/VlFieldOrValue4"
             },
             {
               "type": "null"
@@ -8377,7 +9578,7 @@
           "description": "Grouped bars: splits each y band by this field (horizontal bars).",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlChannel"
+              "$ref": "#/$defs/VlFieldOrValue4"
             },
             {
               "type": "null"
@@ -8408,6 +9609,50 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlConditionalNumber"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "size": {
+          "description": "Thickness of the bars in pixels.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlSizeValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stroke": {
+          "description": "Color of the outline.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlColorValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "strokeWidth": {
+          "description": "Width of the outline.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPixelsValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "strokeOpacity": {
+          "description": "Opacity of the outline.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlUnitValueDef"
             },
             {
               "type": "null"
@@ -8549,45 +9794,6 @@
       "additionalProperties": false,
       "required": [
         "field"
-      ]
-    },
-    "VlAggregate": {
-      "description": "`encoding.<channel>.aggregate`: an operator name, or `{\"argmin\": field}` /\n`{\"argmax\": field}` for the channel field of the record with the smallest /\nlargest `field`.",
-      "anyOf": [
-        {
-          "$ref": "#/$defs/VlAggregateOp"
-        },
-        {
-          "$ref": "#/$defs/VlArgAggregate"
-        }
-      ]
-    },
-    "VlArgAggregate": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "argmin": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "argmin"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "argmax": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "argmax"
-          ],
-          "additionalProperties": false
-        }
       ]
     },
     "VlStack": {
@@ -8806,426 +10012,15 @@
         "descending"
       ]
     },
-    "VlFieldOrValue": {
+    "VlFieldOrValue4": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
-          "$ref": "#/$defs/VlFieldOrValue2"
+          "$ref": "#/$defs/VlChannel"
         },
         {
-          "$ref": "#/$defs/VlConditionalColor"
+          "$ref": "#/$defs/VlOffsetDatum"
         }
-      ]
-    },
-    "VlFieldOrValue2": {
-      "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
-      "anyOf": [
-        {
-          "$ref": "#/$defs/VlLegendColorChannel"
-        },
-        {
-          "$ref": "#/$defs/VlColorValueDef"
-        }
-      ]
-    },
-    "VlLegendColorChannel": {
-      "description": "`encoding.color` of bar, point, circle and square marks: a field channel with an\noptional legend.",
-      "type": "object",
-      "properties": {
-        "field": {
-          "type": "string"
-        },
-        "timeUnit": {
-          "description": "Time unit that truncates a temporal field (see [`VlTimeUnit`]).",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlTimeUnit"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "type": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "sort": {
-          "description": "Discrete sort: \"ascending\" (default) / \"descending\", null (data order), an\narray of values, \"x\" / \"-y\" (by another channel) or `{field, op, order}`.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlSort"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "legend": {
-          "description": "Color legend: `null` hides it (see [`VlLegend`]).",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlLegend"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "scale": {
-          "description": "The colors and the domain (see [`VlColorScale`]). `null` paints the values themselves.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlColorScale"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "field"
-      ]
-    },
-    "VlColorValueDef": {
-      "description": "`{\"value\": <color>}`: a constant color.",
-      "type": "object",
-      "properties": {
-        "value": {
-          "type": "string"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "value"
-      ]
-    },
-    "VlConditionalColor": {
-      "description": "A color with a `condition`, over a field, a constant or the color of the mark.",
-      "type": "object",
-      "properties": {
-        "condition": {
-          "$ref": "#/$defs/VlConditions"
-        },
-        "value": {
-          "description": "`null` paints nothing.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "field": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "timeUnit": {
-          "description": "Time unit that truncates a temporal field (see [`VlTimeUnit`]).",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlTimeUnit"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "type": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "sort": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlSort"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "legend": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlLegend"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "scale": {
-          "description": "The colors and the domain (see [`VlColorScale`]). `null` paints the values themselves.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlColorScale"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "condition"
-      ],
-      "not": {
-        "required": [
-          "field",
-          "value"
-        ]
-      },
-      "dependentRequired": {
-        "type": [
-          "field"
-        ],
-        "timeUnit": [
-          "field"
-        ],
-        "sort": [
-          "field"
-        ],
-        "legend": [
-          "field"
-        ]
-      }
-    },
-    "VlConditions": {
-      "description": "`condition`: one or more tests; the first that holds decides.",
-      "anyOf": [
-        {
-          "$ref": "#/$defs/VlCondition"
-        },
-        {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/VlCondition"
-          }
-        }
-      ]
-    },
-    "VlCondition": {
-      "description": "What a channel becomes for the records that pass `test`: a constant or a field.",
-      "type": "object",
-      "properties": {
-        "test": {
-          "$ref": "#/$defs/VlPredicate"
-        },
-        "value": true,
-        "field": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "aggregate": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlAggregate"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "timeUnit": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlTimeUnit"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "type": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "sort": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlSort"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "scale": {
-          "description": "The scale of a channel of numbers.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlNumberScale"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "legend": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlLegend"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "test"
-      ],
-      "oneOf": [
-        {
-          "required": [
-            "value"
-          ]
-        },
-        {
-          "required": [
-            "field"
-          ]
-        },
-        {
-          "required": [
-            "aggregate"
-          ]
-        }
-      ]
-    },
-    "VlNumberScale": {
-      "description": "The `scale` of a channel of numbers.",
-      "type": "object",
-      "properties": {
-        "type": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlNumberScaleType"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "exponent": {
-          "description": "The exponent of a `pow` scale, 1 by default.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "maximum": 100.0,
-          "exclusiveMinimum": 0
-        },
-        "domain": {
-          "description": "Two or more sorted numbers. The extent of the data (from zero for `size`) by default.",
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "minItems": 2
-        },
-        "domainMin": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "domainMax": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "range": {
-          "description": "Two or more numbers.",
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "minItems": 2
-        },
-        "rangeMin": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "rangeMax": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "zero": {
-          "description": "Whether the domain includes zero.",
-          "type": [
-            "boolean",
-            "null"
-          ]
-        },
-        "clamp": {
-          "type": [
-            "boolean",
-            "null"
-          ]
-        },
-        "reverse": {
-          "type": [
-            "boolean",
-            "null"
-          ]
-        },
-        "nice": {
-          "description": "Only the default for now.",
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "const": false
-        },
-        "round": {
-          "description": "Only the default for now.",
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "const": false
-        }
-      },
-      "additionalProperties": false
-    },
-    "VlNumberScaleType": {
-      "type": "string",
-      "enum": [
-        "linear",
-        "sqrt",
-        "pow"
       ]
     },
     "VlChannel": {
@@ -9282,73 +10077,45 @@
         "field"
       ]
     },
-    "VlConditionalNumber": {
-      "description": "An opacity with an optional `condition`.",
+    "VlOffsetDatum": {
+      "description": "A side by side place that all records of the view share.",
       "type": "object",
       "properties": {
-        "value": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "minimum": 0.0,
-          "maximum": 1.0
-        },
-        "condition": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlConditions"
-            },
-            {
-              "type": "null"
-            }
-          ]
+        "datum": {
+          "$ref": "#/$defs/VlDatum"
         }
       },
       "additionalProperties": false,
-      "anyOf": [
-        {
-          "required": [
-            "value"
-          ]
-        },
-        {
-          "required": [
-            "condition"
-          ]
+      "required": [
+        "datum"
+      ]
+    },
+    "VlSizeValueDef": {
+      "description": "`{\"value\": <pixels>}`: a constant thickness.",
+      "type": "object",
+      "properties": {
+        "value": {
+          "$ref": "#/$defs/VlPositivePixels"
         }
-      ],
-      "allOf": [
-        {
-          "properties": {
-            "value": {
-              "type": "number"
-            },
-            "condition": {
-              "anyOf": [
-                {
-                  "type": "object",
-                  "properties": {
-                    "value": {
-                      "type": "number"
-                    }
-                  }
-                },
-                {
-                  "type": "array",
-                  "items": {
-                    "properties": {
-                      "value": {
-                        "type": "number"
-                      }
-                    }
-                  }
-                }
-              ]
-            }
-          }
+      },
+      "additionalProperties": false,
+      "required": [
+        "value"
+      ]
+    },
+    "VlUnitValueDef": {
+      "description": "`{\"value\": <0 to 1>}`: a constant opacity.",
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
         }
+      },
+      "additionalProperties": false,
+      "required": [
+        "value"
       ]
     },
     "VlOrderChannel": {
@@ -9931,7 +10698,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue3"
+              "$ref": "#/$defs/VlFieldOrValue5"
             },
             {
               "type": "null"
@@ -10306,7 +11073,7 @@
         "aggregate"
       ]
     },
-    "VlFieldOrValue3": {
+    "VlFieldOrValue5": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
@@ -10481,21 +11248,6 @@
           "type"
         ]
       }
-    },
-    "VlUnitValueDef": {
-      "description": "`{\"value\": <0 to 1>}`: a constant opacity.",
-      "type": "object",
-      "properties": {
-        "value": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 1
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "value"
-      ]
     },
     "VlDetailChannel": {
       "description": "`encoding.detail` of line, area and trail marks: groups the data like a color field,\nwithout changing the color.",
@@ -10701,7 +11453,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue4"
+              "$ref": "#/$defs/VlFieldOrValue6"
             },
             {
               "type": "null"
@@ -11067,7 +11819,7 @@
         "aggregate"
       ]
     },
-    "VlFieldOrValue4": {
+    "VlFieldOrValue6": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
@@ -11136,6 +11888,13 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "title": {
+          "description": "Legend title, or `null` for none. The default names the field.",
+          "type": [
+            "string",
+            "null"
           ]
         }
       },
@@ -11441,7 +12200,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue3"
+              "$ref": "#/$defs/VlFieldOrValue5"
             },
             {
               "type": "null"
@@ -11504,7 +12263,7 @@
           "description": "Stroke width: a discrete field spreads the lines over 1 to 4 px, with a legend.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue5"
+              "$ref": "#/$defs/VlFieldOrValue7"
             },
             {
               "type": "null"
@@ -11526,7 +12285,7 @@
           "description": "Dash pattern: a field gives each line a dash from the default range, with a\nlegend; a value dashes every line.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue6"
+              "$ref": "#/$defs/VlFieldOrValue8"
             },
             {
               "type": "null"
@@ -11551,7 +12310,7 @@
         "y"
       ]
     },
-    "VlFieldOrValue5": {
+    "VlFieldOrValue7": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
@@ -11618,7 +12377,7 @@
         "value"
       ]
     },
-    "VlFieldOrValue6": {
+    "VlFieldOrValue8": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
@@ -11877,7 +12636,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue4"
+              "$ref": "#/$defs/VlFieldOrValue6"
             },
             {
               "type": "null"
@@ -11940,7 +12699,7 @@
           "description": "Stroke width: a discrete field spreads the lines over 1 to 4 px, with a legend.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue5"
+              "$ref": "#/$defs/VlFieldOrValue7"
             },
             {
               "type": "null"
@@ -11962,7 +12721,7 @@
           "description": "Dash pattern: a field gives each line a dash from the default range, with a\nlegend; a value dashes every line.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue6"
+              "$ref": "#/$defs/VlFieldOrValue8"
             },
             {
               "type": "null"
@@ -12224,7 +12983,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue3"
+              "$ref": "#/$defs/VlFieldOrValue5"
             },
             {
               "type": "null"
@@ -12606,7 +13365,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue4"
+              "$ref": "#/$defs/VlFieldOrValue6"
             },
             {
               "type": "null"
@@ -13313,6 +14072,9 @@
           "$ref": "#/$defs/VlPlaceCountChannel"
         },
         {
+          "$ref": "#/$defs/VlDatumPosition"
+        },
+        {
           "$ref": "#/$defs/VlPlaceValue"
         }
       ]
@@ -13564,6 +14326,9 @@
           "$ref": "#/$defs/VlPlaceCountChannel"
         },
         {
+          "$ref": "#/$defs/VlDatumPosition"
+        },
+        {
           "$ref": "#/$defs/VlPlaceValue2"
         }
       ]
@@ -13713,6 +14478,13 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "title": {
+          "description": "Legend title, or `null` for none. The default names the field.",
+          "type": [
+            "string",
+            "null"
           ]
         }
       },
@@ -14126,7 +14898,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue7"
+              "$ref": "#/$defs/VlFieldOrValue9"
             },
             {
               "type": "null"
@@ -14146,7 +14918,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue7"
+              "$ref": "#/$defs/VlFieldOrValue9"
             },
             {
               "type": "null"
@@ -14156,7 +14928,7 @@
         "stroke": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue7"
+              "$ref": "#/$defs/VlFieldOrValue9"
             },
             {
               "type": "null"
@@ -14207,7 +14979,7 @@
           "description": "Point symbol: a field gives each series a symbol from the default range, with a\nlegend; a value sets one symbol for every point.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue8"
+              "$ref": "#/$defs/VlFieldOrValue10"
             },
             {
               "type": "null"
@@ -14330,6 +15102,9 @@
         },
         {
           "$ref": "#/$defs/VlPlaceCountChannel"
+        },
+        {
+          "$ref": "#/$defs/VlDatumPosition"
         },
         {
           "$ref": "#/$defs/VlPlaceValue"
@@ -14464,11 +15239,14 @@
           "$ref": "#/$defs/VlPlaceCountChannel"
         },
         {
+          "$ref": "#/$defs/VlDatumPosition"
+        },
+        {
           "$ref": "#/$defs/VlPlaceValue2"
         }
       ]
     },
-    "VlFieldOrValue7": {
+    "VlFieldOrValue9": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
@@ -14541,6 +15319,13 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "title": {
+          "description": "Legend title, or `null` for none. The default names the field.",
+          "type": [
+            "string",
+            "null"
           ]
         }
       },
@@ -15194,7 +15979,7 @@
       "minimum": 0,
       "maximum": 100
     },
-    "VlFieldOrValue8": {
+    "VlFieldOrValue10": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
@@ -15529,7 +16314,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue7"
+              "$ref": "#/$defs/VlFieldOrValue9"
             },
             {
               "type": "null"
@@ -15549,7 +16334,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue7"
+              "$ref": "#/$defs/VlFieldOrValue9"
             },
             {
               "type": "null"
@@ -15559,7 +16344,7 @@
         "stroke": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue7"
+              "$ref": "#/$defs/VlFieldOrValue9"
             },
             {
               "type": "null"
@@ -16025,7 +16810,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue7"
+              "$ref": "#/$defs/VlFieldOrValue9"
             },
             {
               "type": "null"
@@ -16045,7 +16830,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue7"
+              "$ref": "#/$defs/VlFieldOrValue9"
             },
             {
               "type": "null"
@@ -16055,7 +16840,7 @@
         "stroke": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue7"
+              "$ref": "#/$defs/VlFieldOrValue9"
             },
             {
               "type": "null"
@@ -17115,6 +17900,13 @@
               "type": "null"
             }
           ]
+        },
+        "title": {
+          "description": "Legend title, or `null` for none. The default names the field.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
@@ -17217,6 +18009,13 @@
               "type": "null"
             }
           ]
+        },
+        "title": {
+          "description": "Legend title, or `null` for none. The default names the field.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
@@ -17257,11 +18056,11 @@
       ]
     },
     "VlRangedSpec": {
-      "description": "A bar or rect between two positions. `N` is the name of the mark and `C` its color.",
+      "description": "A bar or rect between two positions. `M` is the mark and `C` its color.",
       "type": "object",
       "properties": {
         "mark": {
-          "$ref": "#/$defs/MarkRanged"
+          "$ref": "#/$defs/MarkBar"
         },
         "data": {
           "$ref": "#/$defs/VlData"
@@ -17367,60 +18166,6 @@
         "encoding"
       ]
     },
-    "MarkRanged": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/MarkBarName"
-        },
-        {
-          "$ref": "#/$defs/MarkRangedObject"
-        }
-      ]
-    },
-    "MarkRangedObject": {
-      "type": "object",
-      "properties": {
-        "type": {
-          "$ref": "#/$defs/MarkBarName"
-        },
-        "orient": {
-          "description": "Bar orientation; must match the ranged channel (vertical for x/x2 bins).",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlBarOrient"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "color": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "opacity": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "minimum": 0.0,
-          "maximum": 1.0
-        },
-        "clip": {
-          "type": [
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "type"
-      ]
-    },
     "VlRangedEncoding": {
       "description": "Ranged encoding: `x` + `x2` and/or `y` + `y2`.",
       "anyOf": [
@@ -17474,6 +18219,80 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlRangedColorChannel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlFieldOrValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "opacity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlConditionalNumber"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fillOpacity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlConditionalNumber"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "size": {
+          "description": "Thickness of the bars in pixels.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlSizeValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stroke": {
+          "description": "Color of the outline.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlColorValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "strokeWidth": {
+          "description": "Width of the outline.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPixelsValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "strokeOpacity": {
+          "description": "Opacity of the outline.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlUnitValueDef"
             },
             {
               "type": "null"
@@ -17827,6 +18646,13 @@
               "type": "null"
             }
           ]
+        },
+        "title": {
+          "description": "Legend title, or `null` for none. The default names the field.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
@@ -17880,6 +18706,13 @@
               "type": "null"
             }
           ]
+        },
+        "title": {
+          "description": "Legend title, or `null` for none. The default names the field.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
@@ -17921,6 +18754,80 @@
               "type": "null"
             }
           ]
+        },
+        "fill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlFieldOrValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "opacity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlConditionalNumber"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fillOpacity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlConditionalNumber"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "size": {
+          "description": "Thickness of the bars in pixels.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlSizeValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stroke": {
+          "description": "Color of the outline.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlColorValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "strokeWidth": {
+          "description": "Width of the outline.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPixelsValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "strokeOpacity": {
+          "description": "Opacity of the outline.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlUnitValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -17949,6 +18856,80 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlRangedColorChannel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlFieldOrValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "opacity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlConditionalNumber"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fillOpacity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlConditionalNumber"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "size": {
+          "description": "Thickness of the bars in pixels.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlSizeValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stroke": {
+          "description": "Color of the outline.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlColorValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "strokeWidth": {
+          "description": "Width of the outline.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPixelsValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "strokeOpacity": {
+          "description": "Opacity of the outline.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlUnitValueDef"
             },
             {
               "type": "null"
@@ -18057,6 +19038,80 @@
               "type": "null"
             }
           ]
+        },
+        "fill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlFieldOrValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "opacity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlConditionalNumber"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fillOpacity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlConditionalNumber"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "size": {
+          "description": "Thickness of the bars in pixels.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlSizeValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stroke": {
+          "description": "Color of the outline.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlColorValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "strokeWidth": {
+          "description": "Width of the outline.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPixelsValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "strokeOpacity": {
+          "description": "Opacity of the outline.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlUnitValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -18065,11 +19120,11 @@
       ]
     },
     "VlRangedSpec2": {
-      "description": "A bar or rect between two positions. `N` is the name of the mark and `C` its color.",
+      "description": "A bar or rect between two positions. `M` is the mark and `C` its color.",
       "type": "object",
       "properties": {
         "mark": {
-          "$ref": "#/$defs/MarkRanged2"
+          "$ref": "#/$defs/MarkRangedRect"
         },
         "data": {
           "$ref": "#/$defs/VlData"
@@ -18175,34 +19230,31 @@
         "encoding"
       ]
     },
-    "MarkRanged2": {
+    "MarkRangedRect": {
       "anyOf": [
         {
           "$ref": "#/$defs/MarkRectName"
         },
         {
-          "$ref": "#/$defs/MarkRangedObject2"
+          "$ref": "#/$defs/MarkRangedRectObject"
         }
       ]
     },
-    "MarkRangedObject2": {
+    "MarkRangedRectObject": {
+      "description": "A `rect` between two positions. Ranged bars take the options of [`MarkBarObject`].",
       "type": "object",
       "properties": {
         "type": {
           "$ref": "#/$defs/MarkRectName"
         },
-        "orient": {
-          "description": "Bar orientation; must match the ranged channel (vertical for x/x2 bins).",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlBarOrient"
-            },
-            {
-              "type": "null"
-            }
+        "color": {
+          "type": [
+            "string",
+            "null"
           ]
         },
-        "color": {
+        "fill": {
+          "description": "Fill color, over `color` and a `color` channel.",
           "type": [
             "string",
             "null"
@@ -18217,11 +19269,163 @@
           "minimum": 0.0,
           "maximum": 1.0
         },
+        "fillOpacity": {
+          "description": "Fill opacity, 0 to 1.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "tooltip": {
+          "description": "Interactive tooltip; accepted and ignored."
+        },
         "clip": {
           "type": [
             "boolean",
             "null"
           ]
+        },
+        "width": {
+          "description": "Thickness of a rect without a range on x.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBarExtent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "height": {
+          "description": "Thickness of a rect without a range on y.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBarExtent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cornerRadius": {
+          "description": "Radius of all corners in pixels.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "cornerRadiusTopLeft": {
+          "description": "Radius of the top left corner.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "cornerRadiusTopRight": {
+          "description": "Radius of the top right corner.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "cornerRadiusBottomRight": {
+          "description": "Radius of the bottom right corner.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "cornerRadiusBottomLeft": {
+          "description": "Radius of the bottom left corner.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "stroke": {
+          "description": "Color of the outline.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "strokeWidth": {
+          "description": "Width of the outline (default 1).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "strokeOpacity": {
+          "description": "Opacity of the outline, 0 to 1.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "xOffset": {
+          "description": "Moves the start of the mark on x, in pixels.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": -32768.0,
+          "maximum": 32768.0
+        },
+        "yOffset": {
+          "description": "Moves the start of the mark on y, in pixels.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": -32768.0,
+          "maximum": 32768.0
+        },
+        "x2Offset": {
+          "description": "Moves the end of the mark on x, in pixels.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": -32768.0,
+          "maximum": 32768.0
+        },
+        "y2Offset": {
+          "description": "Moves the end of the mark on y, in pixels.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": -32768.0,
+          "maximum": 32768.0
         }
       },
       "additionalProperties": false,
@@ -18282,6 +19486,80 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlRangedRectColorChannel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlFieldOrValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "opacity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlConditionalNumber"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fillOpacity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlConditionalNumber"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "size": {
+          "description": "Thickness of the bars in pixels.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlSizeValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stroke": {
+          "description": "Color of the outline.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlColorValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "strokeWidth": {
+          "description": "Width of the outline.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPixelsValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "strokeOpacity": {
+          "description": "Opacity of the outline.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlUnitValueDef"
             },
             {
               "type": "null"
@@ -18368,6 +19646,13 @@
               "type": "null"
             }
           ]
+        },
+        "title": {
+          "description": "Legend title, or `null` for none. The default names the field.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
@@ -18417,6 +19702,80 @@
               "type": "null"
             }
           ]
+        },
+        "fill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlFieldOrValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "opacity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlConditionalNumber"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fillOpacity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlConditionalNumber"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "size": {
+          "description": "Thickness of the bars in pixels.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlSizeValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stroke": {
+          "description": "Color of the outline.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlColorValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "strokeWidth": {
+          "description": "Width of the outline.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPixelsValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "strokeOpacity": {
+          "description": "Opacity of the outline.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlUnitValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -18450,6 +19809,80 @@
               "type": "null"
             }
           ]
+        },
+        "fill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlFieldOrValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "opacity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlConditionalNumber"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fillOpacity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlConditionalNumber"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "size": {
+          "description": "Thickness of the bars in pixels.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlSizeValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stroke": {
+          "description": "Color of the outline.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlColorValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "strokeWidth": {
+          "description": "Width of the outline.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPixelsValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "strokeOpacity": {
+          "description": "Opacity of the outline.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlUnitValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -18477,6 +19910,80 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlRangedRectColorChannel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlFieldOrValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "opacity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlConditionalNumber"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fillOpacity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlConditionalNumber"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "size": {
+          "description": "Thickness of the bars in pixels.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlSizeValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stroke": {
+          "description": "Color of the outline.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlColorValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "strokeWidth": {
+          "description": "Width of the outline.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPixelsValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "strokeOpacity": {
+          "description": "Opacity of the outline.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlUnitValueDef"
             },
             {
               "type": "null"
@@ -22163,7 +23670,7 @@
           "$ref": "#/$defs/MarkRule"
         },
         {
-          "$ref": "#/$defs/MarkRanged3"
+          "$ref": "#/$defs/MarkRangedRect"
         },
         {
           "$ref": "#/$defs/MarkRangedArea"
@@ -22174,67 +23681,6 @@
         {
           "$ref": "#/$defs/MarkText"
         }
-      ]
-    },
-    "MarkRanged3": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/MarkRangedName"
-        },
-        {
-          "$ref": "#/$defs/MarkRangedObject3"
-        }
-      ]
-    },
-    "MarkRangedName": {
-      "type": "string",
-      "enum": [
-        "bar",
-        "rect"
-      ]
-    },
-    "MarkRangedObject3": {
-      "type": "object",
-      "properties": {
-        "type": {
-          "$ref": "#/$defs/MarkRangedName"
-        },
-        "orient": {
-          "description": "Bar orientation; must match the ranged channel (vertical for x/x2 bins).",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlBarOrient"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "color": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "opacity": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "minimum": 0.0,
-          "maximum": 1.0
-        },
-        "clip": {
-          "type": [
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "type"
       ]
     },
     "VlCompositionEncoding": {

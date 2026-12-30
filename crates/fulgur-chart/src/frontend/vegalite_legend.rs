@@ -288,7 +288,10 @@ pub(in crate::frontend) fn take_color_legend(value: &mut Value) -> Result<ColorL
     if let Some(title) = color.remove("title")
         && !matches!(title, Value::Null | Value::String(_))
     {
-        return Err("encoding.color.title must be a string or null".into());
+        return Err(format!(
+            "encoding.color.title must be a string, got {}",
+            super::json_value_type(&title)
+        ));
     }
     if let Some(raw) = color.remove("legend") {
         legend.properties = Some(parse_legend(&raw, "encoding.color.legend")?);

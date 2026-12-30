@@ -60,8 +60,8 @@ fn ranged_bar_with_temporal_x2_draws_gantt_rows() {
             whole_share: 0.9,
             x_ranged: true,
             y_ranged: false,
-            x_spacing: 0.0,
-            y_spacing: 0.0,
+            x_spacing: None,
+            y_spacing: None,
         }
     );
     assert_eq!(data.y_categories, ["A", "B"]);
@@ -164,15 +164,15 @@ fn bar_and_rect_without_secondary_channels_keep_their_existing_renderers() {
 }
 
 #[test]
-fn ranged_bar_rejects_unsupported_mark_properties() {
+fn strict_ranged_bar_rejects_unsupported_mark_properties() {
     let error = vegalite::parse(
-        r##"{"mark":{"type":"bar","cornerRadius":3},"data":{"values":[{"c":"A","lo":1,"hi":2}]},
+        r##"{"mark":{"type":"bar","strokeDash":[3]},"data":{"values":[{"c":"A","lo":1,"hi":2}]},
         "encoding":{"x":{"field":"c","type":"nominal"},"y":{"field":"lo","type":"quantitative"},
           "y2":{"field":"hi"}}}"##,
         false,
     )
     .unwrap_err();
-    assert!(error.contains("cornerRadius"), "{error}");
+    assert!(error.contains("strokeDash"), "{error}");
 }
 
 const RANGE_AREA: &str = r##"{"width":400,"height":200,

@@ -14,6 +14,8 @@
 //! Marks whose own parser reads colors (ranged ones and rules) get `fill`, `stroke` and the
 //! opacities here as `color` and `opacity`.
 
+use std::collections::HashSet;
+
 use serde_json::{Map, Value};
 
 use super::channels::{Number, Paint, RecordColor, RecordStyles};
@@ -124,7 +126,43 @@ pub(super) fn take_bar_look(top: &mut Map<String, Value>) -> Result<Option<BarLo
     {
         encoding.insert("color".into(), serde_json::json!({"value": color}));
     }
-    result.map(|()| Some(look))
+    result?;
+    if is_bar && !is_ranged && look.stroke.is_some() && look.stroke_width != Some(0.0) {
+        reject_added_records(top)?;
+    }
+    Ok(Some(look))
+}
+
+/// Vega outlines the bar of every record. The parser draws one bar for all records that
+/// share a category and a series, which would lose the lines between them.
+fn reject_added_records(top: &Map<String, Value>) -> Result<(), String> {
+    if super::aggregate::has_aggregate(top) {
+        return Ok(());
+    }
+    let (Some(encoding), Some(records)) = (
+        top.get("encoding").and_then(Value::as_object),
+        top.get("data")
+            .and_then(|data| data.get("values"))
+            .and_then(Value::as_array),
+    ) else {
+        return Ok(());
+    };
+    let objects = || records.iter().filter_map(Value::as_object);
+    // The parser reports an invalid orientation.
+    let Ok(horizontal) = super::bar_is_horizontal(top.get("mark"), encoding, objects()) else {
+        return Ok(());
+    };
+    let category = if horizontal { "y" } else { "x" };
+    let fields = [category, "color", "xOffset", "yOffset"]
+        .map(|channel| encoding.get(channel)?.get("field")?.as_str());
+    let mut seen = HashSet::with_capacity(records.len());
+    for record in objects() {
+        let key = fields.map(|field| Some(record.get(field?)?.to_string()));
+        if !seen.insert(key) {
+            return Err("stroke on bars that add up several records is not supported yet".into());
+        }
+    }
+    Ok(())
 }
 
 fn end_of(top: &Map<String, Value>, channel: &str) -> End {

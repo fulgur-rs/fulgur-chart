@@ -164,7 +164,7 @@ fn data_driven_channels_without_a_reader_are_rejected() {
 }
 
 #[test]
-fn conditions_and_datums_on_read_channels_are_rejected() {
+fn conditions_and_datums_on_read_channels() {
     for mark in ["bar", "line", "area", "trail", "point", "circle", "square"] {
         let mut spec = xy(mark);
         spec["encoding"]["color"] =
@@ -179,10 +179,7 @@ fn conditions_and_datums_on_read_channels_are_rejected() {
         }
         let mut spec = xy(mark);
         spec["encoding"]["color"] = json!({"datum": "p"});
-        assert_eq!(
-            error(spec),
-            format!("encoding.color.datum is not supported on {mark} marks yet")
-        );
+        accept(spec);
     }
 }
 

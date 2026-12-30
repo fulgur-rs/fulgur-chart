@@ -26,8 +26,8 @@ pub enum VegaLiteSpec {
     Square(VlSquareSpec),
     Arc(VlArcSpec),
     Rect(VlRectSpec),
-    RangedBar(VlRangedSpec<MarkBarName, VlRangedColorChannel>),
-    RangedRect(VlRangedSpec<MarkRectName, VlRangedRectColorChannel>),
+    RangedBar(VlRangedSpec<MarkBar, VlRangedColorChannel>),
+    RangedRect(VlRangedSpec<MarkRangedRect, VlRangedRectColorChannel>),
     RangedArea(VlRangedAreaSpec),
     Image(VlImageSpec),
     GeoShape(Box<VlGeoShapeSpec>),
@@ -137,7 +137,7 @@ pub enum VlCompositionMark {
     ErrorBand(MarkErrorBand),
     Tick(MarkTick),
     Rule(MarkRule),
-    Ranged(MarkRanged),
+    Ranged(MarkRangedRect),
     RangedArea(MarkRangedArea),
     BoxPlot(MarkBoxPlot),
     Text(Box<MarkText>),
@@ -2230,6 +2230,7 @@ pub struct VlPlaceValue<P> {
 pub enum VlPlace<F, P> {
     Field(Box<F>),
     Count(Box<VlPlaceCountChannel>),
+    Datum(Box<VlDatumPosition>),
     Value(VlPlaceValue<P>),
 }
 
@@ -2861,6 +2862,13 @@ pub struct VlLegendColorChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub scale: Option<Option<Box<VlColorScale>>>,
+    /// Legend title, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
 }
 
 /// The `legend` of a color or size channel: where it goes (`orient: "none"` hides it), its title
@@ -3384,6 +3392,13 @@ pub struct VlUnitValueDef {
     pub value: f64,
 }
 
+/// `{"value": <pixels>}`: a constant thickness.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlSizeValueDef {
+    pub value: VlPositivePixels,
+}
+
 /// `{"value": <0 to 100>}`: a constant stroke width.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -3514,6 +3529,104 @@ pub struct MarkBarObject {
     /// Cut the marks off at the edges of the view.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clip: Option<bool>,
+    /// Thickness of the bars in pixels.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<VlPositivePixels>,
+    /// Thickness of vertical bars, over the `size` of a bar where bins are.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<VlBarExtent>,
+    /// Thickness of horizontal bars.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<VlBarExtent>,
+    /// Gap between the bars of bins (default 1).
+    #[serde(rename = "binSpacing", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 32768.0))]
+    pub bin_spacing: Option<f64>,
+    /// Radius of all corners in pixels.
+    #[serde(rename = "cornerRadius", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 32768.0))]
+    pub corner_radius: Option<f64>,
+    /// Radius of the top left corner.
+    #[serde(
+        rename = "cornerRadiusTopLeft",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.0, max = 32768.0))]
+    pub corner_radius_top_left: Option<f64>,
+    /// Radius of the top right corner.
+    #[serde(
+        rename = "cornerRadiusTopRight",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.0, max = 32768.0))]
+    pub corner_radius_top_right: Option<f64>,
+    /// Radius of the bottom right corner.
+    #[serde(
+        rename = "cornerRadiusBottomRight",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.0, max = 32768.0))]
+    pub corner_radius_bottom_right: Option<f64>,
+    /// Radius of the bottom left corner.
+    #[serde(
+        rename = "cornerRadiusBottomLeft",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.0, max = 32768.0))]
+    pub corner_radius_bottom_left: Option<f64>,
+    /// Radius of the corners at the end that shows the value.
+    #[serde(rename = "cornerRadiusEnd", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 32768.0))]
+    pub corner_radius_end: Option<f64>,
+    /// Color of the outline.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<String>,
+    /// Width of the outline (default 1).
+    #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 32768.0))]
+    pub stroke_width: Option<f64>,
+    /// Opacity of the outline, 0 to 1.
+    #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub stroke_opacity: Option<f64>,
+    /// Moves the start of the mark on x, in pixels.
+    #[serde(rename = "xOffset", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = -32768.0, max = 32768.0))]
+    pub x_offset: Option<f64>,
+    /// Moves the start of the mark on y, in pixels.
+    #[serde(rename = "yOffset", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = -32768.0, max = 32768.0))]
+    pub y_offset: Option<f64>,
+    /// Moves the end of the mark on x, in pixels.
+    #[serde(rename = "x2Offset", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = -32768.0, max = 32768.0))]
+    pub x2_offset: Option<f64>,
+    /// Moves the end of the mark on y, in pixels.
+    #[serde(rename = "y2Offset", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = -32768.0, max = 32768.0))]
+    pub y2_offset: Option<f64>,
+}
+
+/// A thickness: pixels, or `{"band": <share>}` of the band.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlBarExtent {
+    Pixels(VlPositivePixels),
+    Band(VlBarBand),
+}
+
+/// More than 0 and at most 32768 pixels.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct VlPositivePixels(
+    #[schemars(extend("exclusiveMinimum" = 0), range(max = 32768.0))] pub f64,
+);
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlBarBand {
+    #[schemars(range(min = 0.0, max = 100.0))]
+    pub band: f64,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -4473,6 +4586,33 @@ pub struct MarkRuleObject {
     /// Direction of a rule with both `x` and `y` and no range.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub orient: Option<VlErrorOrient>,
+    /// Line color, over `color` and a `color` channel.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<String>,
+    /// Line width where `strokeWidth` sets none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 32768.0))]
+    pub size: Option<f64>,
+    /// Line opacity, 0 to 1.
+    #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub stroke_opacity: Option<f64>,
+    /// Moves the start of the mark on x, in pixels.
+    #[serde(rename = "xOffset", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = -32768.0, max = 32768.0))]
+    pub x_offset: Option<f64>,
+    /// Moves the start of the mark on y, in pixels.
+    #[serde(rename = "yOffset", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = -32768.0, max = 32768.0))]
+    pub y_offset: Option<f64>,
+    /// Moves the end of the mark on x, in pixels.
+    #[serde(rename = "x2Offset", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = -32768.0, max = 32768.0))]
+    pub x2_offset: Option<f64>,
+    /// Moves the end of the mark on y, in pixels.
+    #[serde(rename = "y2Offset", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = -32768.0, max = 32768.0))]
+    pub y2_offset: Option<f64>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -4517,15 +4657,158 @@ pub struct VlRuleSpec {
 #[serde(deny_unknown_fields)]
 pub struct VlRuleEncoding {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub x: Option<VlSortedAxisChannel>,
+    pub x: Option<VlRulePosition>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub y: Option<VlSortedAxisChannel>,
+    pub y: Option<VlRulePosition>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub x2: Option<VlErrorAxisChannel>,
+    pub x2: Option<VlRuleEnd>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub y2: Option<VlErrorAxisChannel>,
+    pub y2: Option<VlRuleEnd>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlErrorColorChannel>,
+    pub color: Option<VlMarkColor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<VlMarkColor>,
+    /// Width of the lines.
+    #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
+    pub stroke_width: Option<VlPixelsValueDef>,
+    /// Width of the lines, over `strokeWidth`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<VlPixelsValueDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<VlConditionalNumber>,
+    #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
+    pub stroke_opacity: Option<VlConditionalNumber>,
+    /// Splits the groups of an aggregate.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<VlRuleDetail>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlRuleDetail {
+    One(VlRuleDetailField),
+    Many(Vec<VlRuleDetailField>),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlRuleDetailField {
+    pub field: String,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlErrorAxisType>,
+}
+
+/// `{"value": <0 to 32768>}`: a constant number of pixels.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlPixelsValueDef {
+    #[schemars(range(min = 0.0, max = 32768.0))]
+    pub value: f64,
+}
+
+/// Where a rule stands: a field, an aggregate of the records or a constant.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlRulePosition {
+    Field(Box<VlSortedAxisChannel>),
+    Measure(Box<VlRuleMeasureChannel>),
+    Datum(Box<VlDatumPosition>),
+}
+
+/// Where a rule ends.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlRuleEnd {
+    Field(VlErrorAxisChannel),
+    Measure(VlRuleEndMeasure),
+    Datum(VlDatumEnd),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlRuleEndMeasure {
+    pub aggregate: VlAggregate,
+    /// Not needed to count records.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlRuleMeasureChannel {
+    pub aggregate: VlAggregate,
+    /// Not needed to count records.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlQuantitativeType>,
+    /// Axis title: a string, or `null` for none.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<VlAxisTitleText>>,
+    /// The axis: `null` for none (see [`VlPositionAxis`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub axis: Option<Option<Box<VlPositionAxis>>>,
+    /// Scale of the channel's type (see [`VlAnyPositionScale`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale: Option<VlAnyPositionScale>,
+}
+
+/// A constant on the scale of the channel, the same for every record.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlDatum {
+    Number(f64),
+    Text(String),
+    Flag(bool),
+}
+
+/// The end of a mark at a constant of the scale.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlDatumEnd {
+    pub datum: VlDatum,
+}
+
+/// A side by side place that all records of the view share.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlOffsetDatum {
+    pub datum: VlDatum,
+}
+
+/// A position at a constant of the scale: `{"datum": 5}`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlDatumPosition {
+    pub datum: VlDatum,
+    /// Quantitative for numbers and nominal for others unless given.
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlErrorAxisType>,
+    /// Axis title: a string, or `null` for none.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<VlAxisTitleText>>,
+    /// The axis: `null` for none (see [`VlPositionAxis`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub axis: Option<Option<Box<VlPositionAxis>>>,
+    /// Scale of the channel's type (see [`VlAnyPositionScale`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale: Option<VlAnyPositionScale>,
 }
 
 // ────────────────────────────────────────────────
@@ -4535,42 +4818,108 @@ pub struct VlRuleEncoding {
 // mark's typed position channels; at least one of x2 / y2 is required.
 // ────────────────────────────────────────────────
 
-#[derive(Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum MarkRangedName {
-    Bar,
-    Rect,
-}
-
+/// A `rect` between two positions. Ranged bars take the options of [`MarkBarObject`].
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct MarkRangedObject<N> {
+pub struct MarkRangedRectObject {
     #[serde(rename = "type")]
-    pub mark_type: N,
-    /// Bar orientation; must match the ranged channel (vertical for x/x2 bins).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub orient: Option<VlBarOrient>,
+    pub mark_type: MarkRectName,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// Fill color, over `color` and a `color` channel.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0.0, max = 1.0))]
     pub opacity: Option<f64>,
+    /// Fill opacity, 0 to 1.
+    #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub fill_opacity: Option<f64>,
+    /// Interactive tooltip; accepted and ignored.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tooltip: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clip: Option<bool>,
+    /// Thickness of a rect without a range on x.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<VlBarExtent>,
+    /// Thickness of a rect without a range on y.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<VlBarExtent>,
+    /// Radius of all corners in pixels.
+    #[serde(rename = "cornerRadius", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 32768.0))]
+    pub corner_radius: Option<f64>,
+    /// Radius of the top left corner.
+    #[serde(
+        rename = "cornerRadiusTopLeft",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.0, max = 32768.0))]
+    pub corner_radius_top_left: Option<f64>,
+    /// Radius of the top right corner.
+    #[serde(
+        rename = "cornerRadiusTopRight",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.0, max = 32768.0))]
+    pub corner_radius_top_right: Option<f64>,
+    /// Radius of the bottom right corner.
+    #[serde(
+        rename = "cornerRadiusBottomRight",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.0, max = 32768.0))]
+    pub corner_radius_bottom_right: Option<f64>,
+    /// Radius of the bottom left corner.
+    #[serde(
+        rename = "cornerRadiusBottomLeft",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.0, max = 32768.0))]
+    pub corner_radius_bottom_left: Option<f64>,
+    /// Color of the outline.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<String>,
+    /// Width of the outline (default 1).
+    #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 32768.0))]
+    pub stroke_width: Option<f64>,
+    /// Opacity of the outline, 0 to 1.
+    #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub stroke_opacity: Option<f64>,
+    /// Moves the start of the mark on x, in pixels.
+    #[serde(rename = "xOffset", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = -32768.0, max = 32768.0))]
+    pub x_offset: Option<f64>,
+    /// Moves the start of the mark on y, in pixels.
+    #[serde(rename = "yOffset", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = -32768.0, max = 32768.0))]
+    pub y_offset: Option<f64>,
+    /// Moves the end of the mark on x, in pixels.
+    #[serde(rename = "x2Offset", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = -32768.0, max = 32768.0))]
+    pub x2_offset: Option<f64>,
+    /// Moves the end of the mark on y, in pixels.
+    #[serde(rename = "y2Offset", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = -32768.0, max = 32768.0))]
+    pub y2_offset: Option<f64>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
-pub enum MarkRanged<N = MarkRangedName> {
-    String(N),
-    Object(MarkRangedObject<N>),
+pub enum MarkRangedRect {
+    String(MarkRectName),
+    Object(MarkRangedRectObject),
 }
 
-/// A bar or rect between two positions. `N` is the name of the mark and `C` its color.
+/// A bar or rect between two positions. `M` is the mark and `C` its color.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct VlRangedSpec<N, C> {
-    pub mark: MarkRanged<N>,
+pub struct VlRangedSpec<M, C> {
+    pub mark: M,
     pub data: VlData,
     /// Applied to the data before everything else.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4827,6 +5176,24 @@ pub struct VlXBinnedEncoding<C> {
     pub y: Option<VlRangedValueChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<C>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<VlMarkColor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<VlConditionalNumber>,
+    #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
+    pub fill_opacity: Option<VlConditionalNumber>,
+    /// Thickness of the bars in pixels.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<VlSizeValueDef>,
+    /// Color of the outline.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<VlColorValueDef>,
+    /// Width of the outline.
+    #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
+    pub stroke_width: Option<VlPixelsValueDef>,
+    /// Opacity of the outline.
+    #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
+    pub stroke_opacity: Option<VlUnitValueDef>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -4837,6 +5204,24 @@ pub struct VlYBinnedEncoding<C> {
     pub x: Option<VlRangedValueChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<C>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<VlMarkColor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<VlConditionalNumber>,
+    #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
+    pub fill_opacity: Option<VlConditionalNumber>,
+    /// Thickness of the bars in pixels.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<VlSizeValueDef>,
+    /// Color of the outline.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<VlColorValueDef>,
+    /// Width of the outline.
+    #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
+    pub stroke_width: Option<VlPixelsValueDef>,
+    /// Opacity of the outline.
+    #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
+    pub stroke_opacity: Option<VlUnitValueDef>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -4851,6 +5236,24 @@ pub struct VlXRangedEncoding<C> {
     pub y2: Option<VlErrorAxisChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<C>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<VlMarkColor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<VlConditionalNumber>,
+    #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
+    pub fill_opacity: Option<VlConditionalNumber>,
+    /// Thickness of the bars in pixels.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<VlSizeValueDef>,
+    /// Color of the outline.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<VlColorValueDef>,
+    /// Width of the outline.
+    #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
+    pub stroke_width: Option<VlPixelsValueDef>,
+    /// Opacity of the outline.
+    #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
+    pub stroke_opacity: Option<VlUnitValueDef>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -4865,6 +5268,24 @@ pub struct VlYRangedEncoding<C> {
     pub x: Option<VlRangedValueChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<C>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<VlMarkColor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<VlConditionalNumber>,
+    #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
+    pub fill_opacity: Option<VlConditionalNumber>,
+    /// Thickness of the bars in pixels.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<VlSizeValueDef>,
+    /// Color of the outline.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<VlColorValueDef>,
+    /// Width of the outline.
+    #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
+    pub stroke_width: Option<VlPixelsValueDef>,
+    /// Opacity of the outline.
+    #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
+    pub stroke_opacity: Option<VlUnitValueDef>,
 }
 
 /// Range area (`mark: "area"` with `y2`): the band between `y` and `y2`.
@@ -5116,6 +5537,13 @@ pub struct VlTickColorChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub scale: Option<Option<Box<VlColorScale>>>,
+    /// Legend title, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -5253,6 +5681,13 @@ pub struct VlErrorColorFieldChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub scale: Option<Option<Box<VlColorScale>>>,
+    /// Legend title, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -5329,6 +5764,13 @@ pub struct VlRangedColorNumberChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub scale: Option<Option<Box<VlColorScale>>>,
+    /// Legend title, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
 }
 
 /// A ranged bar / rect color on a time unit. The color stays categorical, so `type`
@@ -5363,6 +5805,13 @@ pub struct VlRangedTimeUnitColorFieldChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub scale: Option<Option<Box<VlColorScale>>>,
+    /// Legend title, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -5395,6 +5844,13 @@ pub struct VlRangedColorFieldChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub scale: Option<Option<Box<VlColorScale>>>,
+    /// Legend title, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -5703,6 +6159,13 @@ pub struct VlBoxPlotColorFieldChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub scale: Option<Option<Box<VlColorScale>>>,
+    /// Legend title, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -5879,16 +6342,28 @@ pub struct VlBarEncoding {
     pub color: Option<VlMarkColor>,
     /// Grouped bars: splits each x band by this field (vertical bars).
     #[serde(rename = "xOffset", skip_serializing_if = "Option::is_none")]
-    pub x_offset: Option<VlChannel>,
+    pub x_offset: Option<VlFieldOrValue<VlChannel, VlOffsetDatum>>,
     /// Grouped bars: splits each y band by this field (horizontal bars).
     #[serde(rename = "yOffset", skip_serializing_if = "Option::is_none")]
-    pub y_offset: Option<VlChannel>,
+    pub y_offset: Option<VlFieldOrValue<VlChannel, VlOffsetDatum>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fill: Option<VlMarkColor>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opacity: Option<VlConditionalNumber>,
     #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
     pub fill_opacity: Option<VlConditionalNumber>,
+    /// Thickness of the bars in pixels.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<VlSizeValueDef>,
+    /// Color of the outline.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<VlColorValueDef>,
+    /// Width of the outline.
+    #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
+    pub stroke_width: Option<VlPixelsValueDef>,
+    /// Opacity of the outline.
+    #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
+    pub stroke_opacity: Option<VlUnitValueDef>,
     /// Stack order: must name the `color` field (see [`VlOrderChannel`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub order: Option<VlOrderChannel>,
@@ -6764,6 +7239,13 @@ pub struct VlCategoricalColorChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub scale: Option<Option<Box<VlColorScale>>>,
+    /// Legend title, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
 }
 
 // ────────────────────────────────────────────────
@@ -7479,6 +7961,13 @@ pub struct VlTextColorChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub scale: Option<Option<Box<VlColorScale>>>,
+    /// Legend title, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -7584,8 +8073,39 @@ pub enum VlSymbol {
 }
 
 /// The color of a mark: a field, a constant, or constants for the records that pass a test.
-pub type VlMarkColor =
-    VlFieldOrValue<VlFieldOrValue<VlLegendColorChannel, VlColorValueDef>, VlConditionalColor>;
+pub type VlMarkColor = VlFieldOrValue<
+    VlFieldOrValue<VlLegendColorChannel, VlColorValueDef>,
+    VlFieldOrValue<VlConditionalColor, VlDatumColor>,
+>;
+
+/// The color that the scale gives to a constant: `{"datum": "Average"}` names a series.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlDatumColor {
+    pub datum: VlDatum,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<String>,
+    /// Legend title, or `null` for none. A constant has none by default.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub legend: Option<Option<Box<VlLegend>>>,
+    /// The colors and the domain (see [`VlColorScale`]). `null` paints the value itself.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scale: Option<Option<Box<VlColorScale>>>,
+}
 
 /// The color of a symbol, which may also be an aggregate.
 pub type VlSymbolColor = VlFieldOrValue<VlMarkColor, VlAggregateColor>;
@@ -7620,6 +8140,13 @@ pub struct VlAggregateColor {
         skip_serializing_if = "Option::is_none"
     )]
     pub scale: Option<Option<Box<VlColorScale>>>,
+    /// Legend title, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
 }
 
 /// A color with a `condition`, over a field, a constant or the color of the mark.
@@ -7664,6 +8191,13 @@ pub struct VlConditionalColor {
         skip_serializing_if = "Option::is_none"
     )]
     pub scale: Option<Option<Box<VlColorScale>>>,
+    /// Legend title, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
 }
 
 /// An opacity with an optional `condition`.
@@ -8670,6 +9204,13 @@ pub struct VlRectColorQuantitativeChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub scale: Option<Option<Box<VlColorScale>>>,
+    /// Legend title, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
 }
 
 /// rect の color チャネル (categorical variant)。
@@ -8708,6 +9249,13 @@ pub struct VlRectColorCategoricalChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub scale: Option<Option<Box<VlColorScale>>>,
+    /// Legend title, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
 }
 
 /// rect の color チャネル。
