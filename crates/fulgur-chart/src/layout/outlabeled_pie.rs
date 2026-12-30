@@ -54,7 +54,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     if let Some(title) = &spec.title {
         items.push(Prim::Text {
             x: spec.width / 2.0,
-            y: common::OUTER_PAD + common::TITLE_FONT,
+            y: common::outer_pad(spec) + common::TITLE_FONT,
             size: common::TITLE_FONT,
             anchor: Anchor::Middle,
             fill: ink,
@@ -105,10 +105,10 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             placed,
             title_band,
             (
-                common::OUTER_PAD,
-                common::OUTER_PAD + title_band + legend_top,
-                spec.width - common::OUTER_PAD,
-                spec.height - common::OUTER_PAD - legend_bottom,
+                common::outer_pad(spec),
+                common::outer_pad(spec) + title_band + legend_top,
+                spec.width - common::outer_pad(spec),
+                spec.height - common::outer_pad(spec) - legend_bottom,
             ),
             ink,
             m,
@@ -124,9 +124,9 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             })
             .collect();
         let legend_cy = if spec.legend == LegendPos::Top {
-            common::OUTER_PAD + title_band + legend_height / 2.0
+            common::outer_pad(spec) + title_band + legend_height / 2.0
         } else {
-            spec.height - common::OUTER_PAD - legend_height / 2.0
+            spec.height - common::outer_pad(spec) - legend_height / 2.0
         };
         common::draw_horizontal_legend(
             &mut items,
@@ -142,8 +142,8 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     }
 
     // 3. 円の配置。引き出し線スペースのため半径を小さくする。
-    let area_top = common::OUTER_PAD + title_band + legend_top;
-    let area_bottom = spec.height - common::OUTER_PAD - legend_bottom;
+    let area_top = common::outer_pad(spec) + title_band + legend_top;
+    let area_bottom = spec.height - common::outer_pad(spec) - legend_bottom;
     let cx = spec.width / 2.0;
     let cy = (area_top + area_bottom) / 2.0;
     let available = (spec.width).min(area_bottom - area_top) / 2.0;

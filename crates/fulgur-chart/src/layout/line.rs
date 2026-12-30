@@ -2787,7 +2787,12 @@ fn apply_dataset_clip(
             } else {
                 0.0
             };
-            x - extent < left || x + extent > right || y - extent < top || y + extent > bottom
+            // Rounding may put a point on the edge a hair outside it.
+            const EPS: f64 = 1e-6;
+            x - extent < left - EPS
+                || x + extent > right + EPS
+                || y - extent < top - EPS
+                || y + extent > bottom + EPS
         })
     };
     let must_clip = clip.explicit || hidden;
@@ -3497,8 +3502,8 @@ mod tests {
         .unwrap();
         let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
         let scene = build(&spec, &m);
-        let area_paths = scene
-            .items
+        // The fill may sit in a group clipped to the chart area.
+        let area_paths = flatten_clip_groups(scene.items)
             .iter()
             .filter(|p| {
                 matches!(

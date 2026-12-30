@@ -9864,9 +9864,10 @@ fn auto_padding(
         Some(Value::String(text)) => !text.is_empty(),
         Some(_) => true,
     };
-    on.then_some(crate::ir::ChartJsAutoPadding {
+    Some(crate::ir::ChartJsAutoPadding {
         outside: crate::ir::LayoutPadding::default(),
         hidden_overflow,
+        enabled: on,
     })
 }
 

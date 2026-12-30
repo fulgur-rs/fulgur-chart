@@ -1261,8 +1261,11 @@ mod tests {
             .expect("bar geometry");
 
         for bar in geometry.elements {
-            assert!(bar.ny >= 0.0, "bar top escaped plot: {bar:?}");
-            assert!(bar.ny + bar.nh <= 1.0, "bar bottom escaped plot: {bar:?}");
+            assert!(bar.ny >= -1e-12, "bar top escaped plot: {bar:?}");
+            assert!(
+                bar.ny + bar.nh <= 1.0 + 1e-12,
+                "bar bottom escaped plot: {bar:?}"
+            );
         }
     }
 
@@ -1850,7 +1853,7 @@ mod tests {
             assert_eq!(e.nw, 0.0);
             assert_eq!(e.nh, 0.0);
             assert!(e.nx >= 0.0 && e.nx <= 1.0, "nx={}", e.nx);
-            assert!(e.ny >= 0.0 && e.ny <= 1.0, "ny={}", e.ny);
+            assert!(e.ny >= -1e-12 && e.ny <= 1.0 + 1e-12, "ny={}", e.ny);
         }
         assert!(g.elements[0].nx < g.elements[1].nx);
         assert!(g.elements[1].nx < g.elements[2].nx);

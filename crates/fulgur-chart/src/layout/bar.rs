@@ -1584,6 +1584,9 @@ fn horizontal_legend_band_width(
 struct HorizontalTickLabels<'a> {
     axis: &'a crate::ir::AxisSpec,
     temporal_ticks: Option<&'a [crate::temporal::TemporalTick]>,
+    /// Room a Chart.js title or `layout.padding` already keeps outside the chart, which
+    /// the edge labels may reach into.
+    outside: crate::ir::LayoutPadding,
 }
 
 fn horizontal_plot_bounds(
@@ -1659,10 +1662,17 @@ fn horizontal_plot_bounds(
             count,
         ))
     };
-    let left_half = left_w * share(0);
-    let right_half = right_w * (1.0 - share(count.saturating_sub(1)));
-    let left_pad = (left_half - base_left).max(0.0);
-    let right_pad = right_half;
+    // Chart.js `_calculatePadding` adds the tick padding to the edge labels' reach.
+    let padding = labels
+        .axis
+        .ticks
+        .label_padding
+        .filter(|_| !labels.axis.ticks.hide_labels && count > 0)
+        .unwrap_or(0.0);
+    let left_half = left_w * share(0) + padding;
+    let right_half = right_w * (1.0 - share(count.saturating_sub(1))) + padding;
+    let left_pad = (left_half - labels.outside.left - base_left).max(0.0);
+    let right_pad = (right_half - labels.outside.right).max(0.0);
     let available_width = (base_right - base_left).max(0.0);
     let max_edge_padding = (available_width - MIN_HORIZONTAL_PLOT_WIDTH).max(0.0);
     let edge_padding = left_pad + right_pad;
@@ -2350,7 +2360,7 @@ fn lay_out_horizontal(
         .map(|title| crate::layout::common::y_axis_title_band(spec, title))
         .unwrap_or(0.0);
     let x_title_h = crate::layout::common::x_axis_title_band(spec);
-    let base_left = OUTER_PAD + cat_w + y_title_w + y_tick_margin + legend_left;
+    let base_left = outer_pad(spec) + cat_w + y_title_w + y_tick_margin + legend_left;
     // Tick label x relative to the plot's left edge, and its anchor.
     let (y_label_dx, y_label_anchor) = crate::layout::common::y_tick_label_anchor(
         &spec.y_axis,
@@ -2369,7 +2379,7 @@ fn lay_out_horizontal(
         .collect();
     let (plot_left, plot_right) = horizontal_plot_bounds(
         base_left,
-        spec.width - OUTER_PAD - legend_right,
+        spec.width - outer_pad(spec) - legend_right,
         spec.width,
         &ticks,
         m,
@@ -2377,6 +2387,7 @@ fn lay_out_horizontal(
         HorizontalTickLabels {
             axis: &spec.x_axis,
             temporal_ticks: is_temporal_x.then_some(x_temporal_ticks.as_slice()),
+            outside: super::common::chartjs_outside(spec),
         },
     );
     // Chart.js pads the plot for the widest edge labels of any x scale.
@@ -2386,7 +2397,7 @@ fn lay_out_horizontal(
             .fold((plot_left, plot_right), |(left, right), axis| {
                 let (axis_left, axis_right) = horizontal_plot_bounds(
                     base_left,
-                    spec.width - OUTER_PAD - legend_right,
+                    spec.width - outer_pad(spec) - legend_right,
                     spec.width,
                     &axis.ticks,
                     m,
@@ -2394,6 +2405,7 @@ fn lay_out_horizontal(
                     HorizontalTickLabels {
                         axis: &axis.view.x_axis,
                         temporal_ticks: None,
+                        outside: super::common::chartjs_outside(spec),
                     },
                 );
                 (
@@ -2404,8 +2416,8 @@ fn lay_out_horizontal(
     // The category (or temporal) labels nearest the ends stay inside the canvas too.
     let (plot_top, plot_bottom) = crate::layout::common::plot_vertical_edges(
         spec,
-        OUTER_PAD + title_band + legend_top + extra_top,
-        OUTER_PAD + x_band + legend_bottom + x_tick_margin + extra_bottom,
+        outer_pad(spec) + title_band + legend_top + extra_top,
+        outer_pad(spec) + x_band + legend_bottom + x_tick_margin + extra_bottom,
         legend_bottom,
         x_title_h,
     );
@@ -2518,7 +2530,7 @@ fn lay_out_horizontal(
         bars: Vec::new(),
         series_item_starts: Vec::new(),
         stacked_visual_values: std::collections::HashMap::new(),
-        value_axis_bottom: spec.height - OUTER_PAD - legend_bottom,
+        value_axis_bottom: spec.height - outer_pad(spec) - legend_bottom,
         datasets_start: 0,
         datasets_end: 0,
     };
@@ -2537,7 +2549,7 @@ fn lay_out_horizontal(
     if let Some(title) = &spec.title {
         items.push(Prim::Text {
             x: spec.width / 2.0,
-            y: OUTER_PAD + TITLE_FONT,
+            y: outer_pad(spec) + TITLE_FONT,
             size: TITLE_FONT,
             anchor: Anchor::Middle,
             fill: ink,
@@ -3379,9 +3391,9 @@ fn lay_out_horizontal(
             .collect();
         let legend_title = crate::layout::common::legend_title(spec);
         let legend_cy = if spec.legend == crate::ir::LegendPos::Top {
-            OUTER_PAD + title_band + legend_height / 2.0
+            outer_pad(spec) + title_band + legend_height / 2.0
         } else {
-            spec.height - OUTER_PAD - legend_height / 2.0
+            spec.height - outer_pad(spec) - legend_height / 2.0
         };
         draw_horizontal_legend(
             &mut items,
@@ -3410,9 +3422,9 @@ fn lay_out_horizontal(
             .map(|s| (s.name.clone(), s.fill_at(0)))
             .collect();
         let band_x = if spec.legend == crate::ir::LegendPos::Left {
-            OUTER_PAD
+            outer_pad(spec)
         } else {
-            spec.width - OUTER_PAD - legend_right
+            spec.width - outer_pad(spec) - legend_right
         };
         draw_vertical_legend_styled(
             &mut items,
@@ -3438,7 +3450,7 @@ fn lay_out_horizontal(
             crate::ir::AxisTitleAlign::End => (plot_top, Anchor::End),
             crate::ir::AxisTitleAlign::Center => (cy_center, Anchor::Middle),
         };
-        let x = OUTER_PAD + crate::layout::common::y_axis_title_offset(spec, title);
+        let x = outer_pad(spec) + crate::layout::common::y_axis_title_offset(spec, title);
         items.push(crate::layout::common::axis_title_prim(
             spec,
             title,
@@ -4985,9 +4997,12 @@ mod geom_tests {
         let boxes = vertical_bar_boxes(&spec, &frame);
 
         for bar in boxes {
-            assert!(bar.y >= frame.plot_top, "bar top escaped plot: {bar:?}");
             assert!(
-                bar.y + bar.h <= frame.plot_bottom,
+                bar.y >= frame.plot_top - 1e-9,
+                "bar top escaped plot: {bar:?}"
+            );
+            assert!(
+                bar.y + bar.h <= frame.plot_bottom + 1e-9,
                 "bar bottom escaped plot: {bar:?}"
             );
         }
@@ -6074,9 +6089,12 @@ mod geom_tests {
 
         assert_eq!(boxes.len(), 3);
         for bar in boxes {
-            assert!(bar.y >= frame.plot_top, "bar top escaped plot: {bar:?}");
             assert!(
-                bar.y + bar.h <= frame.plot_bottom,
+                bar.y >= frame.plot_top - 1e-9,
+                "bar top escaped plot: {bar:?}"
+            );
+            assert!(
+                bar.y + bar.h <= frame.plot_bottom + 1e-9,
                 "bar bottom escaped plot: {bar:?}"
             );
         }
@@ -6100,9 +6118,12 @@ mod geom_tests {
         let boxes = vertical_bar_boxes(&spec, &frame);
         assert_eq!(boxes.len(), 2);
         for bar in boxes {
-            assert!(bar.y >= frame.plot_top, "bar top escaped plot: {bar:?}");
             assert!(
-                bar.y + bar.h <= frame.plot_bottom,
+                bar.y >= frame.plot_top - 1e-9,
+                "bar top escaped plot: {bar:?}"
+            );
+            assert!(
+                bar.y + bar.h <= frame.plot_bottom + 1e-9,
                 "bar bottom escaped plot: {bar:?}"
             );
         }
@@ -6331,7 +6352,7 @@ mod horizontal_axis_style_tests {
     use crate::font::TEST_FONT as DEFAULT_FONT;
     use crate::frontend::chartjs;
     use crate::ir::{ChartSpec, Color, ScaleKind, TimeOptions, XPositions};
-    use crate::layout::common::{OUTER_PAD, value_domain};
+    use crate::layout::common::value_domain;
     use crate::num::fmt_num;
     use crate::scale::{NiceTicks, nice_ticks};
     use crate::scene::{Anchor, Prim, Scene};
@@ -6428,8 +6449,9 @@ mod horizontal_axis_style_tests {
         } else {
             0.0
         };
-        let base_left = OUTER_PAD + cat_w + y_title_w + legend_left;
-        let base_right = spec.width - OUTER_PAD - legend_right;
+        let pad = crate::layout::common::outer_pad(spec);
+        let base_left = pad + cat_w + y_title_w + legend_left;
+        let base_right = spec.width - pad - legend_right;
         horizontal_plot_bounds(
             base_left,
             base_right,
@@ -6440,6 +6462,7 @@ mod horizontal_axis_style_tests {
             HorizontalTickLabels {
                 axis: &spec.x_axis,
                 temporal_ticks: None,
+                outside: crate::ir::LayoutPadding::default(),
             },
         )
         .1
@@ -6479,6 +6502,7 @@ mod horizontal_axis_style_tests {
             HorizontalTickLabels {
                 axis: &linear.x_axis,
                 temporal_ticks: None,
+                outside: crate::ir::LayoutPadding::default(),
             },
         );
         let (_, plot_right_log) = horizontal_plot_bounds(
@@ -6491,6 +6515,7 @@ mod horizontal_axis_style_tests {
             HorizontalTickLabels {
                 axis: &logarithmic.x_axis,
                 temporal_ticks: None,
+                outside: crate::ir::LayoutPadding::default(),
             },
         );
         // A one-character label ("1") as the baseline: neither axis may collapse the
@@ -6509,6 +6534,7 @@ mod horizontal_axis_style_tests {
             HorizontalTickLabels {
                 axis: &linear.x_axis,
                 temporal_ticks: None,
+                outside: crate::ir::LayoutPadding::default(),
             },
         );
         assert!(
@@ -6959,7 +6985,9 @@ mod horizontal_axis_style_tests {
             first_width > last_width,
             "左端の負値目盛が右端の 0 より幅広い入力であること"
         );
-        let expected = spec.width - OUTER_PAD - last_width as f64 / 2.0;
+        // Chart.js keeps no outer margin; the tick padding adds to the label's half width.
+        let padding = spec.x_axis.ticks.label_padding.unwrap_or(0.0);
+        let expected = spec.width - padding - last_width as f64 / 2.0;
         assert!(
             (plot_right - expected).abs() < 1e-9,
             "右端の余白は終端目盛幅だけで決める: actual={plot_right}, expected={expected}"

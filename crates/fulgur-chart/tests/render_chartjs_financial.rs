@@ -252,12 +252,13 @@ fn ohlc_draws_one_two_pixel_stroke_with_arms_of_four_tenths_of_the_bar() {
     // M x high L x low M x-arm open L x open M x+arm close L x close
     let d = &paths[0].d;
     let (x, arm) = (d[0], d[0] - d[4]);
-    assert!((d[8] - x - arm).abs() < 1e-9);
+    // Path coordinates are written with two decimals.
+    assert!((d[8] - x - arm).abs() < 0.02, "{d:?}");
     // The OHLC bars keep the bar controller's sizes: same width as the candlesticks
     // (Chart.js: 110.3 px for both).
     let candles = paths_of("candlestick");
     let width = candles[1].d[2] - candles[1].d[0];
-    assert!((arm - width * 0.4).abs() < 1e-6, "{arm} vs {width}");
+    assert!((arm - width * 0.4).abs() < 0.02, "{arm} vs {width}");
 }
 
 fn paths_of(kind: &str) -> Vec<PathPrim> {

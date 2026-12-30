@@ -13,8 +13,6 @@ use fulgur_chart::scene::{Prim, Scene, StyledText};
 use fulgur_chart::text::TextMeasurer;
 
 const EPS: f64 = 1e-6;
-/// Outer padding of the canvas around the chart.
-const OUTER_PAD: f64 = 8.0;
 
 fn scene(json: &str) -> Scene {
     let spec = chartjs::parse(json, true).unwrap();
@@ -86,13 +84,9 @@ fn default_title_box_is_the_line_height_and_four_pixels_each_side() {
     assert_eq!(y_title.rotate_deg, Some(-90.0));
     assert_eq!(x_title.rotate_deg, None);
     // Centred 4px + half a line inside the outer edges.
+    assert!((y_title.x - (4.0 + 7.2)).abs() < EPS, "{}", y_title.x);
     assert!(
-        (y_title.x - (OUTER_PAD + 4.0 + 7.2)).abs() < EPS,
-        "{}",
-        y_title.x
-    );
-    assert!(
-        (x_title.y - (chart.height - OUTER_PAD - 4.0 - 7.2)).abs() < EPS,
+        (x_title.y - (chart.height - 4.0 - 7.2)).abs() < EPS,
         "{}",
         x_title.y
     );
@@ -117,8 +111,8 @@ fn padding_line_height_and_size_set_the_title_box() {
     let chart = scene(&line(scales));
     // The y title sits `padding.top` from the left edge; the x title `padding.bottom`
     // from the bottom.
-    assert!((styled(&chart, "Value").x - (OUTER_PAD + 6.0 + 7.2)).abs() < EPS);
-    assert!((styled(&chart, "Month").y - (chart.height - OUTER_PAD - 4.0 - 15.0)).abs() < EPS);
+    assert!((styled(&chart, "Value").x - (6.0 + 7.2)).abs() < EPS);
+    assert!((styled(&chart, "Month").y - (chart.height - 4.0 - 15.0)).abs() < EPS);
 }
 
 #[test]
@@ -200,11 +194,7 @@ fn a_very_large_title_font_sizes_its_box_by_the_drawn_size() {
     .unwrap();
     let title = styled(&chart, "Value");
     assert!((title.size - 1000.0).abs() < EPS);
-    assert!(
-        (title.x - (OUTER_PAD + 4.0 + 600.0)).abs() < EPS,
-        "{}",
-        title.x
-    );
+    assert!((title.x - (4.0 + 600.0)).abs() < EPS, "{}", title.x);
 }
 
 #[test]
@@ -248,9 +238,9 @@ fn bar_horizontal_bar_scatter_and_extra_axes_use_the_title_box() {
         let chart = scene(&bar(index_axis, TITLES));
         let y_title = styled(&chart, "Value");
         let x_title = styled(&chart, "Month");
-        assert!((y_title.x - (OUTER_PAD + 11.2)).abs() < EPS, "{index_axis}");
+        assert!((y_title.x - 11.2).abs() < EPS, "{index_axis}");
         assert!(
-            (x_title.y - (chart.height - OUTER_PAD - 11.2)).abs() < EPS,
+            (x_title.y - (chart.height - 11.2)).abs() < EPS,
             "{index_axis}: {}",
             x_title.y
         );
@@ -261,7 +251,7 @@ fn bar_horizontal_bar_scatter_and_extra_axes_use_the_title_box() {
         r#"{{"type":"scatter","data":{{"datasets":[{{"label":"s","data":[{{"x":1,"y":2}},{{"x":3,"y":4}}]}}]}},
             "options":{{"plugins":{{"legend":{{"display":false}}}},"scales":{TITLES}}}}}"#
     ));
-    assert!((styled(&scatter, "Value").x - (OUTER_PAD + 11.2)).abs() < EPS);
+    assert!((styled(&scatter, "Value").x - 11.2).abs() < EPS);
     assert!((styled(&scatter, "Month").size - 12.0).abs() < EPS);
 
     // A right-hand axis reads top to bottom, centred `padding.top` inside its outer edge.
