@@ -197,6 +197,7 @@ fn invalid_temporal_scales_are_rejected() {
         r#"{"nice":-1}"#,
         r#"{"nice":{"interval":"month","step":0}}"#,
         r#"{"nice":{"interval":"quarter","step":2}}"#,
+        r#"{"nice":{"interval":"month","stepp":2}}"#,
         r#"{"padding":-1}"#,
         r#"{"type":"log"}"#,
         r#"{"exponent":2}"#,
@@ -940,4 +941,245 @@ fn null_ranges_leave_bars_stacked() {
         spec.y_axis.ticks.vega.unwrap().from_zero
     };
     assert!(from_zero(&json) && from_zero(&null));
+}
+
+/// The first domain of x that a chart with `params` and the views `body` starts with.
+fn first_domain(body: &str) -> Result<Vec<(Option<f64>, Option<f64>, bool)>, String> {
+    fn collect(
+        node: &fulgur_chart::ir::VegaCompositionNode,
+        out: &mut Vec<(Option<f64>, Option<f64>, bool)>,
+    ) {
+        use fulgur_chart::ir::VegaCompositionNode::{Concat, Layer, Unit};
+        match node {
+            Unit(leaf) => {
+                let axis = &leaf.spec.x_axis;
+                out.push((axis.min, axis.max, axis.ticks.reverse));
+            }
+            Layer(layer) => layer.children.iter().for_each(|child| collect(child, out)),
+            Concat(concat) => concat.children.iter().for_each(|child| collect(child, out)),
+        }
+    }
+    let json = format!(r#"{{"data":{{"values":[{{"a":1,"b":1}},{{"a":9,"b":2}}]}},{body}}}"#);
+    let chart = vegalite::parse(&json, false)?;
+    let mut domains = Vec::new();
+    match &chart.kind {
+        fulgur_chart::ir::ChartKind::VegaComposition(composition) => {
+            collect(composition, &mut domains);
+        }
+        _ => domains.push((
+            chart.x_axis.min,
+            chart.x_axis.max,
+            chart.x_axis.ticks.reverse,
+        )),
+    }
+    Ok(domains)
+}
+
+fn point_view(scale: &str, params: &str) -> String {
+    format!(
+        r#""mark":"point",{params}"encoding":{{"x":{{"field":"a","type":"quantitative","scale":{scale}}},"y":{{"field":"b","type":"quantitative"}}}}"#
+    )
+}
+
+const VALUED: &str =
+    r#""params":[{"name":"g","select":"interval","bind":"scales","value":{"x":[3,7]}}],"#;
+
+#[test]
+fn the_value_of_a_bound_selection_replaces_the_domain_of_its_group() {
+    let up = (Some(3.0), Some(7.0), false);
+    for scale in [
+        "{}",
+        r#"{"zero":true}"#,
+        r#"{"nice":true,"padding":9}"#,
+        r#"{"domain":[0,50]}"#,
+        r#"{"domainMax":60}"#,
+    ] {
+        let (other, bound) = (point_view(scale, ""), point_view("{}", VALUED));
+        let layers = format!(r#""layer":[{{{other}}},{{{bound}}}]"#);
+        assert_eq!(first_domain(&layers).unwrap(), [up, up], "{scale}");
+    }
+    // The direction of the domain stays.
+    let down = point_view(r#"{"domain":[50,0]}"#, VALUED);
+    assert_eq!(first_domain(&down).unwrap(), [(Some(3.0), Some(7.0), true)]);
+}
+
+#[test]
+fn concatenated_views_do_not_start_with_the_value_of_a_selection() {
+    let view = point_view(r#"{"domain":[0,20]}"#, VALUED);
+    let own = (Some(0.0), Some(20.0), false);
+    for body in [
+        format!(r#""hconcat":[{{{view}}}]"#),
+        format!(r#""layer":[{{"layer":[{{{view}}}]}}]"#),
+    ] {
+        assert_eq!(first_domain(&body).unwrap(), [own], "{body}");
+    }
+}
+
+#[test]
+fn selections_project_only_channels_with_a_plain_field() {
+    let clips = |encoding: &str, param: &str| {
+        let json = format!(
+            r#"{{"data":{DATA},"mark":"point","params":[{{"name":"g","bind":"scales",{param}}}],"encoding":{encoding}}}"#
+        );
+        let chart = vegalite::parse(&json, false).unwrap_or_else(|error| panic!("{json}: {error}"));
+        fulgur_chart::render::render_chart(&chart).contains("clip-path")
+    };
+    let encoding = |y: &str| format!(r#"{{"x":{{"field":"a","type":"nominal"}},"y":{y}}}"#);
+    let plain = encoding(r#"{"field":"b","type":"quantitative"}"#);
+    let mean = encoding(r#"{"field":"b","type":"quantitative","aggregate":"mean"}"#);
+    let any = r#""select":"interval""#;
+    assert!(clips(&plain, any));
+    assert!(!clips(&mean, any));
+    // The keys of a value stand for the channels, and `fields` have none.
+    assert!(!clips(&plain, r#""select":"interval","value":{"x":[1,2]}"#));
+    assert!(!clips(
+        &plain,
+        r#""select":{"type":"interval","fields":["b"]}"#
+    ));
+}
+
+#[test]
+fn oversized_selections_are_rejected() {
+    let views = vec![format!("{{{}}}", point_view("{}", "")); 3].join(",");
+    let params = |params: String| {
+        first_domain(&format!(r#""params":[{params}],"layer":[{views}]"#)).unwrap_err()
+    };
+    let numbers = vec!["1"; 1000].join(",");
+    let value = format!(
+        r#"{{"name":"g","select":"interval","bind":"scales","value":{{"x":[{numbers}]}}}}"#
+    );
+    assert!(params(value).contains("two numbers or dates"));
+    let many = vec![r#"{"name":"g","select":"interval","bind":"scales"}"#; 2000].join(",");
+    assert!(params(many).contains("1024 selections"));
+}
+
+#[test]
+fn a_lone_point_without_padding_stands_in_the_middle() {
+    let json = |scale: &str| {
+        format!(
+            r#"{{"height":300,"data":{{"values":[{{"a":"A","b":3}}]}},"mark":"bar","encoding":{{"y":{{"field":"a","type":"nominal","scale":{scale}}},"x":{{"field":"b","type":"quantitative"}}}}}}"#
+        )
+    };
+    let middle = |scale: &str| {
+        let (from, to) = mark_spans(&json(scale))[0];
+        (from + to) / 2.0
+    };
+    let expected = middle("{}");
+    for scale in [
+        r#"{"type":"point","padding":0}"#,
+        r#"{"type":"point","padding":0,"reverse":true}"#,
+        r#"{"paddingInner":0.8,"paddingOuter":0}"#,
+    ] {
+        assert!((middle(scale) - expected).abs() < 1e-6, "{scale}");
+    }
+}
+
+/// The ends of the first rule.
+fn first_rule(x: &str, y: &str) -> [fulgur_chart::ir::VegaRulePosition; 4] {
+    let chart = parse_both(&format!(
+        r#"{{"width":200,"height":100,"data":{{"values":[{{"a":"A","t":"2024-01-01"}},{{"a":"B","t":"2024-01-11"}}]}},"mark":"rule","encoding":{{"x":{x},"y":{y}}}}}"#
+    ));
+    let fulgur_chart::ir::ChartKind::VegaRule(rule) = &chart.kind else {
+        panic!("{:?}", chart.kind);
+    };
+    let segment = &rule.segments[0];
+    [segment.x1, segment.y1, segment.x2, segment.y2]
+}
+
+#[test]
+fn rules_start_at_the_first_value_of_a_domain() {
+    use fulgur_chart::ir::VegaRulePosition::DomainStart;
+    let (names, dates) = (
+        r#"{"field":"a","type":"nominal","scale":{"padding":0.4}}"#,
+        r#"{"field":"t","type":"temporal","scale":{"reverse":true}}"#,
+    );
+    assert!(first_rule(names, dates).contains(&DomainStart));
+    // One channel alone: the rule crosses the view.
+    let alone = parse_both(&spec("rule", &format!(r#"{{"x":{names}}}"#)));
+    assert!(!format!("{:?}", alone.kind).contains("DomainStart"));
+}
+
+#[test]
+fn labels_of_a_descending_domain_are_thinned_from_its_start() {
+    let labels = |domain: &str| {
+        let json = format!(
+            r#"{{"width":300,"data":{{"values":[{{"t":"2024-02-01","b":1}}]}},"mark":"point","encoding":{{"x":{{"field":"t","type":"temporal","scale":{{"domain":{domain}}}}},"y":{{"field":"b","type":"quantitative"}}}}}}"#
+        );
+        fulgur_chart::render::render_chart(&parse_both(&json))
+    };
+    let up = labels(r#"["2024-01-01","2024-10-01"]"#);
+    assert!(up.contains(">March<") && !up.contains(">October<"), "{up}");
+    let down = labels(r#"["2024-10-01","2024-01-01"]"#);
+    assert!(
+        down.contains(">October<") && !down.contains(">March<"),
+        "{down}"
+    );
+}
+
+#[test]
+fn small_nice_counts_keep_their_fraction() {
+    let years = |nice: &str| {
+        let json = format!(
+            r#"{{"data":{{"values":[{{"t":"2024-01-03","b":1}},{{"t":"2024-09-05","b":1}}]}},"mark":"point","encoding":{{"x":{{"field":"t","type":"temporal","scale":{{"nice":{nice}}}}},"y":{{"field":"b","type":"quantitative"}}}}}}"#
+        );
+        fulgur_chart::render::render_chart(&parse_both(&json)).contains(">2025<")
+    };
+    // Half a tick asks for steps of half a year, which d3 has none of.
+    assert!(!years("0.5"));
+    assert!(years("1"));
+}
+
+#[test]
+fn discrete_time_units_take_the_numbers_of_a_domain() {
+    let chart = vegalite::parse(
+        r#"{"data":{"values":[{"t":"2024-02-03","b":1}]},"mark":"bar","encoding":{"x":{"field":"t","timeUnit":"month","type":"ordinal","scale":{"domain":[1,2,3]}},"y":{"field":"b","type":"quantitative"}}}"#,
+        true,
+    )
+    .unwrap();
+    assert_eq!(chart.categories, ["Jan", "Feb", "Mar"]);
+}
+
+#[test]
+fn large_domains_are_rejected_before_they_are_copied() {
+    let names = |prefix: usize, count: usize| {
+        let names: Vec<String> = (0..count).map(|i| format!("\"{prefix}_{i}\"")).collect();
+        names.join(",")
+    };
+    let grid = format!(
+        r#"{{"data":{{"values":[{{"a":"0_0","b":"0_0","v":1}}]}},"mark":"rect","encoding":{{"x":{{"field":"a","type":"nominal","scale":{{"domain":[{0}]}}}},"y":{{"field":"b","type":"nominal","scale":{{"domain":[{0}]}}}},"color":{{"field":"v","type":"quantitative"}}}}}}"#,
+        names(0, 2000)
+    );
+    let error = vegalite::parse(&grid, false).unwrap_err();
+    assert!(error.contains("2000 × 2000 cells"), "{error}");
+    let views: Vec<String> = (0..60)
+        .map(|view| {
+            format!(
+                r#"{{"data":{{"values":[{{"a":"{view}_0","b":1}}]}},"mark":"point","encoding":{{"x":{{"field":"a","type":"nominal","scale":{{"domain":[{}]}}}},"y":{{"field":"b","type":"quantitative"}}}}}}"#,
+                names(view, 300)
+            )
+        })
+        .collect();
+    let error = vegalite::parse(
+        &format!(r#"{{"width":300,"layer":[{}]}}"#, views.join(",")),
+        false,
+    )
+    .unwrap_err();
+    assert!(error.contains("18000 categories in 60 views"), "{error}");
+}
+
+#[test]
+fn rounded_bands_line_up_with_a_boxplot() {
+    let json = format!(
+        r#"{{"height":131,"data":{DATA},"encoding":{{"y":{{"field":"a","type":"nominal","scale":{{"round":true,"padding":0.3}}}},"x":{{"field":"b","type":"quantitative"}}}},"layer":[{{"mark":"bar"}},{{"mark":"boxplot"}}]}}"#
+    );
+    let spans = mark_spans(&json);
+    assert_eq!(spans.len(), 8);
+    let (bars, boxes) = spans.split_at(4);
+    for (index, (bar, other)) in bars.iter().zip(boxes).enumerate() {
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-6;
+        // Whole pixels: bands of 21 every 30.
+        assert!(near(bar.1 - bar.0, 21.0), "{spans:?}");
+        assert!(near(bar.0 - bars[0].0, 30.0 * index as f64), "{spans:?}");
+        assert!(near(bar.0 + bar.1, other.0 + other.1), "{spans:?}");
+    }
 }

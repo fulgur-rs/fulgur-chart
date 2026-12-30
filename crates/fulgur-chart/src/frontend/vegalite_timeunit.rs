@@ -238,6 +238,23 @@ impl TimeUnit {
         }
     }
 
+    /// Turn the values of a discrete `domain`, such as the number of a month, into the labels
+    /// of this unit.
+    fn write_domain_labels(&self, domain: &mut [Value]) {
+        let title = self.title();
+        for value in domain {
+            let label = super::transform::temporal_value(value, &title)
+                .ok()
+                .and_then(|millis| {
+                    OffsetDateTime::from_unix_timestamp_nanos(millis as i128 * 1_000_000).ok()
+                })
+                .and_then(|date| Some(self.label(self.truncate(date)?)));
+            if let Some(label) = label {
+                *value = label.into();
+            }
+        }
+    }
+
     /// The start of the next unit after a truncated timestamp.
     pub(super) fn end(&self, start: PrimitiveDateTime) -> Option<PrimitiveDateTime> {
         let months = match self.0.last()? {
@@ -912,6 +929,13 @@ fn collect_time_units(
             let discrete = encoded == Encoded::Label;
             if discrete && let Some(Value::Array(order)) = channel.get_mut("sort") {
                 unit.write_labels(order);
+            }
+            if discrete
+                && let Some(Value::Array(domain)) = channel
+                    .get_mut("scale")
+                    .and_then(|scale| scale.get_mut("domain"))
+            {
+                unit.write_domain_labels(domain);
             }
             // Whether the marks that draw this channel honour `sort` is settled once
             // the whole tree is known (see `sortable_leaves`).

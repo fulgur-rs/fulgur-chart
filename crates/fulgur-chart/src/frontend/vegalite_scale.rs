@@ -209,6 +209,7 @@ impl PositionScales {
                     crate::guard::validate_point_labels(&path, domain, limits)?;
                     if !composed {
                         check_domain(domain, &labels, channel)?;
+                        check_grid(spec, channel, domain.len(), limits)?;
                         remap_categories(spec, channel, domain);
                     }
                 }
@@ -329,10 +330,11 @@ pub(in crate::frontend) fn is_temporal(spec: &ChartSpec, channel: &str) -> bool 
 /// Set a time scale. Its layout pads and rounds the domain.
 pub(in crate::frontend) fn set_time_scale(
     axis: &mut AxisSpec,
-    scale: VegaScaleSpec,
+    mut scale: VegaScaleSpec,
 ) -> Result<(), String> {
     let flipped = set_bounds(axis, &scale, false)?;
     axis.ticks.reverse = scale.reverse.unwrap_or(false) != flipped;
+    scale.descending = flipped;
     axis.ticks.vega_scale = Some(Box::new(scale));
     Ok(())
 }
@@ -358,6 +360,30 @@ fn set_bounds(axis: &mut AxisSpec, scale: &VegaScaleSpec, zero: bool) -> Result<
         return Err(EMPTY_DOMAIN.into());
     }
     Ok(flipped)
+}
+
+/// A heatmap has a cell for every pair of categories: check them before they are made.
+fn check_grid(
+    spec: &ChartSpec,
+    channel: &str,
+    count: usize,
+    limits: &crate::guard::InputLimits,
+) -> Result<(), String> {
+    let ChartKind::VegaRect {
+        x_labels, y_labels, ..
+    } = &spec.kind
+    else {
+        return Ok(());
+    };
+    let other = if channel == "x" { y_labels } else { x_labels };
+    let limit = limits.max_categorical_primitives;
+    if count.saturating_mul(other.len()) > limit {
+        return Err(format!(
+            "encoding.{channel}.scale.domain makes {count} × {} cells, exceeding max_categorical_primitives ({limit})",
+            other.len()
+        ));
+    }
+    Ok(())
 }
 
 /// Vega draws the marks of a category that is not in the domain at the edge of the view,
@@ -477,6 +503,7 @@ pub(in crate::frontend) fn merge(first: &VegaScaleSpec, second: &VegaScaleSpec) 
         reverse: first.reverse.or(second.reverse),
         time_nice: first.time_nice.or(second.time_nice),
         utc: first.utc.or(second.utc),
+        descending: false,
     }
 }
 
@@ -498,7 +525,7 @@ fn cover_bins(axis: &mut AxisSpec, bins: (f64, f64)) -> Result<(), String> {
 /// nothing, and for a shared scale they are the merged defaults.
 pub(in crate::frontend) fn set_scale(
     axis: &mut AxisSpec,
-    scale: VegaScaleSpec,
+    mut scale: VegaScaleSpec,
     zero: bool,
     nice: bool,
 ) -> Result<(), String> {
@@ -506,6 +533,7 @@ pub(in crate::frontend) fn set_scale(
     axis.begin_at_zero = zero;
     let flipped = set_bounds(axis, &scale, zero)?;
     axis.ticks.reverse = scale.reverse.unwrap_or(false) != flipped;
+    scale.descending = flipped;
     if let Some(vega) = axis.ticks.vega.as_mut() {
         // Vega-Lite's `domainHasZero`.
         vega.base = match scale.domain {
@@ -621,6 +649,7 @@ fn parse_position_scale(raw: &Value, channel: &str) -> Result<VegaScaleSpec, Str
         reverse: boolean("reverse")?,
         time_nice: None,
         utc: None,
+        descending: false,
     })
 }
 
@@ -723,7 +752,11 @@ fn parse_time_nice(nice: &Value) -> Option<VegaTimeNice> {
             _ => None,
         },
         Value::String(unit) => every(unit, None),
-        Value::Object(interval) => {
+        Value::Object(interval)
+            if interval
+                .keys()
+                .all(|key| matches!(key.as_str(), "interval" | "step")) =>
+        {
             let step = match interval.get("step") {
                 None | Some(Value::Null) => None,
                 Some(step) => {
@@ -740,20 +773,12 @@ fn parse_time_nice(nice: &Value) -> Option<VegaTimeNice> {
     }
 }
 
-/// [`merge_bands`], with the categories of all explicit domains.
+/// [`merge_bands`], with the size of point-scale bars. The caller joins the domains.
 pub(in crate::frontend) fn merge_band_specs(
     mut first: VegaBandSpec,
     second: VegaBandSpec,
 ) -> VegaBandSpec {
     first.options = merge_bands(&first.options, &second.options);
-    first.domain = match (first.domain, second.domain) {
-        (Some(mut labels), Some(more)) if labels != more => {
-            let seen: HashSet<String> = labels.iter().cloned().collect();
-            labels.extend(more.into_iter().filter(|label| !seen.contains(label)));
-            Some(labels)
-        }
-        (first, second) => first.or(second),
-    };
     // The larger step sizes the views, and with them the bars.
     first.point_bar_size = match (first.point_bar_size, second.point_bar_size) {
         (Some(size), Some(other)) => Some(size.max(other)),

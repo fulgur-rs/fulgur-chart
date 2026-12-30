@@ -174,7 +174,7 @@ pub fn parse_value_with_limits(
     // `repeat` is only a short way to write a composition (vegalite_repeat.rs).
     repeat::expand_repeats(&mut value, limits)?;
     // Selections that move the scales clip the marks (vegalite_scale_binding.rs).
-    scale_binding::apply_scale_bindings(&mut value);
+    scale_binding::apply_scale_bindings(&mut value, limits)?;
     // config.concat sets the defaults of the grid of views (vegalite_grid.rs).
     grid::apply_concat_config(&mut value, strict, limits)?;
     // A facet is one view until its data is divided (vegalite_facet.rs).

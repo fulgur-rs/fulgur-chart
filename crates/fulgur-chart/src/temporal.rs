@@ -806,8 +806,10 @@ pub(crate) fn vega_nice_time(
     let interval = match nice {
         VegaTimeNice::Off => return (min_ms, max_ms),
         VegaTimeNice::Count(count) => {
-            let count = count.clamp(1.0, MAX_TEMPORAL_TICKS as f64) as usize;
-            let interval = select_interval(min_ms, max_ms, count);
+            let count = count.min(MAX_TEMPORAL_TICKS as f64);
+            let Some(interval) = nice_interval(min_ms, max_ms, count) else {
+                return (min_ms, max_ms);
+            };
             if utc && interval.unit == TickUnit::Day {
                 // See `vega_time_ticks`.
                 let length = i64::from(interval.step) * MILLIS_PER_DAY;
@@ -824,6 +826,26 @@ pub(crate) fn vega_nice_time(
         interval_boundary(min_ms, interval, false).unwrap_or(min_ms),
         interval_boundary(max_ms, interval, true).unwrap_or(max_ms),
     )
+}
+
+/// d3's `tickInterval` for a `nice` of `count`. Below two ticks, the step of years can become
+/// less than one, which is no interval.
+fn nice_interval(min_ms: i64, max_ms: i64, mut count: f64) -> Option<TickInterval> {
+    const YEAR: f64 = APPROX_MILLIS_PER_YEAR as f64;
+    let interval = select_interval(min_ms, max_ms, count);
+    let (min, max) = (min_ms as f64 / YEAR, max_ms as f64 / YEAR);
+    if interval.unit != TickUnit::Year || (max - min) / count < 1.0 {
+        return Some(interval);
+    }
+    let step = loop {
+        let step = nice_tick_step(max - min, count);
+        // `tickSpec` tries again if no multiple of the step is in the domain.
+        if (min / step).ceil() <= (max / step).floor() || !(0.5..2.0).contains(&count) {
+            break step.floor();
+        }
+        count *= 2.0;
+    };
+    (step >= 1.0).then(|| interval_for_unit(TimeUnit::Year, step as i32))
 }
 
 /// The last boundary of a d3 time interval up to `millis`, or the first one from there on.
@@ -916,7 +938,7 @@ fn d3_ticks(
     } else {
         1
     };
-    let interval = select_interval(start_ms, stop_ms, desired_count);
+    let interval = select_interval(start_ms, stop_ms, desired_count.max(1) as f64);
     let mut millis = generate(start_ms, stop_ms, interval);
     if reverse {
         millis.reverse();
@@ -965,7 +987,7 @@ pub fn temporal_ticks_with_options(
         let mut interval = select_interval_with_min_unit(
             start_ms,
             stop_ms,
-            desired_count,
+            desired_count.max(1) as f64,
             time_options.min_unit.unwrap_or(TimeUnit::Millisecond),
         );
         if let Some(step_size) = tick_options.step_size {
@@ -1108,17 +1130,17 @@ fn interval_for_unit(unit: TimeUnit, step: i32) -> TickInterval {
     TickInterval::new(unit, step, base.saturating_mul(i64::from(step)))
 }
 
-fn select_interval(start_ms: i64, stop_ms: i64, desired_count: usize) -> TickInterval {
+fn select_interval(start_ms: i64, stop_ms: i64, desired_count: f64) -> TickInterval {
     select_interval_with_min_unit(start_ms, stop_ms, desired_count, TimeUnit::Millisecond)
 }
 
 fn select_interval_with_min_unit(
     start_ms: i64,
     stop_ms: i64,
-    desired_count: usize,
+    desired_count: f64,
     min_unit: TimeUnit,
 ) -> TickInterval {
-    let target = (i128::from(stop_ms) - i128::from(start_ms)) as f64 / desired_count.max(1) as f64;
+    let target = (i128::from(stop_ms) - i128::from(start_ms)) as f64 / desired_count;
     let min_tick_unit = interval_for_unit(min_unit, 1).unit;
     let eligible = TICK_INTERVALS
         .iter()
@@ -1139,7 +1161,7 @@ fn select_interval_with_min_unit(
         return TickInterval::new(TickUnit::Millisecond, step, i64::from(step));
     }
     if upper == eligible.len() {
-        let span_years = target * desired_count as f64 / APPROX_MILLIS_PER_YEAR as f64;
+        let span_years = target * desired_count / APPROX_MILLIS_PER_YEAR as f64;
         let step = nice_tick_step(span_years, desired_count).round().max(1.0) as i32;
         return TickInterval::new(
             TickUnit::Year,
@@ -1157,8 +1179,8 @@ fn select_interval_with_min_unit(
 }
 
 /// Equivalent to d3-array's positive `tickStep(0, span, count)`.
-fn nice_tick_step(span: f64, count: usize) -> f64 {
-    let step = span / count.max(1) as f64;
+fn nice_tick_step(span: f64, count: f64) -> f64 {
+    let step = span / count;
     let power = step.log10().floor();
     let error = step / 10_f64.powf(power);
     let factor = if error >= 50_f64.sqrt() {
@@ -2195,9 +2217,9 @@ mod tests {
 
     #[test]
     fn nice_year_steps_cover_d3_one_five_and_ten_factors() {
-        assert_eq!(nice_tick_step(12.0, 10), 1.0);
-        assert_eq!(nice_tick_step(45.0, 10), 5.0);
-        assert_eq!(nice_tick_step(90.0, 10), 10.0);
+        assert_eq!(nice_tick_step(12.0, 10.0), 1.0);
+        assert_eq!(nice_tick_step(45.0, 10.0), 5.0);
+        assert_eq!(nice_tick_step(90.0, 10.0), 10.0);
     }
 
     #[test]

@@ -3237,8 +3237,10 @@ fn apply_shared_position_domains(
                         .any(|child| any_sharing_leaf(child, "x", &|spec| spec.x_axis.offset));
                 let band = shared_band(children, channel);
                 if let Some(explicit) = band.as_ref().and_then(|band| band.domain.clone()) {
+                    check_shared_count(&explicit, path, channel, max_categories)?;
                     domain = crate::ir::VegaScaleDomain::Categories(explicit);
                 }
+                check_shared_copies(&domain, children, path, channel, limits)?;
                 for child in children.iter_mut() {
                     for_each_sharing_leaf(child, channel, &mut |spec| {
                         if offset {
@@ -3422,8 +3424,10 @@ fn shared_band(
     channel: &str,
 ) -> Option<crate::ir::VegaBandSpec> {
     let mut merged: Option<crate::ir::VegaBandSpec> = None;
+    let mut domain: Option<Vec<String>> = None;
+    let mut seen = HashSet::new();
     for node in nodes {
-        let band = match node {
+        let mut band = match node {
             crate::ir::VegaCompositionNode::Unit(leaf) => {
                 let scale = if channel == "x" {
                     &leaf.scales.x
@@ -3450,12 +3454,22 @@ fn shared_band(
                 None => continue,
             },
         };
+        if let Some(labels) = band.domain.take() {
+            let domain = domain.get_or_insert_default();
+            domain.extend(
+                labels
+                    .into_iter()
+                    .filter(|label| seen.insert(label.clone())),
+            );
+        }
         merged = Some(match merged {
             None => band,
             Some(first) => super::vegalite::scale::merge_band_specs(first, band),
         });
     }
-    merged
+    let mut merged = merged?;
+    merged.domain = domain;
+    Some(merged)
 }
 
 /// Whether a unit under `node` that shares its `channel` scale with it passes `test`.
@@ -3561,9 +3575,59 @@ fn ir_composition_domain(
     if matches!(domain, Some(crate::ir::VegaScaleDomain::Categories(_)))
         && let Some(explicit) = shared_band(children, channel).and_then(|band| band.domain)
     {
+        check_shared_count(&explicit, path, channel, max_categories)?;
         domain = Some(crate::ir::VegaScaleDomain::Categories(explicit));
     }
     Ok(domain)
+}
+
+/// Every view gets a copy of the domains that the views set together.
+fn check_shared_count(
+    domain: &[String],
+    path: &str,
+    channel: &str,
+    max_categories: usize,
+) -> Result<(), String> {
+    if domain.len() > max_categories {
+        return Err(format!(
+            "{}.resolve.scale.{channel}: the domains of the views have {} categories, exceeding max_categories ({max_categories})",
+            path_or_root(path),
+            domain.len()
+        ));
+    }
+    Ok(())
+}
+
+/// The limit of the guard on all copies of shared categories, before they are made.
+fn check_shared_copies(
+    domain: &crate::ir::VegaScaleDomain,
+    children: &[crate::ir::VegaCompositionNode],
+    path: &str,
+    channel: &str,
+    limits: &crate::guard::InputLimits,
+) -> Result<(), String> {
+    let crate::ir::VegaScaleDomain::Categories(labels) = domain else {
+        return Ok(());
+    };
+    let views = std::cell::Cell::new(0_usize);
+    let count = |_: &crate::ir::ChartSpec| {
+        views.set(views.get() + 1);
+        false
+    };
+    for child in children {
+        any_sharing_leaf(child, channel, &count);
+    }
+    let entries = labels.len().saturating_mul(views.get());
+    let limit = limits.max_categorical_primitives;
+    if entries > limit {
+        return Err(format!(
+            "{}.resolve.scale.{channel}: {} categories in {} views exceed max_categorical_primitives ({limit})",
+            path_or_root(path),
+            labels.len(),
+            views.get()
+        ));
+    }
+    Ok(())
 }
 
 fn apply_ir_domain(

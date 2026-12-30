@@ -453,8 +453,9 @@ the scale covers every explicit `domain`.
 
 Marks are drawn outside of a `domain` that is narrower than the data, and the image grows around
 them. `clip: true` on the mark cuts them at the edges of the view. Interval selections with
-`bind: "scales"`, which make a chart pan and zoom, clip the marks of their scales too, and their
-`value` is the first domain.
+`bind: "scales"`, which make a chart pan and zoom, clip the marks of their scales too. Their
+`value` is the first domain in a single view and in its layers; as in Vega-Lite, concatenated and
+faceted views do not start with it.
 
 Other scale types and properties, `scale: null`, a `domain` that leaves out categories of the
 data, and scales on the temporal axis of a bar chart are rejected for now.

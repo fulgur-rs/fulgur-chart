@@ -1531,6 +1531,8 @@ pub struct VegaScaleSpec {
     pub time_nice: Option<VegaTimeNice>,
     /// Whether a time scale has the type `utc`, not `time`.
     pub utc: Option<bool>,
+    /// Whether the domain runs downwards once the bounds are in place.
+    pub descending: bool,
 }
 
 /// Vega-Lite `scale.nice` on a time scale.
@@ -1751,6 +1753,9 @@ pub struct BandPadding {
     pub round: bool,
     /// Whether the first category comes last.
     pub reverse: bool,
+    /// The length of the axis whose pixels `round` is about, where the canvas is stretched to
+    /// it afterwards.
+    pub length: Option<f64>,
 }
 
 impl Default for BandPadding {
@@ -1771,6 +1776,7 @@ impl BandPadding {
             align: 0.5,
             round: false,
             reverse: false,
+            length: None,
         }
     }
 
@@ -1787,6 +1793,15 @@ impl BandPadding {
     /// The step, the center of the first band and the size of a band on an axis of `length`
     /// pixels, before `reverse`.
     pub(crate) fn bands(self, count: usize, length: f64) -> (f64, f64, f64) {
+        if let Some(final_length) = self.length.filter(|&value| self.round && value > 0.0) {
+            let (step, center, band) = Self {
+                length: None,
+                ..self
+            }
+            .bands(count, final_length);
+            let stretch = length / final_length;
+            return (step * stretch, center * stretch, band * stretch);
+        }
         let count = count.max(1);
         let steps = self.span(count);
         let step = length / steps;
@@ -1819,7 +1834,8 @@ impl BandPadding {
         } else {
             index as f64
         };
-        let center = if self == Self::new(self.inner, self.outer) {
+        let spans = count.max(1) as f64 - self.inner + 2.0 * self.outer > 0.0;
+        let center = if spans && self == Self::new(self.inner, self.outer) {
             start + (index + self.outer + (1.0 - self.inner) / 2.0) * step
         } else {
             start + first + index * step
@@ -1903,6 +1919,7 @@ impl VegaBandOptions {
             align: self.align.unwrap_or(0.5).clamp(0.0, 1.0),
             round: self.round.unwrap_or(false),
             reverse: self.reverse.unwrap_or(false),
+            length: None,
         }
     }
 }
@@ -2857,6 +2874,9 @@ pub struct ErrorMarkStyle {
 /// width/height-spanning rules; data coordinates retain their axis type for layout mapping.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum VegaRulePosition {
+    /// Where the scale puts the first value of its domain: the start of a band, or one side
+    /// of a time scale. Both ends of the rule have a field on this axis.
+    DomainStart,
     FullAxisStart,
     /// The center of the plot area on an axis without an explicit position channel.
     FullAxisCenter,

@@ -811,6 +811,18 @@ impl ViewAxis<'_> {
         }
         // Tick marks stand on whole pixels, which the shift then puts lines of 1 px on.
         let round = |at: f64| start + (at - start + 0.5).floor();
+        if domain.is_some()
+            && look.values.is_none()
+            && self
+                .axis()
+                .ticks
+                .vega_scale
+                .as_ref()
+                .is_some_and(|scale| scale.descending)
+        {
+            // Vega starts at the first value of the domain, also when it drops labels.
+            ticks.reverse();
+        }
         let band = match &self.scale {
             // Vega-Lite turns a point scale with a `tickBand` into bands without gaps.
             AxisScale::Categories { band, labels, .. }
