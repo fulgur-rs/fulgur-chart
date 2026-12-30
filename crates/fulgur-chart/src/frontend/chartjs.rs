@@ -575,7 +575,10 @@ fn parse_pie_angle(value: &serde_json::Value, path: &str) -> Result<f64, String>
 fn parse_pie_dataset_options(datasets: &[RawDataset]) -> Result<Vec<PieGeometryOptions>, String> {
     // オプション未指定は layout 側でも既定値になるため、配列を確保しない。
     if datasets.iter().all(|dataset| {
-        dataset.spacing.is_none() && dataset.offset.is_none() && dataset.border_radius.is_none()
+        dataset.spacing.is_none()
+            && dataset.offset.is_none()
+            && dataset.border_radius.is_none()
+            && dataset.border_width.is_none()
     }) {
         return Ok(Vec::new());
     }
@@ -628,6 +631,7 @@ fn parse_pie_dataset_options(datasets: &[RawDataset]) -> Result<Vec<PieGeometryO
 
             Ok(PieGeometryOptions {
                 spacing,
+                border_width: dataset.border_width.filter(|width| width.is_finite()),
                 offsets,
                 border_radii,
             })
