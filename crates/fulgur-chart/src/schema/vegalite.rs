@@ -2140,8 +2140,8 @@ pub struct VlPointMeasureChannel {
 
 /// `encoding.<x|y>.scale` on a quantitative position channel: an explicit `domain`
 /// (which includes zero only if it says so, as in Vega-Lite), one-sided `domainMin` /
-/// `domainMax`, `zero`, `nice`, `padding` in pixels, `reverse`, and the default linear
-/// `type`.
+/// `domainMax`, `zero`, `nice`, `padding` in pixels, `reverse`, `clamp`, and the `type`
+/// (linear by default) with its parameter.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlPositionScale {
@@ -2165,7 +2165,19 @@ pub struct VlPositionScale {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reverse: Option<bool>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
-    pub scale_type: Option<VlLinearScaleType>,
+    pub scale_type: Option<VlNumericScaleType>,
+    /// The base of a `log` scale, 10 by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base: Option<serde_json::Number>,
+    /// The exponent of a `pow` scale, 1 by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exponent: Option<serde_json::Number>,
+    /// Up to about where a `symlog` scale stays linear, 1 by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub constant: Option<serde_json::Number>,
+    /// Keep marks from outside the domain at its ends.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clamp: Option<bool>,
 }
 
 /// The scale of a position channel whose type decides what it takes.
@@ -2297,8 +2309,13 @@ pub enum VlScaleNice {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
-pub enum VlLinearScaleType {
+pub enum VlNumericScaleType {
     Linear,
+    /// All numbers must be on one side of zero.
+    Log,
+    Pow,
+    Sqrt,
+    Symlog,
 }
 
 /// `encoding.<x|y>.axis` on a position channel: the title (`null` for none), the axis line

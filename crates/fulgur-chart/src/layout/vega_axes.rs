@@ -784,7 +784,8 @@ impl ViewAxis<'_> {
                             label: if matches!(scale, ValueScale::Temporal(_)) {
                                 crate::temporal::tick_label(value as i64)
                             } else {
-                                common::format_axis_tick(axis, ticks, value)
+                                crate::scale::vega_log_label(ticks, &axis.ticks, value, true)
+                                    .unwrap_or_else(|| common::format_axis_tick(axis, ticks, value))
                             },
                         })
                         // Vega leaves out values beyond the scale.
@@ -806,9 +807,10 @@ impl ViewAxis<'_> {
             ticks.sort_by(|a, b| a.at.total_cmp(&b.at));
         }
         if look.values.is_some() {
-            ticks.sort_by(|a, b| a.at.total_cmp(&b.at));
             if !self.horizontal && matches!(self.scale, AxisScale::Continuous { .. }) {
-                ticks.reverse();
+                ticks.sort_by(|a, b| b.at.total_cmp(&a.at));
+            } else {
+                ticks.sort_by(|a, b| a.at.total_cmp(&b.at));
             }
             let count = value_count(self.axis(), &look, domain);
             ticks = crate::scale::vega_thinned_ticks(ticks, count);
@@ -1212,7 +1214,17 @@ fn place_labels(
         true if options.vega.is_none() && axis.axis().scale_kind != ScaleKind::Logarithmic => {
             VegaLabelOverlap::Off
         }
-        true if axis.axis().scale_kind == ScaleKind::Logarithmic => VegaLabelOverlap::Greedy,
+        true if axis.axis().scale_kind == ScaleKind::Logarithmic
+            || options.vega.is_some_and(|vega| {
+                use crate::ir::VegaScaleCurve;
+                matches!(
+                    vega.curve,
+                    VegaScaleCurve::Log { .. } | VegaScaleCurve::Symlog(_)
+                )
+            }) =>
+        {
+            VegaLabelOverlap::Greedy
+        }
         true => VegaLabelOverlap::Parity,
         false => VegaLabelOverlap::Off,
     });

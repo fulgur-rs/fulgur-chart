@@ -5075,7 +5075,7 @@ fn vegalite_boxplot_rejects_nonfinite_statistical_results() {
 fn vegalite_boxplot_schema_accepts_position_scales() {
     let valid = r#"{"mark":"boxplot","data":{"values":[{"value":1}]},"encoding":{"y":{"field":"value","type":"quantitative","scale":{"domain":[0,10]}}}}"#;
     let zero = valid.replace("\"domain\":[0,10]", "\"zero\":true");
-    let invalid = valid.replace("\"domain\":[0,10]", "\"clamp\":true");
+    let invalid = valid.replace("\"domain\":[0,10]", "\"clamp\":1");
     assert!(serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&zero).is_ok());
     assert!(serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(valid).is_ok());
     assert!(serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&invalid).is_err());

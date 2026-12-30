@@ -1,6 +1,6 @@
 //! 線形スケールと nice ticks（1-2-5 ステップ）。すべて決定的な純関数。
 
-use crate::ir::AxisTickOptions;
+use crate::ir::{AxisTickOptions, VegaScaleCurve};
 use crate::temporal::TemporalScale;
 
 pub(crate) const MAX_TICK_INTERVALS: usize = 1_000;
@@ -12,14 +12,38 @@ pub struct LinearScale {
     d1: f64,
     p0: f64,
     p1: f64,
+    /// `d0` and `d1` are on this curve.
+    curve: VegaScaleCurve,
+    clamp: bool,
 }
 
 impl LinearScale {
     pub fn new(d0: f64, d1: f64, p0: f64, p1: f64) -> Self {
-        Self { d0, d1, p0, p1 }
+        Self {
+            d0,
+            d1,
+            p0,
+            p1,
+            curve: VegaScaleCurve::Linear,
+            clamp: false,
+        }
+    }
+
+    /// The scale of a numeric axis from its smallest and largest value to two pixels.
+    pub(crate) fn of_axis(options: &AxisTickOptions, domain: (f64, f64), p0: f64, p1: f64) -> Self {
+        let Some(vega) = options.vega else {
+            return Self::new(domain.0, domain.1, p0, p1);
+        };
+        let curve = vega.curve.facing(domain.1);
+        Self {
+            curve,
+            clamp: vega.clamp,
+            ..Self::new(curve.lift(domain.0), curve.lift(domain.1), p0, p1)
+        }
     }
 
     pub fn map(&self, v: f64) -> f64 {
+        let v = self.curve.lift(v);
         let span = self.d1 - self.d0;
         if span == 0.0 {
             return self.p0;
@@ -32,6 +56,7 @@ impl LinearScale {
         } else {
             (v - self.d0) / span
         };
+        let t = if self.clamp { t.clamp(0.0, 1.0) } else { t };
         let pixel_span = self.p1 - self.p0;
         if pixel_span.is_infinite() && self.p0.is_finite() && self.p1.is_finite() {
             self.p0 * (1.0 - t) + self.p1 * t
@@ -41,6 +66,10 @@ impl LinearScale {
     }
 
     pub(crate) fn unmap(&self, p: f64) -> f64 {
+        self.curve.ground(self.unmap_lifted(p))
+    }
+
+    fn unmap_lifted(&self, p: f64) -> f64 {
         let pixel_span = self.p1 - self.p0;
         if pixel_span == 0.0 {
             return self.d0;
@@ -59,6 +88,43 @@ impl LinearScale {
             }
         } else {
             self.d0 + t * data_span
+        }
+    }
+}
+
+impl VegaScaleCurve {
+    /// The curve for a domain that ends at `end`: a logarithm takes negative numbers if all
+    /// of them are.
+    fn facing(self, end: f64) -> Self {
+        match self {
+            Self::Log { base, .. } => Self::Log {
+                base,
+                negative: end < 0.0,
+            },
+            curve => curve,
+        }
+    }
+
+    /// Where a value stands on the curve. Steps along it are even.
+    pub(crate) fn lift(self, value: f64) -> f64 {
+        match self {
+            Self::Linear => value,
+            Self::Log { negative: true, .. } => -(-value).max(f64::MIN_POSITIVE).ln(),
+            Self::Log { .. } => value.max(f64::MIN_POSITIVE).ln(),
+            Self::Pow(0.5) => value.abs().sqrt().copysign(value),
+            Self::Pow(exponent) => value.abs().powf(exponent).copysign(value),
+            Self::Symlog(constant) => (value / constant).abs().ln_1p().copysign(value),
+        }
+    }
+
+    /// The inverse of [`Self::lift`].
+    pub(crate) fn ground(self, lifted: f64) -> f64 {
+        match self {
+            Self::Linear => lifted,
+            Self::Log { negative: true, .. } => -(-lifted).exp(),
+            Self::Log { .. } => lifted.exp(),
+            Self::Pow(exponent) => lifted.abs().powf(1.0 / exponent).copysign(lifted),
+            Self::Symlog(constant) => lifted.abs().exp_m1().copysign(lifted) * constant,
         }
     }
 }
@@ -1191,6 +1257,26 @@ fn d3_tick_step(span: f64, count: f64) -> f64 {
 /// Vega-Lite's default view side, for a chart whose plot area is not resolved yet.
 const DEFAULT_VEGA_EXTENT: f64 = 300.0;
 
+/// [`vega_padded_domain`] along the curve of a scale.
+fn vega_padded_curve(
+    (min, max): (f64, f64),
+    curve: VegaScaleCurve,
+    padding: f64,
+    extent: Option<f64>,
+) -> (f64, f64) {
+    if curve == VegaScaleCurve::Linear || padding == 0.0 {
+        return vega_padded_domain(min, max, padding, extent);
+    }
+    let curve = curve.facing(max);
+    let (low, high) = vega_padded_domain(curve.lift(min), curve.lift(max), padding, extent);
+    let (low, high) = (curve.ground(low), curve.ground(high));
+    if low.is_finite() && high.is_finite() && low < high {
+        (low, high)
+    } else {
+        (min, max)
+    }
+}
+
 /// Widen a domain so that `padding` pixels stay free at both ends of a view side.
 pub(crate) fn vega_padded_domain(
     min: f64,
@@ -1214,13 +1300,263 @@ pub(crate) fn vega_padded_domain(
     (min, max)
 }
 
-/// The domain of a linear Vega scale with its `padding` and `nice`, in this order.
+/// The domain of a numeric Vega scale with its `padding` and `nice`, in this order.
 fn vega_scale_domain(min: f64, max: f64, vega: crate::ir::VegaTicks) -> (f64, f64) {
-    let (mut min, mut max) = vega_padded_domain(min, max, vega.padding, vega.extent);
+    let (mut min, mut max) = if min < max {
+        vega_padded_curve((min, max), vega.curve, vega.padding, vega.extent)
+    } else {
+        (min, max)
+    };
+    if let VegaScaleCurve::Log { base, .. } = vega.curve {
+        return if vega.nice {
+            vega_nice_log_domain(min, max, base)
+        } else {
+            (min, max)
+        };
+    }
     if vega.nice {
         (min, max) = vega_nice_domain(min, max, vega.nice_count.unwrap_or(NICE_COUNT));
     }
     (min, max)
+}
+
+/// d3's `powp(base)` and `logp(base)`.
+fn log_power(base: f64, exponent: f64) -> f64 {
+    if base == 10.0 {
+        js_pow10(exponent)
+    } else {
+        base.powf(exponent)
+    }
+}
+
+fn log_of(base: f64, value: f64) -> f64 {
+    if base == 10.0 {
+        value.log10()
+    } else if base == 2.0 {
+        value.log2()
+    } else {
+        js_ln(value) / js_ln(base)
+    }
+}
+
+/// V8's `Math.log` (fdlibm's `__ieee754_log`, Copyright (C) 1993 by Sun Microsystems, Inc.,
+/// freely usable with this notice). The logarithms of the platforms differ in the last
+/// digit, which decides whether d3 sees a whole power of a base.
+fn js_ln(value: f64) -> f64 {
+    const LN2_HI: f64 = 6.931_471_803_691_238e-1;
+    const LN2_LO: f64 = 1.908_214_929_270_587_7e-10;
+    const LG: [f64; 7] = [
+        6.666_666_666_666_735e-1,
+        3.999_999_999_940_942e-1,
+        2.857_142_874_366_239e-1,
+        2.222_219_843_214_978_4e-1,
+        1.818_357_216_161_805e-1,
+        1.531_383_769_920_937_3e-1,
+        1.479_819_860_511_658_6e-1,
+    ];
+    if !(value > 0.0 && value.is_finite()) {
+        return value.ln();
+    }
+    let (value, mut k) = if value < f64::MIN_POSITIVE {
+        (value * 2f64.powi(54), -54)
+    } else {
+        (value, 0)
+    };
+    let bits = value.to_bits();
+    k += (bits >> 52) as i32 - 1023;
+    let high = (bits >> 32) as i32 & 0x000f_ffff;
+    let carry = (high + 0x95f64) & 0x0010_0000;
+    k += carry >> 20;
+    let mantissa =
+        f64::from_bits(((high | (carry ^ 0x3ff0_0000)) as u64) << 32 | (bits & 0xffff_ffff));
+    let f = mantissa - 1.0;
+    let dk = f64::from(k);
+    if 0x000f_ffff & (2 + high) < 3 {
+        if f == 0.0 {
+            return dk * LN2_HI + dk * LN2_LO;
+        }
+        let r = f * f * (0.5 - 1.0 / 3.0 * f);
+        return dk * LN2_HI - ((r - dk * LN2_LO) - f);
+    }
+    let s = f / (2.0 + f);
+    let z = s * s;
+    let w = z * z;
+    let even = w * (LG[1] + w * (LG[3] + w * LG[5]));
+    let odd = z * (LG[0] + w * (LG[2] + w * (LG[4] + w * LG[6])));
+    let r = odd + even;
+    if (high - 0x6147a) | (0x6b851 - high) > 0 {
+        let half = 0.5 * f * f;
+        dk * LN2_HI - ((half - (s * (half + r) + dk * LN2_LO)) - f)
+    } else {
+        dk * LN2_HI - ((s * (f - r) - dk * LN2_LO) - f)
+    }
+}
+
+/// d3-scale's `nice` of a log scale: whole powers of its base.
+fn vega_nice_log_domain(min: f64, max: f64, base: f64) -> (f64, f64) {
+    let below = |value: f64| log_power(base, log_of(base, value).floor());
+    let above = |value: f64| log_power(base, log_of(base, value).ceil());
+    let (low, high) = if max < 0.0 {
+        (-above(-min), -below(-max))
+    } else {
+        (below(min), above(max))
+    };
+    // Rounding in the logarithm can pull a bound just inside the data, see
+    // `vega_nice_domain`.
+    let (low, high) = (low.min(min), high.max(max));
+    if low.is_finite() && high.is_finite() && low * high > 0.0 {
+        (low, high)
+    } else {
+        (min, max)
+    }
+}
+
+/// d3-scale's `ticks` of a log scale, in ascending order.
+fn d3_log_ticks(min: f64, max: f64, base: f64, count: f64) -> Vec<f64> {
+    if max < 0.0 {
+        let mut ticks = d3_log_ticks(-max, -min, base, count);
+        ticks.iter_mut().for_each(|tick| *tick = -*tick);
+        ticks.reverse();
+        return ticks;
+    }
+    let (low, high) = (log_of(base, min), log_of(base, max));
+    if base.fract() != 0.0 || high - low >= count || (high - low) * (base - 1.0) > MAX_LOG_TICKS {
+        return d3_ticks(low, high, count.min(high - low))
+            .into_iter()
+            .map(|exponent| log_power(base, exponent))
+            .collect();
+    }
+    let mut ticks = Vec::new();
+    let mut exponent = low.floor();
+    while exponent <= high.ceil() {
+        let mut digit = 1.0;
+        while digit < base {
+            let tick = if exponent < 0.0 {
+                digit / log_power(base, -exponent)
+            } else {
+                digit * log_power(base, exponent)
+            };
+            if tick > max {
+                break;
+            }
+            if tick >= min {
+                ticks.push(tick);
+            }
+            digit += 1.0;
+        }
+        exponent += 1.0;
+    }
+    if (ticks.len() as f64) * 2.0 < count {
+        return d3_ticks(min, max, count);
+    }
+    ticks
+}
+
+/// d3-array's `ticks`.
+fn d3_ticks(start: f64, stop: f64, count: f64) -> Vec<f64> {
+    if count <= 0.0 {
+        return Vec::new();
+    }
+    if start == stop {
+        return vec![start];
+    }
+    let Some((first, last, increment)) = d3_tick_spec(start, stop, count) else {
+        return Vec::new();
+    };
+    if last < first {
+        return Vec::new();
+    }
+    let intervals = (last - first).min(MAX_TICK_INTERVALS as f64) as usize;
+    (0..=intervals)
+        .map(|index| {
+            let index = first + index as f64;
+            if increment < 0.0 {
+                index / -increment
+            } else {
+                index * increment
+            }
+        })
+        .collect()
+}
+
+/// Vega's default count of ticks on an axis without a `tickCount`.
+const LOG_TICK_COUNT: f64 = 10.0;
+
+/// Only the powers of the base get ticks where the numbers between them would need more.
+/// Vega's default count stays below this up to a base of 100.
+const MAX_LOG_TICKS: f64 = 2000.0;
+
+/// The domain and ticks of a Vega log scale.
+fn vega_log_ticks(min: f64, max: f64, vega: crate::ir::VegaTicks, base: f64) -> NiceTicks {
+    let (min, max) = vega_scale_domain(min, max, vega);
+    let mut result = NiceTicks {
+        min,
+        max,
+        step: 0.0,
+        ticks: Vec::new(),
+        overflow: Overflow::Shown {
+            base: match vega.base {
+                // Which the scale clamps to the end next to it.
+                _ if vega.from_zero => 0.0,
+                crate::ir::VegaBase::Upper => max,
+                _ => min,
+            },
+        },
+    };
+    if vega.count.is_none_or(|count| count > 0.0) {
+        let count = vega_axis_tick_count(&result, None, vega, false);
+        result.ticks = d3_log_ticks(min, max, base, count);
+    }
+    if min == max {
+        // d3 puts a single value into the middle.
+        let half = base.sqrt();
+        (result.min, result.max) = if max < 0.0 {
+            (min * half, max / half)
+        } else {
+            (min / half, max * half)
+        };
+        if let Overflow::Shown { base } = &mut result.overflow {
+            *base = min;
+        }
+    }
+    result
+}
+
+/// How Vega writes the ticks of a log axis: those far from a power of its base stay blank,
+/// unless the axis lists its `values`.
+pub(crate) fn vega_log_label(
+    ticks: &NiceTicks,
+    options: &AxisTickOptions,
+    value: f64,
+    listed: bool,
+) -> Option<String> {
+    let vega = options.vega?;
+    let VegaScaleCurve::Log { base, .. } = vega.curve else {
+        return None;
+    };
+    if !listed {
+        let count = vega_axis_tick_count(ticks, None, vega, false);
+        let most = (base * count / ticks.ticks.len() as f64).max(1.0);
+        // Vega takes the logarithm of negative numbers too, and so leaves them all blank.
+        if value <= 0.0 {
+            return Some(String::new());
+        }
+        let mut digit = value / base.powf(log_of(base, value).round());
+        if digit * base < base - 0.5 {
+            digit *= base;
+        }
+        if digit > most {
+            return Some(String::new());
+        }
+    }
+    let format = options
+        .format
+        .as_ref()
+        .and_then(|format| format.d3.as_ref());
+    Some(match format {
+        Some(format) => format.for_float().format(value),
+        None => crate::d3format::NumberFormat::float_default().format(value),
+    })
 }
 
 /// The scale domain and axis ticks of a continuous Vega-Lite position axis.
@@ -1230,6 +1566,12 @@ fn vega_ticks(
     options: &AxisTickOptions,
     vega: crate::ir::VegaTicks,
 ) -> NiceTicks {
+    if let VegaScaleCurve::Log { base, .. } = vega.curve
+        && data_min <= data_max
+        && (data_min > 0.0 || data_max < 0.0)
+    {
+        return vega_log_ticks(data_min, data_max, vega, base);
+    }
     let (min, max) = if data_max > data_min {
         (data_min, data_max)
     } else {
@@ -1346,8 +1688,12 @@ pub(crate) fn vega_axis_tick_count(
     dense: bool,
 ) -> f64 {
     let bins = bins.filter(|step| *step > 0.0);
+    let logarithmic = matches!(vega.curve, VegaScaleCurve::Log { .. });
     let limited = vega.count.is_some() || vega.min_step.is_some();
     let default = || {
+        if logarithmic {
+            return LOG_TICK_COUNT;
+        }
         let per_tick = if dense || bins.is_some() && limited {
             4.0
         } else {
@@ -1364,7 +1710,12 @@ pub(crate) fn vega_axis_tick_count(
     if let Some(step) = vega.min_step.filter(|step| *step > 0.0) {
         let steps = span / step;
         count = count.min(if steps > 0.0 { steps.floor() } else { 1.0 } + 1.0);
-        while bins.is_none() && count > 1.0 && span > 0.0 && d3_tick_step(span, count) < step {
+        while bins.is_none()
+            && !logarithmic
+            && count > 1.0
+            && span > 0.0
+            && d3_tick_step(span, count) < step
+        {
             count -= 1.0;
         }
     }

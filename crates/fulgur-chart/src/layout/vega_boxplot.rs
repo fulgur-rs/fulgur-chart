@@ -19,8 +19,7 @@ pub(crate) struct VegaBoxPlotFrame {
     pub plot_top: f64,
     pub plot_bottom: f64,
     pub value_ticks: NiceTicks,
-    /// The scale runs from its high end to its low one.
-    pub reversed: bool,
+    value_scale: LinearScale,
     pub value_min: f64,
     pub value_max: f64,
     /// The padding of the category band scale.
@@ -81,11 +80,17 @@ pub(crate) fn compute_frame(spec: &ChartSpec) -> VegaBoxPlotFrame {
     let plot_right = (spec.width - EDGE_MARGIN).max(plot_left + 1.0);
     let plot_top = top.min((spec.height - 2.0).max(0.0));
     let plot_bottom = (spec.height - EDGE_MARGIN).max(plot_top + 1.0);
+    let (start, end) = match data.orient {
+        VegaBoxPlotOrient::Vertical => (plot_bottom, plot_top),
+        VegaBoxPlotOrient::Horizontal => (plot_left, plot_right),
+    };
+    let (start, end) = crate::layout::common::oriented(axis, start, end);
     VegaBoxPlotFrame {
         plot_left,
         plot_right,
         plot_top,
         plot_bottom,
+        value_scale: LinearScale::of_axis(&axis.ticks, (ticks.min, ticks.max), start, end),
         value_min: ticks.min,
         value_max: ticks.max,
         value_ticks: ticks,
@@ -93,21 +98,7 @@ pub(crate) fn compute_frame(spec: &ChartSpec) -> VegaBoxPlotFrame {
             VegaBoxPlotOrient::Vertical => spec.x_axis.band_padding,
             VegaBoxPlotOrient::Horizontal => spec.y_axis.band_padding,
         },
-        reversed: axis.ticks.reverse,
     }
-}
-
-fn value_scale(frame: &VegaBoxPlotFrame, orient: VegaBoxPlotOrient) -> LinearScale {
-    let (start, end) = match orient {
-        VegaBoxPlotOrient::Vertical => (frame.plot_bottom, frame.plot_top),
-        VegaBoxPlotOrient::Horizontal => (frame.plot_left, frame.plot_right),
-    };
-    let (start, end) = if frame.reversed {
-        (end, start)
-    } else {
-        (start, end)
-    };
-    LinearScale::new(frame.value_min, frame.value_max, start, end)
 }
 
 /// Vega-Lite centers every group on its category, so color groups of one category overlap.
@@ -131,8 +122,8 @@ fn component_color(color: Color, group: &VegaBoxPlotGroup, part: &VegaBoxPlotPar
     }
 }
 
-fn mapped_value(frame: &VegaBoxPlotFrame, data: &VegaBoxPlotData, value: f64) -> f64 {
-    value_scale(frame, data.orient).map(value)
+fn mapped_value(frame: &VegaBoxPlotFrame, value: f64) -> f64 {
+    frame.value_scale.map(value)
 }
 
 fn add_line(
@@ -158,7 +149,7 @@ fn add_line(
 pub(crate) fn axis_scales(spec: &ChartSpec, data: &VegaBoxPlotData) -> ViewScales {
     let frame = compute_frame(spec);
     let value = AxisScale::Continuous {
-        scale: ValueScale::Linear(value_scale(&frame, data.orient)),
+        scale: ValueScale::Linear(frame.value_scale.clone()),
         ticks: frame.value_ticks.clone(),
         minor: Vec::new(),
         temporal: Vec::new(),
@@ -257,7 +248,7 @@ fn center_point(
     value: f64,
 ) -> (f64, f64) {
     let center = category_center(data, frame, group.category_index);
-    let value = mapped_value(frame, data, value);
+    let value = mapped_value(frame, value);
     match data.orient {
         VegaBoxPlotOrient::Vertical => (center, value),
         VegaBoxPlotOrient::Horizontal => (value, center),

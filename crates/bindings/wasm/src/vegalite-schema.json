@@ -2789,7 +2789,7 @@
       ]
     },
     "VlPositionScale": {
-      "description": "`encoding.<x|y>.scale` on a quantitative position channel: an explicit `domain`\n(which includes zero only if it says so, as in Vega-Lite), one-sided `domainMin` /\n`domainMax`, `zero`, `nice`, `padding` in pixels, `reverse`, and the default linear\n`type`.",
+      "description": "`encoding.<x|y>.scale` on a quantitative position channel: an explicit `domain`\n(which includes zero only if it says so, as in Vega-Lite), one-sided `domainMin` /\n`domainMax`, `zero`, `nice`, `padding` in pixels, `reverse`, `clamp`, and the `type`\n(linear by default) with its parameter.",
       "type": "object",
       "properties": {
         "domain": {
@@ -2850,11 +2850,39 @@
         "type": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlLinearScaleType"
+              "$ref": "#/$defs/VlNumericScaleType"
             },
             {
               "type": "null"
             }
+          ]
+        },
+        "base": {
+          "description": "The base of a `log` scale, 10 by default.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "exponent": {
+          "description": "The exponent of a `pow` scale, 1 by default.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "constant": {
+          "description": "Up to about where a `symlog` scale stays linear, 1 by default.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "clamp": {
+          "description": "Keep marks from outside the domain at its ends.",
+          "type": [
+            "boolean",
+            "null"
           ]
         }
       },
@@ -2870,10 +2898,22 @@
         }
       ]
     },
-    "VlLinearScaleType": {
-      "type": "string",
-      "enum": [
-        "linear"
+    "VlNumericScaleType": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "linear",
+            "pow",
+            "sqrt",
+            "symlog"
+          ]
+        },
+        {
+          "description": "All numbers must be on one side of zero.",
+          "type": "string",
+          "const": "log"
+        }
       ]
     },
     "VlTimeScale": {

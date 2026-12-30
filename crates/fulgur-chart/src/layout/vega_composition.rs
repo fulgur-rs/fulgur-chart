@@ -690,7 +690,12 @@ fn apply_axis_domain(
                 min = scale.domain_min.unwrap_or(min);
                 max = scale.domain_max.unwrap_or(max);
             }
-            if max <= min && axis.ticks.vega.is_some_and(|vega| vega.nice) {
+            // The ticks of a log scale open up a single value without reaching zero.
+            let single_log = max == min
+                && axis.ticks.vega.is_some_and(|vega| {
+                    matches!(vega.curve, crate::ir::VegaScaleCurve::Log { .. })
+                });
+            if max <= min && !single_log && axis.ticks.vega.is_some_and(|vega| vega.nice) {
                 max = min + 1.0;
             }
             axis.min = Some(min);
