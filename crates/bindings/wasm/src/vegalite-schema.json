@@ -80,6 +80,12 @@
     },
     {
       "$ref": "#/$defs/VlVConcatSpec"
+    },
+    {
+      "$ref": "#/$defs/VlConcatSpec"
+    },
+    {
+      "$ref": "#/$defs/VlRepeatSpec"
     }
   ],
   "$defs": {
@@ -13328,6 +13334,12 @@
           "$ref": "#/$defs/VlVConcatSpec"
         },
         {
+          "$ref": "#/$defs/VlConcatSpec"
+        },
+        {
+          "$ref": "#/$defs/VlRepeatSpec"
+        },
+        {
           "$ref": "#/$defs/VlCompositionUnitSpec"
         }
       ]
@@ -13373,11 +13385,47 @@
           ]
         },
         "spacing": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRowCol"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "align": {
+          "description": "How the views line up.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRowCol2"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "center": {
+          "description": "Whether the views are centered next to each other.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRowCol3"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bounds": {
+          "description": "Whether the views are placed with or without what is drawn around them.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlGridBounds"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "width": {
           "anyOf": [
@@ -13628,6 +13676,130 @@
       },
       "additionalProperties": false
     },
+    "VlRowCol": {
+      "description": "One value for the rows and columns of a grid, or one each.",
+      "anyOf": [
+        {
+          "type": "number",
+          "format": "double"
+        },
+        {
+          "$ref": "#/$defs/VlRowColSides"
+        }
+      ]
+    },
+    "VlRowColSides": {
+      "type": "object",
+      "properties": {
+        "row": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "column": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false
+    },
+    "VlRowCol2": {
+      "description": "One value for the rows and columns of a grid, or one each.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlGridAlign"
+        },
+        {
+          "$ref": "#/$defs/VlRowColSides2"
+        }
+      ]
+    },
+    "VlGridAlign": {
+      "oneOf": [
+        {
+          "description": "The views follow each other without lining up.",
+          "type": "string",
+          "const": "none"
+        },
+        {
+          "description": "Every row and column is as large as its largest view.",
+          "type": "string",
+          "const": "each"
+        },
+        {
+          "description": "All rows, and all columns, are as large as the largest view.",
+          "type": "string",
+          "const": "all"
+        }
+      ]
+    },
+    "VlRowColSides2": {
+      "type": "object",
+      "properties": {
+        "row": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlGridAlign"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "column": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlGridAlign"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "VlRowCol3": {
+      "description": "One value for the rows and columns of a grid, or one each.",
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/VlRowColSides3"
+        }
+      ]
+    },
+    "VlRowColSides3": {
+      "type": "object",
+      "properties": {
+        "row": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "column": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "VlGridBounds": {
+      "type": "string",
+      "enum": [
+        "full",
+        "flush"
+      ]
+    },
     "VlCompositionConfig": {
       "description": "The `config` members a layered or concatenated spec takes.",
       "type": "object",
@@ -13664,6 +13836,39 @@
               "type": "null"
             }
           ]
+        },
+        "concat": {
+          "description": "The defaults of the grids of views.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlConcatConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "VlConcatConfig": {
+      "type": "object",
+      "properties": {
+        "spacing": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "columns": {
+          "description": "The views in one row of `concat` and `repeat`.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
         }
       },
       "additionalProperties": false
@@ -13709,11 +13914,47 @@
           ]
         },
         "spacing": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRowCol"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "align": {
+          "description": "How the views line up.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRowCol2"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "center": {
+          "description": "Whether the views are centered next to each other.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRowCol3"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bounds": {
+          "description": "Whether the views are placed with or without what is drawn around them.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlGridBounds"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "width": {
           "anyOf": [
@@ -13788,6 +14029,388 @@
       "required": [
         "vconcat"
       ]
+    },
+    "VlConcatSpec": {
+      "description": "Views in a grid.",
+      "type": "object",
+      "properties": {
+        "concat": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VlCompositionChildSpec"
+          },
+          "minItems": 1
+        },
+        "data": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlCompositionData"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "transform": {
+          "description": "Applied to the data before everything else.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlTransform"
+          }
+        },
+        "resolve": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlCompositionResolve"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "columns": {
+          "description": "The views in one row. All of them when left out.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "spacing": {
+          "description": "The pixels between the views.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRowCol"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "align": {
+          "description": "How the views line up in rows and columns.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRowCol2"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "center": {
+          "description": "Whether the views are centered in their rows and columns.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRowCol3"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bounds": {
+          "description": "Whether the views are placed with or without what is drawn around them.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlGridBounds"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "width": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewSize"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "height": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewSize"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlUnitTitle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "background": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "padding": {
+          "description": "Only at the top level.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPadding"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "autosize": {
+          "description": "Only at the top level. A concatenation always grows around its views.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAutosize"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "config": {
+          "description": "Only at the top level.",
+          "$ref": "#/$defs/VlCompositionConfig"
+        },
+        "$schema": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "concat"
+      ]
+    },
+    "VlRepeatSpec": {
+      "description": "One view for each field of a list.",
+      "type": "object",
+      "properties": {
+        "repeat": {
+          "$ref": "#/$defs/VlRepeat"
+        },
+        "spec": {
+          "description": "The view to repeat. `{\"repeat\": ...}` stands for a field name in it.",
+          "$ref": "#/$defs/VlCompositionChildSpec"
+        },
+        "data": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlCompositionData"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "transform": {
+          "description": "Applied to the data before everything else.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlTransform"
+          }
+        },
+        "resolve": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlCompositionResolve"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "columns": {
+          "description": "The views in one row. All of them when left out.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "spacing": {
+          "description": "The pixels between the views.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRowCol"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "align": {
+          "description": "How the views line up in rows and columns.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRowCol2"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "center": {
+          "description": "Whether the views are centered in their rows and columns.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRowCol3"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bounds": {
+          "description": "Whether the views are placed with or without what is drawn around them.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlGridBounds"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "width": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewSize"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "height": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewSize"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlUnitTitle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "background": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "padding": {
+          "description": "Only at the top level.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPadding"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "autosize": {
+          "description": "Only at the top level. A grid of views always grows around them.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAutosize"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "config": {
+          "description": "Only at the top level.",
+          "$ref": "#/$defs/VlCompositionConfig"
+        },
+        "$schema": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "repeat",
+        "spec"
+      ]
+    },
+    "VlRepeat": {
+      "description": "The fields that `repeat` lists.",
+      "anyOf": [
+        {
+          "description": "One view after the other: `{\"repeat\": \"repeat\"}`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        {
+          "$ref": "#/$defs/VlRepeatMapping"
+        }
+      ]
+    },
+    "VlRepeatMapping": {
+      "description": "A grid of views, or their layers.",
+      "type": "object",
+      "properties": {
+        "row": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "column": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "layer": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        }
+      },
+      "additionalProperties": false,
+      "minProperties": 1
     },
     "VlCompositionUnitSpec": {
       "type": "object",

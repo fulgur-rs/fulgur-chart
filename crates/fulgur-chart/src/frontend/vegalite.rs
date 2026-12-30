@@ -52,6 +52,8 @@ mod expr;
 mod expr_date;
 #[path = "vegalite_expr_functions.rs"]
 mod expr_functions;
+#[path = "vegalite_grid.rs"]
+mod grid;
 #[path = "vegalite_guides.rs"]
 pub(super) mod guides;
 #[path = "vegalite_ignored.rs"]
@@ -70,6 +72,8 @@ pub(super) mod missing;
 mod path;
 #[path = "vegalite_point_scale.rs"]
 mod point_scale;
+#[path = "vegalite_repeat.rs"]
+mod repeat;
 #[path = "vegalite_rule.rs"]
 mod rule;
 #[path = "vegalite_scale.rs"]
@@ -157,6 +161,10 @@ pub fn parse_value_with_limits(
     strict: bool,
     limits: &crate::guard::InputLimits,
 ) -> Result<ChartSpec, String> {
+    // `repeat` is only a short way to write a composition (vegalite_repeat.rs).
+    repeat::expand_repeats(&mut value, limits)?;
+    // config.concat sets the defaults of the grid of views (vegalite_grid.rs).
+    grid::apply_concat_config(&mut value, strict, limits)?;
     // `filter` and `calculate` are applied to the data first (vegalite_transform.rs).
     transform::apply_transforms(&mut value, strict)?;
     if !strict {

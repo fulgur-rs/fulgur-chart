@@ -63,7 +63,7 @@ fn visit_views<'a>(
     depth: usize,
     layered: bool,
 ) -> Result<(), String> {
-    for operator in ["layer", "hconcat", "vconcat"] {
+    for operator in ["layer", "hconcat", "vconcat", "concat"] {
         if let Some(children) = object.get(operator).and_then(Value::as_array) {
             for (index, child) in children.iter().enumerate() {
                 let child_path = format!("{}[{index}]", join_path(path, operator));

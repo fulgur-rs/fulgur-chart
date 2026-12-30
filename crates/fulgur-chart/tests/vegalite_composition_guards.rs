@@ -86,8 +86,7 @@ fn rejects_independent_legends_taller_than_the_scene_limit() {
     let encoding = r#"{"x":{"field":"x","type":"quantitative"},"y":{"field":"y","type":"quantitative"},"color":{"field":"c","type":"nominal"}}"#;
     let json = format!(
         r#"{{"data":{{"values":[{}]}},
-        "resolve":{{"legend":{{"color":"independent","size":"independent"}}}},
-        "hconcat":[{{"mark":"point","encoding":{encoding}}},{{"encoding":{encoding},"layer":[{}]}}]}}"#,
+        "hconcat":[{{"mark":"point","encoding":{encoding}}},{{"resolve":{{"legend":{{"color":"independent","size":"independent"}}}},"encoding":{encoding},"layer":[{}]}}]}}"#,
         rows.join(","),
         nested
     );
@@ -194,7 +193,7 @@ fn rejects_rect_grid_intermediate_rows_widened_by_shared_x() {
             VegaCompositionNode::Layer(layer) => {
                 layer.children.iter_mut().find_map(first_rect_leaf)
             }
-            VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
+            VegaCompositionNode::Concat(concat) => {
                 concat.children.iter_mut().find_map(first_rect_leaf)
             }
         }
@@ -269,7 +268,7 @@ fn rejects_deep_shared_layer_chain_under_concat() {
     let ChartKind::VegaComposition(root) = &mut spec.kind else {
         panic!("expected a composition");
     };
-    let VegaCompositionNode::HConcat(concat) = root.as_mut() else {
+    let VegaCompositionNode::Concat(concat) = root.as_mut() else {
         panic!("expected hconcat");
     };
     let template = concat.children[1].clone();
