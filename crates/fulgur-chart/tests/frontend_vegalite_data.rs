@@ -448,7 +448,11 @@ fn totals_count_data_once_per_view_that_uses_it() {
         {"mark": "bar"},
         {"hconcat": [{"mark": "line"}, {"mark": "bar", "data": {"values": []}}]}
     ]});
-    for spec in [own, inherited] {
+    let repeated = |spec: Value| json!({"data": {"url": "d"}, "repeat": ["a", "b"], "spec": spec});
+    let plain = repeated(json!({"mark": "bar"}));
+    let null = repeated(json!({"mark": "bar", "data": null}));
+    let inside = json!({"repeat": {"row": ["a", "b"]}, "spec": bar(json!({"url": "d"}))});
+    for spec in [own, inherited, plain, null, inside] {
         let exact = DataLimits {
             max_response_bytes: 20,
             max_total_bytes: 40,

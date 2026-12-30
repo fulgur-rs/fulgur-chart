@@ -311,7 +311,8 @@ impl Plan {
             self.unsupported = node.contains_key("facet").then(|| format!("{path}facet"));
         }
         let effective = match node.get("data") {
-            None => inherited,
+            // A repeated view with `null` still gets the outer data.
+            None | Some(Value::Null) => inherited,
             Some(Value::Object(data)) if data.contains_key("url") => {
                 Some(self.add_reference(data, pointer, path, limits)?)
             }
