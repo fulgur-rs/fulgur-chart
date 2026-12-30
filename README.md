@@ -288,7 +288,8 @@ See the [aggregate example](examples/specs/vegalite-aggregate.json). `rect` keep
 ### Transforms
 
 The `transform` array of a view, a layer or a concat supports `filter`, `calculate`, `aggregate`,
-`joinaggregate`, `window`, `bin`, `timeUnit`, `stack`, `fold`, `flatten`, `pivot` and `impute`:
+`joinaggregate`, `window`, `bin`, `timeUnit`, `stack`, `fold`, `flatten`, `pivot`, `impute`,
+`lookup`, `density`, `quantile`, `regression` and `loess`:
 
 ```json
 {
@@ -310,12 +311,20 @@ and most math, date, string, array, type and formatting functions. Regular expre
 parameters, scale, color and data functions, `now()`, `random()` and text that `Date.parse`
 cannot read are errors, and so is every function that is not implemented. So are NaN,
 infinite and invalid date results in categories, text marks and most aggregates. The transforms of
-one chart may allocate 512 MiB in total. The other transforms (`lookup`, `density`, `quantile`,
-`regression`, `loess`, `sample`, `extent`) are errors too, and so is a `timeUnit` with a `step`,
-with weeks or with a `binned` unit. `data.format.parse: null` turns off the implicit field conversions in all views
+one chart may allocate 512 MiB in total. A `sample` that would pick records at random, `extent`,
+a `lookup` in a selection, in named data or in URL data, and a `timeUnit` with a `step`, with weeks
+or with a `binned` unit are errors too. So is a `lookup` in the same values as a view that converts
+a field it uses, such as text dates: Vega-Lite then looks up in the converted values.
+
+A few results differ from Vega-Lite on purpose. A `bin` always runs in the order it is written in;
+Vega-Lite may run it before a transform that makes new records, such as `aggregate`, `impute` or
+`density`, and lose its result. `density` and `regression` without an `extent` read numbers in text
+as numbers, where Vega joins them as text. Groups without a value to compute from give no records.
+`data.format.parse: null` turns off the implicit field conversions in all views
 below the data, while Vega-Lite 6.5.0 resumes them two levels down. See the
-[filter and calculate example](examples/specs/vegalite-transform.json) and the
-[table example](examples/specs/vegalite-transform-table.json).
+[filter and calculate example](examples/specs/vegalite-transform.json), the
+[table example](examples/specs/vegalite-transform-table.json), and the
+[lookup and density example](examples/specs/vegalite-density.json).
 
 ### Layer and concat composition
 
@@ -786,8 +795,7 @@ The following are not yet implemented (candidates for future support):
 
 - Data labels on scatter / radar
 - Mixing scatter / bubble datasets into bar / line charts
-- Vega-Lite URL data and the transforms `lookup`, `density`, `quantile`, `regression`, `loess`,
-  `sample` and `extent`
+- Vega-Lite URL data and the transform `extent`
 - Font subsetting (binary size reduction)
 
 ## License

@@ -1,0 +1,25 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
+  "title": "Waiting times by counter",
+  "data": {
+    "values": [
+      {"counter": 1, "minutes": 2.5}, {"counter": 1, "minutes": 3.1}, {"counter": 1, "minutes": 3.4},
+      {"counter": 1, "minutes": 4.2}, {"counter": 1, "minutes": 5.8}, {"counter": 1, "minutes": 3.9},
+      {"counter": 2, "minutes": 5.2}, {"counter": 2, "minutes": 6.9}, {"counter": 2, "minutes": 7.3},
+      {"counter": 2, "minutes": 8.1}, {"counter": 2, "minutes": 7.7}, {"counter": 2, "minutes": 9.6}
+    ]
+  },
+  "transform": [
+    {
+      "lookup": "counter",
+      "from": {"data": {"values": [{"id": 1, "name": "Pick-up"}, {"id": 2, "name": "Returns"}]}, "key": "id", "fields": ["name"]}
+    },
+    {"density": "minutes", "groupby": ["name"], "extent": [0, 12], "steps": 60, "as": ["minutes", "density"]}
+  ],
+  "mark": "circle",
+  "encoding": {
+    "x": {"field": "minutes", "type": "quantitative"},
+    "y": {"field": "density", "type": "quantitative"},
+    "color": {"field": "name", "type": "nominal"}
+  }
+}

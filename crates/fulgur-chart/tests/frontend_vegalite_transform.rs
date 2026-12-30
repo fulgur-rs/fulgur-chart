@@ -193,12 +193,12 @@ fn errors_name_the_step() {
     };
     for (transform, expected) in [
         (
-            json!([{"filter": "true"}, {"lookup": "a"}]),
-            "hconcat[0].transform[1].lookup is not supported yet",
+            json!([{"filter": "true"}, {"extent": "v", "param": "e"}]),
+            "hconcat[0].transform[1].extent is not supported yet",
         ),
         (
-            json!([{"density": "v"}]),
-            "hconcat[0].transform[0].density is not supported yet",
+            json!([{"sample": 2}]),
+            "hconcat[0].transform[0]: sample would pick 2 of 4 records at random",
         ),
         (
             json!({"filter": "true"}),
@@ -293,6 +293,116 @@ fn the_table_example_renders_in_strict_mode() {
     assert_same(transformed, spec);
 }
 
+/// Vega-Lite looks up in the values as the view with the same ones converts them.
+#[test]
+fn a_lookup_in_converted_values_of_a_view_is_an_error() {
+    let values = json!([
+        {"d": "2024-01-01", "p": "2023-12-31", "v": 1},
+        {"d": "2024-01-02", "p": "2024-01-01", "v": 3}
+    ]);
+    let lookup = json!([{
+        "lookup": "p", "from": {"data": {"values": values}, "key": "d", "fields": ["v"]}, "as": ["q"]
+    }]);
+    let plain = json!({
+        "data": {"values": values}, "transform": lookup, "mark": "point",
+        "encoding": {"x": {"field": "p", "type": "nominal"}, "y": {"field": "q", "type": "quantitative"}}
+    });
+    vegalite::parse_value(plain.clone(), true).unwrap();
+
+    let mut parsed = plain.clone();
+    parsed["data"]["format"] = json!({"parse": {"d": "date"}});
+    let mut temporal = plain.clone();
+    temporal["encoding"]["x"] = json!({"field": "d", "type": "temporal"});
+    let mut unit = plain.clone();
+    unit["transform"] = json!([{"timeUnit": "year", "field": "d", "as": "y"}, lookup[0]]);
+    let mut sibling = json!({"hconcat": [plain, {
+        "data": {"values": values}, "mark": "point",
+        "encoding": {"x": {"field": "d", "type": "temporal"}, "y": {"field": "v", "type": "quantitative"}}
+    }]});
+    for (spec, place) in [
+        (
+            &parsed,
+            "transform[0]: lookup in the values of data finds field \"d\"",
+        ),
+        (
+            &temporal,
+            "transform[0]: lookup in the values of data finds field \"d\"",
+        ),
+        (
+            &unit,
+            "transform[1]: lookup in the values of data finds field \"d\"",
+        ),
+        (
+            &sibling,
+            "hconcat[0].transform[0]: lookup in the values of hconcat[1].data finds",
+        ),
+    ] {
+        let error = vegalite::parse_value(spec.clone(), false).unwrap_err();
+        assert!(error.contains(place), "{error}");
+    }
+
+    let mut spelled = temporal.clone();
+    spelled["transform"][0]["from"]["key"] = json!("['d']");
+    let mut unit_only = unit.clone();
+    unit_only["data"]["format"] = json!({"parse": null});
+    for (spec, step) in [(spelled, 0), (unit_only, 1)] {
+        let error = vegalite::parse_value(spec, false).unwrap_err();
+        let expected = format!("transform[{step}]: lookup in the values of data finds field");
+        assert!(error.contains(&expected), "{error}");
+    }
+
+    // Dates in milliseconds stay as they are.
+    let values = json!([
+        {"d": 1_704_067_200_000_i64, "p": 1_703_980_800_000_i64, "v": 1},
+        {"d": 1_704_153_600_000_i64, "p": 1_704_067_200_000_i64, "v": 3}
+    ]);
+    let mut numeric = temporal.clone();
+    numeric["data"]["values"] = values.clone();
+    numeric["transform"][0]["from"]["data"]["values"] = values;
+    vegalite::parse_value(numeric, true).unwrap();
+
+    // A field the lookup does not use, and other values.
+    parsed["data"]["format"] = json!({"parse": {"p": "string", "v": "number", "d": null}});
+    vegalite::parse_value(parsed, true).unwrap();
+    sibling["hconcat"][1]["data"]["values"][0]["v"] = json!(2);
+    vegalite::parse_value(sibling, true).unwrap();
+}
+
+/// Only records up to the first difference are compared.
+#[test]
+fn lookups_in_other_values_of_the_same_length_are_cheap() {
+    let values = |shift: usize| -> Value {
+        (0..500)
+            .map(|k| json!({"k": k, "v": k + shift, "text": "0123456789012345678901234567890"}))
+            .collect()
+    };
+    let views: Vec<Value> = (0..60)
+        .map(|view| {
+            json!({
+                "data": {"values": values(view + 1)},
+                "transform": [{
+                    "lookup": "k",
+                    "from": {"data": {"values": values(view + 100)}, "key": "k", "fields": ["v"]},
+                    "as": ["q"]
+                }],
+                "mark": "point",
+                "encoding": {"x": {"field": "v", "type": "quantitative"}, "y": {"field": "q", "type": "quantitative"}}
+            })
+        })
+        .collect();
+    vegalite::parse_value(json!({"hconcat": views}), true).unwrap();
+}
+
+#[test]
+fn the_density_example_renders_in_strict_mode() {
+    let spec = serde_json::from_str(include_str!(
+        "../../../examples/specs/vegalite-density.json"
+    ))
+    .unwrap();
+    let svg = svg(&spec, true);
+    assert!(svg.contains("Pick-up") && svg.contains("Returns"));
+}
+
 /// A step of each kind over `c` and `v`.
 fn table_steps() -> Vec<Value> {
     vec![
@@ -311,6 +421,18 @@ fn table_steps() -> Vec<Value> {
         json!({"pivot": "c", "value": "v", "groupby": ["a"], "op": "mean", "limit": 3}),
         json!({"impute": "v", "key": "k", "keyvals": {"start": 0, "stop": 3}, "groupby": ["c"], "value": null}),
         json!({"impute": "v", "key": "k", "keyvals": [1, 2], "method": "mean", "frame": [-1, 1]}),
+        json!({"lookup": "k", "from": {"data": {"values": [{"k": 1, "w": 2}]}, "key": "k", "fields": ["w"]}, "as": ["q"], "default": null}),
+        json!({"lookup": "k", "from": {"data": {"values": [{"k": 1, "w": 2}], "format": {"type": "json"}}, "key": "k"}, "as": "q"}),
+        json!({
+            "density": "v", "groupby": ["c"], "cumulative": false, "counts": true, "bandwidth": 1, "extent": [0, 4],
+            "minsteps": 5, "maxsteps": 9, "steps": 3, "resolve": "independent", "as": ["r", "q"]
+        }),
+        json!({"quantile": "v", "groupby": ["c"], "probs": [0.5], "step": 0.1, "as": ["r", "q"]}),
+        json!({
+            "regression": "v", "on": "k", "method": "poly", "order": 1, "extent": [0, 4], "params": false, "as": ["r", "q"]
+        }),
+        json!({"loess": "v", "on": "k", "groupby": ["c"], "bandwidth": 0.5, "as": ["r", "q"]}),
+        json!({"sample": 2}),
     ]
 }
 
@@ -459,6 +581,58 @@ fn errors_name_the_part_of_a_step() {
             "transform[0].as must be an array of strings",
         ),
         (json!({"pivot": "c"}), "transform[0].value must be a string"),
+        (
+            json!({"lookup": "c"}),
+            "transform[0].from must be an object",
+        ),
+        (
+            json!({"lookup": "c", "from": {"param": "p", "key": "c"}}),
+            "transform[0].from.param is not supported",
+        ),
+        (
+            json!({"lookup": "c", "from": {"key": "c", "fields": ["v"]}}),
+            "transform[0].from.data must be an object",
+        ),
+        (
+            json!({"lookup": "c", "from": {"data": {"url": "a.csv"}, "key": "c", "fields": ["v"]}}),
+            "transform[0].from needs data.values",
+        ),
+        (
+            json!({"lookup": "c", "from": {"data": {"values": []}, "key": "c"}}),
+            "transform[0].as must be a name when",
+        ),
+        (
+            json!({"lookup": "c", "from": {"data": {"values": []}, "key": "c", "fields": ["a", "b"]}, "as": "r"}),
+            "transform[0].as must have a name for each",
+        ),
+        (
+            json!({"density": "v", "resolve": "both"}),
+            "transform[0].resolve \"both\"",
+        ),
+        (
+            json!({"density": "v", "extent": [1]}),
+            "transform[0].extent must be two numbers",
+        ),
+        (
+            json!({"quantile": "v", "probs": ["a"]}),
+            "transform[0].probs must be an array of numbers",
+        ),
+        (
+            json!({"regression": "v"}),
+            "transform[0].on must be a string",
+        ),
+        (
+            json!({"regression": "v", "on": "v", "method": "cubic"}),
+            "transform[0].method \"cubic\"",
+        ),
+        (
+            json!({"regression": "v", "on": "v", "order": 1.5}),
+            "transform[0].order must be a whole number",
+        ),
+        (
+            json!({"loess": "v", "on": "v", "as": ["a", "b", "c"]}),
+            "transform[0].as must be at most two",
+        ),
         (
             json!({"impute": "v", "key": "c", "method": "mode"}),
             "transform[0].method \"mode\"",
