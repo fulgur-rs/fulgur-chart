@@ -606,3 +606,61 @@ fn an_order_by_a_date_of_the_view_is_in_time() {
     let drawn = heights(spec(text, json!({"field": "d"})), false);
     assert_eq!(drawn, [80.0, 60.0, 0.0]);
 }
+
+#[test]
+fn an_order_along_categories_starts_with_the_missing_one() {
+    let heights = |values: Value, order: Value, strict: bool| -> Vec<f64> {
+        let records: Vec<Value> = values
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+            .map(|(index, value)| match value.as_str() {
+                Some("absent") => json!({"b": index + 1}),
+                _ => json!({"d": value, "b": index + 1}),
+            })
+            .collect();
+        let spec = json!({
+            "width": 100, "height": 100,
+            "data": {"values": records}, "mark": "line",
+            "encoding": {
+                "x": {"field": "d", "type": "nominal"},
+                "y": {"field": "b", "type": QUANTITATIVE},
+                "order": order
+            }
+        });
+        let drawn = paths(&vegalite::parse_value(spec, strict).unwrap());
+        // The axis goes from 0 to 4.
+        drawn[0].iter().map(|point| 4.0 - point.1 / 25.0).collect()
+    };
+    for strict in [false, true] {
+        for values in [
+            json!(["b", null, "a", "z"]),
+            json!(["b", "absent", "a", "z"]),
+            json!([9, null, 2, 10]),
+        ] {
+            let up = heights(values.clone(), json!({"field": "d"}), strict);
+            assert_eq!(up, [2.0, 3.0, 1.0, 4.0], "{values}");
+            let order = json!({"field": "d", "sort": "descending"});
+            let down = heights(values.clone(), order, strict);
+            assert_eq!(down, [4.0, 1.0, 3.0, 2.0], "{values}");
+        }
+    }
+}
+
+#[test]
+fn a_binned_path_takes_the_scales_of_its_axes() {
+    let bin = json!({"field": "a", "type": QUANTITATIVE, "bin": true});
+    let plain =
+        paths(&vegalite::parse_value(unit(json!("line"), json!({"x": bin})), false).unwrap());
+    let mut scaled = bin.clone();
+    scaled["scale"] = json!({"domain": [-100, 100]});
+    let x = json!({"x": scaled});
+    let narrow = paths(&vegalite::parse_value(unit(json!("line"), x), false).unwrap());
+    let width = |path: &[(f64, f64)]| path.last().unwrap().0 - path[0].0;
+    assert!(width(&narrow[0]) < width(&plain[0]) / 2.0);
+
+    let y = json!({"field": "a", "type": QUANTITATIVE, "bin": true});
+    let error = error(unit(json!("line"), json!({"y": y})));
+    assert!(error.starts_with("encoding.y.bin "), "{error}");
+}

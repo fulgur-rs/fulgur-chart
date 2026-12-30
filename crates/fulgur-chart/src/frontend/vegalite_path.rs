@@ -230,7 +230,10 @@ impl PathOrder {
             }
             Some(_) => return Err("encoding.order.type is not a type of Vega-Lite".into()),
         };
-        let keys = OrderKeys::of(field, temporal, records)?;
+        let is_labelled = encoding
+            .iter()
+            .any(|(name, channel)| name != "order" && channel.get("field") == Some(&field.into()));
+        let keys = OrderKeys::of(field, temporal, is_labelled, records)?;
         let mut order: Vec<usize> = (0..records.len()).collect();
         // Stable: ties stay in data order.
         order.sort_by(|&a, &b| {
@@ -251,11 +254,23 @@ impl PathOrder {
 }
 
 impl<'a> OrderKeys<'a> {
-    fn of(field: &str, temporal: bool, records: &'a [Map<String, Value>]) -> Result<Self, String> {
+    /// `is_labelled`: the field is on another channel, where a missing value became the name
+    /// of its category (`vegalite_missing.rs`).
+    fn of(
+        field: &str,
+        temporal: bool,
+        is_labelled: bool,
+        records: &'a [Map<String, Value>],
+    ) -> Result<Self, String> {
+        let is_missing = |value: &Value| match value {
+            Value::Null => true,
+            Value::String(text) => is_labelled && super::missing::is_missing_label(text),
+            _ => false,
+        };
         let values = || {
             records
                 .iter()
-                .map(|record| record.get(field).filter(|value| !value.is_null()))
+                .map(|record| record.get(field).filter(|value| !is_missing(value)))
         };
         if temporal {
             return values()

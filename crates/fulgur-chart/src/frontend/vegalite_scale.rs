@@ -56,11 +56,16 @@ pub(super) fn take_position_scales(value: &mut Value) -> Result<PositionScales, 
     if !super::read_mark_name(top).is_some_and(|mark| SCALED_MARKS.contains(&mark)) {
         return Ok(scales);
     }
+    // A null secondary channel means the same as an omitted one. The one of a path only ends
+    // the bins that it goes through the middle of.
+    let secondary: &[&str] = match super::read_mark_name(top) {
+        Some("line" | "area" | "trail") => &["y2"],
+        _ => &["x2", "y2"],
+    };
     let Some(Value::Object(encoding)) = top.get_mut("encoding") else {
         return Ok(scales);
     };
-    // A null secondary channel means the same as an omitted one.
-    if ["x2", "y2"]
+    if secondary
         .iter()
         .any(|channel| encoding.get(*channel).is_some_and(|value| !value.is_null()))
     {

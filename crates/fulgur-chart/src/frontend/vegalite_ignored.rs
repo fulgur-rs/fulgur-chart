@@ -266,6 +266,19 @@ fn check_path(
                 format!("\"horizontal\" is not supported on {mark} marks yet"),
             ));
         }
+        // Vega-Lite connects along the only binned position.
+        let is_binned = |channel: &str| {
+            encoding
+                .object(channel)
+                .and_then(|channel| channel.get("bin"))
+                .is_some_and(|bin| !bin.is_null() && bin != &Value::Bool(false))
+        };
+        if is_binned("y") {
+            return Err((
+                "encoding.y.bin".into(),
+                format!("with a quantitative x is not supported on {mark} marks yet"),
+            ));
+        }
         if says("timeUnit").is_some_and(|unit| !unit.is_null()) {
             return Err((
                 "encoding.x.timeUnit".into(),
