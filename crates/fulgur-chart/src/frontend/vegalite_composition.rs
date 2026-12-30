@@ -2747,6 +2747,16 @@ fn parsed_leaf_domains(spec: &crate::ir::ChartSpec) -> crate::ir::VegaLeafScaleD
     if let XPositions::Temporal { unix_millis } = &spec.x_positions {
         domains.x = temporal_domain(unix_millis.iter().copied());
     }
+    if let XPositions::Linear { values } = &spec.x_positions {
+        domains.x = numeric_domain(
+            values
+                .iter()
+                .copied()
+                // The bins of a binned axis reach past their middles.
+                .chain(spec.x_axis.min)
+                .chain(spec.x_axis.max),
+        );
+    }
     match &spec.kind {
         ChartKind::VegaRect {
             x_labels, y_labels, ..
@@ -3378,6 +3388,7 @@ fn set_numeric_scale(
                 if let Some(vega) = axis.ticks.vega.as_mut() {
                     vega.bins = scale.bins;
                 }
+                super::vegalite::path::follow_axis(&mut leaf.spec);
             }
             return Ok(());
         }

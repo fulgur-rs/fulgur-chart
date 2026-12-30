@@ -21,7 +21,7 @@ pub(crate) enum BarSide {
     Left,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct BarBounds {
     pub(crate) x: f64,
     pub(crate) y: f64,
@@ -234,6 +234,18 @@ pub(crate) fn series_bar_primitive(
 ) -> Prim {
     let geometry = ser.bar_geometry.unwrap_or_default();
     let (edges, force_enabled) = skipped_edges(geometry.border_skipped, base_side, stack);
+    if geometry.border_width > 0.0 || geometry.inflate_amount != 0.0 {
+        return bordered_bar_primitive(
+            bounds,
+            ser.point_fill_at(index),
+            ser.point_stroke_at(index),
+            geometry.border_width,
+            geometry.inflate_amount,
+            geometry.border_radius,
+            edges,
+            uniform_enabled || force_enabled,
+        );
+    }
     bar_primitive_with_edges(
         bounds,
         ser.point_fill_at(index),
@@ -262,19 +274,17 @@ pub(crate) fn bar_primitive(
     )
 }
 
-/// Builds a bar rectangle or a path with Chart.js-style rounded corners (`parseBorderRadius`):
-/// a corner is rounded unless an edge it touches is `skipped`, and a uniform radius only when
-/// `uniform_enabled` (Chart.js `enableBorderRadius`; corner objects always apply).
-pub(crate) fn bar_primitive_with_edges(
+/// Corner radii `[top_left, top_right, bottom_right, bottom_left]` of a bar, Chart.js
+/// `parseBorderRadius`: a corner is rounded unless an edge it touches is `skipped`, and a
+/// uniform radius only when `uniform_enabled` (`enableBorderRadius`; corner objects always
+/// apply). Each radius is clamped to half the bar's smaller side.
+fn bar_corner_radii(
     bounds: BarBounds,
-    fill: crate::ir::Color,
     radius: Option<BarBorderRadius>,
     skipped: SkippedEdges,
     uniform_enabled: bool,
-) -> Prim {
-    const KAPPA: f64 = 0.5522847498307936;
-    let BarBounds { x, y, w, h } = bounds;
-
+) -> [f64; 4] {
+    let BarBounds { w, h, .. } = bounds;
     let (top_left, top_right, bottom_left, bottom_right) = match radius {
         Some(BarBorderRadius::Uniform(value)) if uniform_enabled => (value, value, value, value),
         Some(BarBorderRadius::Uniform(_)) | None => (0.0, 0.0, 0.0, 0.0),
@@ -303,108 +313,245 @@ pub(crate) fn bar_primitive_with_edges(
             0.0
         }
     };
-    let [tl, tr, br, bl] = [
+    [
         clamp_radius(top_left),
         clamp_radius(top_right),
         clamp_radius(bottom_right),
         clamp_radius(bottom_left),
-    ];
-    if tl == 0.0 && tr == 0.0 && br == 0.0 && bl == 0.0 {
-        return Prim::Rect { x, y, w, h, fill };
-    }
+    ]
+}
 
-    let mut d = format!(
-        "M {} {}",
-        crate::num::fmt_num(x + tl),
-        crate::num::fmt_num(y)
-    );
-    write!(
-        d,
-        " L {} {}",
-        crate::num::fmt_num(x + w - tr),
-        crate::num::fmt_num(y)
-    )
-    .unwrap();
-    if tr > 0.0 {
-        write!(
-            d,
-            " C {} {} {} {} {} {}",
-            crate::num::fmt_num(x + w - tr + KAPPA * tr),
-            crate::num::fmt_num(y),
-            crate::num::fmt_num(x + w),
-            crate::num::fmt_num(y + tr - KAPPA * tr),
-            crate::num::fmt_num(x + w),
-            crate::num::fmt_num(y + tr)
-        )
-        .unwrap();
-    }
-    write!(
-        d,
-        " L {} {}",
-        crate::num::fmt_num(x + w),
-        crate::num::fmt_num(y + h - br)
-    )
-    .unwrap();
-    if br > 0.0 {
-        write!(
-            d,
-            " C {} {} {} {} {} {}",
-            crate::num::fmt_num(x + w),
-            crate::num::fmt_num(y + h - br + KAPPA * br),
-            crate::num::fmt_num(x + w - br + KAPPA * br),
-            crate::num::fmt_num(y + h),
-            crate::num::fmt_num(x + w - br),
-            crate::num::fmt_num(y + h)
-        )
-        .unwrap();
-    }
-    write!(
-        d,
-        " L {} {}",
-        crate::num::fmt_num(x + bl),
-        crate::num::fmt_num(y + h)
-    )
-    .unwrap();
-    if bl > 0.0 {
-        write!(
-            d,
-            " C {} {} {} {} {} {}",
-            crate::num::fmt_num(x + bl - KAPPA * bl),
-            crate::num::fmt_num(y + h),
-            crate::num::fmt_num(x),
-            crate::num::fmt_num(y + h - bl + KAPPA * bl),
-            crate::num::fmt_num(x),
-            crate::num::fmt_num(y + h - bl)
-        )
-        .unwrap();
-    }
-    write!(
-        d,
-        " L {} {}",
-        crate::num::fmt_num(x),
-        crate::num::fmt_num(y + tl)
-    )
-    .unwrap();
-    if tl > 0.0 {
-        write!(
-            d,
-            " C {} {} {} {} {} {}",
-            crate::num::fmt_num(x),
-            crate::num::fmt_num(y + tl - KAPPA * tl),
-            crate::num::fmt_num(x + tl - KAPPA * tl),
-            crate::num::fmt_num(y),
-            crate::num::fmt_num(x + tl),
-            crate::num::fmt_num(y)
-        )
-        .unwrap();
+/// SVG path data of a rectangle with corner radii `[tl, tr, br, bl]`, clockwise from the
+/// top-left corner (Chart.js `addRoundedRectPath`), or counter-clockwise when `reverse`,
+/// so that it cuts a hole out of a clockwise path under the nonzero rule.
+fn rounded_rect_path(bounds: BarBounds, [tl, tr, br, bl]: [f64; 4], reverse: bool) -> String {
+    const KAPPA: f64 = 0.5522847498307936;
+    let BarBounds { x, y, w, h } = bounds;
+    // Each corner: where its arc starts, its two control points and where it ends, going
+    // clockwise; a zero radius collapses the arc to the corner point.
+    let corners = [
+        // top right
+        [
+            (x + w - tr, y),
+            (x + w - tr + KAPPA * tr, y),
+            (x + w, y + tr - KAPPA * tr),
+            (x + w, y + tr),
+        ],
+        // bottom right
+        [
+            (x + w, y + h - br),
+            (x + w, y + h - br + KAPPA * br),
+            (x + w - br + KAPPA * br, y + h),
+            (x + w - br, y + h),
+        ],
+        // bottom left
+        [
+            (x + bl, y + h),
+            (x + bl - KAPPA * bl, y + h),
+            (x, y + h - bl + KAPPA * bl),
+            (x, y + h - bl),
+        ],
+        // top left
+        [
+            (x, y + tl),
+            (x, y + tl - KAPPA * tl),
+            (x + tl - KAPPA * tl, y),
+            (x + tl, y),
+        ],
+    ];
+    let radii = [tr, br, bl, tl];
+    let n = crate::num::fmt_num;
+    let mut d = String::new();
+    if reverse {
+        // Counter-clockwise from the top-left arc's end: each corner walked backwards.
+        let [_, _, _, start] = corners[3];
+        write!(d, "M {} {}", n(start.0), n(start.1)).unwrap();
+        for index in (0..4).rev() {
+            let [a, c1, c2, b] = corners[index];
+            if index != 3 {
+                write!(d, " L {} {}", n(b.0), n(b.1)).unwrap();
+            }
+            if radii[index] > 0.0 {
+                write!(
+                    d,
+                    " C {} {} {} {} {} {}",
+                    n(c2.0),
+                    n(c2.1),
+                    n(c1.0),
+                    n(c1.1),
+                    n(a.0),
+                    n(a.1)
+                )
+                .unwrap();
+            }
+        }
+    } else {
+        let [_, _, _, start] = corners[3];
+        write!(d, "M {} {}", n(start.0), n(start.1)).unwrap();
+        for index in 0..4 {
+            let [a, c1, c2, b] = corners[index];
+            write!(d, " L {} {}", n(a.0), n(a.1)).unwrap();
+            if radii[index] > 0.0 {
+                write!(
+                    d,
+                    " C {} {} {} {} {} {}",
+                    n(c1.0),
+                    n(c1.1),
+                    n(c2.0),
+                    n(c2.1),
+                    n(b.0),
+                    n(b.1)
+                )
+                .unwrap();
+            }
+        }
     }
     d.push_str(" Z");
+    d
+}
 
+/// Builds a bar rectangle or a path with Chart.js-style rounded corners (`parseBorderRadius`):
+/// a corner is rounded unless an edge it touches is `skipped`, and a uniform radius only when
+/// `uniform_enabled` (Chart.js `enableBorderRadius`; corner objects always apply).
+pub(crate) fn bar_primitive_with_edges(
+    bounds: BarBounds,
+    fill: crate::ir::Color,
+    radius: Option<BarBorderRadius>,
+    skipped: SkippedEdges,
+    uniform_enabled: bool,
+) -> Prim {
+    let radii = bar_corner_radii(bounds, radius, skipped, uniform_enabled);
+    rounded_bar_primitive(bounds, radii, fill)
+}
+
+fn rounded_bar_primitive(bounds: BarBounds, radii: [f64; 4], fill: crate::ir::Color) -> Prim {
+    let BarBounds { x, y, w, h } = bounds;
+    if radii == [0.0; 4] {
+        return Prim::Rect { x, y, w, h, fill };
+    }
     Prim::Path {
-        d,
+        d: rounded_rect_path(bounds, radii, false),
         fill: Some(fill),
         stroke: None,
         stroke_width: 0.0,
+    }
+}
+
+/// Chart.js `inflateRect`: moves each edge of `rect` out by `amount` unless it lies on the
+/// matching edge of `reference` (every edge moves without one).
+fn inflate_bar_rect(rect: BarBounds, amount: f64, reference: Option<BarBounds>) -> BarBounds {
+    let moves = |own: f64, other: Option<f64>| other.is_none_or(|other| own != other);
+    let left = if moves(rect.x, reference.map(|r| r.x)) {
+        -amount
+    } else {
+        0.0
+    };
+    let top = if moves(rect.y, reference.map(|r| r.y)) {
+        -amount
+    } else {
+        0.0
+    };
+    let right = if moves(rect.x + rect.w, reference.map(|r| r.x + r.w)) {
+        amount
+    } else {
+        0.0
+    };
+    let bottom = if moves(rect.y + rect.h, reference.map(|r| r.y + r.h)) {
+        amount
+    } else {
+        0.0
+    };
+    BarBounds {
+        x: rect.x + left,
+        y: rect.y + top,
+        w: rect.w + right - left,
+        h: rect.h + bottom - top,
+    }
+}
+
+/// Chart.js `BarElement.draw`: the border fills the ring between the bar's outer box and
+/// its inner box (inset by `borderWidth` on the edges `borderSkipped` leaves, each capped
+/// at half the bar), then the background fills the inner box; both grow by
+/// `inflateAmount` on their free edges.
+#[allow(clippy::too_many_arguments)]
+fn bordered_bar_primitive(
+    bounds: BarBounds,
+    fill: crate::ir::Color,
+    border_color: crate::ir::Color,
+    border_width: f64,
+    inflate: f64,
+    radius: Option<BarBorderRadius>,
+    skipped: SkippedEdges,
+    uniform_enabled: bool,
+) -> Prim {
+    let outer = bounds;
+    let limit = |skip: bool, max: f64| {
+        if skip {
+            0.0
+        } else {
+            border_width.clamp(0.0, max.max(0.0))
+        }
+    };
+    let (half_w, half_h) = (outer.w / 2.0, outer.h / 2.0);
+    let (t, r, b, l) = (
+        limit(skipped.top, half_h),
+        limit(skipped.right, half_w),
+        limit(skipped.bottom, half_h),
+        limit(skipped.left, half_w),
+    );
+    let inner = BarBounds {
+        x: outer.x + l,
+        y: outer.y + t,
+        w: outer.w - l - r,
+        h: outer.h - t - b,
+    };
+    let [tl, tr, br, bl] = bar_corner_radii(outer, radius, skipped, uniform_enabled);
+    let inner_radii = [
+        (tl - t.max(l)).max(0.0),
+        (tr - t.max(r)).max(0.0),
+        (br - b.max(r)).max(0.0),
+        (bl - b.max(l)).max(0.0),
+    ];
+    let mut children = Vec::with_capacity(2);
+    if outer.w != inner.w || outer.h != inner.h {
+        // The evenodd ring: the outer path clockwise, the inner one counter-clockwise.
+        let ring_outer = inflate_bar_rect(outer, inflate, Some(inner));
+        let ring_inner = inflate_bar_rect(inner, -inflate, Some(outer));
+        let mut d = rounded_rect_path(ring_outer, [tl, tr, br, bl], false);
+        d.push(' ');
+        d.push_str(&rounded_rect_path(ring_inner, inner_radii, true));
+        children.push(Prim::Path {
+            d,
+            fill: Some(border_color),
+            stroke: None,
+            stroke_width: 0.0,
+        });
+    }
+    let mut background = inflate_bar_rect(inner, inflate, None);
+    if let Some(Prim::Path { .. }) = children.first() {
+        // Chart.js keeps the ring's clip (the inflated outer box) for the background, which
+        // cuts it flush with the edges the ring leaves uninflated (skipped ones).
+        let clip = inflate_bar_rect(outer, inflate, Some(inner));
+        let left = background.x.max(clip.x);
+        let top = background.y.max(clip.y);
+        let right = (background.x + background.w).min(clip.x + clip.w);
+        let bottom = (background.y + background.h).min(clip.y + clip.h);
+        background = BarBounds {
+            x: left,
+            y: top,
+            w: (right - left).max(0.0),
+            h: (bottom - top).max(0.0),
+        };
+    }
+    children.push(rounded_bar_primitive(background, inner_radii, fill));
+    if children.len() == 1 {
+        return children.pop().expect("one child");
+    }
+    Prim::Group {
+        translate_x: 0.0,
+        translate_y: 0.0,
+        clip: None,
+        children,
     }
 }
 
@@ -445,6 +592,22 @@ fn clip_bar_primitive(primitive: Prim, clip: ClipRect) -> Prim {
             stroke,
             stroke_width,
         } => (d, fill, stroke, stroke_width),
+        Prim::Group {
+            translate_x,
+            translate_y,
+            clip: None,
+            children,
+        } if translate_x == 0.0 && translate_y == 0.0 => {
+            return Prim::Group {
+                translate_x,
+                translate_y,
+                clip: None,
+                children: children
+                    .into_iter()
+                    .map(|child| clip_bar_primitive(child, clip))
+                    .collect(),
+            };
+        }
         other => return other,
     };
 
@@ -1834,7 +1997,7 @@ pub(crate) fn horizontal_index_pixel(
     use crate::ir::XPositions;
     use crate::temporal::TemporalScale;
     match &spec.y_positions {
-        XPositions::Category => {
+        XPositions::Category | XPositions::Linear { .. } => {
             let count = spec.categories.len().max(1);
             let first = horizontal_category_position(spec, 0, count, plot_top, plot_bottom).0;
             let second = horizontal_category_position(spec, 1, count, plot_top, plot_bottom).0;
@@ -1876,7 +2039,7 @@ pub(crate) fn horizontal_category_bands(
 
     let count = spec.categories.len().max(1);
     match &spec.y_positions {
-        XPositions::Category => (0..spec.categories.len())
+        XPositions::Category | XPositions::Linear { .. } => (0..spec.categories.len())
             .map(|index| horizontal_category_position(spec, index, count, plot_top, plot_bottom))
             .collect(),
         XPositions::Temporal { unix_millis } => {
@@ -2047,7 +2210,7 @@ fn lay_out_horizontal(
 
     let y_temporal_positions = match &spec.y_positions {
         XPositions::Temporal { unix_millis } => Some(unix_millis.as_slice()),
-        XPositions::Category => None,
+        XPositions::Category | XPositions::Linear { .. } => None,
     };
     // Chart.js axes hold their tick marks inside the label gap; other front ends add them
     // outside (category y axes of those draw none).
@@ -4323,6 +4486,132 @@ mod geom_tests {
         // The axis borders take the grid color.
         assert_eq!(spec.x_axis.border.color, Some(spec.theme.grid_color));
         assert_eq!(spec.y_axis.border.color, Some(spec.theme.grid_color));
+    }
+
+    /// The `(ring, fill)` pairs of bordered bars: the ring path data and the inner fill box.
+    fn bordered_bars(scene: &Scene) -> Vec<(String, crate::ir::Color, BarBounds)> {
+        scene
+            .items
+            .iter()
+            .filter_map(|prim| match prim {
+                Prim::Group { children, .. } => match children.as_slice() {
+                    [
+                        Prim::Path {
+                            d,
+                            fill: Some(ring),
+                            ..
+                        },
+                        Prim::Rect { x, y, w, h, .. },
+                    ] => Some((
+                        d.clone(),
+                        *ring,
+                        BarBounds {
+                            x: *x,
+                            y: *y,
+                            w: *w,
+                            h: *h,
+                        },
+                    )),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn path_numbers(d: &str) -> Vec<f64> {
+        d.split(|c: char| c.is_ascii_alphabetic() || c.is_whitespace())
+            .filter_map(|token| token.parse().ok())
+            .collect()
+    }
+
+    #[test]
+    fn bar_border_is_drawn_inside_the_bar_except_on_its_base() {
+        // Chart.js `BarElement.draw`: a 4 px ring in `borderColor` on every edge but the
+        // skipped `start` (the base), then the background inside it.
+        let json = r##"{"type":"bar","data":{"labels":["a","b"],"datasets":[{"data":[3,5],
+          "borderWidth":4,"borderColor":"#ff0000","backgroundColor":"#00ff00"}]}}"##;
+        let (spec, scene) = scene_for(json);
+        let bars = bordered_bars(&scene);
+        assert_eq!(bars.len(), 2, "{:?}", scene.items);
+        for (d, ring, inner) in &bars {
+            assert_eq!(*ring, spec.series[0].stroke_at(0));
+            let numbers = path_numbers(d);
+            let xs: Vec<f64> = numbers.iter().step_by(2).copied().collect();
+            let ys: Vec<f64> = numbers.iter().skip(1).step_by(2).copied().collect();
+            let left = xs.iter().copied().fold(f64::INFINITY, f64::min);
+            let right = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let top = ys.iter().copied().fold(f64::INFINITY, f64::min);
+            let bottom = ys.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            assert!((inner.x - (left + 4.0)).abs() < 0.01, "{d} {inner:?}");
+            assert!(
+                (inner.x + inner.w - (right - 4.0)).abs() < 0.01,
+                "{d} {inner:?}"
+            );
+            assert!((inner.y - (top + 4.0)).abs() < 0.01, "{d} {inner:?}");
+            // The base edge is skipped: the fill reaches the bottom.
+            assert!((inner.y + inner.h - bottom).abs() < 0.01, "{d} {inner:?}");
+        }
+    }
+
+    #[test]
+    fn horizontal_bar_border_skips_the_left_base_and_caps_at_half_the_bar() {
+        // A 200 px border is limited to half the bar's 256 px thickness on the top and bottom
+        // edges; the left (base) edge is skipped.
+        let json = r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[5],
+          "borderWidth":200}]},"options":{"indexAxis":"y","scales":{"x":{"max":5}}}}"#;
+        let (_, scene) = scene_for(json);
+        let bars = bordered_bars(&scene);
+        let [(d, _, inner)] = bars.as_slice() else {
+            panic!("{:?}", scene.items);
+        };
+        let numbers = path_numbers(d);
+        let xs: Vec<f64> = numbers.iter().step_by(2).copied().collect();
+        let left = xs.iter().copied().fold(f64::INFINITY, f64::min);
+        assert!((inner.x - left).abs() < 0.01, "{d} {inner:?}");
+        // Top and bottom insets meet in the middle: no height left.
+        assert!(inner.h.abs() < 0.01, "{inner:?}");
+    }
+
+    #[test]
+    fn bar_without_border_width_draws_a_plain_box() {
+        let json = r##"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[3],
+          "borderColor":"#ff0000"}]}}"##;
+        let (spec, scene) = scene_for(json);
+        assert!(bordered_bars(&scene).is_empty());
+        let fill = spec.series[0].fill_at(0);
+        assert!(
+            scene
+                .items
+                .iter()
+                .any(|prim| matches!(prim, Prim::Rect { fill: f, .. } if *f == fill))
+        );
+    }
+
+    #[test]
+    fn bordered_bar_with_a_pixel_thickness_inflates_but_stays_flush_with_its_base() {
+        // `barThickness` makes `inflateAmount: "auto"` 0.33: the ring grows 0.33 px on its
+        // three free edges, and the background, clipped to it, stops at the skipped base.
+        let json = r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[3],
+          "borderWidth":2,"barThickness":20}]}}"#;
+        let (_, scene) = scene_for(json);
+        let bars = bordered_bars(&scene);
+        let [(d, _, fill_box)] = bars.as_slice() else {
+            panic!("{:?}", scene.items);
+        };
+        let numbers = path_numbers(d);
+        let xs: Vec<f64> = numbers.iter().step_by(2).copied().collect();
+        let ys: Vec<f64> = numbers.iter().skip(1).step_by(2).copied().collect();
+        let left = xs.iter().copied().fold(f64::INFINITY, f64::min);
+        let right = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let bottom = ys.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        assert!((right - left - 20.66).abs() < 0.01, "{d}");
+        // The inner box (inset 2) grows 0.33 on every side; the base stays at the bar's.
+        assert!((fill_box.w - (16.0 + 0.66)).abs() < 0.01, "{fill_box:?}");
+        assert!(
+            (fill_box.y + fill_box.h - bottom).abs() < 0.01,
+            "{fill_box:?} {d}"
+        );
     }
 
     #[test]

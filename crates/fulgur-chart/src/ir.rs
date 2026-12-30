@@ -234,6 +234,12 @@ pub enum XPositions {
     Temporal {
         unix_millis: Vec<i64>,
     },
+    /// A quantitative position scale of Vega-Lite lines, areas and trails: the value behind
+    /// each category, from left to right: in ascending order, or in descending order if the
+    /// axis is reversed.
+    Linear {
+        values: Vec<f64>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -342,10 +348,12 @@ pub struct DatasetLineStyle {
     /// for: its line passes over them instead of breaking there. A Vega-Lite stacked area has
     /// the value 0 there and draws no point. Empty when every category has a datum.
     pub absent_categories: Vec<bool>,
-    /// Category of each entry of [`Series::values`], in ascending order, for a Vega-Lite
-    /// path that visits a category more than once: `values`, `trail_widths` and
+    /// Category of each entry of [`Series::values`] for a Vega-Lite path that visits a
+    /// category more than once or, with `ordered`, not in ascending order: `values`, `trail_widths` and
     /// `absent_categories` then hold one entry per vertex. Empty when `values` holds one entry per category.
     pub row_categories: Vec<usize>,
+    /// `encoding.order` decides on the order of `row_categories`, not the category domain.
+    pub ordered: bool,
     /// Chart.js point element colors and outline widths (`pointBackgroundColor`, ...).
     pub points: PointMarkerOptions,
     /// Chart.js `borderCapStyle` of the dataset line.
@@ -369,6 +377,7 @@ impl DatasetLineStyle {
             line_width: None,
             absent_categories: Vec::new(),
             row_categories: Vec::new(),
+            ordered: false,
             points: PointMarkerOptions::default(),
             cap: LineCap::default(),
             join: LineJoin::default(),
@@ -505,6 +514,13 @@ pub struct BarGeometryOptions {
     pub ungrouped: bool,
     /// Chart.js `skipNull`: per category, slots skip datasets without a value there.
     pub skip_null: bool,
+    /// Chart.js `borderWidth` of the bars (default 0), drawn inside each bar on the edges
+    /// `borderSkipped` leaves.
+    pub border_width: f64,
+    /// Chart.js `inflateAmount` resolved: `"auto"` is 0.33 px when the bar fills its whole
+    /// slot ratio (`barThickness` set, pixels or `"flex"`, or
+    /// `categoryPercentage * barPercentage == 1`).
+    pub inflate_amount: f64,
 }
 
 /// A chartjs-chart-financial dataset (`candlestick` / `ohlc`), drawn over the floating

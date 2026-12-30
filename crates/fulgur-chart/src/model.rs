@@ -805,6 +805,10 @@ fn compute_axes(spec: &ChartSpec, m: &TextMeasurer) -> Option<(AxisModel, AxisMo
                         &frame.temporal_ticks,
                     )
                 }
+                XPositions::Linear { .. } => frame.x_linear.as_ref().map_or_else(
+                    || category_axis(&spec.categories),
+                    |(ticks, _)| linear_axis(ticks),
+                ),
                 XPositions::Category => category_axis(&spec.categories),
             };
             let y_model = value_axis_model(&spec.y_axis, &frame.ticks, &frame.y_temporal_ticks);
@@ -872,7 +876,7 @@ fn compute_axes(spec: &ChartSpec, m: &TextMeasurer) -> Option<(AxisModel, AxisMo
                     );
                     temporal_axis_with_domain(Some(min as f64), Some(max as f64), &ticks)
                 }
-                XPositions::Category => category_axis(&spec.categories),
+                XPositions::Category | XPositions::Linear { .. } => category_axis(&spec.categories),
             };
             Some((index_axis, value_model, t.ticks.len()))
         }

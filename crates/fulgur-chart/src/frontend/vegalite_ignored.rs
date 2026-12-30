@@ -19,14 +19,29 @@ const LENIENT_MARKS: [&str; 9] = [
 
 /// Reject what `value` or any of its views would silently drop.
 pub(super) fn reject_ignored_data(value: &Value) -> Result<(), String> {
-    visit(value, &mut Vec::new(), "", 0)
+    visit(value, &mut Vec::new(), "", 0, check_unit)
 }
+
+/// The part of [`reject_ignored_data`] that strict mode needs as well: definitions made of
+/// keys it knows, on lines, areas and trails that cannot draw them.
+pub(super) fn reject_undrawn_paths(value: &Value) -> Result<(), String> {
+    visit(value, &mut Vec::new(), "", 0, |object, mark, encoding| {
+        if super::is_ranged_area(object) {
+            return Ok(());
+        }
+        check_path(object, mark, encoding)
+    })
+}
+
+/// Checks one view: its object, its mark and its encoding.
+type UnitCheck = fn(&Map<String, Value>, &str, &Encoding<'_, '_>) -> Result<(), Ignored>;
 
 fn visit<'a>(
     node: &'a Value,
     encodings: &mut Vec<&'a Map<String, Value>>,
     path: &str,
     depth: usize,
+    check: UnitCheck,
 ) -> Result<(), String> {
     let Some(object) = node.as_object() else {
         return Ok(());
@@ -48,7 +63,7 @@ fn visit<'a>(
     if let Some(own) = own {
         encodings.push(own);
     }
-    let result = visit_views(object, encodings, path, depth);
+    let result = visit_views(object, encodings, path, depth, check);
     if own.is_some() {
         encodings.pop();
     }
@@ -60,19 +75,20 @@ fn visit_views<'a>(
     encodings: &mut Vec<&'a Map<String, Value>>,
     path: &str,
     depth: usize,
+    check: UnitCheck,
 ) -> Result<(), String> {
     for operator in ["layer", "hconcat", "vconcat", "concat"] {
         if let Some(children) = object.get(operator).and_then(Value::as_array) {
             for (index, child) in children.iter().enumerate() {
                 let child_path = format!("{}[{index}]", join_path(path, operator));
-                visit(child, encodings, &child_path, depth + 1)?;
+                visit(child, encodings, &child_path, depth + 1, check)?;
             }
         }
     }
     match super::read_mark_name(object) {
         Some(mark) => {
             let encoding = Encoding(encodings);
-            check_unit(object, mark, &encoding)
+            check(object, mark, &encoding)
                 .map_err(|(place, why)| format!("{} {why}", join_path(path, &place)))
         }
         None => Ok(()),
@@ -217,6 +233,62 @@ fn color_is_overridden(object: &Map<String, Value>, encoding: &Encoding<'_, '_>)
 /// Where the ignored definition is, relative to the view, and what is wrong with it.
 type Ignored = (String, String);
 
+fn check_path(
+    object: &Map<String, Value>,
+    mark: &str,
+    encoding: &Encoding<'_, '_>,
+) -> Result<(), Ignored> {
+    let says = |key: &str| encoding.object("x").and_then(|x| x.get(key));
+    if matches!(mark, "line" | "area" | "trail")
+        && says("type").and_then(Value::as_str) == Some("quantitative")
+    {
+        // Two numeric positions leave the direction of a path to `orient`.
+        let orient = object.get("mark").and_then(|mark| mark.get("orient"));
+        if orient.and_then(Value::as_str) == Some("horizontal") {
+            return Err((
+                "mark.orient".into(),
+                format!("\"horizontal\" is not supported on {mark} marks yet"),
+            ));
+        }
+        // Vega-Lite connects along the only binned position.
+        let is_binned = |channel: &str| {
+            encoding
+                .object(channel)
+                .and_then(|channel| channel.get("bin"))
+                .is_some_and(|bin| !bin.is_null() && bin != &Value::Bool(false))
+        };
+        if is_binned("y") {
+            return Err((
+                "encoding.y.bin".into(),
+                format!("with a quantitative x is not supported on {mark} marks yet"),
+            ));
+        }
+        if says("timeUnit").is_some_and(|unit| !unit.is_null()) {
+            return Err((
+                "encoding.x.timeUnit".into(),
+                format!("on a quantitative axis is not supported on {mark} marks yet"),
+            ));
+        }
+        if says("sort").is_some_and(|sort| !sort.is_null() && sort != "ascending") {
+            return Err((
+                "encoding.x.sort".into(),
+                format!("on a quantitative axis is not supported on {mark} marks yet"),
+            ));
+        }
+    }
+    if matches!(mark, "line" | "trail")
+        && encoding
+            .channel("order")
+            .is_some_and(|order| is_ignored(mark, "order", order) && !takes_order(encoding, order))
+    {
+        return Err((
+            "encoding.order".into(),
+            format!("from data is not supported on {mark} marks yet"),
+        ));
+    }
+    Ok(())
+}
+
 fn check_unit(
     object: &Map<String, Value>,
     mark: &str,
@@ -229,6 +301,8 @@ fn check_unit(
         return Ok(());
     }
 
+    check_path(object, mark, encoding)?;
+
     let color_is_overridden = color_is_overridden(object, encoding);
     if let Some(ignored) = encoding.dropped_inheritance(color_is_overridden) {
         return Err(ignored);
@@ -238,7 +312,7 @@ fn check_unit(
             continue;
         };
         if is_ignored(mark, channel, definition)
-            && !(channel == "order" && orders_by_position(encoding, definition))
+            && !(channel == "order" && takes_order(encoding, definition))
         {
             return Err((
                 format!("encoding.{channel}"),
@@ -315,6 +389,15 @@ fn channel_reaches_mark(mark: &str, channel: &str) -> bool {
         "strokeDash" => !matches!(mark, "area" | "trail" | "rect" | "arc"),
         _ => true,
     }
+}
+
+/// Whether `vegalite_path.rs` reads this `order`. It sorts by fields of the data, but not by
+/// ones derived for the channel alone.
+fn takes_order(encoding: &Encoding<'_, '_>, order: &Value) -> bool {
+    orders_by_position(encoding, order)
+        || ["timeUnit", "bin", "aggregate", "condition"]
+            .iter()
+            .all(|key| order.get(*key).is_none_or(Value::is_null))
 }
 
 /// Whether a line's `order` only repeats the order it is drawn in anyway: ascending

@@ -251,6 +251,7 @@ fn build_horizontal(
         ticks: layout.value_ticks.clone(),
         ys: layout.value_scale.clone(),
         xs: None,
+        x_linear: None,
         x_temporal_band_width: None,
         minor_ticks: Vec::new(),
         temporal_ticks: Vec::new(),
@@ -2543,7 +2544,12 @@ mod tests {
             })
             .collect();
         assert_eq!(bars.len(), 2);
-        assert!(bars.iter().all(|width| (*width - 12.0).abs() < 1e-9));
+        // A pixel `barThickness` makes the ruler ratio 1, so `inflateAmount: "auto"` grows
+        // each bar by 0.33 px on both sides.
+        assert!(
+            bars.iter().all(|width| (*width - 12.66).abs() < 1e-9),
+            "{bars:?}"
+        );
     }
 
     #[test]
