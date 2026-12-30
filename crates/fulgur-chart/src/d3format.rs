@@ -236,6 +236,19 @@ impl NumberFormat {
         format
     }
 
+    /// The format of a span that is the one `value`: its step says nothing about the precision.
+    pub(crate) fn for_single(&self, value: f64) -> Self {
+        let mut format = self.clone();
+        if self.kind == 's'
+            && self.default_precision
+            && let Some(exponent) = decimal_exponent(value)
+        {
+            format.kind = 'f';
+            format.si_exponent = Some(exponent.div_euclid(3).clamp(-8, 8) * 3);
+        }
+        format
+    }
+
     /// vega-format's `formatFloat` for the default specifier `,`.
     pub(crate) fn float_default() -> Self {
         Self::parse(",").expect("a valid specifier").for_float()

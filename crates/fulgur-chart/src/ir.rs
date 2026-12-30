@@ -2699,6 +2699,8 @@ pub struct VegaLegendGradient {
     pub tick_count: Option<f64>,
     /// The labeled values instead.
     pub values: Option<Vec<f64>>,
+    /// How the labels are written.
+    pub format: Option<crate::d3format::NumberFormat>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

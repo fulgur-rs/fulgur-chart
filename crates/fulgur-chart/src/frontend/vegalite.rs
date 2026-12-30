@@ -66,6 +66,8 @@ mod expr_functions;
 pub(super) mod facet;
 #[path = "vegalite_field_titles.rs"]
 pub(super) mod field_titles;
+#[path = "vegalite_format_config.rs"]
+pub(super) mod format_config;
 #[path = "vegalite_grid.rs"]
 mod grid;
 #[path = "vegalite_guides.rs"]
@@ -222,10 +224,12 @@ fn parse_prepared_value(
     // Before the time units turn its values into labels.
     path::prepare_orders(&mut value, &mut Vec::new(), 0);
     // config.legend sets the defaults of every legend (vegalite_legend.rs).
-    let legend_config = legend::take_legend_config(&mut value, strict)?;
+    let mut legend_config = legend::take_legend_config(&mut value, strict)?;
+    legend_config.entries.default_format = facets.formats().number_format();
+    facets.formats().write_texts(&mut value);
     legend::check_legend_values(&value)?;
     // config.axis, config.axisX, ... likewise of every axis (vegalite_axis_config.rs).
-    let axis_config = axis_config::AxisConfig::take(&mut value, strict)?;
+    let axis_config = axis_config::AxisConfig::take(&mut value, strict)?.with(facets.formats());
     // config.scale likewise of the position scales (vegalite_scale_config.rs).
     let scale_config = scale_config::ScaleConfig::take(&mut value, strict)?;
     // config.view sizes are for views without a width or height (vegalite_view_size.rs).

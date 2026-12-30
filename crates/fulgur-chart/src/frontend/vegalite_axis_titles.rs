@@ -257,7 +257,8 @@ fn channel_title(
     }
     let end = secondary
         .and_then(|name| Some((name, definition(name)?)))
-        .filter(|_| source.is_none());
+        // Another end may take the place of the derived one.
+        .filter(|(_, end)| source.is_none() || !super::bin::is_derived_end(main, end));
     let end_title = match end {
         Some((name, end)) => own_title(end, name, strict)?,
         None => None,

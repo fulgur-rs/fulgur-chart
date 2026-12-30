@@ -252,3 +252,25 @@ fn a_view_with_derived_bins_does_not_rename_the_fields_of_another() {
     assert_eq!(named("functional", "BIN(a)"), 1);
     assert_eq!(named("functional", "a (binned)"), 1);
 }
+
+#[test]
+fn another_end_in_place_of_a_derived_one_is_named() {
+    let json = r#"{"data":{"values":[{"a":1,"e":5},{"a":9,"e":10}]},"encoding":{"x":{"field":"a","bin":true},"y":{"aggregate":"count"}},"layer":[{"mark":"bar"},{"mark":"bar","encoding":{"x2":{"field":"e"}}}]}"#;
+    assert!(texts(json).contains(&"a (binned), e".to_owned()));
+}
+
+#[test]
+fn a_view_with_time_units_does_not_rename_the_numbers_of_another() {
+    let spec = |style: &str| {
+        format!(
+            r#"{{"config":{{"fieldTitle":"{style}"}},"hconcat":[
+{{"data":{{"values":[{{"d":"2024-01-05"}},{{"d":"2024-02-05"}}]}},"mark":"point","encoding":{{"x":{{"field":"d","timeUnit":"month"}}}}}},
+{{"data":{{"values":[{{"d (month)":1}},{{"d (month)":5}}]}},"mark":"point","encoding":{{"x":{{"field":"d (month)","type":"quantitative"}}}}}}]}}"#
+        )
+    };
+    for (style, derived) in [("plain", "d"), ("functional", "MONTH(d)")] {
+        let texts = texts(&spec(style));
+        let named = |text: &str| texts.iter().filter(|label| *label == text).count();
+        assert_eq!((named(derived), named("d (month)")), (1, 1), "{style}");
+    }
+}
