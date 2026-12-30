@@ -119,7 +119,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             let x = left + width / 2.0;
             let right = left + width;
             let stroke_w = ser.stroke_width;
-            let stroke = ser.stroke_at(i);
+            let stroke = ser.point_stroke_at(i);
 
             let y_q1 = clamped(bp.q1);
             let y_q3 = clamped(bp.q3);
@@ -131,7 +131,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
                     y: box_top,
                     w: width,
                     h: box_bottom - box_top,
-                    fill: ser.fill_at(i),
+                    fill: ser.point_fill_at(i),
                 });
             }
             let y_median = clamped(bp.median);
