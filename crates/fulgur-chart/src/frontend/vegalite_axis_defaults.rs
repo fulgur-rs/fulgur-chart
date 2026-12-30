@@ -56,8 +56,8 @@ pub(super) fn apply_axis_defaults(spec: &mut ChartSpec) {
     }
 }
 
-/// Give the axes of a Cartesian chart Vega's look. `value` is the unit spec: its bins and
-/// `config.axis.grid` decide on the grid lines. `axis` properties are applied afterwards.
+/// Give the axes of a Cartesian chart Vega's look. `value` is the unit spec: its bins
+/// decide on the grid lines. `axis` properties are applied afterwards.
 pub(super) fn apply_axis_look(spec: &mut ChartSpec, value: &Value) {
     if !is_cartesian(&spec.kind) {
         return;
@@ -69,7 +69,6 @@ pub(super) fn apply_axis_look(spec: &mut ChartSpec, value: &Value) {
         mark,
         Some("area" | "circle" | "errorband" | "line" | "point" | "square" | "text" | "trail")
     );
-    let grid_config = value.pointer("/config/axis/grid").and_then(Value::as_bool);
     let (x, y) = quantitative_axes(spec);
     let normalizes = matches!(spec.kind, ChartKind::Bar { .. } | ChartKind::VegaRule(_));
     let temporal_x = matches!(spec.x_positions, XPositions::Temporal { .. });
@@ -106,17 +105,9 @@ pub(super) fn apply_axis_look(spec: &mut ChartSpec, value: &Value) {
         }
         let continuous =
             (continuous || axis.time.is_some()) && axis.ticks.point_labels.is_empty() && !binned;
-        // `config.axis.grid` decides for every axis there is. By default only continuous,
-        // unbinned scales have grid lines.
-        let has_axis = ["field", "datum", "aggregate"].iter().any(|key| {
-            value
-                .pointer(&format!("/encoding/{channel}/{key}"))
-                .is_some_and(|field| !field.is_null())
-        });
-        match grid_config {
-            Some(grid) if has_axis => axis.grid.display = grid,
-            _ if !continuous => axis.grid.display = false,
-            _ => {}
+        // By default only continuous, unbinned scales have grid lines.
+        if !continuous {
+            axis.grid.display = false;
         }
         if points && !continuous && axis.band_padding == BandPadding::default() {
             axis.band_padding = BandPadding::POINT;
@@ -165,6 +156,16 @@ pub(super) fn axis_title(text: String) -> AxisTitle {
         font_style: None,
         chartjs: None,
     }
+}
+
+/// Whether the categories of a discrete axis stand at points instead of filling bands.
+pub(super) fn is_point_scale(axis: &AxisSpec) -> bool {
+    axis.ticks
+        .vega_band
+        .as_deref()
+        .map_or(axis.band_padding == BandPadding::POINT, |band| {
+            band.options.is_point()
+        })
 }
 
 pub(super) fn is_cartesian(kind: &ChartKind) -> bool {

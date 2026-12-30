@@ -496,7 +496,7 @@ pub(super) fn parse_rule_spec(
         }
     }
     let theme = make_theme(top)?;
-    let grid = super::temporal_axis_grid(top, theme.grid_color, theme.text_color)?;
+    let grid = super::temporal_axis_grid(theme.text_color);
     let mut x_axis = make_axis(x_kind, grid.clone());
     let mut y_axis = make_axis(y_kind, grid);
     let width = dimension(top.get("width"), "width")?.unwrap_or(800.0);

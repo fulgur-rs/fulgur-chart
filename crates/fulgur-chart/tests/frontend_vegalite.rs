@@ -1336,10 +1336,14 @@ fn temporal_line_grid_option_rejects_non_boolean_values_in_both_modes() {
         ("[]", "array"),
     ] {
         let json = DOGFOOD_SHAPE.replace(r#""grid":true"#, &format!(r#""grid":{replacement}"#));
-        let expected = format!("config.axis.grid must be a boolean, got {value_type}");
+        let expected = if value_type == "object" {
+            "config.axis.grid with a condition or a signal is not supported yet"
+        } else {
+            "config.axis.grid must be a boolean"
+        };
         for strict in [false, true] {
             match vegalite::parse(&json, strict) {
-                Err(err) => assert_eq!(err, expected, "strict={strict}"),
+                Err(err) => assert_eq!(err, expected, "strict={strict}, {value_type}"),
                 Ok(_) => panic!("strict={strict}: expected exact error: {expected}"),
             }
         }
@@ -1699,11 +1703,6 @@ fn strict_categorical_line_rejects_temporal_only_options() {
         "encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"y","type":"quantitative"}}
     }"#;
     for (needle, replacement, expected) in [
-        (
-            r#""mark":{"type":"line"}"#,
-            r#""mark":{"type":"line"},"config":{"axis":{"gridOpacity":0.5}}"#,
-            "config",
-        ),
         (
             r#""y":{"field":"y","type":"quantitative"}"#,
             r#""y":{"field":"y","type":"quantitative"},"color":{"field":"group","type":"nominal","title":"group"}"#,

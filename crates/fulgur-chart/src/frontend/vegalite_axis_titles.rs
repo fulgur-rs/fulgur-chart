@@ -91,15 +91,15 @@ impl AxisTitles {
         }
     }
 
-    pub(super) fn apply_x(&self, spec: &mut ChartSpec) {
+    pub(super) fn apply_x(&self, spec: &mut ChartSpec, config: Option<&Value>) {
         if axis_defaults::is_cartesian(&spec.kind) {
-            self.x.apply(&mut spec.x_axis);
+            self.x.apply(&mut spec.x_axis, config);
         }
     }
 
-    pub(super) fn apply_y(&self, spec: &mut ChartSpec) {
+    pub(super) fn apply_y(&self, spec: &mut ChartSpec, config: Option<&Value>) {
         if axis_defaults::is_cartesian(&spec.kind) {
-            self.y.apply(&mut spec.y_axis);
+            self.y.apply(&mut spec.y_axis, config);
         }
     }
 }
@@ -154,8 +154,15 @@ impl ChannelTitle {
         }
     }
 
-    fn apply(&self, axis: &mut AxisSpec) {
-        let text = self.text();
+    /// `config` is the title that `config.axis` and its like set: it takes the place of the
+    /// default ones.
+    fn apply(&self, axis: &mut AxisSpec, config: Option<&Value>) {
+        let text = match config {
+            Some(title) if !self.is_explicit() && *self != Self::Absent => {
+                title.as_str().map(str::to_owned)
+            }
+            _ => self.text(),
+        };
         let color = axis.title.take().and_then(|title| title.color);
         axis.title = text.filter(|text| !text.is_empty()).map(|text| {
             let mut title = axis_defaults::axis_title(text);
