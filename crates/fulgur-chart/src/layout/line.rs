@@ -355,6 +355,20 @@ fn is_absent(series: &crate::ir::Series, category: usize) -> bool {
     common::absent_categories(series).get(category) == Some(&true)
 }
 
+/// The stack offsets that apply to one dataset: none when its value scale does not stack
+/// it (Chart.js `isStacked` is per scale), so it keeps its own values, gaps and spanGaps.
+fn own_offsets<'a>(
+    spec: &ChartSpec,
+    series_index: usize,
+    offsets: Option<&'a [Vec<(f64, f64)>]>,
+) -> Option<&'a [Vec<(f64, f64)>]> {
+    offsets.filter(|_| {
+        spec.series
+            .get(series_index)
+            .is_some_and(|series| spec.series_value_stacked(series))
+    })
+}
+
 fn stacked_source_value_is_valid(
     spec: &ChartSpec,
     series: &crate::ir::Series,
@@ -397,9 +411,10 @@ fn rendered_line_segments(
     let axis_frame = frame.for_value_axis(series.value_axis);
     let frame: &common::Frame = &axis_frame;
     let is_log = spec.value_axis(series.value_axis).scale_kind == crate::ir::ScaleKind::Logarithmic;
+    let own = own_offsets(spec, series_index, offsets);
     let valid: Vec<(f64, f64, usize)> = (0..spec.categories.len())
         .filter_map(|category| {
-            if offsets.is_some() && !stacked_source_value_is_valid(spec, series, category) {
+            if own.is_some() && !stacked_source_value_is_valid(spec, series, category) {
                 return None;
             }
             let x = if let Some(index_position) = index_position {
@@ -409,7 +424,7 @@ fn rendered_line_segments(
             } else {
                 common::line_x(spec, frame, category)
             };
-            let y = if let Some(offsets) = offsets {
+            let y = if let Some(offsets) = own {
                 plotted_pixel(
                     series,
                     offsets.get(series_index)?.get(category)?.1,
@@ -574,13 +589,14 @@ pub fn line_points(
         };
         for i in 0..ser.expected_values(spec.categories.len()) {
             let x = common::line_x(spec, frame, ser.category_of(i));
+            let offsets = own_offsets(spec, sidx, offsets.as_deref());
             if offsets.is_some() && !stacked_source_value_is_valid(spec, ser, i) {
                 continue;
             }
             if is_absent(ser, i) {
                 continue;
             }
-            let plot_y = if let Some(offsets) = &offsets {
+            let plot_y = if let Some(offsets) = offsets {
                 offsets[sidx][i].1 // far
             } else {
                 let Some(&v) = ser.values.get(i) else {
@@ -973,7 +989,7 @@ fn span_gap_target_values(
     let absent = common::absent_categories(series);
     // A value-stacked line also passes over categories it has no datum for, so its
     // drawn (stacked) points are bridged there too.
-    let span_gaps = series.span_gaps && offsets.is_none();
+    let span_gaps = series.span_gaps && own_offsets(spec, series_index, offsets).is_none();
     if series.series_type != crate::ir::SeriesType::Line || !(span_gaps || absent.contains(&true)) {
         return None;
     }
@@ -1090,7 +1106,7 @@ fn series_y_at(
     if series.series_type != crate::ir::SeriesType::Line {
         return None;
     }
-    let value = if let Some(offsets) = offsets {
+    let value = if let Some(offsets) = own_offsets(spec, series_index, offsets) {
         if !stacked_source_value_is_valid(spec, series, category) {
             return None;
         }
@@ -1761,6 +1777,8 @@ pub(crate) fn build_checked_with_limits(
     let mut values_escape: std::collections::HashMap<usize, bool> =
         std::collections::HashMap::new();
     for (si, ser) in spec.series.iter().enumerate() {
+        // Datasets the scale does not stack keep their own values (Chart.js `isStacked`).
+        let own = own_offsets(spec, si, offsets.as_deref());
         // Each series maps through its own value axis.
         let frame = base_frame.for_value_axis(ser.value_axis);
         let is_log =
@@ -1780,7 +1798,7 @@ pub(crate) fn build_checked_with_limits(
                     return None;
                 }
                 let x = common::line_x(spec, &frame, ser.category_of(i));
-                if let Some(offsets) = &offsets {
+                if let Some(offsets) = own {
                     if !stacked_source_value_is_valid(spec, ser, i) {
                         return None;
                     }
@@ -1866,7 +1884,7 @@ pub(crate) fn build_checked_with_limits(
                         let bottom: Vec<(f64, f64)> = seg
                             .iter()
                             .map(|&(x, _, cat)| {
-                                let base = offsets.as_ref().map_or(baseline_y, |offsets| {
+                                let base = own.map_or(baseline_y, |offsets| {
                                     frame.ys.map(common::clip_axis_value(
                                         offsets[si][cat].0,
                                         &frame.ticks,
@@ -1890,7 +1908,7 @@ pub(crate) fn build_checked_with_limits(
                         }
                         AreaPoints::Stepped(points) => append_area_points(&mut d, points),
                     };
-                    if let Some(offsets) = &offsets {
+                    if let Some(offsets) = own {
                         // far 辺(area_points 経由)と同じ step_mode を near 辺にも適用する。
                         // 揃えないと Before/After/Middle で上下辺の形状が食い違う
                         // (現行 parser は stacked area に step_mode を設定しないため到達不能だが、
@@ -2129,7 +2147,7 @@ pub(crate) fn build_checked_with_limits(
                             continue;
                         }
                     } else {
-                        let plot_y = offsets
+                        let plot_y = own
                             .as_ref()
                             .map(|offsets| offsets[si][cat].1)
                             .or_else(|| ser.values.get(cat).copied());
@@ -2196,7 +2214,7 @@ pub(crate) fn build_checked_with_limits(
                 || source_axis.ticks.min_set
                 || source_axis.ticks.max_set;
             let target = ser.area_fill.as_ref().map(|fill| &fill.target);
-            (source_hard && offsets.is_some())
+            (source_hard && own.is_some())
                 || axis_escapes(ser.value_axis)
                 || match target {
                     // A target dataset maps through its own value axis.
@@ -2231,7 +2249,7 @@ pub(crate) fn build_checked_with_limits(
             label_targets.extend(valid.iter().filter_map(|&(x, _, index)| {
                 let radius = ser.marker_radius_at(index).unwrap_or(MARKER_R).max(0.0);
                 // Out-of-range points keep their label where the point would be.
-                let value = match &offsets {
+                let value = match own {
                     Some(offsets) => offsets[si][index].1,
                     None => ser.values[index],
                 };
@@ -2561,6 +2579,60 @@ mod tests {
         let cache = new_span_gap_cache(&nulls);
         let target = stack_target_y(&nulls, &frame, 1, 1, Some(&cache), None).unwrap();
         assert_eq!(target, frame.plot_bottom);
+    }
+
+    #[test]
+    fn datasets_on_an_unstacked_scale_keep_their_own_values() {
+        // `y1` stacks, `y` does not: a `y` dataset keeps its null gaps, its spanGaps
+        // bridge and its own range, like on a chart that stacks nothing.
+        let spec = chartjs::parse(
+            r#"{"type":"line","data":{"labels":["a","b","c"],"datasets":[
+              {"data":[2,null,2],"spanGaps":true},
+              {"data":[5,5,5],"fill":"stack"},
+              {"data":[1,2,3],"yAxisID":"y1"},
+              {"data":[1,1,1],"yAxisID":"y1"}]},
+              "options":{"scales":{"y":{"stacked":false,"min":0,"max":10},
+                "y1":{"stacked":true,"position":"right"}}}}"#,
+            false,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let frame = common::compute(&spec, &m);
+        let offsets = stack_offsets(&spec);
+        let cache = new_span_gap_cache(&spec);
+        let target = stack_target_y(&spec, &frame, 1, 1, Some(&cache), Some(&offsets)).unwrap();
+        assert!((target - frame.ys.map(2.0)).abs() < 1e-9, "{target}");
+        assert_eq!(series_y_at(&spec, &frame, 0, 1, Some(&offsets)), None);
+        // `y1` still stacks: the second line sits on the first.
+        let top = series_y_at(&spec, &frame, 3, 2, Some(&offsets)).unwrap();
+        let y1 = frame.for_value_axis(1);
+        assert!((top - y1.ys.map(4.0)).abs() < 1e-9, "{top}");
+
+        // An unstacked scale with no value keeps its suggested range (Chart.js 10..20).
+        let empty = chartjs::parse(
+            r#"{"type":"line","data":{"labels":["a","b"],"datasets":[
+              {"data":[null,null]},{"data":[3,4],"yAxisID":"y1"},{"data":[1,2],"yAxisID":"y1"}]},
+              "options":{"scales":{"y":{"stacked":false,"suggestedMin":10,"suggestedMax":20},
+                "y1":{"stacked":true,"position":"right"}}}}"#,
+            false,
+        )
+        .unwrap();
+        let (min, max) = common::value_domain_on(&empty, empty.value_axis(0), 0);
+        assert_eq!((min, max), (10.0, 20.0));
+
+        // Scatter points on an unstacked scale keep their own range (Chart.js 100..200).
+        let points = chartjs::parse(
+            r#"{"type":"line","data":{"labels":["a","b","c"],"datasets":[
+              {"data":[1,2,3],"yAxisID":"y1"},{"data":[1,1,1],"yAxisID":"y1"},
+              {"type":"scatter","data":[{"x":"a","y":100},{"x":"b","y":200}]}]},
+              "options":{"scales":{"y":{"stacked":false},
+                "y1":{"stacked":true,"position":"right"}}}}"#,
+            false,
+        )
+        .unwrap();
+        let axis = points.series[2].value_axis;
+        let (min, max) = common::value_domain_on(&points, points.value_axis(axis), axis);
+        assert_eq!((min, max), (100.0, 200.0));
     }
 
     #[test]

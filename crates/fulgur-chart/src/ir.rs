@@ -3100,6 +3100,11 @@ pub struct ValueAxes {
     /// Side of `ChartSpec::y_axis`.
     pub primary_side: AxisSide,
     pub extra: Vec<ExtraValueAxis>,
+    /// Chart.js `stacked` of each value scale, by value axis index (0 is `y_axis`). Chart.js
+    /// stacks per scale (`isStacked`): `Some(flag)` decides for the datasets drawn on the
+    /// scale, and `None` stacks only datasets that name a `stack` id. Empty when every scale
+    /// follows the chart-wide stacking flag.
+    pub stacked: Vec<Option<bool>>,
 }
 
 impl ChartSpec {
@@ -3111,6 +3116,38 @@ impl ChartSpec {
                 .extra
                 .get(k - 1)
                 .map_or(&self.y_axis, |extra| &extra.axis),
+        }
+    }
+
+    /// Whether `series` accumulates onto the other series of its stack: the chart-wide
+    /// stacking flag, refined per value scale when [`ValueAxes::stacked`] is given, and by
+    /// the stack id when the value scale leaves `stacked` unset (`implicit_value_stacks`).
+    pub fn series_value_stacked(&self, series: &Series) -> bool {
+        let (stacked, implicit) = match self.kind {
+            ChartKind::Bar {
+                value_stacked,
+                implicit_value_stacks,
+                ..
+            }
+            | ChartKind::Mixed {
+                value_stacked,
+                implicit_value_stacks,
+                ..
+            } => (value_stacked, implicit_value_stacks),
+            ChartKind::Line { stacked, .. } => (stacked, false),
+            _ => (false, false),
+        };
+        if !stacked {
+            return false;
+        }
+        let per_scale = self
+            .value_axes
+            .as_ref()
+            .and_then(|axes| axes.stacked.get(series.value_axis).copied());
+        match per_scale {
+            Some(Some(flag)) => flag,
+            Some(None) => series.stack.is_some(),
+            None => !(implicit && series.stack.is_none()),
         }
     }
 

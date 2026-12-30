@@ -93,24 +93,15 @@ pub(crate) struct MiddleStacks {
     group_count: usize,
     /// `(top, bottom)` series per `category * group_count + group`.
     ends: Vec<(Option<usize>, Option<usize>)>,
-    implicit: bool,
 }
 
 impl MiddleStacks {
     /// `None` unless some bar dataset uses `"middle"` on a stacked value scale.
     pub(crate) fn of(spec: &ChartSpec) -> Option<Self> {
-        let (value_stacked, implicit) = match spec.kind {
-            crate::ir::ChartKind::Bar {
-                value_stacked,
-                implicit_value_stacks,
-                ..
-            }
-            | crate::ir::ChartKind::Mixed {
-                value_stacked,
-                implicit_value_stacks,
-                ..
-            } => (value_stacked, implicit_value_stacks),
-            _ => (false, false),
+        let value_stacked = match spec.kind {
+            crate::ir::ChartKind::Bar { value_stacked, .. }
+            | crate::ir::ChartKind::Mixed { value_stacked, .. } => value_stacked,
+            _ => false,
         };
         let uses_middle = spec.series.iter().any(|ser| {
             ser.bar_geometry
@@ -139,7 +130,6 @@ impl MiddleStacks {
             groups,
             group_count,
             ends,
-            implicit,
         })
     }
 
@@ -155,7 +145,7 @@ impl MiddleStacks {
         let ser = spec.series.get(series)?;
         let geometry = ser.bar_geometry?;
         if geometry.border_skipped != Some(crate::ir::BarBorderSkipped::Middle)
-            || (self.implicit && ser.stack.is_none())
+            || !spec.series_value_stacked(ser)
         {
             return None;
         }
@@ -5311,6 +5301,37 @@ mod geom_tests {
         // The skipNull bar takes half the category and overlaps the second bar's quarter
         // slot; Chart.js paints datasets last to first, so the first stays on top.
         assert!(position(1) < position(0));
+    }
+
+    #[test]
+    fn each_value_scale_keeps_its_own_stacked_setting() {
+        // Chart.js 4.6.2: `y` stacks a and b; `y1` sets `stacked: false`, so c and d both
+        // stand on the baseline (both scales span 0..5).
+        let spec = chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["A"],"datasets":[
+              {"data":[3]},{"data":[2]},
+              {"data":[5],"yAxisID":"y1"},{"data":[1],"yAxisID":"y1"}]},
+              "options":{"scales":{"y":{"stacked":true},
+              "y1":{"position":"right","stacked":false}}}}"#,
+            true,
+        )
+        .unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let frame = super::super::common::compute(&spec, &m);
+        let boxes = vertical_bar_boxes(&spec, &frame);
+        let by_series = |series: usize| boxes.iter().find(|b| b.series == series).unwrap();
+        let (a, b, c, d) = (by_series(0), by_series(1), by_series(2), by_series(3));
+        let bottom = |bar: &BarBox| bar.y + bar.h;
+        assert!((bottom(b) - a.y).abs() < 1e-9, "b stacks on a");
+        assert!(
+            (bottom(c) - bottom(a)).abs() < 1e-9,
+            "c stands on the baseline"
+        );
+        assert!(
+            (bottom(d) - bottom(a)).abs() < 1e-9,
+            "d stands on the baseline"
+        );
+        assert!((d.h * 5.0 - c.h).abs() < 1e-6, "d is not lifted by c");
     }
 
     #[test]
