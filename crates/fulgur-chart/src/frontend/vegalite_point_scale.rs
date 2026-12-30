@@ -11,13 +11,15 @@ use std::collections::HashMap;
 use serde_json::{Map, Value};
 
 use super::sort;
-use crate::ir::{ChartSpec, ScaleKind, TimeOptions};
+use crate::ir::{ChartSpec, ScaleKind, TimeOptions, VegaFixedPosition};
 
 /// What [`take_point_axes`] rewrote, to finish on the parsed chart.
 #[derive(Debug, Default)]
 pub(super) struct PointAxes {
     x: Option<PointAxis>,
     y: Option<PointAxis>,
+    /// The ranges of stacks on x and y.
+    ranges: [Option<(f64, f64)>; 2],
     /// The bins behind a rewritten x.
     pub(super) x_bins: Option<BinFields>,
 }
@@ -41,6 +43,8 @@ impl BinFields {
 enum PointAxis {
     Discrete(Vec<String>),
     Temporal,
+    /// No scale: every mark stands at this place.
+    Fixed(VegaFixedPosition),
     Binned {
         bins: Bins,
         /// `bin` cut them here, rather than the data itself.
@@ -102,17 +106,54 @@ fn bin_ends<'a>(encoding: &'a Map<String, Value>, channel: &str) -> Option<(&'a 
         .then_some((start.get("field")?.as_str()?, end.get("field")?.as_str()?))
 }
 
-/// Forget the bins of a point-like unit, for the strict check of composed views.
-pub(in crate::frontend) fn strip_bins(value: &mut Value) {
-    let channels = value.as_object().map_or(&[][..], binned_channels);
-    let Some(encoding) = value.get_mut("encoding").and_then(Value::as_object_mut) else {
-        return;
+/// Forget the bins and the places without a scale of a point-like unit, for the strict check
+/// of composed views.
+pub(in crate::frontend) fn strip_places(value: &mut Value) -> Result<(), String> {
+    let Some(top) = value.as_object_mut() else {
+        return Ok(());
     };
+    let channels = binned_channels(top);
+    if stands_at_places(top) {
+        super::detail::forget_detail(top)?;
+        let places = match top.get("encoding").and_then(Value::as_object) {
+            Some(encoding) => [
+                ("x", fixed_position(top, encoding, "x")?),
+                ("y", fixed_position(top, encoding, "y")?),
+            ],
+            None => return Ok(()),
+        };
+        if let Some(Value::Object(mark)) = top.get_mut("mark") {
+            mark.remove("x");
+            mark.remove("y");
+        }
+        if let Some(Value::Object(encoding)) = top.get_mut("encoding") {
+            for (channel, _) in places.iter().filter(|(_, place)| place.is_some()) {
+                encoding.remove(*channel);
+            }
+        }
+    }
+    let Some(encoding) = value.get_mut("encoding").and_then(Value::as_object_mut) else {
+        return Ok(());
+    };
+    for channel in ["x", "y"] {
+        if let Some(Value::Object(definition)) = encoding.get_mut(channel) {
+            super::point_stack::take_range(definition);
+        }
+    }
     for channel in channels {
         if bin_ends(encoding, channel).is_some() {
             forget_bin(encoding, channel);
         }
     }
+    Ok(())
+}
+
+/// Whether the mark needs no scale to have a position.
+fn stands_at_places(top: &Map<String, Value>) -> bool {
+    matches!(
+        super::read_mark_name(top),
+        Some("point" | "circle" | "square" | "text")
+    )
 }
 
 fn forget_bin(encoding: &mut Map<String, Value>, channel: &str) {
@@ -125,7 +166,7 @@ fn forget_bin(encoding: &mut Map<String, Value>, channel: &str) {
 /// The position channels on which the mark stands in the middle of its bins.
 fn binned_channels(top: &Map<String, Value>) -> &'static [&'static str] {
     match super::read_mark_name(top) {
-        Some("point" | "circle" | "square") => &["x", "y"],
+        Some("point" | "circle" | "square" | "text") => &["x", "y"],
         Some("line" | "trail") => &["x"],
         Some("area") if !super::is_ranged_area(top) => &["x"],
         _ => &[],
@@ -138,10 +179,14 @@ pub(super) fn take_point_axes(
     top: &mut Map<String, Value>,
     limits: &crate::guard::InputLimits,
 ) -> Result<PointAxes, String> {
-    let positions = matches!(
-        super::read_mark_name(top),
-        Some("point" | "circle" | "square" | "text")
-    );
+    let positions = stands_at_places(top);
+    if positions {
+        super::detail::forget_detail(top)?;
+    }
+    let ranges = ["x", "y"].map(|channel| {
+        let definition = top.get_mut("encoding")?.get_mut(channel)?.as_object_mut()?;
+        super::point_stack::take_range(definition)
+    });
     let binned_channels = binned_channels(top);
     if !positions && binned_channels.is_empty() {
         return Ok(PointAxes::default());
@@ -152,7 +197,12 @@ pub(super) fn take_point_axes(
     let orders = sort::CategoryOrders::from_encoding(encoding, None)?;
     let mut plans = Vec::new();
     let mut binned = Vec::new();
+    let mut fixed = Vec::new();
     for channel in ["x", "y"] {
+        if positions && let Some(place) = fixed_position(top, encoding, channel)? {
+            fixed.push((channel, place));
+            continue;
+        }
         if binned_channels.contains(&channel)
             && let Some((start, end)) = bin_ends(encoding, channel)
         {
@@ -186,8 +236,16 @@ pub(super) fn take_point_axes(
             _ => {}
         }
     }
-    if plans.is_empty() && binned.is_empty() {
-        return Ok(PointAxes::default());
+    if positions && let Some(Value::Object(mark)) = top.get_mut("mark") {
+        // The places have been read, and the fields of x and y win over them.
+        mark.remove("x");
+        mark.remove("y");
+    }
+    if plans.is_empty() && binned.is_empty() && fixed.is_empty() {
+        return Ok(PointAxes {
+            ranges,
+            ..PointAxes::default()
+        });
     }
 
     let records: Vec<Map<String, Value>> = match top.get("data").and_then(|data| data.get("values"))
@@ -198,7 +256,10 @@ pub(super) fn take_point_axes(
             .collect(),
         _ => Vec::new(),
     };
-    let mut axes = PointAxes::default();
+    let mut axes = PointAxes {
+        ranges,
+        ..PointAxes::default()
+    };
     let mut rewrites: Vec<(&str, String, String, Rewrite)> = Vec::new();
     for (channel, start, end, derived, range) in binned {
         let bins = range.or_else(|| Bins::of(records.iter(), &start, &end));
@@ -222,6 +283,14 @@ pub(super) fn take_point_axes(
             target,
             Rewrite::Middle(BinFields { start, end }),
         ));
+    }
+    for (channel, place) in fixed {
+        let target = synthetic_field(&records, channel);
+        match channel {
+            "x" => axes.x = Some(PointAxis::Fixed(place)),
+            _ => axes.y = Some(PointAxis::Fixed(place)),
+        }
+        rewrites.push((channel, String::new(), target, Rewrite::Nothing));
     }
     for (channel, field, discrete) in plans {
         // Write positions to a field of their own: `color`, `text` or the other position
@@ -258,6 +327,10 @@ pub(super) fn take_point_axes(
                 continue;
             };
             for (_, field, target, rewrite) in &rewrites {
+                if matches!(rewrite, Rewrite::Nothing) {
+                    row.insert(target.clone(), Value::from(0));
+                    continue;
+                }
                 let Some(value) = row
                     .get(field.as_str())
                     .filter(|value| !value.is_null())
@@ -271,6 +344,7 @@ pub(super) fn take_point_axes(
                         indexes.get(label.as_str()).map(|index| *index as f64)
                     }
                     Rewrite::Middle(bins) => bins.middle(row),
+                    Rewrite::Nothing => None,
                     Rewrite::Millis => Some(temporal_millis(&value, field, row_index)?),
                 };
                 if let Some(number) = number.and_then(serde_json::Number::from_f64) {
@@ -281,8 +355,12 @@ pub(super) fn take_point_axes(
     }
     if let Some(Value::Object(encoding)) = top.get_mut("encoding") {
         for (channel, _, target, rewrite) in &rewrites {
-            if matches!(rewrite, Rewrite::Middle(_)) {
-                forget_bin(encoding, channel);
+            match rewrite {
+                Rewrite::Middle(_) => forget_bin(encoding, channel),
+                Rewrite::Nothing => {
+                    encoding.insert((*channel).to_owned(), Value::Object(Map::new()));
+                }
+                _ => {}
             }
             if let Some(Value::Object(definition)) = encoding.get_mut(*channel) {
                 definition.insert("field".into(), Value::from(target.as_str()));
@@ -293,6 +371,50 @@ pub(super) fn take_point_axes(
         }
     }
     Ok(axes)
+}
+
+/// Where a point-like mark stands on a `channel` without a scale: at its `value`, else at
+/// the property of the mark, else in the middle of the view.
+fn fixed_position(
+    top: &Map<String, Value>,
+    encoding: &Map<String, Value>,
+    channel: &str,
+) -> Result<Option<VegaFixedPosition>, String> {
+    let end = if channel == "x" { "width" } else { "height" };
+    let parse = |value: &Value, path: String| match value {
+        Value::String(name) if name == end => Ok(VegaFixedPosition::End),
+        value => value
+            .as_f64()
+            .filter(|pixels| pixels.is_finite())
+            .map(VegaFixedPosition::Pixels)
+            .ok_or_else(|| format!("{path} must be a number or \"{end}\"")),
+    };
+    let of_mark = match top.get("mark").and_then(|mark| mark.get(channel)) {
+        None | Some(Value::Null) => VegaFixedPosition::Middle,
+        Some(value) => parse(value, format!("mark.{channel}"))?,
+    };
+    match encoding.get(channel) {
+        None | Some(Value::Null) => {
+            // The mark has a place after all, but not one that is known here.
+            let other = ["longitude", "latitude", "theta", "radius"]
+                .into_iter()
+                .find(|other| encoding.get(*other).is_some_and(|other| !other.is_null()));
+            match other {
+                Some(other) => Err(format!(
+                    "encoding.{other} is not supported on {} marks yet",
+                    super::read_mark_name(top).unwrap_or("these")
+                )),
+                None => Ok(Some(of_mark)),
+            }
+        }
+        Some(Value::Object(object))
+            if object.contains_key("value") && !object.contains_key("field") =>
+        {
+            super::check_object(object, &["value"], &format!("encoding.{channel}"))?;
+            parse(&object["value"], format!("encoding.{channel}.value")).map(Some)
+        }
+        Some(_) => Ok(None),
+    }
 }
 
 /// A field name no record uses, holding a channel's numeric positions.
@@ -309,6 +431,8 @@ enum Rewrite {
     Index(HashMap<String, usize>),
     /// The middle of the bin.
     Middle(BinFields),
+    /// The channel has no field.
+    Nothing,
     Millis,
 }
 
@@ -321,6 +445,7 @@ fn temporal_millis(value: &Value, field: &str, row: usize) -> Result<f64, String
 impl PointAxes {
     /// Label the rewritten axes of the parsed chart.
     pub(super) fn apply(&mut self, spec: &mut ChartSpec) {
+        [spec.x_axis.ticks.vega_range, spec.y_axis.ticks.vega_range] = self.ranges;
         for (axis, plan) in [
             (&mut spec.x_axis, &mut self.x),
             (&mut spec.y_axis, &mut self.y),
@@ -346,6 +471,7 @@ impl PointAxes {
                     axis.time.get_or_insert_with(TimeOptions::default);
                     axis.begin_at_zero = false;
                 }
+                Some(PointAxis::Fixed(place)) => axis.ticks.vega_fixed = Some(*place),
                 None => {}
             }
         }

@@ -30,13 +30,13 @@ pub(crate) fn build(spec: &crate::ir::ChartSpec, measurer: &TextMeasurer) -> Sce
             VegaTextAlign::Center => Anchor::Middle,
             VegaTextAlign::Right => Anchor::End,
         };
-        // Following lines sit `line_height` below the first, along the rotated text.
+        // `dx` and `dy` turn with the text, and each line sits `line_height` below the last.
         let (sin, cos) = mark.angle.unwrap_or(0.0).to_radians().sin_cos();
         for (line_index, line) in mark.text.split('\n').enumerate() {
-            let offset = mark.line_height * line_index as f64;
+            let (dx, dy) = (mark.dx, mark.dy + mark.line_height * line_index as f64);
             scene.items.push(Prim::StyledText(Box::new(StyledText {
-                x: x + mark.dx - offset * sin,
-                y: y + mark.dy + offset * cos,
+                x: x + mark.offset[0] + dx * cos - dy * sin,
+                y: y + mark.offset[1] + dx * sin + dy * cos,
                 size: mark.size,
                 anchor,
                 fill: mark.fill,

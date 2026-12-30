@@ -21,7 +21,7 @@ use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[path = "vegalite_aggregate.rs"]
-mod aggregate;
+pub(super) mod aggregate;
 #[path = "vegalite_arc.rs"]
 mod arc;
 #[path = "vegalite_arc_text.rs"]
@@ -80,6 +80,8 @@ pub(super) mod missing;
 pub(in crate::frontend) mod path;
 #[path = "vegalite_point_scale.rs"]
 pub(super) mod point_scale;
+#[path = "vegalite_point_stack.rs"]
+pub(in crate::frontend) mod point_stack;
 #[path = "vegalite_repeat.rs"]
 mod repeat;
 #[path = "vegalite_rule.rs"]
@@ -259,6 +261,7 @@ fn parse_prepared_value(
     }
     // An explicit fill / stroke value replaces the color encoding (vegalite_mark.rs).
     mark::drop_overridden_color(&mut value);
+    aggregate::write_position_types(&mut value);
     // The view size and the shape and stroke domains read the drawn records
     // (vegalite_missing.rs). Aggregates read the raw ones, so with them the records stay
     // until those are resolved, and only the view size looks ahead.
@@ -437,9 +440,15 @@ fn resolve_drawn_records(
     if is_ranged_bar_or_rect(top) {
         rule::drop_unbinned_records(top, max_records)?;
     }
+    text::reject_ends(top)?;
+    let stack = point_stack::take_stack(top)?;
     aggregate::apply_encoding_aggregate(top, max_records)?;
     channels::evaluate_conditions(top, strict, color_time_keys)?;
-    missing::normalize_missing_values(top, max_records)
+    missing::normalize_missing_values(top, max_records)?;
+    if let Some(stack) = stack {
+        stack.apply(top, color_time_keys)?;
+    }
+    Ok(())
 }
 
 pub(super) fn preflight_composition_unit(
@@ -2964,21 +2973,48 @@ fn stack_by_fields<'a>(
     encoding: &'a Map<String, Value>,
     measure: &str,
 ) -> impl Iterator<Item = &'a str> {
-    let field_of = |channel: &str| encoding.get(channel)?.get("field")?.as_str();
-    let placed_by = if measure == "x" {
-        [field_of("y"), field_of("yOffset")]
-    } else {
-        [field_of("x"), field_of("xOffset")]
+    let field_of = |channel: &str| {
+        let channel = encoding.get(channel)?;
+        // The result of an aggregate is another field.
+        channel
+            .get("field")
+            .filter(|_| !is_aggregate(channel))?
+            .as_str()
     };
-    encoding
+    let placed_by = if measure == "x" {
+        ["y", "yOffset"]
+    } else {
+        ["x", "xOffset"]
+    };
+    // The stacked field itself places no stack.
+    let measured = field_of(measure);
+    let placed_by =
+        placed_by.map(|channel| field_of(channel).filter(|_| field_of(channel) != measured));
+    // In the order of Vega-Lite, which sorts the stack by them.
+    const CHANNELS: [&str; 18] = [
+        "color",
+        "fill",
+        "stroke",
+        "time",
+        "opacity",
+        "fillOpacity",
+        "strokeOpacity",
+        "strokeWidth",
+        "strokeDash",
+        "size",
+        "angle",
+        "shape",
+        "order",
+        "text",
+        "detail",
+        "key",
+        "href",
+        "url",
+    ];
+    CHANNELS
         .iter()
-        .filter(|(channel, _)| {
-            !matches!(
-                channel.as_str(),
-                "x" | "y" | "x2" | "y2" | "xOffset" | "yOffset" | "theta" | "radius" | "tooltip"
-            )
-        })
-        .flat_map(|(_, binding)| match binding {
+        .filter_map(|channel| encoding.get(*channel))
+        .flat_map(|binding| match binding {
             Value::Array(bindings) => bindings.as_slice(),
             binding => std::slice::from_ref(binding),
         })
