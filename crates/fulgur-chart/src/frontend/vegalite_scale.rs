@@ -262,7 +262,11 @@ impl PositionScales {
             set_scale(axis, scale, zero, vega.nice && !bounded)
                 .and_then(|()| bins.map_or(Ok(()), |bins| cover_bins(axis, bins)))
                 .map_err(|error| format!("encoding.{channel}.scale {error}"))?;
-            check_log_domain(spec, channel)?;
+            // Views that share a scale are checked once it is merged.
+            if !composed {
+                let domains = super::super::vegalite_composition::parsed_leaf_domains(spec);
+                check_log_domain(spec, &domains, channel)?;
+            }
         }
         super::path::follow_axis(spec);
         Ok(())
@@ -271,7 +275,11 @@ impl PositionScales {
 
 /// A log scale has no place for zero, nor for numbers of both signs. Vega draws nothing
 /// sensible then.
-pub(in crate::frontend) fn check_log_domain(spec: &ChartSpec, channel: &str) -> Result<(), String> {
+pub(in crate::frontend) fn check_log_domain(
+    spec: &ChartSpec,
+    domains: &crate::ir::VegaLeafScaleDomains,
+    channel: &str,
+) -> Result<(), String> {
     let axis = if channel == "x" {
         &spec.x_axis
     } else {
@@ -292,8 +300,11 @@ pub(in crate::frontend) fn check_log_domain(spec: &ChartSpec, channel: &str) -> 
              set encoding.{channel}.stack to null"
         ));
     }
-    let domains = super::super::vegalite_composition::parsed_leaf_domains(spec);
-    let domain = if channel == "x" { domains.x } else { domains.y };
+    let domain = if channel == "x" {
+        &domains.x
+    } else {
+        &domains.y
+    };
     check_log_ends(domain.as_ref(), axis.min, axis.max)
         .map_err(|error| format!("encoding.{channel}.{error}"))
 }
@@ -301,22 +312,6 @@ pub(in crate::frontend) fn check_log_domain(spec: &ChartSpec, channel: &str) -> 
 /// Whether a log scale takes any number, as it has a domain of its own and clamps to it.
 fn clamps_to(clamp: bool, min: Option<f64>, max: Option<f64>) -> bool {
     clamp && matches!((min, max), (Some(min), Some(max)) if min * max.signum() > 0.0)
-}
-
-/// Checks the data and explicit bounds of all views that share a log scale.
-pub(in crate::frontend) fn check_shared_log_domain(
-    data: &crate::ir::VegaScaleDomain,
-    scale: &VegaScaleSpec,
-) -> Result<(), String> {
-    if !matches!(scale.curve(), VegaScaleCurve::Log { .. }) {
-        return Ok(());
-    }
-    let (first, last) = scale.domain.unzip();
-    let (min, max) = (scale.domain_min.or(first), scale.domain_max.or(last));
-    if clamps_to(scale.clamp == Some(true), min, max) {
-        return Ok(());
-    }
-    check_log_ends(Some(data), min, max)
 }
 
 fn check_log_ends(

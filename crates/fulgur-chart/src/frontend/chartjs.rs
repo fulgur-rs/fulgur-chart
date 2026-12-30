@@ -691,6 +691,10 @@ struct RawDataset {
     /// Chart.js index scale id. Only the single x scale is supported.
     #[serde(rename = "xAxisID", default)]
     x_axis_id: Option<String>,
+    /// Chart.js dataset `indexAxis`; read only to resolve which scale a point chart's
+    /// leading line dataset makes a category scale.
+    #[serde(rename = "indexAxis", default)]
+    index_axis: Option<serde_json::Value>,
     #[serde(rename = "categoryPercentage", default)]
     category_percentage: Option<f64>,
     #[serde(rename = "barPercentage", default)]
@@ -4355,6 +4359,58 @@ fn check_canvas_options(canvas: &CanvasOptions) -> Result<(), String> {
     Ok(())
 }
 
+/// Chart.js `mergeScaleConfig` fills an unconfigured scale from the datasets' type defaults
+/// in order, and the first one wins (`mergeIf`). So a scatter / bubble chart whose first
+/// dataset is a line gets the line's category `x` (`_index_`), not the linear default of
+/// its own type. Such a chart is drawn exactly as a line chart whose other datasets keep
+/// the root type, so it is rewritten into one.
+fn line_first_point_chart_as_line(raw: &mut RawSpec) {
+    // A configured `x` takes the root type's linear default first (the scale loop of
+    // `mergeScaleConfig` runs before the dataset one), unless it names its own type.
+    let scales = raw.options.scales.as_ref();
+    let x_stays_linear = scales
+        .and_then(|scales| scales.x.as_ref())
+        .is_some_and(|x| x.r#type.as_deref() != Some("category"));
+    let line_first = raw.data.datasets.first().is_some_and(|dataset| {
+        dataset.dataset_type.as_deref() == Some("line")
+            && matches!(dataset.x_axis_id.as_deref(), None | Some("x"))
+            && dataset
+                .index_axis
+                .as_ref()
+                .is_none_or(|axis| axis.as_str() != Some("y"))
+    });
+    // Points on a bar/line chart do not support these yet; such a chart keeps the point
+    // chart's own layout rather than failing.
+    let unsupported_value_scale = scales.is_some_and(|scales| {
+        let special =
+            |kind: Option<&str>| matches!(kind, Some("logarithmic" | "time" | "timeseries"));
+        scales
+            .y
+            .as_ref()
+            .is_some_and(|y| special(y.r#type.as_deref()) || y.stacked == Some(true))
+            || scales.others.values().any(|axis| {
+                special(axis.get("type").and_then(|kind| kind.as_str()))
+                    || axis.get("stacked") == Some(&serde_json::Value::Bool(true))
+            })
+    }) || raw
+        .data
+        .datasets
+        .iter()
+        .any(|dataset| dataset.stack.is_some());
+    if !matches!(raw.chart_type.as_str(), "scatter" | "bubble")
+        || !line_first
+        || x_stays_linear
+        || unsupported_value_scale
+        || raw.options.index_axis.as_deref() == Some("y")
+    {
+        return;
+    }
+    let root = std::mem::replace(&mut raw.chart_type, "line".to_owned());
+    for dataset in &mut raw.data.datasets {
+        dataset.dataset_type.get_or_insert_with(|| root.clone());
+    }
+}
+
 fn parse_chart(
     input: ChartJsInput<'_>,
     header: InputHeader,
@@ -4416,6 +4472,7 @@ fn parse_chart(
         input
     };
     let mut raw: RawSpec = input.deserialize()?;
+    line_first_point_chart_as_line(&mut raw);
 
     // 積み上げ判定: chart.js は配置(dodge/同スロット)と値累積を独立した軸で制御する。
     // index 軸の stacked → placement_stacked(棒の配置)

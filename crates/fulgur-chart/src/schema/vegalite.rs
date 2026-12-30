@@ -2919,6 +2919,62 @@ fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     T::deserialize(deserializer).map(Some)
 }
 
+/// Adds the members that set the defaults of position axes to a `config`: all axes, those
+/// of a channel or a side, and those of a kind of scale.
+macro_rules! config_with_axes {
+    ($(#[$meta:meta])* pub struct $name:ident { $($members:tt)* }) => {
+        $(#[$meta])*
+        pub struct $name {
+            $($members)*
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub axis: Option<Box<VlAxisConfig>>,
+            #[serde(rename = "axisBand", skip_serializing_if = "Option::is_none")]
+            pub axis_band: Option<Box<VlAxisConfig>>,
+            #[serde(rename = "axisBottom", skip_serializing_if = "Option::is_none")]
+            pub axis_bottom: Option<Box<VlAxisConfig>>,
+            #[serde(rename = "axisDiscrete", skip_serializing_if = "Option::is_none")]
+            pub axis_discrete: Option<Box<VlAxisConfig>>,
+            #[serde(rename = "axisLeft", skip_serializing_if = "Option::is_none")]
+            pub axis_left: Option<Box<VlAxisConfig>>,
+            #[serde(rename = "axisPoint", skip_serializing_if = "Option::is_none")]
+            pub axis_point: Option<Box<VlAxisConfig>>,
+            #[serde(rename = "axisQuantitative", skip_serializing_if = "Option::is_none")]
+            pub axis_quantitative: Option<Box<VlAxisConfig>>,
+            #[serde(rename = "axisRight", skip_serializing_if = "Option::is_none")]
+            pub axis_right: Option<Box<VlAxisConfig>>,
+            #[serde(rename = "axisTemporal", skip_serializing_if = "Option::is_none")]
+            pub axis_temporal: Option<Box<VlAxisConfig>>,
+            #[serde(rename = "axisTop", skip_serializing_if = "Option::is_none")]
+            pub axis_top: Option<Box<VlAxisConfig>>,
+            #[serde(rename = "axisX", skip_serializing_if = "Option::is_none")]
+            pub axis_x: Option<Box<VlAxisConfig>>,
+            #[serde(rename = "axisXBand", skip_serializing_if = "Option::is_none")]
+            pub axis_x_band: Option<Box<VlAxisConfig>>,
+            #[serde(rename = "axisXDiscrete", skip_serializing_if = "Option::is_none")]
+            pub axis_x_discrete: Option<Box<VlAxisConfig>>,
+            #[serde(rename = "axisXPoint", skip_serializing_if = "Option::is_none")]
+            pub axis_x_point: Option<Box<VlAxisConfig>>,
+            #[serde(rename = "axisXQuantitative", skip_serializing_if = "Option::is_none")]
+            pub axis_x_quantitative: Option<Box<VlAxisConfig>>,
+            #[serde(rename = "axisXTemporal", skip_serializing_if = "Option::is_none")]
+            pub axis_x_temporal: Option<Box<VlAxisConfig>>,
+            #[serde(rename = "axisY", skip_serializing_if = "Option::is_none")]
+            pub axis_y: Option<Box<VlAxisConfig>>,
+            #[serde(rename = "axisYBand", skip_serializing_if = "Option::is_none")]
+            pub axis_y_band: Option<Box<VlAxisConfig>>,
+            #[serde(rename = "axisYDiscrete", skip_serializing_if = "Option::is_none")]
+            pub axis_y_discrete: Option<Box<VlAxisConfig>>,
+            #[serde(rename = "axisYPoint", skip_serializing_if = "Option::is_none")]
+            pub axis_y_point: Option<Box<VlAxisConfig>>,
+            #[serde(rename = "axisYQuantitative", skip_serializing_if = "Option::is_none")]
+            pub axis_y_quantitative: Option<Box<VlAxisConfig>>,
+            #[serde(rename = "axisYTemporal", skip_serializing_if = "Option::is_none")]
+            pub axis_y_temporal: Option<Box<VlAxisConfig>>,
+        }
+    };
+}
+
+config_with_axes! {
 /// The `config` members every unit mark takes.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -2937,7 +2993,9 @@ pub struct VlUnitConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub legend: Option<Box<VlLegendConfig>>,
 }
+}
 
+config_with_axes! {
 /// The `config` members a layered or concatenated spec takes.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -2970,6 +3028,7 @@ pub struct VlCompositionConfig {
     /// Those of a facet without `row` and `column`.
     #[serde(rename = "headerFacet", skip_serializing_if = "Option::is_none")]
     pub header_facet: Option<Box<VlHeader>>,
+}
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -6483,6 +6542,7 @@ pub struct VlCategoricalAreaYChannel {
     pub title: Option<Option<VlAxisTitleText>>,
 }
 
+config_with_axes! {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlConfig {
@@ -6493,11 +6553,11 @@ pub struct VlConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub view: Option<VlViewConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub axis: Option<VlAxisConfig>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub tick: Option<VlTickConfig>,
 }
+}
 
+config_with_axes! {
 /// The `config` of a whole chart, which also holds the defaults of its legends.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -6509,11 +6569,10 @@ pub struct VlChartConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub view: Option<VlViewConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub axis: Option<VlAxisConfig>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub tick: Option<VlTickConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub legend: Option<Box<VlLegendConfig>>,
+}
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -6592,12 +6651,179 @@ pub struct VlUnitViewConfig {
     pub step: Option<f64>,
 }
 
+/// `config.axis` and the like: the defaults of position axes, which `encoding.<x|y>.axis`
+/// overrides.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct VlAxisConfig {
+    /// No effect on a static image.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aria: Option<bool>,
+    /// No effect on a static image.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Leave out the axes of channels without an `axis`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disable: Option<bool>,
+    /// `null` removes the titles that come from field names.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "axis_number_schema")]
+    pub band_position: Option<serde_json::Number>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub domain: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub domain_color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub domain_dash: Option<Vec<f64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "opacity_schema")]
+    pub domain_opacity: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "axis_length_schema")]
+    pub domain_width: Option<serde_json::Number>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub grid: Option<bool>,
-    #[schemars(range(min = 0.0, max = 1.0))]
-    pub grid_opacity: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grid_color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grid_dash: Option<Vec<f64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "opacity_schema")]
+    pub grid_opacity: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "axis_length_schema")]
+    pub grid_width: Option<serde_json::Number>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_align: Option<VlAxisTextAlign>,
+    /// Degrees; any angle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "axis_number_schema")]
+    pub label_angle: Option<serde_json::Number>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_baseline: Option<VlAxisTextBaseline>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_bound: Option<VlSwitchOrNumber>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_flush: Option<VlSwitchOrNumber>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "axis_number_schema")]
+    pub label_flush_offset: Option<serde_json::Number>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_font: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "positive_font_size_schema")]
+    pub label_font_size: Option<serde_json::Number>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_font_style: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_font_weight: Option<VlFontWeight>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "axis_length_schema")]
+    pub label_limit: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "axis_number_schema")]
+    pub label_offset: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "opacity_schema")]
+    pub label_opacity: Option<serde_json::Number>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_overlap: Option<VlLabelOverlap>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "axis_number_schema")]
+    pub label_padding: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "axis_number_schema")]
+    pub label_separation: Option<serde_json::Number>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub labels: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "axis_number_schema")]
+    pub max_extent: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "axis_number_schema")]
+    pub min_extent: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "axis_number_schema")]
+    pub offset: Option<serde_json::Number>,
+    /// `bottom` or `top` for x, `left` or `right` for y.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub orient: Option<VlAxisOrient>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "axis_number_schema")]
+    pub position: Option<serde_json::Number>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tick_band: Option<VlTickBand>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tick_color: Option<String>,
+    /// About how many ticks a continuous axis has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "tick_count_schema")]
+    pub tick_count: Option<serde_json::Number>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tick_dash: Option<Vec<f64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "axis_length_schema")]
+    pub tick_min_step: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "axis_number_schema")]
+    pub tick_offset: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "opacity_schema")]
+    pub tick_opacity: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "axis_length_schema")]
+    pub tick_size: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "axis_length_schema")]
+    pub tick_width: Option<serde_json::Number>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ticks: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_align: Option<VlAxisTextAlign>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_anchor: Option<VlTitleAnchor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "axis_number_schema")]
+    pub title_angle: Option<serde_json::Number>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_baseline: Option<VlAxisTextBaseline>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_font: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "positive_font_size_schema")]
+    pub title_font_size: Option<serde_json::Number>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_font_style: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_font_weight: Option<VlFontWeight>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "axis_length_schema")]
+    pub title_limit: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "opacity_schema")]
+    pub title_opacity: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "axis_number_schema")]
+    pub title_padding: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "axis_number_schema")]
+    pub title_x: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "axis_number_schema")]
+    pub title_y: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "axis_number_schema")]
+    pub zindex: Option<serde_json::Number>,
 }
 
 // ────────────────────────────────────────────────

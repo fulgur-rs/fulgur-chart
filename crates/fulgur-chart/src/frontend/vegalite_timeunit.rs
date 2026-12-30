@@ -466,6 +466,9 @@ pub(in crate::frontend) struct ColorTimeKeys {
     x_fields: HashSet<String>,
     /// The nodes whose views were split up into facets later.
     pub(in crate::frontend) facets: super::facet::Facets,
+    /// The defaults of the position axes, which have nothing to do with time units but go
+    /// to the same places.
+    pub(in crate::frontend) axes: super::axis_config::AxisConfig,
     /// The field each derived one comes from, and what Vega-Lite calls the derived one.
     sources: HashMap<String, (String, String)>,
     /// The budget for the tests of the conditions of the whole spec.

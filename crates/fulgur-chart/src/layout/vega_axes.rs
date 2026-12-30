@@ -280,6 +280,9 @@ pub(crate) struct ViewAxis<'a> {
     pub(crate) horizontal: bool,
     /// On the top or right side of the view.
     pub(crate) opposite: bool,
+    /// A layer moved the axis to this side. Vega-Lite still aligns turned labels for the
+    /// side it was meant for.
+    moved: bool,
     pub(crate) grid: bool,
     /// Distance from the view, beyond the `offset` of the axis.
     pub(crate) outwards: f64,
@@ -356,13 +359,14 @@ fn view_axes<'a>(spec: &'a ChartSpec, m: &TextMeasurer) -> Option<(Vec<ViewAxis<
                 scale: scale?,
                 horizontal,
                 opposite: false,
+                moved: false,
                 grid: true,
                 outwards: 0.0,
             };
             (!axis.look().absent && !axis.look().disabled).then_some(axis)
         })
         .map(|mut axis| {
-            axis.opposite = axis.look().opposite == Some(true);
+            axis.opposite = axis.look().starts_opposite();
             axis
         })
         .collect::<Vec<_>>();
@@ -413,15 +417,29 @@ pub(super) fn with_layer_axes(
             })
         })
         .collect();
+    let moved = [moved_axes(&owners[0], true), moved_axes(&owners[1], false)];
+    let is_moved = |axis: usize, index: usize| {
+        let place = owners[axis]
+            .iter()
+            .position(|owner| std::ptr::eq(*owner, leaves[index]));
+        place.is_some_and(|place| moved[axis][place])
+    };
     let specs: Vec<(usize, ChartSpec)> = used
         .into_iter()
-        .map(|index| (index, canvas(leaves[index])))
+        .map(|index| {
+            let mut spec = canvas(leaves[index]);
+            if is_moved(0, index) {
+                spec.x_axis.change_sides();
+            }
+            if is_moved(1, index) {
+                spec.y_axis.change_sides();
+            }
+            (index, spec)
+        })
         .collect();
     let mut axes: Vec<ViewAxis<'_>> = Vec::new();
-    for (owners, horizontal) in owners.iter().zip([true, false]) {
-        // How many axes there are on the default side and on the other one, and how far
-        // those drawn there reach.
-        let mut counts = [0usize; 2];
+    for ((owners, moved), horizontal) in owners.iter().zip(&moved).zip([true, false]) {
+        // How far the axes on the default side and on the other one reach.
         let mut reach = [0.0_f64; 2];
         for (order, owner) in owners.iter().enumerate() {
             let Some((_, spec)) = specs
@@ -442,6 +460,7 @@ pub(super) fn with_layer_axes(
                 scale: scale.moved(from, plot, horizontal),
                 horizontal,
                 opposite: false,
+                moved: false,
                 grid: true,
                 outwards: 0.0,
             };
@@ -449,11 +468,8 @@ pub(super) fn with_layer_axes(
                 // The next ones still are not the first, whose grid shows.
                 continue;
             }
-            axis.opposite = axis
-                .look()
-                .opposite
-                .unwrap_or(counts[0] > 0 && counts[0] > counts[1]);
-            counts[usize::from(axis.look().opposite == Some(true))] += 1;
+            axis.moved = moved[order];
+            axis.opposite = axis.look().starts_opposite() != axis.moved;
             axis.grid = order == 0 || axis.look().grid_set;
             if axis.look().offset == 0.0 {
                 // Vega-Lite draws the axes of one side over each other. Here each further
@@ -523,6 +539,27 @@ fn axis_owners(layer: &VegaLayerNode, horizontal: bool) -> Vec<&crate::ir::VegaC
     } else {
         owners.collect()
     }
+}
+
+/// Which of the axes of a layer move to their other side, as Vega-Lite does while there are
+/// more on the side they start on.
+fn moved_axes(owners: &[&crate::ir::VegaCompositionLeaf], horizontal: bool) -> Vec<bool> {
+    let default = VegaAxisLook::default();
+    let mut counts = [0usize; 2];
+    owners
+        .iter()
+        .map(|leaf| {
+            let look = axis_of(&leaf.spec, horizontal).ticks.vega_look.as_deref();
+            let look = look.unwrap_or(&default);
+            if look.disabled {
+                return false;
+            }
+            let side = usize::from(look.starts_opposite());
+            let moved = look.opposite.is_none() && counts[side] > counts[1 - side];
+            counts[side] += 1;
+            moved
+        })
+        .collect()
 }
 
 impl AxisScale {
@@ -909,15 +946,20 @@ pub(crate) fn grid_lines(axis: &ViewAxis<'_>, plot: PlotRect) -> Vec<Prim> {
     }
     let look = axis.look();
     let color = grid.color.unwrap_or(axis.spec.theme.grid_color);
+    let away = if axis.horizontal == axis.opposite {
+        -look.grid_offset
+    } else {
+        look.grid_offset
+    };
     let lines = axis
         .ticks(plot)
         .marks
         .into_iter()
         .map(|at| {
             let (start, end) = if axis.horizontal {
-                ((at, plot.top), (at, plot.bottom))
+                ((at, plot.top + away), (at, plot.bottom + away))
             } else {
-                ((plot.left, at), (plot.right, at))
+                ((plot.left + away, at), (plot.right + away, at))
             };
             line(start, end, color, grid.line_width, &look.grid_dash)
         })
@@ -1152,12 +1194,17 @@ fn place_labels(
         Some(VegaLabelFlush::Within(distance)) => Some(distance),
         None => (horizontal && continuous).then_some(DEFAULT_FLUSH),
     };
+    // Vega-Lite chooses for turned labels before a layer moves the axis, Vega for others.
+    let meant = match look.angle {
+        Some(_) => look.opposite.unwrap_or(axis.opposite != axis.moved),
+        None => axis.opposite,
+    };
     let align = look
         .align
-        .or_else(|| default_align(look.angle, horizontal, axis.opposite));
+        .or_else(|| default_align(look.angle, horizontal, meant));
     let baseline = look
         .baseline
-        .or_else(|| default_baseline(look.angle, horizontal, axis.opposite));
+        .or_else(|| default_baseline(look.angle, horizontal, meant));
     // -1 at the start of the axis, 1 at its end.
     let end_of = |at: f64| {
         let Some(distance) = flush else { return 0 };
@@ -1230,7 +1277,8 @@ fn place_labels(
     });
     let bounds: Vec<Bounds> = labels.iter().map(|label| label.bounds).collect();
     let mut shown = visible(&bounds, overlap, look.separation);
-    if let Some(bound) = look.bound {
+    // Vega drops labels out of bounds only while it looks for overlaps.
+    if let Some(bound) = look.bound.filter(|_| overlap != VegaLabelOverlap::Off) {
         let position = axis.look().position;
         for (shown, label) in shown.iter_mut().zip(&bounds) {
             let (start, end) = if horizontal {

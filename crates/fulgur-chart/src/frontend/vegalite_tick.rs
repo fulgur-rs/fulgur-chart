@@ -279,7 +279,7 @@ pub(super) fn parse_tick_spec(
         }
     }
 
-    let grid = super::temporal_axis_grid(top, theme.grid_color, theme.text_color)?;
+    let grid = super::temporal_axis_grid(theme.text_color);
     let mut x_axis = make_axis(x_channel.as_ref(), grid.clone());
     let mut y_axis = make_axis(y_channel.as_ref(), grid);
     // A tick is as long as a band of the axis it runs along.

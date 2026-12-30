@@ -1472,6 +1472,41 @@ fn tiny_log_domains_have_log_ticks() {
 }
 
 #[test]
+fn subnormal_numbers_keep_their_place_on_a_log_scale() {
+    for sign in ["", "-"] {
+        let values = format!(
+            r#"[{{"a":"A","b":{sign}1e-310}},{{"a":"B","b":{sign}1e-309}},{{"a":"C","b":{sign}1e-308}}]"#
+        );
+        let marks = centers_y(&curved(&values, r#"{"type":"log","nice":false}"#, "{}"));
+        for pair in marks.windows(2) {
+            assert!(
+                ((pair[0] - pair[1]).abs() - 100.0).abs() < 1e-6,
+                "{marks:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn layers_merge_their_log_scales_before_the_domain_is_checked() {
+    let layered = |second: &str| {
+        let view = |scale: &str| {
+            format!(
+                r#"{{"mark":"point","encoding":{{"x":{{"field":"a","type":"nominal"}},"y":{{"field":"b","type":"quantitative","scale":{scale}}}}}}}"#
+            )
+        };
+        format!(
+            r#"{{"data":{{"values":[{{"a":"A","b":0}},{{"a":"B","b":50}}]}},"layer":[{},{}]}}"#,
+            view(r#"{"type":"log","domain":[1,100]}"#),
+            view(second)
+        )
+    };
+    parse_both(&layered(r#"{"type":"log","clamp":true}"#));
+    let error = vegalite::parse(&layered(r#"{"type":"log"}"#), false).unwrap_err();
+    assert!(error.contains("above zero"), "{error}");
+}
+
+#[test]
 fn log_axes_limit_their_ticks() {
     let y = value_axis(&curved(
         r#"[{"a":"A","b":1e-307},{"a":"B","b":1e307}]"#,
