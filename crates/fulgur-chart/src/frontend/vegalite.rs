@@ -1200,6 +1200,7 @@ fn parse_unit_after_aggregate(
             scale_kind: ScaleKind::Linear,
             time: None,
             ticks: AxisTickOptions::default(),
+            top: false,
         },
         y_axis: AxisSpec {
             title: None,
@@ -1226,6 +1227,7 @@ fn parse_unit_after_aggregate(
             scale_kind: ScaleKind::Linear,
             time: None,
             ticks: AxisTickOptions::default(),
+            top: false,
         },
         legend: if temporal_line && color_field.is_some() {
             LegendPos::Right
@@ -1527,6 +1529,7 @@ fn geoshape_axis_spec() -> AxisSpec {
         scale_kind: ScaleKind::Linear,
         time: None,
         ticks: AxisTickOptions::default(),
+        top: false,
     }
 }
 

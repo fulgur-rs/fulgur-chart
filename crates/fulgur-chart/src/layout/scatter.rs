@@ -1481,6 +1481,7 @@ mod tests {
                 scale_kind: ScaleKind::Linear,
                 time: None,
                 ticks: crate::ir::AxisTickOptions::default(),
+                top: false,
             },
             y_axis: AxisSpec {
                 title: None,
@@ -1496,6 +1497,7 @@ mod tests {
                 scale_kind: ScaleKind::Linear,
                 time: None,
                 ticks: crate::ir::AxisTickOptions::default(),
+                top: false,
             },
             legend: LegendPos::None,
             legend_options: crate::ir::LegendOptions::default(),

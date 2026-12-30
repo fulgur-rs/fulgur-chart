@@ -3673,6 +3673,7 @@ mod tests {
             scale_kind: ScaleKind::Linear,
             time: None,
             ticks: crate::ir::AxisTickOptions::default(),
+            top: false,
         };
         ChartSpec {
             kind: ChartKind::Line {
