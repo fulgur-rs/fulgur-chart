@@ -17,8 +17,9 @@
 //! The properties are taken out of the mark before it is parsed and applied to the parsed
 //! chart. Ranged (`x2` / `y2`) specs keep their own mark handling.
 
+use super::channels::{Number, Paint, RecordColor, RecordStyle, RecordStyles};
 use crate::color::parse_color;
-use crate::ir::{ChartSpec, Color};
+use crate::ir::{ChartKind, ChartSpec, Color, DatasetLineStyle, PointMarkerOptions};
 use serde_json::{Map, Value};
 
 /// Vega-Lite's default opacity of `point`, `circle`, `square` and `tick` marks.
@@ -26,6 +27,12 @@ pub(in crate::frontend) const DEFAULT_SYMBOL_OPACITY: f64 = 0.7;
 
 /// Vega's default `strokeWidth` of symbol marks.
 pub(in crate::frontend) const DEFAULT_SYMBOL_STROKE_WIDTH: f64 = 2.0;
+
+/// Vega-Lite's default `size` of symbol marks, in square pixels.
+const DEFAULT_SYMBOL_SIZE: f64 = 30.0;
+
+/// Vega's own default `size` of symbols, where Vega-Lite's does not apply.
+const VEGA_SYMBOL_SIZE: f64 = 64.0;
 
 /// Whether a mark is filled when `mark.filled` is not given.
 fn filled_by_default(mark: &str) -> bool {
@@ -81,6 +88,8 @@ fn supported_keys(mark: &str) -> Option<&'static [&'static str]> {
             "strokeOpacity",
             "strokeWidth",
             "filled",
+            "size",
+            "angle",
         ],
         _ => return None,
     })
@@ -116,6 +125,9 @@ pub(in crate::frontend) struct MarkStyle {
     stroke_opacity: Option<f64>,
     stroke_width: Option<f64>,
     filled: Option<bool>,
+    /// The area of a symbol, and its turn in degrees.
+    size: Option<f64>,
+    angle: Option<f64>,
     /// `fill` / `stroke` came from an encoding value, which wins over a color field
     /// (Vega-Lite drops the color encoding then), unlike the mark property.
     fill_encoded: bool,
@@ -197,7 +209,14 @@ pub(in crate::frontend) fn color_is_overridden(value: &Value) -> bool {
             .and_then(|encoding| encoding.get(channel))
             .and_then(Value::as_object)
             .is_some_and(|def| {
-                def.len() == 1 && def.get("value").is_some_and(|value| !value.is_null())
+                let is_constant =
+                    def.len() == 1 && def.get("value").is_some_and(|value| !value.is_null());
+                // A condition may stand alone or next to the constant.
+                let is_conditional = def
+                    .get("condition")
+                    .is_some_and(|condition| !condition.is_null())
+                    && def.keys().all(|key| key == "condition" || key == "value");
+                is_constant || is_conditional
             })
 }
 
@@ -280,6 +299,19 @@ pub(in crate::frontend) fn take_mark_style(value: &mut Value) -> Result<MarkStyl
         Some(Value::Bool(filled)) => Some(*filled),
         Some(_) => return Err("mark.filled must be a boolean".to_string()),
     };
+    let number = |key: &str| match taken.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => value
+            .as_f64()
+            .filter(|value| value.is_finite())
+            .map(Some)
+            .ok_or_else(|| format!("mark.{key} must be a number")),
+    };
+    style.size = number("size")?;
+    if style.size.is_some_and(|size| !(0.0..=1e8).contains(&size)) {
+        return Err("mark.size must be a number from 0 to 100000000".to_string());
+    }
+    style.angle = number("angle")?.map(|angle| angle.rem_euclid(360.0));
     take_encoding_values(top, encoding_keys(style.mark).unwrap_or(keys), &mut style)?;
     Ok(style)
 }
@@ -296,7 +328,11 @@ fn take_encoding_values(
         return Ok(());
     };
     let mut values = Map::new();
-    for key in keys.iter().filter(|key| **key != "filled") {
+    for key in keys
+        .iter()
+        // vegalite_channels.rs reads the last two.
+        .filter(|key| !matches!(**key, "filled" | "size" | "angle"))
+    {
         let is_value_def = encoding
             .get(*key)
             .and_then(Value::as_object)
@@ -365,7 +401,26 @@ fn stroke_width(taken: &Map<String, Value>, scope: &str) -> Result<Option<f64>, 
 }
 
 /// Apply the style taken by [`take_mark_style`] to the parsed chart.
-pub(in crate::frontend) fn apply_mark_style(spec: &mut ChartSpec, style: MarkStyle) {
+/// `records` holds the looks of single points and bars.
+pub(in crate::frontend) fn apply_mark_style(
+    spec: &mut ChartSpec,
+    style: MarkStyle,
+    records: &RecordStyles,
+) {
+    // The series are tagged with their place at parsing.
+    let tagged = !records.is_empty() && matches!(spec.kind, ChartKind::Bar { .. });
+    let parsed_as: Vec<usize> = spec
+        .series
+        .iter_mut()
+        .enumerate()
+        .map(|(index, series)| {
+            if tagged {
+                std::mem::take(&mut series.color_index_offset)
+            } else {
+                index
+            }
+        })
+        .collect();
     if style.mark.is_empty() {
         return;
     }
@@ -417,7 +472,35 @@ pub(in crate::frontend) fn apply_mark_style(spec: &mut ChartSpec, style: MarkSty
     let overlay_alpha = style.encoding_opacity.unwrap_or(1.0);
     let area = style.mark == "area";
     let point_alpha = overlay_alpha * style.encoding_fill_opacity.unwrap_or(1.0);
-    for series in &mut spec.series {
+    let default_width = if records.bare_stroke_width {
+        1.0
+    } else {
+        DEFAULT_SYMBOL_STROKE_WIDTH
+    };
+    if symbol
+        && (style.size.is_some() || records.bare_size || matches!(spec.kind, ChartKind::Bubble))
+    {
+        // The points without a size of their own.
+        let default = if records.bare_size {
+            VEGA_SYMBOL_SIZE
+        } else {
+            DEFAULT_SYMBOL_SIZE
+        };
+        let radius = style.size.unwrap_or(default).sqrt() / 2.0;
+        for point in spec.series.iter_mut().flat_map(|series| &mut series.points) {
+            point.r.get_or_insert(radius);
+        }
+        if matches!(spec.kind, ChartKind::Scatter) {
+            spec.kind = ChartKind::Bubble;
+        }
+    }
+    // The mark's own `fill` or `stroke` wins over its `color` on the side that color paints.
+    let painted_color = if filled { style.fill } else { style.stroke };
+    let default_color = painted_color
+        .or(color)
+        .or(style.color)
+        .or_else(|| spec.theme.palette.first().copied());
+    for (series, parsed_as) in spec.series.iter_mut().zip(parsed_as) {
         // The overlays' own color: the encoding's (a color field, `encoding.color.value`),
         // never the mark's `color` / `fill` / `stroke`.
         let overlay_color = style
@@ -449,7 +532,7 @@ pub(in crate::frontend) fn apply_mark_style(spec: &mut ChartSpec, style: MarkSty
             series.stroke_width = if filled && style.stroke.is_none() {
                 0.0
             } else {
-                style.stroke_width.unwrap_or(DEFAULT_SYMBOL_STROKE_WIDTH)
+                style.stroke_width.unwrap_or(default_width)
             };
         } else if let Some(width) = style.stroke_width {
             series.stroke_width = width;
@@ -472,6 +555,24 @@ pub(in crate::frontend) fn apply_mark_style(spec: &mut ChartSpec, style: MarkSty
             point.a *= point_alpha as f32;
             series.point_fill = Some(point);
         }
+        let looks = Looks {
+            symbol,
+            filled,
+            outlined: symbol && (!filled || style.stroke.is_some()),
+            painted_color,
+            default_color,
+            opacity: (
+                style.opacity.unwrap_or(default_opacity),
+                style.opacity.unwrap_or(stroke_default_opacity),
+            ),
+            fill_opacity: style.fill_opacity.unwrap_or(1.0),
+            stroke_opacity: style.stroke_opacity.unwrap_or(1.0),
+            stroke_width: style.stroke_width.unwrap_or(default_width),
+            angle: style.angle.unwrap_or(0.0),
+        };
+        if looks.apply(series, records.of_series(parsed_as)) {
+            continue;
+        }
         scale_alpha(
             &mut series.fill,
             if line { stroke_alpha } else { fill_alpha },
@@ -485,6 +586,124 @@ pub(in crate::frontend) fn apply_mark_style(spec: &mut ChartSpec, style: MarkSty
             },
         );
     }
+}
+
+/// The look of a mark that its records change.
+struct Looks {
+    symbol: bool,
+    filled: bool,
+    /// Every symbol has an outline, whose width may still be zero.
+    outlined: bool,
+    /// The mark's own `fill` or `stroke` where `color` paints, which conditional colors do
+    /// not replace.
+    painted_color: Option<Color>,
+    /// The color without a color channel.
+    default_color: Option<Color>,
+    /// The opacity of the fill and of the stroke.
+    opacity: (f64, f64),
+    fill_opacity: f64,
+    stroke_opacity: f64,
+    /// The width of an outline.
+    stroke_width: f64,
+    angle: f64,
+}
+
+impl Looks {
+    /// Give the points or bars of `series` their own looks. `false` when they have none
+    /// but the one of the series, whose colors are not faded yet.
+    fn apply(&self, series: &mut crate::ir::Series, records: &[Option<RecordStyle>]) -> bool {
+        // Sizes are applied already.
+        let sets_look =
+            |record: &RecordStyle| record.without(Number::Size) != RecordStyle::default();
+        let turned = self.symbol && self.angle != 0.0;
+        if !records.iter().flatten().any(sets_look) {
+            if turned {
+                markers(series).rotation = vec![self.angle];
+            }
+            return false;
+        }
+        let count = records.len().max(series.values.len());
+        let mut points = PointMarkerOptions::default();
+        let plain = RecordStyle::default();
+        for index in 0..count {
+            let record = records
+                .get(index)
+                .and_then(Option::as_ref)
+                .unwrap_or(&plain);
+            let mut fill = series.fill_at(index);
+            let mut stroke = series.stroke_at(index);
+            let mut width = series.stroke_width;
+            let mut outlined = self.outlined;
+            let default = self.default_color.unwrap_or(fill);
+            let paint = |target: &mut Color, color: RecordColor, default: Option<Color>| {
+                *target = match color {
+                    RecordColor::Set(color) => color,
+                    RecordColor::Default => default.unwrap_or(Color { a: 0.0, ..*target }),
+                    RecordColor::Nothing => Color { a: 0.0, ..*target },
+                };
+            };
+            if let Some(color) = record.paint(Paint::Color) {
+                let side = if self.filled { &mut fill } else { &mut stroke };
+                let color = self.painted_color.map_or(color, RecordColor::Set);
+                paint(side, color, Some(default));
+            }
+            if let Some(color) = record.paint(Paint::Fill) {
+                paint(&mut fill, color, self.filled.then_some(default));
+            }
+            if let Some(color) = record.paint(Paint::Stroke) {
+                paint(&mut stroke, color, (!self.filled).then_some(default));
+                if self.filled && matches!(color, RecordColor::Set(_)) {
+                    outlined = true;
+                    width = self.stroke_width;
+                }
+            }
+            if !self.symbol {
+                // Filled marks draw their edge in the fill color.
+                stroke = fill;
+            }
+            if outlined || width > 0.0 {
+                width = record.number(Number::StrokeWidth).unwrap_or(width);
+            }
+            let faded = |color: Color, opacity: f64, own: Option<f64>, part: f64| Color {
+                a: color.a
+                    * (record.number(Number::Opacity).unwrap_or(opacity) * own.unwrap_or(part))
+                        as f32,
+                ..color
+            };
+            let fill_opacity = record.number(Number::FillOpacity);
+            fill = faded(fill, self.opacity.0, fill_opacity, self.fill_opacity);
+            stroke = if self.symbol {
+                let stroke_opacity = record.number(Number::StrokeOpacity);
+                faded(stroke, self.opacity.1, stroke_opacity, self.stroke_opacity)
+            } else {
+                fill
+            };
+            points.fill.push(fill);
+            points.stroke.push(stroke);
+            points.border_width.push(width);
+            points
+                .rotation
+                .push(record.number(Number::Angle).unwrap_or(self.angle));
+        }
+        if self.symbol {
+            if points.rotation.iter().all(|angle| *angle == 0.0) {
+                points.rotation.clear();
+            }
+            *markers(series) = points;
+        } else {
+            series.fill = points.fill;
+            series.stroke = points.stroke;
+        }
+        true
+    }
+}
+
+/// The options of single points of a series.
+fn markers(series: &mut crate::ir::Series) -> &mut PointMarkerOptions {
+    let style = series
+        .line_style
+        .get_or_insert_with(|| Box::new(DatasetLineStyle::markers_only()));
+    &mut style.points
 }
 
 fn scale_alpha(colors: &mut [Color], alpha: f64) {

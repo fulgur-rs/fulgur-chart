@@ -879,6 +879,7 @@ fn validate_schema(top: &Map<String, Value>) -> Result<(), String> {
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect::<Map<String, Value>>();
     validation_top.insert("data".into(), serde_json::json!({"values": []}));
+    crate::frontend::vegalite::bin::forget_ranges(&mut validation_top);
     serde_json::from_value::<crate::schema::vegalite::VegaLiteSpec>(Value::Object(validation_top))
         .map(|_| ())
         .map_err(|error| format!("invalid error mark spec: {error}"))

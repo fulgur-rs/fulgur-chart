@@ -314,8 +314,8 @@ fn strict_mode_rejects_mark_properties_it_does_not_draw() {
         ("bar", r#","cornerRadius":3"#, "mark.cornerRadius"),
         ("bar", r#","stroke":"red""#, "mark.stroke"),
         ("area", r#","strokeWidth":2"#, "mark.strokeWidth"),
-        ("point", r#","angle":45"#, "mark.angle"),
-        ("circle", r#","size":40"#, "mark.size"),
+        ("point", r#","aria":false"#, "mark.aria"),
+        ("circle", r#","shape":"cross""#, "mark.shape"),
         ("line", r#","fill":"red""#, "mark.fill"),
     ] {
         let json = spec(mark, props, false);

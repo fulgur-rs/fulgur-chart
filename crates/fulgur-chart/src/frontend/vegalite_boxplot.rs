@@ -569,6 +569,7 @@ fn validate_boxplot_schema(top: &Map<String, Value>) -> Result<(), String> {
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect::<Map<String, Value>>();
     validation.insert("data".into(), serde_json::json!({"values": []}));
+    crate::frontend::vegalite::bin::forget_ranges(&mut validation);
     serde_json::from_value::<crate::schema::vegalite::VegaLiteSpec>(Value::Object(validation))
         .map(|_| ())
         .map_err(|error| format!("invalid boxplot spec: {error}"))

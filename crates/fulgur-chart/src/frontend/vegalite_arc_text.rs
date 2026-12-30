@@ -158,7 +158,14 @@ pub(super) fn parse_polar_layer(
     }
     let unit = Value::Object(unit);
     let legends = super::guides::LegendContext::capture(&unit, legend_config);
-    let mut spec = super::parse_preprocessed_unit(unit, strict, limits, &unit_time_keys, &legends)?;
+    let mut spec = super::parse_preprocessed_unit(
+        unit,
+        strict,
+        limits,
+        &unit_time_keys,
+        &legends,
+        (20.0, 20.0),
+    )?;
 
     let records = super::parse_data_values(data)?;
     let frame = ArcFrame::new(&arc_encoding);

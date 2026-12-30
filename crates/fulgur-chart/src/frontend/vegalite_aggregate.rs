@@ -130,7 +130,17 @@ fn aggregate_channels(
     match mark {
         "bar" if is_horizontal_aggregate(encoding) => Some(&["x"]),
         "bar" | "line" | "area" | "trail" => Some(&["y"]),
-        "point" | "circle" | "square" => Some(&["x", "y"]),
+        "point" | "circle" | "square" => Some(&[
+            "x",
+            "y",
+            "color",
+            "size",
+            "opacity",
+            "fillOpacity",
+            "strokeOpacity",
+            "strokeWidth",
+            "angle",
+        ]),
         "arc" => Some(&["theta"]),
         _ => None,
     }
@@ -505,9 +515,20 @@ fn renderer_group_channels(mark: &str, encoding: &Map<String, Value>) -> &'stati
         "bar" if is_horizontal_aggregate(encoding) => &["y", "y2", "color", "yOffset"],
         "bar" => &["x", "x2", "color", "xOffset"],
         "line" | "area" | "trail" => &["x", "color"],
-        // circle は size を描画に使わないため、size でグループを分けない。
-        "circle" => &["x", "y", "color"],
-        "point" | "square" => &["x", "y", "color", "size"],
+        "point" | "circle" | "square" => &[
+            "x",
+            "y",
+            // The ends of the bins on x and y.
+            "x2",
+            "y2",
+            "color",
+            "size",
+            "opacity",
+            "fillOpacity",
+            "strokeOpacity",
+            "strokeWidth",
+            "angle",
+        ],
         "arc" if super::channel_field(encoding, "color").is_some() => &["color"],
         "arc" => &["x"],
         _ => &[],
@@ -1554,8 +1575,8 @@ mod tests {
     }
 
     #[test]
-    fn circle_rejects_size_field_with_aggregate() {
-        let error = apply(json!({
+    fn a_size_field_of_circles_splits_the_groups() {
+        let spec = apply(json!({
             "mark": "circle",
             "data": {"values": [{"x": 1, "v": 2, "s": 1}, {"x": 1, "v": 6, "s": 2}]},
             "encoding": {
@@ -1564,7 +1585,10 @@ mod tests {
                 "size": {"field": "s", "type": "quantitative"}
             }
         }))
-        .unwrap_err();
-        assert!(error.contains("encoding.size.field"), "{error}");
+        .unwrap();
+        assert_eq!(
+            spec["data"]["values"],
+            json!([{"x": 1, "s": 1, "mean_v": 2.0}, {"x": 1, "s": 2, "mean_v": 6.0}])
+        );
     }
 }
