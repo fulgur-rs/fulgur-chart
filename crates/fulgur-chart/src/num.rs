@@ -109,10 +109,29 @@ fn intl_fixed_digits(v: f64, decimals: usize) -> String {
 }
 
 pub fn fmt_en_us_fixed(v: f64, decimals: usize) -> String {
+    let decimals = decimals.min(20);
+    fmt_en_us_fraction(v, decimals, decimals)
+}
+
+/// `Intl.NumberFormat('en-US')` standard notation with `minimumFractionDigits` /
+/// `maximumFractionDigits`: rounded to `maximum` digits, trailing zeros trimmed down to
+/// `minimum`, integer digits grouped. Digit counts are capped at Intl's 100.
+fn fmt_en_us_fraction(v: f64, minimum: usize, maximum: usize) -> String {
     if !v.is_finite() {
         return "0".to_string();
     }
-    let text = intl_fixed_digits(v.abs(), decimals.min(20));
+    let maximum = maximum.min(100);
+    let minimum = minimum.min(maximum);
+    let mut text = intl_fixed_digits(v.abs(), maximum);
+    if let Some(dot) = text.find('.') {
+        let keep = dot + 1 + minimum;
+        while text.len() > keep && text.ends_with('0') {
+            text.pop();
+        }
+        if text.ends_with('.') {
+            text.pop();
+        }
+    }
     let (int_part, frac_part) = match text.split_once('.') {
         Some((i, f)) => (i, Some(f)),
         None => (text.as_str(), None),
@@ -186,8 +205,22 @@ pub fn fmt_chartjs_numeric_with_format(
     let notation = format
         .notation
         .or_else(|| chartjs_numeric_scientific(max_tick).then_some(AxisTickNotation::Scientific));
-    if notation.unwrap_or_default() == AxisTickNotation::Standard && minimum == maximum {
-        return fmt_en_us_fixed(v, maximum as usize);
+    match notation.unwrap_or_default() {
+        AxisTickNotation::Standard => {
+            return fmt_en_us_fraction(v, minimum as usize, maximum as usize);
+        }
+        AxisTickNotation::Scientific => {
+            let (mut coefficient, mut exponent) = scientific_parts(v);
+            let mut text = fmt_en_us_fraction(coefficient, minimum as usize, maximum as usize);
+            if text.trim_start_matches('-').starts_with("10") {
+                // Rounding carried into the next power (`9.99E20` at no decimals is `1E21`).
+                coefficient /= 10.0;
+                exponent += 1;
+                text = fmt_en_us_fraction(coefficient, minimum as usize, maximum as usize);
+            }
+            return format!("{text}E{exponent}");
+        }
+        AxisTickNotation::Engineering | AxisTickNotation::Compact => {}
     }
     let merged = AxisTickFormat {
         minimum_fraction_digits: Some(minimum),
@@ -678,6 +711,29 @@ mod tests {
         assert_eq!(
             fmt_chartjs_numeric_with_format(0.125, 0.001, 1.0, Some(&two)),
             "0.13"
+        );
+        // Intl: digits past the minimum lose their trailing zeros, and grouping stays.
+        assert_eq!(
+            fmt_chartjs_numeric_with_format(2.0, 0.1, 10.0, Some(&two)),
+            "2.0"
+        );
+        assert_eq!(
+            fmt_chartjs_numeric_with_format(3000.0, 1.0, 10000.0, Some(&two)),
+            "3,000"
+        );
+        let thirty = AxisTickFormat {
+            minimum_fraction_digits: Some(30),
+            maximum_fraction_digits: Some(30),
+            ..AxisTickFormat::default()
+        };
+        assert_eq!(
+            fmt_chartjs_numeric_with_format(1.0, 1.0, 10.0, Some(&thirty)),
+            format!("1.{}", "0".repeat(30))
+        );
+        // An empty format on a scientific axis still normalizes a rounding carry.
+        assert_eq!(
+            fmt_chartjs_numeric_with_format(9.99e20, 1e20, 1e21, Some(&empty)),
+            "1E21"
         );
     }
 
