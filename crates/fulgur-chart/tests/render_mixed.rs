@@ -700,3 +700,83 @@ fn bar_dataset_on_y_still_begins_y_at_zero() {
         .collect();
     assert!(got.contains(&0.0), "y must begin at zero, got {got:?}");
 }
+
+/// The `d` of the first filled path drawn in `fill`.
+fn fill_path<'a>(svg: &'a str, fill: &str) -> &'a str {
+    let marker = format!(r#"" fill="{fill}" stroke="none""#);
+    let end = svg.find(&marker).expect("filled path");
+    let start = svg[..end].rfind(r#"<path d=""#).expect("path start") + r#"<path d=""#.len();
+    &svg[start..end]
+}
+
+#[test]
+fn stepped_line_fill_in_a_bar_chart_steps_like_its_stroke() {
+    // Chart.js fills a stepped line with `_steppedLineTo` too: every corner of the stroke is
+    // a corner of the fill, the gap at b bridged by spanGaps.
+    let svg = render(
+        r#"{"type":"bar","data":{"labels":["a","b","c","d"],"datasets":[
+            {"label":"B","data":[3,5,2,4]},
+            {"label":"L","type":"line","data":[4,null,6,3],"spanGaps":true,"stepped":true,
+             "fill":"origin"}]}}"#,
+    );
+    let start =
+        svg.find(r#"<polyline points=""#).expect("line stroke") + r#"<polyline points=""#.len();
+    let end = start + svg[start..].find('"').unwrap();
+    let fill = fill_path(&svg, "#ff6384");
+    let corners: Vec<&str> = svg[start..end].split(' ').collect();
+    assert_eq!(corners.len(), 5, "{corners:?}");
+    for corner in corners {
+        assert!(
+            fill.contains(&corner.replace(',', " ")),
+            "{corner} not on {fill}"
+        );
+    }
+}
+
+#[test]
+fn curved_line_fill_in_a_bar_chart_follows_its_curve() {
+    let svg = render(
+        r#"{"type":"bar","data":{"labels":["a","b","c"],"datasets":[
+            {"label":"B","data":[3,5,2]},
+            {"label":"L","type":"line","data":[4,1,6],"cubicInterpolationMode":"monotone",
+             "fill":"origin"}]}}"#,
+    );
+    // A straight fill would have 3 top points and 2 base corners; the curve is flattened
+    // into many more.
+    let fill = fill_path(&svg, "#ff6384");
+    assert!(fill.matches(" L ").count() > 10, "{fill}");
+}
+
+/// The `points` of every `<polyline>` stroked in `stroke`, as "x y" pairs.
+fn polyline_points(svg: &str, stroke: &str) -> Vec<String> {
+    let stroke = format!(r#"stroke="{stroke}""#);
+    let line = svg
+        .split("<polyline ")
+        .skip(1)
+        .find(|element| element[..element.find('>').unwrap()].contains(&stroke))
+        .expect("polyline");
+    let start = line.find(r#"points=""#).expect("points") + r#"points=""#.len();
+    let end = start + line[start..].find('"').unwrap();
+    line[start..end]
+        .split(' ')
+        .map(|point| point.replace(',', " "))
+        .collect()
+}
+
+#[test]
+fn stack_fill_in_a_bar_chart_keeps_a_straight_lower_edge() {
+    // Chart.js `_buildStackLine` is a plain LineElement: the lower edge runs straight
+    // through the line below even when the filled line steps.
+    let svg = render(
+        r##"{"type":"bar","data":{"labels":["a","b","c","d","e"],"datasets":[
+            {"label":"B","data":[3,5,2,4,6]},
+            {"label":"L1","type":"line","data":[2,6,1,5,3],"borderColor":"#00aa00"},
+            {"label":"L2","type":"line","data":[7,9,8,9,10],"stepped":true,"fill":"stack",
+             "borderColor":"#ff0000","backgroundColor":"#ff0000"}]}}"##,
+    );
+    let top = polyline_points(&svg, "#ff0000");
+    let mut bottom = polyline_points(&svg, "#00aa00");
+    bottom.reverse();
+    let expected = format!("M {} L {} Z", top.join(" L "), bottom.join(" L "));
+    assert_eq!(fill_path(&svg, "#ff0000"), expected);
+}
