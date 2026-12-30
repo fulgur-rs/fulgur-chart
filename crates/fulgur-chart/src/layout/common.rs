@@ -1470,17 +1470,26 @@ pub(crate) fn value_domain_on(spec: &ChartSpec, axis: &AxisSpec, value_axis: usi
     // ロジックを共有する。対数軸との組み合わせは関数冒頭の early return
     // (axis.scale_kind == Logarithmic は log_value_domain へ委譲)がこの分岐の手前で
     // 弾くため、Bar/Line を問わずここには到達しない。
-    if matches!(
-        spec.kind,
-        crate::ir::ChartKind::Bar {
-            value_stacked: true,
-            ..
-        } | crate::ir::ChartKind::Line { stacked: true, .. }
-            | crate::ir::ChartKind::Mixed {
+    // Chart.js stacks per scale: a scale that stacks none of its datasets keeps the plain
+    // range, even when another scale stacks.
+    let axis_stacks = spec
+        .series
+        .iter()
+        .filter(on_axis)
+        .any(|series| spec.series_value_stacked(series));
+    if axis_stacks
+        && matches!(
+            spec.kind,
+            crate::ir::ChartKind::Bar {
                 value_stacked: true,
                 ..
-            }
-    ) {
+            } | crate::ir::ChartKind::Line { stacked: true, .. }
+                | crate::ir::ChartKind::Mixed {
+                    value_stacked: true,
+                    ..
+                }
+        )
+    {
         // 積み上げ: カテゴリ・stack ID ごとに正値の和(上限)・負値の和(下限)をとる。
         // chart.js 互換: beginAtZero=false のとき 0 ではなく実データの個別値を境界にする。
         // 全正値ケース(neg_sum が常に 0)では min_individual を下限として使う。
@@ -1526,6 +1535,11 @@ pub(crate) fn value_domain_on(spec: &ChartSpec, axis: &AxisSpec, value_axis: usi
                     data_min = neg_sum;
                 }
             }
+        }
+        if !min_individual.is_finite() {
+            // No value at all: the sums are empty, not zero (Chart.js keeps its defaults).
+            data_min = f64::INFINITY;
+            data_max = f64::NEG_INFINITY;
         }
         if !has_negative && min_individual.is_finite() {
             data_min = min_individual;
