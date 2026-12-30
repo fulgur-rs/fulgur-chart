@@ -374,8 +374,10 @@ fn resolve(node: &mut VegaCompositionNode, leaves: &mut LeafLegends<'_>) -> Pend
             let own = share(&mut children, |channel| match channel {
                 Channel::Color => layer.resolve.color_legend,
                 Channel::Size => layer.resolve.size_legend,
-                // `resolve` does not take these channels yet, and Vega-Lite shares them.
-                Channel::StrokeWidth | Channel::Opacity => VegaResolutionMode::Shared,
+                // `resolve.legend` does not take the opacity: its legends follow the scales.
+                Channel::Opacity => layer.resolve.opacity_scale,
+                // `resolve` does not take this channel yet, and Vega-Lite shares it.
+                Channel::StrokeWidth => VegaResolutionMode::Shared,
             });
             // The layers share one view, so their own legends stand around it too.
             let apart = children
@@ -393,8 +395,10 @@ fn resolve(node: &mut VegaCompositionNode, leaves: &mut LeafLegends<'_>) -> Pend
             let own = share(&mut children, |channel| match channel {
                 Channel::Color => concat.resolve.color_legend,
                 Channel::Size => concat.resolve.size_legend,
-                // `resolve` does not take these channels yet, and Vega-Lite shares them.
-                Channel::StrokeWidth | Channel::Opacity => VegaResolutionMode::Shared,
+                // `resolve.legend` does not take the opacity: its legends follow the scales.
+                Channel::Opacity => concat.resolve.opacity_scale,
+                // `resolve` does not take this channel yet, and Vega-Lite shares it.
+                Channel::StrokeWidth => VegaResolutionMode::Shared,
             });
             for (node, child) in concat.children.iter_mut().zip(children) {
                 draw_around(

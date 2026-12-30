@@ -228,7 +228,7 @@ pub(super) fn merge_paint_fields(value: &mut Value) {
 fn merge_paints(node: &mut Value, depth: usize) -> Option<ColoredSide> {
     let object = node.as_object_mut().filter(|_| depth <= MAX_DEPTH)?;
     let mut sides = Vec::new();
-    for operator in ["layer", "hconcat", "vconcat"] {
+    for operator in ["layer", "hconcat", "vconcat", "concat"] {
         if let Some(children) = object.get_mut(operator).and_then(Value::as_array_mut) {
             for child in children {
                 let own_colors = child

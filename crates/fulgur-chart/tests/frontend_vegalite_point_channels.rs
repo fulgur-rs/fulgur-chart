@@ -894,3 +894,33 @@ fn an_aggregate_does_not_borrow_the_field_of_the_layer() {
     spec["layer"] = json!([{"mark": "point", "encoding": {"size": {"aggregate": "mean"}}}]);
     assert!(error(spec).contains("encoding.size.field is required"));
 }
+
+#[test]
+fn independent_opacity_scales_have_legends_of_their_own() {
+    for operator in ["hconcat", "concat", "layer"] {
+        let view = |field: &str| {
+            unit(
+                json!("point"),
+                json!({"opacity": {"field": field, "type": "quantitative"}}),
+            )
+        };
+        let mut spec = json!({(operator): [view("a"), view("b")]});
+        let titles = |spec: &Value| {
+            let svg = svg(&vegalite::parse_value(spec.clone(), false).unwrap());
+            [">a<", ">b<", ">a, b<"].map(|title| svg.contains(title))
+        };
+        assert_eq!(titles(&spec), [false, false, true], "{operator}");
+        spec["resolve"] = json!({"scale": {"opacity": "independent"}});
+        assert_eq!(titles(&spec), [true, true, false], "{operator}");
+    }
+}
+
+#[test]
+fn a_fill_field_colors_the_views_of_a_grid() {
+    let view = unit(
+        json!("circle"),
+        json!({"fill": {"field": "c", "type": "nominal"}}),
+    );
+    let drawn = |operator: &str| svg(&parse(json!({(operator): [view, view]})));
+    assert_eq!(drawn("concat"), drawn("hconcat"));
+}
