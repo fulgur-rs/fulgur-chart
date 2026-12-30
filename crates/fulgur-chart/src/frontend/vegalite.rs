@@ -2730,7 +2730,8 @@ pub(super) fn centered_total(top: &Map<String, Value>) -> Option<f64> {
         ["x", "x2", "xOffset"]
     };
     let fields = placed_by.map(|channel| {
-        let temporal = channel_type(encoding, channel) == Some("temporal");
+        // The far end of a range takes its type from the near one.
+        let temporal = channel_type(encoding, channel.trim_end_matches('2')) == Some("temporal");
         channel_field(encoding, channel).map(|field| (field, temporal))
     });
     let measure = channel_field(encoding, measure)?;

@@ -482,3 +482,26 @@ fn time_unit_colors_of_a_histogram_stack_by_their_dates() {
         assert_eq!(lengths, [40.0, 60.0], "horizontal: {horizontal}");
     }
 }
+
+#[test]
+fn facets_center_on_stacks_of_equal_dates() {
+    // The first stack ends at one time in two spellings: the largest total is 10, not 5.
+    let spec = |second: &str| {
+        json!({
+            "data": {"values": [
+                {"g": "a", "c": "x", "s": "2020-01-01", "e": "2020-01-02", "v": 5},
+                {"g": "a", "c": "y", "s": "2020-01-01", "e": second, "v": 5},
+                {"g": "b", "c": "x", "s": "2020-01-01", "e": "2020-01-02", "v": 4}
+            ]},
+            "mark": "bar",
+            "encoding": {
+                "x": {"field": "s", "type": "temporal"},
+                "x2": {"field": "e"},
+                "y": {"field": "v", "type": "quantitative", "stack": "center"},
+                "color": {"field": "c", "type": "nominal"},
+                "row": {"field": "g", "type": "nominal"}
+            }
+        })
+    };
+    assert_eq!(svg(spec("2020-01-02T00:00:00Z")), svg(spec("2020-01-02")));
+}
