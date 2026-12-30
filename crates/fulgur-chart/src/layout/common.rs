@@ -1248,6 +1248,8 @@ pub struct Frame {
     pub ticks: NiceTicks,
     pub ys: ValueScale,
     pub xs: Option<TemporalScale>,
+    /// The ticks and the scale of [`XPositions::Linear`].
+    pub x_linear: Option<(NiceTicks, LinearScale)>,
     pub x_temporal_band_width: Option<f64>,
     /// 対数軸のラベルなし minor 目盛(mantissa 2..9)。線形軸では常に空。
     pub minor_ticks: Vec<f64>,
@@ -1428,7 +1430,7 @@ pub(crate) fn legend_title(spec: &ChartSpec) -> Option<&str> {
 /// Vega-Lite temporal line が生成する PlotArea + Right legend だけを対象にし、
 /// Canvas/category の既存 scene は `legend_title` の有無にかかわらず維持する。
 pub(crate) fn temporal_plot_right_legend_title(spec: &ChartSpec) -> Option<&str> {
-    if matches!(spec.x_positions, XPositions::Temporal { .. })
+    if !matches!(spec.x_positions, XPositions::Category)
         && matches!(spec.size_mode, SizeMode::PlotArea)
         && spec.legend == LegendPos::Right
     {
@@ -3329,7 +3331,7 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
             let (min, max) = x_temporal_domain(spec, unix_millis);
             temporal_axis_ticks(&spec.x_axis, min, max, plot_right - plot_left)
         }
-        (XPositions::Category, _) => Vec::new(),
+        (XPositions::Category | XPositions::Linear { .. }, _) => Vec::new(),
     };
     let xs = match &spec.x_positions {
         XPositions::Temporal { .. } if chartjs_time.is_some() => {
@@ -3357,7 +3359,21 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
                 plot_right,
             ))
         }
-        XPositions::Category => None,
+        XPositions::Category | XPositions::Linear { .. } => None,
+    };
+    let x_linear = match &spec.x_positions {
+        XPositions::Linear { values } => {
+            let (min, max) = values
+                .iter()
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(min, max), &value| {
+                    (min.min(value), max.max(value))
+                });
+            let (min, max) = resolve_axis_domain(&spec.x_axis, min, max);
+            let ticks = configured_axis_ticks(min, max, &spec.x_axis);
+            let scale = LinearScale::new(ticks.min, ticks.max, plot_left, plot_right);
+            Some((ticks, scale))
+        }
+        _ => None,
     };
     let x_temporal_band_width = match (&spec.x_positions, &xs) {
         (XPositions::Temporal { unix_millis }, Some(scale)) => {
@@ -3450,6 +3466,7 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
         ticks,
         ys,
         xs,
+        x_linear,
         x_temporal_band_width,
         minor_ticks,
         temporal_ticks,
@@ -3708,6 +3725,10 @@ pub(crate) fn category_spacing(spec: &ChartSpec, frame: &Frame, n: usize) -> f64
 pub fn line_x(spec: &ChartSpec, frame: &Frame, index: usize) -> f64 {
     match &spec.x_positions {
         XPositions::Category => category_x(spec, frame, index, spec.categories.len().max(1)),
+        XPositions::Linear { values } => match (&frame.x_linear, values.get(index)) {
+            (Some((_, scale)), Some(&value)) => scale.map(value),
+            _ => frame.plot_left,
+        },
         XPositions::Temporal { unix_millis } => {
             let value = unix_millis
                 .get(index)
@@ -4018,6 +4039,8 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
                 ));
             }
         }
+        // Only Vega-Lite charts have it, whose axes are drawn by `vega_axes`.
+        XPositions::Linear { .. } => {}
         XPositions::Temporal { unix_millis } => {
             // 4b. temporal x 軸。grid/tick は全 tick を描き、ラベルだけ決定的に重なり回避する。
             let x_grid = &spec.x_axis.grid;

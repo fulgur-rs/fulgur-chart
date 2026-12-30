@@ -3,10 +3,203 @@
 //! Vega-Lite draws one vertex per record. Records are ordered by their position on x and,
 //! where they share it, stay in data order; only an explicit `aggregate` merges them.
 
+use crate::temporal::bounded_error_fragment;
+use serde_json::{Map, Value};
+use std::cmp::Ordering;
+
+/// The continuous x scale of a path. Without one its x values are categories.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PathScale {
+    Temporal,
+    Linear,
+}
+
+impl PathScale {
+    /// The scale that the declared type of `encoding.x` asks for.
+    pub(super) fn of(encoding: &Map<String, Value>) -> Option<Self> {
+        match super::channel_type(encoding, "x") {
+            Some("temporal") => Some(Self::Temporal),
+            Some("quantitative") => Some(Self::Linear),
+            _ => None,
+        }
+    }
+
+    pub(super) fn expected_value(self) -> &'static str {
+        match self {
+            Self::Temporal => "a date string or epoch milliseconds",
+            Self::Linear => "a number",
+        }
+    }
+
+    /// A key that sorts like the position of `value`: an instant, or [`key_of_number`].
+    pub(super) fn key(self, field: &str, value: &Value) -> Result<i64, String> {
+        match self {
+            Self::Temporal => crate::temporal::vega_millis(field, value),
+            Self::Linear => value
+                .as_f64()
+                .filter(|value| value.is_finite())
+                .map(key_of_number)
+                .ok_or_else(|| {
+                    format!(
+                        "field {} must be a finite number",
+                        bounded_error_fragment(field)
+                    )
+                }),
+        }
+    }
+}
+
+/// The bits of a finite number, turned so that the keys sort like the numbers.
+fn key_of_number(value: f64) -> i64 {
+    // `-0.0` and `0.0` are one position.
+    let bits = (value + 0.0).to_bits() as i64;
+    flip_negative(bits)
+}
+
+pub(super) fn number_of_key(key: i64) -> f64 {
+    f64::from_bits(flip_negative(key) as u64)
+}
+
+fn flip_negative(bits: i64) -> i64 {
+    bits ^ (((bits >> 63) as u64) >> 1) as i64
+}
+
+/// `encoding.order` of a line or trail: the order in which it connects its records, which
+/// is along x without one.
+pub(super) struct PathOrder {
+    /// The place of each record.
+    ranks: Vec<usize>,
+}
+
+/// The field of an `encoding.order`: a value per record. A missing value comes first.
+enum OrderKeys<'a> {
+    Numbers(Vec<Option<f64>>),
+    Texts(Vec<Option<&'a str>>),
+}
+
+impl PathOrder {
+    pub(super) fn of(
+        encoding: &Map<String, Value>,
+        records: &[Map<String, Value>],
+    ) -> Result<Option<Self>, String> {
+        let definition = match encoding.get("order") {
+            None | Some(Value::Null) => return Ok(None),
+            Some(Value::Object(definition)) => definition,
+            // Vega-Lite takes a list of fields and drops it.
+            Some(_) => return Err("encoding.order must be an object on lines and trails".into()),
+        };
+        if let Some(value) = definition.get("value") {
+            super::check_object(definition, &["value"], "encoding.order")?;
+            // Vega-Lite's way to ask for the order of the data.
+            let data_order = matches!(value, Value::Null | Value::Bool(false));
+            return Ok(data_order.then(|| Self {
+                ranks: (0..records.len()).collect(),
+            }));
+        }
+        // Only an order along x gets here with one (`vegalite_ignored.rs`).
+        if definition
+            .get("timeUnit")
+            .is_some_and(|unit| !unit.is_null())
+        {
+            return Ok(None);
+        }
+        super::check_object(
+            definition,
+            &["field", "type", "sort", "title"],
+            "encoding.order",
+        )?;
+        let Some(field) = definition.get("field").and_then(Value::as_str) else {
+            return Err("encoding.order.field must be a string".into());
+        };
+        let descending = match definition.get("sort") {
+            None | Some(Value::Null) => false,
+            Some(Value::String(sort)) if sort == "ascending" => false,
+            Some(Value::String(sort)) if sort == "descending" => true,
+            Some(_) => {
+                return Err("encoding.order.sort must be \"ascending\" or \"descending\"".into());
+            }
+        };
+        let temporal = definition.get("type").and_then(Value::as_str) == Some("temporal");
+        let keys = OrderKeys::of(field, temporal, records)?;
+        let mut order: Vec<usize> = (0..records.len()).collect();
+        // Stable: ties stay in data order.
+        order.sort_by(|&a, &b| {
+            let order = keys.compare(a, b);
+            if descending { order.reverse() } else { order }
+        });
+        let mut ranks = vec![0; order.len()];
+        for (rank, record) in order.into_iter().enumerate() {
+            ranks[record] = rank;
+        }
+        Ok(Some(Self { ranks }))
+    }
+
+    /// Where the record at `index` comes in the path.
+    pub(super) fn rank(order: Option<&Self>, index: usize) -> usize {
+        order.map_or(0, |order| order.ranks[index])
+    }
+}
+
+impl<'a> OrderKeys<'a> {
+    fn of(field: &str, temporal: bool, records: &'a [Map<String, Value>]) -> Result<Self, String> {
+        let values = || {
+            records
+                .iter()
+                .map(|record| record.get(field).filter(|value| !value.is_null()))
+        };
+        if temporal {
+            return values()
+                .map(|value| {
+                    let millis = |value| crate::temporal::vega_millis(field, value);
+                    Ok(value.map(millis).transpose()?.map(|millis| millis as f64))
+                })
+                .collect::<Result<_, String>>()
+                .map(Self::Numbers);
+        }
+        if values().flatten().all(Value::is_string) {
+            return Ok(Self::Texts(
+                values()
+                    .map(|value| value.and_then(Value::as_str))
+                    .collect(),
+            ));
+        }
+        let number = |value: &Value| match value {
+            Value::Bool(value) => Some(f64::from(u8::from(*value))),
+            value => value.as_f64().filter(|value| value.is_finite()),
+        };
+        values()
+            .map(|value| match value {
+                None => Ok(None),
+                Some(value) => number(value).map(Some).ok_or_else(|| {
+                    format!(
+                        "encoding.order field {} must hold only numbers or only strings",
+                        bounded_error_fragment(field)
+                    )
+                }),
+            })
+            .collect::<Result<_, String>>()
+            .map(Self::Numbers)
+    }
+
+    fn compare(&self, a: usize, b: usize) -> Ordering {
+        match self {
+            // The numbers are finite, and `-0.0` equals `0.0`.
+            Self::Numbers(keys) => keys[a].partial_cmp(&keys[b]).unwrap_or(Ordering::Equal),
+            // JavaScript compares UTF-16 code units.
+            Self::Texts(keys) => match (keys[a], keys[b]) {
+                (Some(a), Some(b)) => a.encode_utf16().cmp(b.encode_utf16()),
+                (a, b) => a.is_some().cmp(&b.is_some()),
+            },
+        }
+    }
+}
+
 /// One record of a path. A missing value or trail size is NaN.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct PathRow {
     pub category: usize,
+    /// Where it comes in the path, from [`PathOrder::rank`]; 0 to follow the categories.
+    pub rank: usize,
     pub value: f64,
     pub size: f64,
 }
@@ -30,10 +223,10 @@ pub(super) fn path_vertices(
     fill_absent: bool,
 ) -> PathVertices {
     // Stable: records of one category keep the data order.
-    rows.sort_by_key(|row| row.category);
+    rows.sort_by_key(|row| (row.rank, row.category));
     if rows
         .windows(2)
-        .all(|pair| pair[0].category != pair[1].category)
+        .all(|pair| pair[0].category < pair[1].category)
     {
         let mut vertices = PathVertices {
             values: vec![if fill_absent { 0.0 } else { f64::NAN }; category_count],
@@ -62,6 +255,7 @@ pub(super) fn path_vertices(
                 .map(|(category, _)| {
                     let row = PathRow {
                         category,
+                        rank: 0,
                         value: 0.0,
                         size: f64::NAN,
                     };

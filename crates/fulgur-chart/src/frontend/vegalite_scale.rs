@@ -193,7 +193,10 @@ pub(super) fn apply_position_scales(
     // Which axes are quantitative for each chart kind.
     let (x_numeric, y_numeric) = match &spec.kind {
         ChartKind::Bar { horizontal, .. } => (*horizontal, !*horizontal),
-        ChartKind::Line { .. } | ChartKind::Trail => (false, true),
+        ChartKind::Line { .. } | ChartKind::Trail => (
+            matches!(spec.x_positions, crate::ir::XPositions::Linear { .. }),
+            true,
+        ),
         ChartKind::Scatter | ChartKind::Bubble | ChartKind::Square => (true, true),
         _ => (false, false),
     };

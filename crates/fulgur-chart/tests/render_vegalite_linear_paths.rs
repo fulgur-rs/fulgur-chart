@@ -1,0 +1,378 @@
+//! Vega-Lite lines, areas and trails along a quantitative x, and the order in which
+//! `encoding.order` connects their records. The expected numbers are those of Vega 6.4 /
+//! Vega-Lite 6.5 for the same specs.
+
+use fulgur_chart::font::DEFAULT_FONT;
+use fulgur_chart::frontend::vegalite;
+use fulgur_chart::guard::{InputLimits, validate_spec};
+use fulgur_chart::ir::{ChartSpec, XPositions};
+use fulgur_chart::layout;
+use fulgur_chart::scene::Prim;
+use fulgur_chart::schema::vegalite::VegaLiteSpec;
+use fulgur_chart::text::TextMeasurer;
+use serde_json::{Value, json};
+
+const QUANTITATIVE: &str = "quantitative";
+
+fn rows() -> Value {
+    json!([
+        {"a": 3, "b": 3, "c": "u", "o": 2, "t": "z", "d": "2020-01-09"},
+        {"a": 1.5, "b": 3.25, "c": "v", "o": 5, "t": "x", "d": "2020-01-08"},
+        {"a": 7, "b": 1, "c": "u", "o": 1, "t": "y", "d": "2020-01-07"},
+        {"a": -2, "b": 5, "c": "v", "o": 4, "t": "z", "d": "2020-01-06"},
+        {"a": 10, "b": 3, "c": "u", "o": 3, "t": "w", "d": "2020-01-05"}
+    ])
+}
+
+fn unit(mark: Value, encoding: Value) -> Value {
+    let mut spec = json!({
+        "data": {"values": rows()},
+        "mark": mark,
+        "encoding": {
+            "x": {"field": "a", "type": QUANTITATIVE},
+            "y": {"field": "b", "type": QUANTITATIVE}
+        }
+    });
+    for (channel, definition) in encoding.as_object().unwrap() {
+        spec["encoding"][channel] = definition.clone();
+    }
+    spec
+}
+
+/// Parse in strict mode, which the typed schema must agree with.
+fn parse(spec: Value) -> ChartSpec {
+    if let Err(error) = serde_json::from_value::<VegaLiteSpec>(spec.clone()) {
+        panic!("typed schema: {error}: {spec}");
+    }
+    vegalite::parse_value(spec.clone(), true).unwrap_or_else(|error| panic!("{error}: {spec}"))
+}
+
+fn error(spec: Value) -> String {
+    vegalite::parse_value(spec.clone(), false).expect_err(&spec.to_string())
+}
+
+fn flatten(items: &[Prim]) -> Vec<&Prim> {
+    items
+        .iter()
+        .flat_map(|item| match item {
+            Prim::Group { children, .. } => flatten(children),
+            other => vec![other],
+        })
+        .collect()
+}
+
+/// The points of the lines and filled shapes, from the corner of the view.
+fn paths(spec: &ChartSpec) -> Vec<Vec<(f64, f64)>> {
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let scene = layout::build_scene_checked(spec, &measurer).unwrap();
+    let mut found: Vec<Vec<(f64, f64)>> = flatten(&scene.items)
+        .into_iter()
+        .filter_map(|item| match item {
+            Prim::Polyline { points, .. } => Some(points.clone()),
+            Prim::Path {
+                d, fill: Some(_), ..
+            } => {
+                let numbers: Vec<f64> = d
+                    .split_whitespace()
+                    .filter_map(|token| token.parse().ok())
+                    .collect();
+                Some(numbers.chunks(2).map(|pair| (pair[0], pair[1])).collect())
+            }
+            _ => None,
+        })
+        .collect();
+    // The record at (-2, 5) is in the top left corner of the view.
+    let left = found.iter().flatten().map(|point| point.0);
+    let left = left.fold(f64::INFINITY, f64::min);
+    let top = found.iter().flatten().map(|point| point.1);
+    let top = top.fold(f64::INFINITY, f64::min);
+    for point in found.iter_mut().flatten() {
+        *point = (
+            ((point.0 - left) * 100.0).round() / 100.0,
+            ((point.1 - top) * 100.0).round() / 100.0,
+        );
+    }
+    found
+}
+
+fn texts(spec: &ChartSpec) -> Vec<String> {
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let scene = layout::build_scene_checked(spec, &measurer).unwrap();
+    flatten(&scene.items)
+        .into_iter()
+        .filter_map(|item| match item {
+            Prim::Text { content, .. } => Some(content.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+// Where the records are, by the letters of `t` with the first `z` as `Z`.
+const Z: (f64, f64) = (125.0, 120.0);
+const X: (f64, f64) = (87.5, 105.0);
+const Y: (f64, f64) = (225.0, 240.0);
+const CORNER: (f64, f64) = (0.0, 0.0);
+const W: (f64, f64) = (300.0, 120.0);
+
+#[test]
+fn a_line_runs_along_the_numbers_of_x() {
+    let spec = parse(unit(json!("line"), json!({})));
+    assert_eq!(
+        spec.x_positions,
+        XPositions::Linear {
+            values: vec![-2.0, 1.5, 3.0, 7.0, 10.0]
+        }
+    );
+    assert_eq!(paths(&spec), [vec![CORNER, X, Z, Y, W]]);
+    let texts = texts(&spec);
+    assert_eq!(texts[..7], ["−2", "0", "2", "4", "6", "8", "10"]);
+    assert!(spec.x_axis.grid.display);
+}
+
+#[test]
+fn x_leaves_out_zero_unless_asked_and_is_nice() {
+    let labels = |scale: Value| {
+        let mut spec = unit(json!("line"), json!({}));
+        spec["data"]["values"] = json!([{"a": 103, "b": 1}, {"a": 197, "b": 2}]);
+        if !scale.is_null() {
+            spec["encoding"]["x"]["scale"] = scale;
+        }
+        let texts = texts(&parse(spec));
+        // The labels of y start with this one.
+        let end = texts.iter().position(|text| text == "0.0").unwrap();
+        (texts[0].clone(), texts[end - 1].clone())
+    };
+    assert_eq!(labels(Value::Null), ("100".into(), "200".into()));
+    assert_eq!(labels(json!({"zero": true})), ("0".into(), "200".into()));
+    assert_eq!(labels(json!({"domain": [100, 300]})).1, "300");
+}
+
+#[test]
+fn a_color_splits_the_line_and_stacks_the_area() {
+    let color = json!({"color": {"field": "c", "type": "nominal"}});
+    assert_eq!(
+        paths(&parse(unit(json!("line"), color.clone()))),
+        [vec![Z, Y, W], vec![CORNER, X]]
+    );
+    // Each series is zero where only the other one has a record.
+    let areas = paths(&parse(unit(json!("area"), color)));
+    let zero = |x: f64| (x, 300.0);
+    let v = vec![
+        CORNER,
+        X,
+        zero(125.0),
+        zero(225.0),
+        zero(300.0),
+        zero(300.0),
+        zero(225.0),
+        zero(125.0),
+        zero(87.5),
+        zero(0.0),
+    ];
+    let u = vec![
+        CORNER,
+        X,
+        Z,
+        Y,
+        W,
+        zero(300.0),
+        zero(225.0),
+        zero(125.0),
+        X,
+        CORNER,
+    ];
+    assert_eq!(areas, [v, u]);
+}
+
+#[test]
+fn a_trail_widens_with_its_size() {
+    let size = json!({"size": {"field": "b", "type": QUANTITATIVE}});
+    let spec = parse(unit(json!("trail"), size));
+    assert!(matches!(spec.x_positions, XPositions::Linear { .. }));
+    let widths = spec.series[0].trail_widths.as_deref().unwrap();
+    for (width, expected) in widths.iter().zip([4.0, 2.95, 2.8, 1.6, 2.8]) {
+        assert!((width - expected).abs() < 1e-9, "{width} != {expected}");
+    }
+}
+
+#[test]
+fn records_with_one_x_keep_their_own_vertices() {
+    let mut spec = unit(json!("line"), json!({}));
+    spec["data"]["values"] = json!([
+        {"a": 1, "b": 1}, {"a": 1.0, "b": 3}, {"a": 2, "b": 2}, {"a": -0.0, "b": 2}, {"a": 0, "b": 3}
+    ]);
+    assert_eq!(
+        paths(&parse(spec)),
+        [vec![
+            (0.0, 100.0),
+            (0.0, 0.0),
+            (150.0, 200.0),
+            (150.0, 0.0),
+            (300.0, 100.0)
+        ]]
+    );
+}
+
+#[test]
+fn an_aggregate_groups_by_the_number() {
+    let mut spec = unit(
+        json!("line"),
+        json!({"y": {"field": "b", "aggregate": "mean"}}),
+    );
+    spec["data"]["values"] = json!([{"a": 1, "b": 1}, {"a": 1.0, "b": 3}, {"a": 2, "b": 4}]);
+    assert_eq!(parse(spec).series[0].values, [2.0, 4.0]);
+}
+
+#[test]
+fn a_binned_x_stands_in_the_middle_of_its_bins() {
+    // Bins of 2 from -2 to 10: the records of 1.5, 3, 7, -2 and 10.
+    let bin = json!({"field": "a", "bin": true, "type": QUANTITATIVE});
+    let binned = parse(unit(json!("line"), json!({"x": bin})));
+    let XPositions::Linear { values } = &binned.x_positions else {
+        panic!("{:?}", binned.x_positions);
+    };
+    assert_eq!(values, &[-1.0, 1.0, 3.0, 7.0, 9.0]);
+    assert_eq!(
+        (binned.x_axis.min, binned.x_axis.max),
+        (Some(-2.0), Some(10.0))
+    );
+    assert!(!binned.x_axis.grid.display);
+    for mark in ["line", "area", "trail"] {
+        let counts = parse(unit(
+            json!(mark),
+            json!({"x": bin, "y": {"aggregate": "count"}}),
+        ));
+        assert_eq!(counts.series[0].values, [1.0; 5], "{mark}");
+    }
+}
+
+#[test]
+fn order_connects_the_records_by_another_field() {
+    let line = |order: Value| paths(&parse(unit(json!("line"), json!({"order": order}))));
+    assert_eq!(line(json!({"field": "o"})), [vec![Y, Z, W, CORNER, X]]);
+    assert_eq!(
+        line(json!({"field": "o", "sort": "descending"})),
+        [vec![X, CORNER, W, Z, Y]]
+    );
+    // Equal values stay in data order.
+    assert_eq!(line(json!({"field": "t"})), [vec![W, X, Y, Z, CORNER]]);
+    assert_eq!(
+        line(json!({"field": "d", "type": "temporal"})),
+        [vec![W, CORNER, Y, X, Z]]
+    );
+    assert_eq!(line(json!({"value": null})), [vec![Z, X, Y, CORNER, W]]);
+    assert_eq!(line(json!({"value": true})), [vec![CORNER, X, Z, Y, W]]);
+}
+
+#[test]
+fn order_applies_to_every_line_and_kind_of_x() {
+    let order = json!({"field": "o"});
+    let color = json!({"order": order, "color": {"field": "c", "type": "nominal"}});
+    assert_eq!(
+        paths(&parse(unit(json!("line"), color))),
+        [vec![Y, Z, W], vec![CORNER, X]]
+    );
+    for kind in ["ordinal", "temporal"] {
+        for mark in ["line", "trail"] {
+            let x = json!({"field": if kind == "ordinal" { "a" } else { "d" }, "type": kind});
+            let spec = parse(unit(json!(mark), json!({"x": x, "order": order})));
+            assert_eq!(
+                spec.series[0].values,
+                [1.0, 3.0, 3.0, 5.0, 3.25],
+                "{mark} {kind}"
+            );
+        }
+    }
+    // Missing values come first.
+    let mut spec = unit(json!("line"), json!({"order": order}));
+    spec["data"]["values"][4]["o"] = Value::Null;
+    assert_eq!(paths(&parse(spec)), [vec![W, Y, Z, CORNER, X]]);
+}
+
+#[test]
+fn a_shared_domain_keeps_the_order_of_the_path() {
+    let line = unit(
+        json!("line"),
+        json!({"x": {"field": "t", "type": "nominal"}, "order": {"field": "o"}}),
+    );
+    let more = json!({
+        "data": {"values": [{"t": "a", "b": 1}]},
+        "mark": "point",
+        "encoding": {
+            "x": {"field": "t", "type": "nominal"},
+            "y": {"field": "b", "type": QUANTITATIVE}
+        }
+    });
+    let spec = vegalite::parse_value(json!({"layer": [line, more]}), true).unwrap();
+    // a w x y z
+    let xs: Vec<f64> = paths(&spec)[0].iter().map(|point| point.0).collect();
+    let steps: Vec<f64> = xs.iter().map(|x| x - xs[0]).collect();
+    assert_eq!(steps, [0.0, 20.0, -40.0, 20.0, -20.0]);
+}
+
+#[test]
+fn layers_share_the_numbers_of_x() {
+    let encoding = |field: &str| {
+        json!({
+            "x": {"field": field, "type": QUANTITATIVE},
+            "y": {"field": "b", "type": QUANTITATIVE}
+        })
+    };
+    let spec = json!({
+        "data": {"values": rows()},
+        "layer": [
+            {"mark": "line", "encoding": encoding("a")},
+            {"mark": "line", "encoding": encoding("o")}
+        ]
+    });
+    let spec = vegalite::parse_value(spec, true).unwrap();
+    let drawn = paths(&spec);
+    assert_eq!(drawn[0], [CORNER, X, Z, Y, W]);
+    assert_eq!(
+        drawn[1].iter().map(|point| point.0).collect::<Vec<_>>(),
+        [75.0, 100.0, 125.0, 150.0, 175.0]
+    );
+}
+
+#[test]
+fn what_cannot_be_drawn_is_an_error() {
+    let text = json!({"field": "t", "type": QUANTITATIVE});
+    assert_eq!(
+        error(unit(json!("line"), json!({"x": text}))),
+        "field t must be a finite number"
+    );
+    let horizontal = json!({"type": "line", "orient": "horizontal"});
+    assert!(error(unit(horizontal.clone(), json!({}))).starts_with("mark.orient "));
+    // Only the aggregated y counts then.
+    let mean = json!({"y": {"field": "b", "aggregate": "mean"}});
+    vegalite::parse_value(unit(horizontal, mean), false).unwrap();
+
+    for (order, expected) in [
+        (json!([{"field": "o"}]), "encoding.order must be an object"),
+        (
+            json!({"field": "o", "sort": "down"}),
+            "encoding.order.sort must be",
+        ),
+        (json!({"sort": "ascending"}), "encoding.order.field must be"),
+    ] {
+        let error = error(unit(json!("line"), json!({"order": order})));
+        assert!(error.starts_with(expected), "{error}");
+    }
+    let mut mixed = unit(json!("line"), json!({"order": {"field": "o"}}));
+    mixed["data"]["values"][1]["o"] = json!("five");
+    assert!(error(mixed).contains("only numbers or only strings"));
+}
+
+#[test]
+fn the_guard_checks_linear_positions() {
+    let spec = parse(unit(json!("line"), json!({})));
+    for values in [
+        vec![1.0, 2.0],
+        vec![1.0, 2.0, 2.0, 3.0, 4.0],
+        vec![1.0, 2.0, 3.0, 4.0, f64::INFINITY],
+    ] {
+        let mut broken = spec.clone();
+        broken.x_positions = XPositions::Linear { values };
+        assert!(validate_spec(&broken, &InputLimits::default()).is_err());
+    }
+}

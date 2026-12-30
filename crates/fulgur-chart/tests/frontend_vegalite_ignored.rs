@@ -136,8 +136,6 @@ fn data_driven_channels_without_a_reader_are_rejected() {
     for (mark, channel) in [
         ("bar", "size"),
         ("line", "size"),
-        ("line", "order"),
-        ("trail", "order"),
         ("bar", "strokeWidth"),
         ("point", "strokeDash"),
     ] {
@@ -275,13 +273,14 @@ fn definitions_that_change_nothing_are_accepted() {
         spec["encoding"]["x"]["sort"] = json!("ascending");
         spec["encoding"]["x"]["bin"] = json!(false);
         accept(spec.clone());
-        for sort in [json!("descending"), Value::Null] {
-            let mut sorted = spec.clone();
-            sorted["encoding"]["x"]["sort"] = sort;
-            assert!(error(sorted).starts_with("encoding.order "));
-        }
         spec["encoding"]["order"]["sort"] = json!("descending");
-        assert!(error(spec).starts_with("encoding.order "));
+        accept(spec.clone());
+        // Derived for the order alone.
+        for (key, value) in [("aggregate", json!("sum")), ("bin", json!(true))] {
+            let mut derived = spec.clone();
+            derived["encoding"]["order"][key] = value;
+            assert!(error(derived).starts_with("encoding.order "));
+        }
     }
     for (scale, accepted) in [
         (json!({"type": "linear", "zero": true}), true),

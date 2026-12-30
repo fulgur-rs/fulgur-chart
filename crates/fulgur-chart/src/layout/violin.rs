@@ -128,7 +128,7 @@ fn violin_frame_from_vertical(spec: &ChartSpec, frame: &Frame) -> ViolinFrame {
                 let (center, _, width) = common::x_index_band(spec, frame, index, count);
                 (center, width)
             }
-            crate::ir::XPositions::Category => {
+            crate::ir::XPositions::Category | crate::ir::XPositions::Linear { .. } => {
                 let width = (frame.plot_right - frame.plot_left) / count as f64;
                 (common::category_center(frame, index, count), width)
             }

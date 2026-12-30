@@ -7464,6 +7464,17 @@
               "type": "null"
             }
           ]
+        },
+        "order": {
+          "description": "The order in which the records are connected.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPathOrder"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -7473,6 +7484,7 @@
       ]
     },
     "VlTemporalXChannel": {
+      "description": "The continuous x of a line, area or trail: dates or numbers.",
       "type": "object",
       "properties": {
         "field": {
@@ -7490,12 +7502,34 @@
           ]
         },
         "type": {
-          "$ref": "#/$defs/VlTemporalType"
+          "$ref": "#/$defs/VlContinuousType"
+        },
+        "bin": {
+          "description": "Draws the records in the middle of their bin.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBin"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "title": {
           "type": [
             "string",
             "null"
+          ]
+        },
+        "scale": {
+          "description": "Quantitative position scale (see [`VlPositionScale`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionScale"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "axis": {
@@ -7514,12 +7548,33 @@
       "required": [
         "field",
         "type"
-      ]
+      ],
+      "if": {
+        "properties": {
+          "type": {
+            "const": "temporal"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "scale": {
+            "type": "null"
+          },
+          "bin": {
+            "enum": [
+              null,
+              false
+            ]
+          }
+        }
+      }
     },
-    "VlTemporalType": {
+    "VlContinuousType": {
       "type": "string",
       "enum": [
-        "temporal"
+        "temporal",
+        "quantitative"
       ]
     },
     "VlMeasure2": {
@@ -7910,6 +7965,69 @@
         "field"
       ]
     },
+    "VlPathOrder": {
+      "description": "`encoding.order` of lines and trails: the order in which they connect their records,\nwhich is along x without it.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlPathOrderField"
+        },
+        {
+          "$ref": "#/$defs/VlPathOrderValue"
+        }
+      ]
+    },
+    "VlPathOrderField": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "type": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlDetailType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sort": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlOrderSort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "description": "Accepted and not drawn.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "field"
+      ]
+    },
+    "VlPathOrderValue": {
+      "description": "`{\"value\": null}` (or `false`) keeps the order of the data.",
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "value"
+      ]
+    },
     "VlCategoricalTrailSpec": {
       "type": "object",
       "properties": {
@@ -8077,6 +8195,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlDetailChannel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "order": {
+          "description": "The order in which the records are connected.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPathOrder"
             },
             {
               "type": "null"
@@ -8771,6 +8900,17 @@
               "type": "null"
             }
           ]
+        },
+        "order": {
+          "description": "The order in which the records are connected.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPathOrder"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -9184,6 +9324,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlFieldOrValue6"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "order": {
+          "description": "The order in which the records are connected.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPathOrder"
             },
             {
               "type": "null"

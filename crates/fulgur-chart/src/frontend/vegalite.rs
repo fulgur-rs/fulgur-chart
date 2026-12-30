@@ -792,8 +792,10 @@ fn parse_unit_after_aggregate(
         None
     };
     let theta_field = channel_field(encoding, "theta");
-    let temporal_line = matches!(kind, ChartKind::Line { .. } | ChartKind::Trail)
-        && channel_type(encoding, "x") == Some("temporal");
+    let path_scale = matches!(kind, ChartKind::Line { .. } | ChartKind::Trail)
+        .then(|| path::PathScale::of(encoding))
+        .flatten();
+    let continuous_line = path_scale.is_some();
     let is_trail = matches!(kind, ChartKind::Trail);
 
     // 必須 encoding field の指定・存在・型を検証する。これを通せば field_f64/
@@ -802,7 +804,7 @@ fn parse_unit_after_aggregate(
         ChartKind::Bar { .. } | ChartKind::Line { .. } | ChartKind::Trail => {
             let xf = require_field(&x_field, "x")?;
             let yf = require_field(&y_field, "y")?;
-            if !temporal_line {
+            if !continuous_line {
                 validate_category(&records, xf)?;
                 validate_measure(&records, yf)?;
                 if let Some(cf) = color_field.as_deref() {
@@ -870,7 +872,7 @@ fn parse_unit_after_aggregate(
     // Bound the dense series before building them.
     if matches!(kind, ChartKind::Line { .. } | ChartKind::Trail)
         && color_field.is_some()
-        && !temporal_line
+        && !continuous_line
     {
         let cats = distinct_categories(&records, x_field.as_deref());
         let groups = distinct_categories(&records, color_field.as_deref());
@@ -885,7 +887,7 @@ fn parse_unit_after_aggregate(
     }
 
     let mut theme = vegalite_theme();
-    if temporal_line
+    if continuous_line
         && let Some(background) = top.get("background").filter(|value| !value.is_null())
     {
         let Some(background) = background.as_str().and_then(parse_color) else {
@@ -973,11 +975,16 @@ fn parse_unit_after_aggregate(
         vega_color_ramp = color_ramp;
     }
 
-    let temporal_data = if temporal_line {
+    let path_order = match kind {
+        ChartKind::Line { .. } | ChartKind::Trail => path::PathOrder::of(encoding, &records)?,
+        _ => None,
+    };
+    let path_data = if let Some(path_scale) = path_scale {
         validate_temporal_color_channel(encoding)?;
         validate_temporal_view(top)?;
         validate_temporal_color_scheme(encoding)?;
         Some(build_temporal_line_with_overrides(
+            path_scale,
             &records,
             &x_field,
             &y_field,
@@ -1000,17 +1007,26 @@ fn parse_unit_after_aggregate(
             &orders,
             scale_overrides.color_categories.as_deref(),
             scale_overrides.size_numeric_domain,
+            path_order.as_ref(),
         )?)
     } else {
         None
     };
     // The size scale of a trail, whose sizes are summed for each point.
     let mut trail_size_domain = None;
-    let (mut series, categories, temporal_x_domain) = if let Some(data) = temporal_data {
+    let (mut series, categories, x_domain) = if let Some(data) = path_data {
         trail_size_domain = data.trail_size_domain;
-        let unix_millis = data.domain.iter().map(|(millis, _)| *millis).collect();
+        let keys = data.domain.iter().map(|(key, _)| *key);
+        let positions = match path_scale {
+            Some(path::PathScale::Linear) => XPositions::Linear {
+                values: keys.map(path::number_of_key).collect(),
+            },
+            _ => XPositions::Temporal {
+                unix_millis: keys.collect(),
+            },
+        };
         let categories = data.domain.into_iter().map(|(_, label)| label).collect();
-        (data.series, categories, Some(unix_millis))
+        (data.series, categories, Some(positions))
     } else {
         match &kind {
             ChartKind::Pie { .. } => {
@@ -1064,6 +1080,7 @@ fn parse_unit_after_aggregate(
                     scale_overrides.color_categories.as_deref(),
                     scale_overrides.size_numeric_domain,
                     scale_overrides.absent_bars_are_zero,
+                    path_order.as_ref(),
                 )?;
                 trail_size_domain = size_domain;
                 (
@@ -1091,13 +1108,13 @@ fn parse_unit_after_aggregate(
         }
     }
     if matches!(kind, ChartKind::Line { .. }) {
-        apply_line_overlays(top, &mut series, is_area, temporal_x_domain.is_none())?;
+        apply_line_overlays(top, &mut series, is_area, x_domain.is_none())?;
     }
     if bar_stack == Some(BarStack::Normalize) {
         normalize_stacked_values(&mut series, categories.len());
     }
     let categorical_line =
-        matches!(kind, ChartKind::Line { .. } | ChartKind::Trail) && !temporal_line;
+        matches!(kind, ChartKind::Line { .. } | ChartKind::Trail) && !continuous_line;
     // Bars fill their band, or an equal part of it when an offset channel splits it.
     let mut band_padding = crate::ir::BandPadding::default();
     if bar_stack.is_some() {
@@ -1133,12 +1150,12 @@ fn parse_unit_after_aggregate(
         &kind,
         ChartKind::Scatter | ChartKind::Bubble | ChartKind::Square
     );
-    let grid = if temporal_line {
+    let grid = if continuous_line {
         Some(temporal_axis_grid(top, theme.grid_color, theme.text_color)?)
     } else {
         None
     };
-    let legend_title = if temporal_line {
+    let legend_title = if continuous_line {
         color_field
             .as_deref()
             .map(|field| channel_title(encoding, "color", field))
@@ -1207,9 +1224,7 @@ fn parse_unit_after_aggregate(
         kind,
         series,
         categories,
-        x_positions: temporal_x_domain.map_or(XPositions::Category, |unix_millis| {
-            XPositions::Temporal { unix_millis }
-        }),
+        x_positions: x_domain.unwrap_or_default(),
         y_positions: XPositions::Category,
         x_axis: AxisSpec {
             title: None,
@@ -1227,7 +1242,7 @@ fn parse_unit_after_aggregate(
             } else {
                 band_padding
             },
-            grid: if temporal_line || scatter || bar_horizontal {
+            grid: if continuous_line || scatter || bar_horizontal {
                 grid.clone().unwrap_or_default()
             } else {
                 AxisGrid {
@@ -1268,9 +1283,9 @@ fn parse_unit_after_aggregate(
             ticks: AxisTickOptions::default(),
             top: false,
         },
-        legend: if temporal_line && color_field.is_some() {
+        legend: if continuous_line && color_field.is_some() {
             LegendPos::Right
-        } else if temporal_line || offset_without_color {
+        } else if continuous_line || offset_without_color {
             LegendPos::None
         } else {
             LegendPos::Top
@@ -1287,7 +1302,7 @@ fn parse_unit_after_aggregate(
         chartjs_subtitle: None,
         width,
         height,
-        size_mode: if temporal_line {
+        size_mode: if continuous_line {
             SizeMode::PlotArea
         } else {
             SizeMode::Canvas
@@ -2957,6 +2972,7 @@ fn build_categorical(
     color_palette_domain: Option<&[String]>,
     size_domain_override: Option<(f64, f64)>,
     absent_bars_are_zero: bool,
+    path_order: Option<&path::PathOrder>,
 ) -> Result<CategoricalData, String> {
     let categories = orders.channel_categories(category_channel(kind), records, x_field.as_deref());
     let is_trail = matches!(kind, ChartKind::Trail);
@@ -2993,7 +3009,7 @@ fn build_categorical(
         .enumerate()
         .map(|(index, group)| (group.as_str(), index))
         .collect::<HashMap<_, _>>();
-    for record in records {
+    for (index, record) in records.iter().enumerate() {
         let category = field_category(record, x_field.as_deref());
         let Some(&category_index) = category_indexes.get(category.as_str()) else {
             return Err("categorical category index is inconsistent with input data".to_string());
@@ -3012,6 +3028,7 @@ fn build_categorical(
         if !is_bar {
             paths[series_index].push(path::PathRow {
                 category: category_index,
+                rank: path::PathOrder::rank(path_order, index),
                 value: measure_value(record, y_field.as_deref()).unwrap_or(f64::NAN),
                 size: measure_value(record, trail_size_field).unwrap_or(f64::NAN),
             });
@@ -3238,6 +3255,7 @@ fn build_temporal_line(
     limits: &crate::guard::InputLimits,
 ) -> Result<TemporalLineData, String> {
     build_temporal_line_with_overrides(
+        path::PathScale::Temporal,
         records,
         x_field,
         y_field,
@@ -3252,11 +3270,13 @@ fn build_temporal_line(
         &sort::CategoryOrders::default(),
         None,
         None,
+        None,
     )
 }
 
 #[allow(clippy::too_many_arguments)]
 fn build_temporal_line_with_overrides(
+    scale: path::PathScale,
     records: &[Map<String, Value>],
     x_field: &Option<String>,
     y_field: &Option<String>,
@@ -3271,6 +3291,7 @@ fn build_temporal_line_with_overrides(
     orders: &sort::CategoryOrders,
     color_palette_domain: Option<&[String]>,
     size_domain_override: Option<(f64, f64)>,
+    path_order: Option<&path::PathOrder>,
 ) -> Result<TemporalLineData, String> {
     let x_field = require_field(x_field, "x")?;
     let y_field = require_field(y_field, "y")?;
@@ -3297,18 +3318,19 @@ fn build_temporal_line_with_overrides(
     // The label `color.sort` knows each group by.
     let mut group_labels = Vec::new();
     let mut group_indexes = HashMap::<TemporalGroupKey, usize>::new();
-    // The records of each group in data order: instant, y and trail size.
-    let mut paths: Vec<Vec<(i64, f64, f64)>> = vec![Vec::new(); group_names.len()];
+    // The records of each group in data order: x key, place in the path, y and trail size.
+    let mut paths: Vec<Vec<(i64, usize, f64, f64)>> = vec![Vec::new(); group_names.len()];
     preflight_temporal_shape(0, group_names.len(), limits)?;
 
-    for record in records {
+    for (index, record) in records.iter().enumerate() {
         let timestamp = record.get(x_field).ok_or_else(|| {
             format!(
-                "field {} is missing; expected a date string or epoch milliseconds",
-                bounded_error_fragment(x_field)
+                "field {} is missing; expected {}",
+                bounded_error_fragment(x_field),
+                scale.expected_value()
             )
         })?;
-        let millis = vega_millis(x_field, timestamp)?;
+        let millis = scale.key(x_field, timestamp)?;
         if !domain.contains_key(&millis) {
             let next_domain_len = domain.len().saturating_add(1);
             preflight_temporal_shape(next_domain_len, group_names.len(), limits)?;
@@ -3365,6 +3387,7 @@ fn build_temporal_line_with_overrides(
         };
         paths[group_index].push((
             millis,
+            path::PathOrder::rank(path_order, index),
             value.unwrap_or(f64::NAN),
             measure_value(record, trail_size_field).unwrap_or(f64::NAN),
         ));
@@ -3390,8 +3413,9 @@ fn build_temporal_line_with_overrides(
     for (palette_index, (name, group_index)) in ordered_groups.into_iter().enumerate() {
         let rows = std::mem::take(&mut paths[group_index])
             .into_iter()
-            .map(|(millis, value, size)| path::PathRow {
+            .map(|(millis, rank, value, size)| path::PathRow {
                 category: domain.partition_point(|(instant, _)| *instant < millis),
+                rank,
                 value,
                 size,
             })
@@ -3982,8 +4006,8 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
             if top
                 .get("encoding")
                 .and_then(Value::as_object)
-                .and_then(|encoding| channel_type(encoding, "x"))
-                == Some("temporal") =>
+                .and_then(path::PathScale::of)
+                .is_some() =>
         {
             &[
                 "mark",
@@ -4014,8 +4038,8 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
             if top
                 .get("encoding")
                 .and_then(Value::as_object)
-                .and_then(|encoding| channel_type(encoding, "x"))
-                == Some("temporal") =>
+                .and_then(path::PathScale::of)
+                .is_some() =>
         {
             &[
                 "mark",
@@ -4074,7 +4098,7 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
         let allowed: &[&str] = match read_mark_name(top) {
             Some("bar") => &["x", "y", "color", "xOffset", "yOffset"],
             Some("line" | "circle" | "point" | "square" | "area") => &["x", "y", "color"],
-            Some("trail") => &["x", "y", "color", "size"],
+            Some("trail") => &["x", "y", "color", "size", "order"],
             Some("arc") => &["theta", "color", "x", "y"],
             Some("rect") => &["x", "y", "color"],
             _ => return Ok(()),
@@ -4089,10 +4113,10 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
         // 黙殺」という逆向きの食い違いを生むため、temporal のときだけ広げる
         // (line の check_line_keys が同じ理由で temporal/categorical を分けている
         // のと同じ考え方だが、ここでは channel allow-list の拡張だけに留める)。
-        let temporal_area = matches!(read_mark_name(top), Some("area"))
-            && channel_type(encoding, "x") == Some("temporal");
-        let temporal_trail = matches!(read_mark_name(top), Some("trail"))
-            && channel_type(encoding, "x") == Some("temporal");
+        // Quantitative x positions are the same: continuous.
+        let continuous = path::PathScale::of(encoding).is_some();
+        let temporal_area = matches!(read_mark_name(top), Some("area")) && continuous;
+        let temporal_trail = matches!(read_mark_name(top), Some("trail")) && continuous;
         for channel in allowed {
             if let Some(ch) = encoding.get(*channel).and_then(Value::as_object) {
                 // aggregate は原則未実装(本体は単純合計しかしない)。strict では
@@ -4100,28 +4124,30 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
                 // ただし rect の color チャネルに限り、mean/sum/min/max のみ受理する
                 // (aggregate の値のバリデーションは下の rect 固有ブロックで行う)。
                 // area の y チャネルに限り、stack(積み上げ制御)を受理する。
-                let channel_allowed: &[&str] =
-                    if matches!(read_mark_name(top), Some("trail")) && *channel == "size" {
-                        &["field", "type"]
-                    } else if matches!(read_mark_name(top), Some("rect")) && *channel == "color" {
-                        &["field", "type", "aggregate"]
-                    } else if matches!(read_mark_name(top), Some("bar"))
-                        && matches!(*channel, "x" | "y")
-                    {
-                        &["field", "type", "stack"]
-                    } else if matches!(read_mark_name(top), Some("area")) && *channel == "y" {
-                        if temporal_area {
-                            &["field", "type", "stack", "title"]
-                        } else {
-                            &["field", "type", "stack"]
-                        }
-                    } else if (temporal_area || temporal_trail) && matches!(*channel, "x" | "y") {
-                        &["field", "type", "title"]
-                    } else if (temporal_area || temporal_trail) && *channel == "color" {
-                        &["field", "type", "title", "scale"]
+                let channel_allowed: &[&str] = if *channel == "order" {
+                    // `vegalite_path.rs` checks it.
+                    continue;
+                } else if matches!(read_mark_name(top), Some("trail")) && *channel == "size" {
+                    &["field", "type"]
+                } else if matches!(read_mark_name(top), Some("rect")) && *channel == "color" {
+                    &["field", "type", "aggregate"]
+                } else if matches!(read_mark_name(top), Some("bar"))
+                    && matches!(*channel, "x" | "y")
+                {
+                    &["field", "type", "stack"]
+                } else if matches!(read_mark_name(top), Some("area")) && *channel == "y" {
+                    if temporal_area {
+                        &["field", "type", "stack", "title"]
                     } else {
-                        &["field", "type"]
-                    };
+                        &["field", "type", "stack"]
+                    }
+                } else if (temporal_area || temporal_trail) && matches!(*channel, "x" | "y") {
+                    &["field", "type", "title"]
+                } else if (temporal_area || temporal_trail) && *channel == "color" {
+                    &["field", "type", "title", "scale"]
+                } else {
+                    &["field", "type"]
+                };
                 // encoding.<channel>.sort は離散スケールの並び順(vegalite_sort.rs)。
                 // The temporal x of an area / trail is continuous, so only its color sorts.
                 let mut channel_allowed = channel_allowed.to_vec();
@@ -4335,12 +4361,7 @@ fn check_geoshape_keys(top: &Map<String, Value>) -> Result<(), String> {
 /// line 専用のキーと値だけをここで型検査する。
 fn check_line_keys(top: &Map<String, Value>, encoding: &Map<String, Value>) -> Result<(), String> {
     validate_line_channel_types(encoding)?;
-    let temporal_line = encoding
-        .get("x")
-        .and_then(Value::as_object)
-        .and_then(|channel| channel.get("type"))
-        .and_then(Value::as_str)
-        == Some("temporal");
+    let temporal_line = path::PathScale::of(encoding).is_some();
     let line_shape_known = encoding.get("x").and_then(Value::as_object).is_some();
 
     if line_shape_known && !temporal_line {
@@ -4399,7 +4420,7 @@ fn check_line_keys(top: &Map<String, Value>, encoding: &Map<String, Value>) -> R
         }
     }
 
-    check_line_object(encoding, &["x", "y", "color"], "encoding")?;
+    check_line_object(encoding, &["x", "y", "color", "order"], "encoding")?;
     for channel in ["x", "y"] {
         if let Some(value) = encoding.get(channel) {
             let channel_object = value
@@ -4499,7 +4520,7 @@ fn check_line_keys(top: &Map<String, Value>, encoding: &Map<String, Value>) -> R
 
 fn validate_line_channel_types(encoding: &Map<String, Value>) -> Result<(), String> {
     for (channel_name, supported) in [
-        ("x", &["temporal", "nominal", "ordinal"][..]),
+        ("x", &["temporal", "quantitative", "nominal", "ordinal"][..]),
         ("y", &["quantitative"][..]),
         ("color", &["nominal", "ordinal"][..]),
     ] {

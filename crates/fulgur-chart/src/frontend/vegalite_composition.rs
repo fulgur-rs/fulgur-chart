@@ -2661,6 +2661,9 @@ fn parsed_leaf_domains(spec: &crate::ir::ChartSpec) -> crate::ir::VegaLeafScaleD
     if let XPositions::Temporal { unix_millis } = &spec.x_positions {
         domains.x = temporal_domain(unix_millis.iter().copied());
     }
+    if let XPositions::Linear { values } = &spec.x_positions {
+        domains.x = numeric_domain(values.iter().copied());
+    }
     match &spec.kind {
         ChartKind::VegaRect {
             x_labels, y_labels, ..

@@ -658,7 +658,10 @@ fn remap_path_rows(series: &mut crate::ir::Series, positions: &[Option<usize>]) 
             Some((category, index))
         })
         .collect();
-    rows.sort_by_key(|&(category, _)| category);
+    // An `encoding.order` wins over the order of the domain.
+    if series.row_categories().is_some_and(|rows| rows.is_sorted()) {
+        rows.sort_by_key(|&(category, _)| category);
+    }
     series.values = rows
         .iter()
         .map(|&(_, index)| series.values[index])

@@ -247,6 +247,24 @@ fn check_unit(
         return Ok(());
     }
 
+    // Two numeric positions leave the direction of a path to `orient`, unless only y is
+    // aggregated.
+    let says = |channel, key: &str| encoding.object(channel).and_then(|main| main.get(key));
+    if matches!(mark, "line" | "area" | "trail")
+        && object
+            .get("mark")
+            .and_then(|mark| mark.get("orient"))
+            .and_then(Value::as_str)
+            == Some("horizontal")
+        && says("x", "type").and_then(Value::as_str) == Some("quantitative")
+        && says("y", "aggregate").is_none_or(Value::is_null)
+    {
+        return Err((
+            "mark.orient".into(),
+            format!("\"horizontal\" is not supported on {mark} marks yet"),
+        ));
+    }
+
     let color_is_overridden = color_is_overridden(object, encoding);
     if let Some(ignored) = encoding.dropped_inheritance(color_is_overridden) {
         return Err(ignored);
@@ -256,7 +274,7 @@ fn check_unit(
             continue;
         };
         if is_ignored(mark, channel, definition)
-            && !(channel == "order" && orders_by_position(encoding, definition))
+            && !(channel == "order" && takes_order(encoding, definition))
         {
             return Err((
                 format!("encoding.{channel}"),
@@ -333,6 +351,15 @@ fn channel_reaches_mark(mark: &str, channel: &str) -> bool {
         "strokeDash" => !matches!(mark, "area" | "trail" | "rect" | "arc"),
         _ => true,
     }
+}
+
+/// Whether `vegalite_path.rs` reads this `order`. It sorts by fields of the data, but not by
+/// ones derived for the channel alone.
+fn takes_order(encoding: &Encoding<'_, '_>, order: &Value) -> bool {
+    orders_by_position(encoding, order)
+        || ["timeUnit", "bin", "aggregate", "condition"]
+            .iter()
+            .all(|key| order.get(*key).is_none_or(Value::is_null))
 }
 
 /// Whether a line's `order` only repeats the order it is drawn in anyway: ascending

@@ -234,6 +234,11 @@ pub enum XPositions {
     Temporal {
         unix_millis: Vec<i64>,
     },
+    /// A quantitative position scale of Vega-Lite lines, areas and trails: the value behind
+    /// each category, in ascending order.
+    Linear {
+        values: Vec<f64>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]

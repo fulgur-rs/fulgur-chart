@@ -1768,7 +1768,7 @@ pub(crate) fn horizontal_index_pixel(
     use crate::ir::XPositions;
     use crate::temporal::TemporalScale;
     match &spec.y_positions {
-        XPositions::Category => {
+        XPositions::Category | XPositions::Linear { .. } => {
             let count = spec.categories.len().max(1);
             let first = horizontal_category_position(spec, 0, count, plot_top, plot_bottom).0;
             let second = horizontal_category_position(spec, 1, count, plot_top, plot_bottom).0;
@@ -1808,7 +1808,7 @@ pub(crate) fn horizontal_category_bands(
 
     let count = spec.categories.len().max(1);
     match &spec.y_positions {
-        XPositions::Category => (0..spec.categories.len())
+        XPositions::Category | XPositions::Linear { .. } => (0..spec.categories.len())
             .map(|index| horizontal_category_position(spec, index, count, plot_top, plot_bottom))
             .collect(),
         XPositions::Temporal { unix_millis } => {
@@ -1913,7 +1913,7 @@ fn lay_out_horizontal(
 
     let y_temporal_positions = match &spec.y_positions {
         XPositions::Temporal { unix_millis } => Some(unix_millis.as_slice()),
-        XPositions::Category => None,
+        XPositions::Category | XPositions::Linear { .. } => None,
     };
     // Chart.js axes hold their tick marks inside the label gap; other front ends add them
     // outside (category y axes of those draw none).

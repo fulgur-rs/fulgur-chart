@@ -193,8 +193,9 @@ pub(super) fn apply_encoding_aggregate(
     };
 
     let measures = parse_measures(encoding, mark, allowed)?;
-    let temporal = matches!(mark, "line" | "area" | "trail")
-        && super::channel_type(encoding, "x") == Some("temporal");
+    let path_scale = matches!(mark, "line" | "area" | "trail")
+        .then(|| super::path::PathScale::of(encoding))
+        .flatten();
     // 後段の描画が区別しないチャネルで group-by すると、集計済みの値がそこで再び
     // 合算されて誤った値になる。そうしたチャネルの field は黙って描かずに拒否する。
     let group_channels = renderer_group_channels(mark, encoding);
@@ -218,7 +219,7 @@ pub(super) fn apply_encoding_aggregate(
             ));
         }
     }
-    let group_keys = group_by_keys(encoding, &measures, mark, temporal);
+    let group_keys = group_by_keys(encoding, &measures, mark, path_scale);
     for measure in &measures {
         if group_keys.iter().any(|key| key.field == measure.output) {
             return Err(format!(
@@ -493,10 +494,18 @@ struct GroupKey {
     role: KeyRole,
 }
 
-fn key_role(mark: &str, temporal: bool, channel: &str) -> KeyRole {
+fn key_role(mark: &str, path_scale: Option<super::path::PathScale>, channel: &str) -> KeyRole {
+    match (mark, channel, path_scale) {
+        ("line" | "area" | "trail", "x", Some(super::path::PathScale::Temporal)) => {
+            return KeyRole::Timestamp;
+        }
+        ("line" | "area" | "trail", "x", Some(super::path::PathScale::Linear)) => {
+            return KeyRole::Number;
+        }
+        ("line" | "area" | "trail", "color", Some(_)) => return KeyRole::TemporalGroup,
+        _ => {}
+    }
     match (mark, channel) {
-        ("line" | "area" | "trail", "x") if temporal => KeyRole::Timestamp,
-        ("line" | "area" | "trail", "color") if temporal => KeyRole::TemporalGroup,
         ("bar", "y" | "x2" | "y2" | "xOffset" | "yOffset") => KeyRole::Category,
         ("bar" | "line" | "area" | "trail", "x" | "color") => KeyRole::Category,
         ("point" | "circle" | "square", "x" | "y") => KeyRole::Number,
@@ -514,7 +523,8 @@ fn renderer_group_channels(mark: &str, encoding: &Map<String, Value>) -> &'stati
         // A ranged (binned) bar keeps both endpoints of each bar.
         "bar" if is_horizontal_aggregate(encoding) => &["y", "y2", "color", "yOffset"],
         "bar" => &["x", "x2", "color", "xOffset"],
-        "line" | "area" | "trail" => &["x", "color"],
+        // The end of the bins on x.
+        "line" | "area" | "trail" => &["x", "x2", "color"],
         "point" | "circle" | "square" => &[
             "x",
             "y",
@@ -540,7 +550,7 @@ fn group_by_keys(
     encoding: &Map<String, Value>,
     measures: &[Measure],
     mark: &str,
-    temporal: bool,
+    path_scale: Option<super::path::PathScale>,
 ) -> Vec<GroupKey> {
     let mut keys: Vec<GroupKey> = Vec::new();
     for (name, channel) in encoding {
@@ -557,7 +567,7 @@ fn group_by_keys(
         let role = if position_is_temporal {
             KeyRole::Timestamp
         } else {
-            key_role(mark, temporal, name)
+            key_role(mark, path_scale, name)
         };
         for definition in definitions {
             if let Some(field) = definition

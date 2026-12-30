@@ -87,18 +87,11 @@ fn bin_ends<'a>(encoding: &'a Map<String, Value>, channel: &str) -> Option<(&'a 
 
 /// Forget the bins of a point-like unit, for the strict check of composed views.
 pub(in crate::frontend) fn strip_bins(value: &mut Value) {
-    let is_point = value
-        .as_object()
-        .and_then(super::read_mark_name)
-        .is_some_and(|mark| BINNED_MARKS.contains(&mark));
-    let Some(encoding) = value
-        .get_mut("encoding")
-        .and_then(Value::as_object_mut)
-        .filter(|_| is_point)
-    else {
+    let channels = value.as_object().map_or(&[][..], binned_channels);
+    let Some(encoding) = value.get_mut("encoding").and_then(Value::as_object_mut) else {
         return;
     };
-    for channel in ["x", "y"] {
+    for channel in channels {
         if bin_ends(encoding, channel).is_some() {
             forget_bin(encoding, channel);
         }
@@ -112,7 +105,15 @@ fn forget_bin(encoding: &mut Map<String, Value>, channel: &str) {
     }
 }
 
-const BINNED_MARKS: [&str; 3] = ["point", "circle", "square"];
+/// The position channels on which the mark stands in the middle of its bins.
+fn binned_channels(top: &Map<String, Value>) -> &'static [&'static str] {
+    match super::read_mark_name(top) {
+        Some("point" | "circle" | "square") => &["x", "y"],
+        Some("line" | "trail") => &["x"],
+        Some("area") if !super::is_ranged_area(top) => &["x"],
+        _ => &[],
+    }
+}
 
 /// Rewrite the discrete and temporal `x` / `y` channels of a point-like unit into the
 /// numeric positions the scatter layout draws.
@@ -120,10 +121,12 @@ pub(super) fn take_point_axes(
     top: &mut Map<String, Value>,
     limits: &crate::guard::InputLimits,
 ) -> Result<PointAxes, String> {
-    if !matches!(
+    let positions = matches!(
         super::read_mark_name(top),
         Some("point" | "circle" | "square" | "text")
-    ) {
+    );
+    let binned_channels = binned_channels(top);
+    if !positions && binned_channels.is_empty() {
         return Ok(PointAxes::default());
     }
     let Some(encoding) = top.get("encoding").and_then(Value::as_object) else {
@@ -133,7 +136,7 @@ pub(super) fn take_point_axes(
     let mut plans = Vec::new();
     let mut binned = Vec::new();
     for channel in ["x", "y"] {
-        if super::read_mark_name(top).is_some_and(|mark| BINNED_MARKS.contains(&mark))
+        if binned_channels.contains(&channel)
             && let Some((start, end)) = bin_ends(encoding, channel)
         {
             let derived = encoding[channel]
@@ -145,6 +148,10 @@ pub(super) fn take_point_axes(
                 .as_object()
                 .and_then(Bins::derived);
             binned.push((channel, start.to_owned(), end.to_owned(), derived, range));
+            continue;
+        }
+        if !positions {
+            // The other channels of a path are read by its own parser.
             continue;
         }
         let Some(definition) = encoding.get(channel).and_then(Value::as_object) else {

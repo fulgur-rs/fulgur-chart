@@ -34,11 +34,15 @@ pub(super) const BLACK: Color = Color {
 /// Give the parsed chart's quantitative axes their default scale, and its continuous axes
 /// Vega's tick count. Explicit `scale` properties are applied afterwards.
 pub(super) fn apply_axis_defaults(spec: &mut ChartSpec) {
-    let (x, y) = quantitative_axes(&spec.kind);
+    let (x, y) = quantitative_axes(spec);
     for (axis, quantitative) in [(&mut spec.x_axis, x), (&mut spec.y_axis, y)] {
         if quantitative {
             apply(axis);
         }
+    }
+    if matches!(spec.x_positions, XPositions::Linear { .. }) {
+        // Vega-Lite leaves zero out along the x of a vertical path.
+        spec.x_axis.begin_at_zero = false;
     }
     let positions = [
         (&mut spec.x_axis, &spec.x_positions),
@@ -66,7 +70,7 @@ pub(super) fn apply_axis_look(spec: &mut ChartSpec, value: &Value) {
         Some("area" | "circle" | "errorband" | "line" | "point" | "square" | "text" | "trail")
     );
     let grid_config = value.pointer("/config/axis/grid").and_then(Value::as_bool);
-    let (x, y) = quantitative_axes(&spec.kind);
+    let (x, y) = quantitative_axes(spec);
     let normalizes = matches!(spec.kind, ChartKind::Bar { .. } | ChartKind::VegaRule(_));
     let temporal_x = matches!(spec.x_positions, XPositions::Temporal { .. });
     let temporal_y = matches!(spec.y_positions, XPositions::Temporal { .. });
@@ -140,7 +144,7 @@ pub(super) fn apply_axis_look(spec: &mut ChartSpec, value: &Value) {
 /// bottom to top (`labelAngle: 270`), and hides none of them. The caller checks the type
 /// that the channel declares.
 pub(super) fn turn_discrete_x_labels(spec: &mut ChartSpec) {
-    let continuous = quantitative_axes(&spec.kind).0
+    let continuous = quantitative_axes(spec).0
         || spec.x_axis.time.is_some()
         || matches!(spec.x_positions, XPositions::Temporal { .. });
     if !is_cartesian(&spec.kind) || (continuous && spec.x_axis.ticks.point_labels.is_empty()) {
@@ -204,7 +208,7 @@ fn apply(axis: &mut AxisSpec) {
 /// carry a temporal or discrete axis, which their `AxisSpec` tells apart.
 /// Whether the x and y axes of a chart stand for a continuous scale.
 pub(super) fn continuous_axes(spec: &ChartSpec) -> (bool, bool) {
-    let (x, y) = quantitative_axes(&spec.kind);
+    let (x, y) = quantitative_axes(spec);
     let continuous = |axis: &AxisSpec, positions: &XPositions, quantitative: bool| {
         axis.ticks.point_labels.is_empty()
             && (quantitative
@@ -217,10 +221,12 @@ pub(super) fn continuous_axes(spec: &ChartSpec) -> (bool, bool) {
     )
 }
 
-fn quantitative_axes(kind: &ChartKind) -> (bool, bool) {
-    match kind {
+fn quantitative_axes(spec: &ChartSpec) -> (bool, bool) {
+    match &spec.kind {
         ChartKind::Bar { horizontal, .. } => (*horizontal, !*horizontal),
-        ChartKind::Line { .. } | ChartKind::Trail => (false, true),
+        ChartKind::Line { .. } | ChartKind::Trail => {
+            (matches!(spec.x_positions, XPositions::Linear { .. }), true)
+        }
         ChartKind::Scatter
         | ChartKind::Bubble
         | ChartKind::Square
