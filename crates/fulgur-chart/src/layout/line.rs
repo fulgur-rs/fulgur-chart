@@ -2304,7 +2304,8 @@ pub(crate) fn build_checked_with_limits(
         let show_line = line_style.is_none_or(|style| style.show_line);
         let border_dash = line_style.map_or(&[][..], |style| style.border_dash.as_slice());
         let border_dash_offset = line_style.map_or(0.0, |style| style.border_dash_offset);
-        for seg in &segments {
+        let ends = window_ends(spec, &frame, ser, &segments, own.is_none() && !decimated);
+        for (seg_index, seg) in segments.iter().enumerate() {
             if is_trail {
                 if let Some(d) = trail_outline_path(seg, ser.trail_widths_slice()) {
                     items.push(Prim::Path {
@@ -2316,11 +2317,18 @@ pub(crate) fn build_checked_with_limits(
                 }
                 continue;
             }
-            if !show_line || seg.len() < 2 {
+            let (xy, skip_start, skip_end) = ends.extend(
+                seg_index,
+                segments.len(),
+                seg.iter().map(|&(x, y, _)| (x, y)).collect(),
+            );
+            // The points drawn; the curve's control points also see those around them.
+            let drawn = &xy[skip_start..xy.len() - skip_end];
+            if !show_line || drawn.len() < 2 {
                 continue;
             }
             if let Some(step_mode) = ser.step_mode {
-                let points = step_points(seg.iter().map(|&(x, y, _)| (x, y)), step_mode);
+                let points = step_points(drawn.iter().copied(), step_mode);
                 if !border_dash.is_empty() {
                     items.push(Prim::StyledPolyline {
                         points,
@@ -2338,12 +2346,11 @@ pub(crate) fn build_checked_with_limits(
                 });
                 continue;
             }
-            let xy: Vec<(f64, f64)> = seg.iter().map(|&(x, y, _)| (x, y)).collect();
             if !border_dash.is_empty() {
                 match ser.interpolation {
                     crate::ir::LineInterpolation::Linear => {
                         items.push(Prim::StyledPolyline {
-                            points: xy,
+                            points: drawn.to_vec(),
                             stroke: ser.stroke_at(0),
                             stroke_width: ser.stroke_width,
                             dash: border_dash.to_vec(),
@@ -2352,7 +2359,7 @@ pub(crate) fn build_checked_with_limits(
                     }
                     crate::ir::LineInterpolation::CatmullRom { tension } => {
                         items.push(Prim::StyledPath {
-                            d: spline_path(&xy, tension, &frame),
+                            d: spline_path_between(&xy, tension, &frame, skip_start, skip_end),
                             stroke: ser.stroke_at(0),
                             stroke_width: ser.stroke_width,
                             dash: border_dash.to_vec(),
@@ -2385,9 +2392,9 @@ pub(crate) fn build_checked_with_limits(
                     // Chart.js の高速パスはデータ decimation と独立している。
                     // stepped/dash/曲線は上の専用経路へ進み、他 DSL は従来どおり。
                     let xy = if chartjs_fast_path_enabled(ser, decimated) {
-                        chartjs_fast_path(&xy, false)
+                        chartjs_fast_path(drawn, false)
                     } else {
-                        xy
+                        drawn.to_vec()
                     };
                     items.push(Prim::Polyline {
                         points: xy,
@@ -2396,7 +2403,7 @@ pub(crate) fn build_checked_with_limits(
                     });
                 }
                 crate::ir::LineInterpolation::CatmullRom { tension } => {
-                    let d = spline_path(&xy, tension, &frame);
+                    let d = spline_path_between(&xy, tension, &frame, skip_start, skip_end);
                     items.push(Prim::Path {
                         d,
                         fill: None,
@@ -2579,6 +2586,7 @@ pub(crate) fn build_checked_with_limits(
             &valid,
             show_line,
             fill_may_escape,
+            ends.draws(),
         );
 
         // chartjs-plugin-datalabels labels sit on the point marker (`point` positioner) and
@@ -2690,6 +2698,7 @@ struct DatasetDrawRange {
 /// The canvas default `miterLimit`: a miter join longer than this many half widths is beveled.
 const CANVAS_MITER_LIMIT: f64 = 10.0;
 
+#[allow(clippy::too_many_arguments)]
 fn apply_dataset_clip(
     items: &mut Vec<Prim>,
     range: DatasetDrawRange,
@@ -2698,6 +2707,8 @@ fn apply_dataset_clip(
     points: &[(f64, f64, usize)],
     show_line: bool,
     fill_may_escape: bool,
+    // The line runs on past the points to neighbors outside a category window.
+    line_leaves: bool,
 ) -> (usize, usize) {
     let Some(clip) = series_clip(series) else {
         return (range.line_start, range.point_start);
@@ -2805,7 +2816,10 @@ fn apply_dataset_clip(
             LineInterpolation::Monotone | LineInterpolation::Vega(_) => true,
         };
     if items.len() > range.line_start
-        && (must_clip || (curve && show_line) || reaches_past(left, top, right, bottom, true))
+        && (must_clip
+            || (curve && show_line)
+            || (line_leaves && show_line)
+            || reaches_past(left, top, right, bottom, true))
     {
         let group = |children: Vec<Prim>| Prim::Group {
             translate_x: 0.0,
@@ -2871,6 +2885,168 @@ fn chartjs_line_width(series: &crate::ir::Series) -> f64 {
         .and_then(|style| style.line_width)
         .unwrap_or(series.stroke_width)
         .max(0.0)
+}
+
+/// Points a Chart.js line draws or bends with past a category `min`/`max` window, for the
+/// first and last of its segments.
+#[derive(Default)]
+struct WindowEnds {
+    /// Before the window, outermost first: the point the line starts from and, ahead of
+    /// it, the neighbor that only shapes its curve.
+    lead: Vec<(f64, f64)>,
+    /// How many `lead` points are drawn (the rest only shape the curve).
+    lead_drawn: usize,
+    /// After the window: the neighbor that only bends the curve toward it.
+    trail: Vec<(f64, f64)>,
+}
+
+impl WindowEnds {
+    /// `xy` of segment `index` of `count` with the window's ends around it, and how many
+    /// points at each end only shape the curve.
+    fn extend(
+        &self,
+        index: usize,
+        count: usize,
+        xy: Vec<(f64, f64)>,
+    ) -> (Vec<(f64, f64)>, usize, usize) {
+        let lead: &[(f64, f64)] = if index == 0 { &self.lead } else { &[] };
+        let trail: &[(f64, f64)] = if index + 1 == count { &self.trail } else { &[] };
+        if lead.is_empty() && trail.is_empty() {
+            return (xy, 0, 0);
+        }
+        let skip_start = lead.len() - if index == 0 { self.lead_drawn } else { 0 };
+        let skip_end = trail.len();
+        let mut out = Vec::with_capacity(lead.len() + xy.len() + trail.len());
+        out.extend_from_slice(lead);
+        out.extend(xy);
+        out.extend_from_slice(trail);
+        (out, skip_start, skip_end)
+    }
+
+    fn draws(&self) -> bool {
+        self.lead_drawn > 0
+    }
+}
+
+/// The [`WindowEnds`] of a clipped Chart.js line on a category window.
+/// `_getStartAndCountOfVisiblePoints` starts the line at the point before `min` and ends it
+/// at `max`; `_updateBezierControlPoints` shapes the curve with every point, so the
+/// neighbors past both ends bend it. Monotone curves, stacked or
+/// decimated lines and curved fills keep their window-only shape.
+fn window_ends(
+    spec: &ChartSpec,
+    frame: &common::Frame,
+    series: &crate::ir::Series,
+    segments: &[Vec<(f64, f64, usize)>],
+    plain: bool,
+) -> WindowEnds {
+    let none = WindowEnds::default();
+    let Some(context) = series
+        .line_style
+        .as_ref()
+        .and_then(|style| style.window_context.as_deref())
+    else {
+        return none;
+    };
+    let curved = match series.interpolation {
+        LineInterpolation::Linear => false,
+        LineInterpolation::CatmullRom { tension } => tension != 0.0 && series.step_mode.is_none(),
+        _ => return none,
+    };
+    if !plain
+        || series_clip(series).is_none()
+        || !matches!(spec.x_positions, crate::ir::XPositions::Category)
+        || (curved && series.area)
+    {
+        return none;
+    }
+    let (Some(first), Some(last)) = (segments.first(), segments.last()) else {
+        return none;
+    };
+    let n = spec.categories.len();
+    if n == 0 {
+        return none;
+    }
+    let x0 = common::line_x(spec, frame, 0);
+    let step = if n >= 2 {
+        common::line_x(spec, frame, 1) - x0
+    } else if spec.x_axis.band_padding.reverse {
+        frame.plot_left - frame.plot_right
+    } else {
+        frame.plot_right - frame.plot_left
+    };
+    let is_log = spec.value_axis(series.value_axis).scale_kind == crate::ir::ScaleKind::Logarithmic;
+    let point = |offset: f64, value: f64| -> Option<(f64, f64)> {
+        (value.is_finite() && !(is_log && value <= 0.0)).then(|| {
+            (
+                x0 + offset * step,
+                plotted_pixel(series, value, &frame.ticks, &frame.ys),
+            )
+        })
+    };
+    let span = series.span_gaps;
+    let mut ends = WindowEnds::default();
+    // Before the window: the line starts at the point just before `min`. On a first
+    // render the dataset options are not resolved yet, so `spanGaps` never moves that
+    // start back past a null; it only lets the curve see the defined points beyond.
+    if first.first().is_some_and(|&(_, _, index)| index == 0) || span {
+        let before = context.before.len();
+        let start_defined = context
+            .before
+            .last()
+            .is_some_and(|&value| point(-1.0, value).is_some());
+        let wanted = usize::from(start_defined) + usize::from(curved);
+        let defined: Vec<(f64, f64)> = context
+            .before
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(index, &value)| point(index as f64 - before as f64, value))
+            .take_while(|p| span || p.is_some())
+            .flatten()
+            .take(wanted)
+            .collect();
+        ends.lead_drawn = usize::from(start_defined);
+        ends.lead = defined.into_iter().rev().collect();
+    }
+    // After the window: the line ends at `max`, and a curve bends toward the next point.
+    if curved && (last.last().is_some_and(|&(_, _, index)| index + 1 == n) || span) {
+        ends.trail = context
+            .after
+            .iter()
+            .enumerate()
+            .map(|(index, &value)| point((n + index) as f64, value))
+            .take_while(|p| span || p.is_some())
+            .flatten()
+            .take(1)
+            .collect();
+    }
+    ends
+}
+
+/// [`spline_path`] from `xy[skip_start]` to `xy[len - 1 - skip_end]`, with the control
+/// points shaped by the points outside that range too.
+fn spline_path_between(
+    xy: &[(f64, f64)],
+    tension: f64,
+    frame: &Frame,
+    skip_start: usize,
+    skip_end: usize,
+) -> String {
+    if skip_start == 0 && skip_end == 0 {
+        return spline_path(xy, tension, frame);
+    }
+    super::chartjs_spline::spline_path_between(
+        xy,
+        tension,
+        Some(CapArea::new(
+            frame.plot_left,
+            frame.plot_right,
+            frame.plot_top,
+            frame.plot_bottom,
+        )),
+        skip_start..xy.len() - skip_end,
+    )
 }
 
 /// A Chart.js `tension` curve, its control points capped to the plot area.

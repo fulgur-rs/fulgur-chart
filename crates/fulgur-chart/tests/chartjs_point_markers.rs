@@ -273,14 +273,18 @@ fn point_style_legends_keep_the_first_datum_color_in_a_category_window() {
     )
     .unwrap();
     let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
-    let fills: Vec<Color> = build_scene(&spec, &measurer)
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            Prim::Circle { fill, .. } => Some(*fill),
-            _ => None,
-        })
-        .collect();
+    // The line runs on to datum 0 before the window, so the dataset is clipped as a group.
+    fn circles(items: &[Prim], out: &mut Vec<Color>) {
+        for item in items {
+            match item {
+                Prim::Circle { fill, .. } => out.push(*fill),
+                Prim::Group { children, .. } => circles(children, out),
+                _ => {}
+            }
+        }
+    }
+    let mut fills = Vec::new();
+    circles(&build_scene(&spec, &measurer).items, &mut fills);
     // The visible point is datum 1 (lime); the legend uses datum 0 (red), as getStyle(0).
     assert!(fills.contains(&color("#00ff00")), "{fills:?}");
     assert!(fills.contains(&color("#ff0000")), "{fills:?}");

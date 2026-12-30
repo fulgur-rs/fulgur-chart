@@ -373,6 +373,20 @@ pub struct DatasetLineStyle {
     /// Chart.js dataset `clip`, resolved with its default. `None` keeps out-of-range values
     /// clamped to the axis edge (other frontends, and chart types that do not clip yet).
     pub clip: Option<DatasetClip>,
+    /// Values of a Chart.js line dataset outside a category `min`/`max` window, which
+    /// shape the line where it leaves the chart area. `None` without a window.
+    pub window_context: Option<Box<CategoryWindowContext>>,
+}
+
+/// Values a category `min`/`max` window cut off a Chart.js line dataset, in category order.
+/// Chart.js draws the line from the last point before `min` and shapes curves with the
+/// neighbors past both ends (`_getStartAndCountOfVisiblePoints`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CategoryWindowContext {
+    /// Values of the categories before the window.
+    pub before: Vec<f64>,
+    /// Values of the labelled categories after the window.
+    pub after: Vec<f64>,
 }
 
 impl DatasetLineStyle {
@@ -392,6 +406,7 @@ impl DatasetLineStyle {
             cap: LineCap::default(),
             join: LineJoin::default(),
             clip: None,
+            window_context: None,
         }
     }
 }
