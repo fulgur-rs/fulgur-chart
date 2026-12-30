@@ -429,14 +429,6 @@ fn category_point_datasets_reject_unsupported_layouts() {
             "options.scales.x",
         ),
         (
-            r#"{"type":"bar","options":{"scales":{"y":{"stacked":true}}},"data":{"labels":["a"],"datasets":[{"data":[1]},{"type":"scatter","data":[{"x":"a","y":1}]}]}}"#,
-            "stacked",
-        ),
-        (
-            r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[1],"stack":"s"},{"type":"scatter","stack":"s","data":[{"x":"a","y":1}]}]}}"#,
-            "stacked",
-        ),
-        (
             r#"{"type":"line","options":{"scales":{"y":{"type":"logarithmic"}}},"data":{"labels":["a"],"datasets":[{"data":[1]},{"type":"scatter","data":[{"x":"a","y":1}]}]}}"#,
             "対数",
         ),
@@ -444,11 +436,7 @@ fn category_point_datasets_reject_unsupported_layouts() {
             r#"{"type":"bar","options":{"scales":{"x":{"type":"linear"}}},"data":{"labels":["a"],"datasets":[{"data":[1]},{"type":"scatter","data":[{"x":100,"y":1}]}]}}"#,
             "category",
         ),
-        // Stacking and log scales are read from the point dataset's own value scale.
-        (
-            r#"{"type":"bar","options":{"scales":{"y":{"stacked":false},"y1":{"stacked":true}}},"data":{"labels":["a"],"datasets":[{"data":[1]},{"type":"scatter","yAxisID":"y1","stack":"s","data":[{"x":"a","y":2}]},{"type":"scatter","yAxisID":"y1","stack":"s","data":[{"x":"a","y":3}]}]}}"#,
-            "stacked",
-        ),
+        // Log scales are read from the point dataset's own value scale.
         (
             r#"{"type":"line","options":{"scales":{"y":{},"y1":{"type":"logarithmic","position":"right"}}},"data":{"labels":["a"],"datasets":[{"data":[1]},{"type":"scatter","yAxisID":"y1","data":[{"x":"a","y":1}]}]}}"#,
             "対数",
@@ -831,4 +819,134 @@ fn a_configured_x_keeps_a_line_led_scatter_chart_linear() {
         );
         assert!(!svg.contains(">a</text>"), "no category labels: {scales}");
     }
+}
+
+/// `cy` of the circles filled with `fill`, in paint order.
+fn circle_ys(svg: &str, fill: &str) -> Vec<f64> {
+    let needle = format!(r#"fill="{fill}""#);
+    svg.split("<circle ")
+        .skip(1)
+        .filter(|tag| tag[..tag.find('>').unwrap()].contains(&needle))
+        .map(|tag| {
+            let start = tag.find(" cy=\"").unwrap() + 5;
+            tag[start..start + tag[start..].find('"').unwrap()]
+                .parse()
+                .unwrap()
+        })
+        .collect()
+}
+
+/// The pixel y of a value, read off the horizontal grid lines: one per tick of `ticks`
+/// (bottom to top), mapped linearly between the lowest and the highest.
+fn value_y(svg: &str, ticks: &[String]) -> impl Fn(f64) -> f64 + use<> {
+    let attr = |tag: &str, name: &str| -> f64 {
+        let start = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+        tag[start..start + tag[start..].find('"').unwrap()]
+            .parse()
+            .unwrap()
+    };
+    let mut ys: Vec<f64> = svg
+        .split("<line ")
+        .skip(1)
+        .map(|tag| &tag[..tag.find('>').unwrap()])
+        .filter(|tag| tag.contains(r##"stroke="#e0e0e0""##) && attr(tag, "y1") == attr(tag, "y2"))
+        .map(|tag| attr(tag, "y1"))
+        .collect();
+    ys.sort_by(|a, b| b.total_cmp(a));
+    ys.dedup();
+    assert_eq!(ys.len(), ticks.len(), "{ys:?} {ticks:?}");
+    let values: Vec<f64> = ticks.iter().map(|tick| tick.parse().unwrap()).collect();
+    let (v_low, v_high) = (values[0], values[values.len() - 1]);
+    let (y_low, y_high) = (ys[0], ys[ys.len() - 1]);
+    move |v| y_low + (v - v_low) / (v_high - v_low) * (y_high - y_low)
+}
+
+#[test]
+fn scatter_datasets_stack_on_a_stacked_bar_chart() {
+    // Chart.js stacks a scatter dataset by the category each point parses to. Scatter
+    // datasets share the "scatter" stack: pts2 starts from the last pts point in each
+    // category, and the opposite-signed -3 in "c" does not lift it.
+    let json = r##"{"type":"bar","options":{"scales":{"y":{"stacked":true}}},"data":{"labels":["a","b","c"],"datasets":[{"label":"bar","data":[3,5,-2]},{"type":"line","label":"line","data":[1,2,4]},{"type":"scatter","label":"pts","backgroundColor":"#123456","pointRadius":5,"data":[{"x":"a","y":2},{"x":"b","y":1},{"x":"b","y":4},{"x":"c","y":-3}]},{"type":"scatter","label":"pts2","backgroundColor":"#654321","pointRadius":5,"data":[{"x":"a","y":1},{"x":"b","y":1},{"x":"c","y":1}]}]}}"##;
+    let ticks = left_tick_labels(json);
+    assert_eq!(ticks.first().map(String::as_str), Some("-3"), "{ticks:?}");
+    assert_eq!(ticks.last().map(String::as_str), Some("5"), "{ticks:?}");
+    let svg = render(json);
+    let y = value_y(&svg, &ticks);
+    let near = |got: &[f64], want: &[f64]| {
+        got.len() == want.len()
+            && got
+                .iter()
+                .zip(want)
+                .all(|(got, want)| (got - y(*want)).abs() < 0.6)
+    };
+    let pts = circle_ys(&svg, "#123456");
+    assert!(near(&pts, &[2.0, 1.0, 4.0, -3.0]), "{pts:?}");
+    let pts2 = circle_ys(&svg, "#654321");
+    assert!(near(&pts2, &[3.0, 5.0, 1.0]), "{pts2:?}");
+}
+
+#[test]
+fn a_stacked_bubble_lifts_later_datasets_but_draws_at_its_own_value() {
+    // `BubbleController` places a bubble at its parsed value, yet the bubble still joins
+    // its stack: bar2 starts above it, and the stacked total widens the value scale.
+    let json = r##"{"type":"bar","data":{"labels":["a","b"],"datasets":[{"label":"bar","data":[3,5],"stack":"s"},{"type":"bubble","label":"bub","stack":"s","backgroundColor":"#123456","data":[{"x":"a","y":2,"r":6},{"x":"b","y":-4,"r":6}]},{"label":"bar2","backgroundColor":"#abcdef","data":[2,2],"stack":"s"}]}}"##;
+    let ticks = left_tick_labels(json);
+    assert_eq!(ticks.first().map(String::as_str), Some("-4"), "{ticks:?}");
+    assert_eq!(ticks.last().map(String::as_str), Some("8"), "{ticks:?}");
+    let svg = render(json);
+    let y = value_y(&svg, &ticks);
+    let bubbles = circle_ys(&svg, "#123456");
+    assert_eq!(bubbles.len(), 2, "{svg}");
+    assert!((bubbles[0] - y(2.0)).abs() < 0.6, "{bubbles:?}");
+    assert!((bubbles[1] - y(-4.0)).abs() < 0.6, "{bubbles:?}");
+    // bar2 in "a" spans 5..7: bar (3) plus the bubble (2) below it.
+    let bar2 = svg
+        .split("<rect ")
+        .find(|tag| tag.contains(r##"fill="#abcdef""##) && !tag.contains(r#"height="12""#))
+        .unwrap();
+    let attr = |name: &str| -> f64 {
+        let start = bar2.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+        bar2[start..start + bar2[start..].find('"').unwrap()]
+            .parse()
+            .unwrap()
+    };
+    assert!((attr("y") - y(7.0)).abs() < 0.6, "{bar2}");
+    assert!((attr("y") + attr("height") - y(5.0)).abs() < 0.6, "{bar2}");
+}
+
+#[test]
+fn a_stacked_scatter_line_follows_its_stacked_points() {
+    // A scatter dataset can join the line datasets' stack by naming it. Last in order, it
+    // stacks on both lines, and its `showLine` line joins the stacked points.
+    let spec = |order: &str| {
+        format!(
+            r##"{{"type":"bar","options":{{"scales":{{"y":{{"stacked":true}}}}}},"data":{{"labels":["a","b"],"datasets":[{{"type":"line","label":"l1","data":[2,3]}},{{"type":"line","label":"l2","borderColor":"#ff0000","data":[1,1]}},{{"type":"scatter","label":"pts","stack":"line"{order},"showLine":true,"borderColor":"#123456","backgroundColor":"#123456","data":[{{"x":"a","y":1}},{{"x":"b","y":2}}]}}]}}}}"##
+        )
+    };
+    let line_ys = |svg: &str, stroke: &str| -> Vec<f64> {
+        polyline_points(svg, stroke)
+            .iter()
+            .map(|point| point.split(' ').nth(1).unwrap().parse().unwrap())
+            .collect()
+    };
+    let svg = render(&spec(""));
+    let y = value_y(&svg, &left_tick_labels(&spec("")));
+    let pts = circle_ys(&svg, "#123456");
+    // 2 + 1 + 1 and 3 + 1 + 2.
+    assert_eq!(pts.len(), 2, "{svg}");
+    assert!((pts[0] - y(4.0)).abs() < 0.6, "{pts:?}");
+    assert!((pts[1] - y(6.0)).abs() < 0.6, "{pts:?}");
+    let line = line_ys(&svg, "#123456");
+    assert_eq!(line.len(), 2, "{line:?}");
+    assert!((line[0] - pts[0]).abs() < 0.01, "{line:?}");
+    assert!((line[1] - pts[1]).abs() < 0.01, "{line:?}");
+    // First by `order`, it sits at its own values and the lines stack on it.
+    let svg = render(&spec(r#","order":-1"#));
+    let y = value_y(&svg, &left_tick_labels(&spec(r#","order":-1"#)));
+    let pts = circle_ys(&svg, "#123456");
+    assert!((pts[0] - y(1.0)).abs() < 0.6, "{pts:?}");
+    assert!((pts[1] - y(2.0)).abs() < 0.6, "{pts:?}");
+    let top = line_ys(&svg, "#ff0000");
+    assert!((top[0] - y(4.0)).abs() < 0.6, "{top:?}");
+    assert!((top[1] - y(6.0)).abs() < 0.6, "{top:?}");
 }
