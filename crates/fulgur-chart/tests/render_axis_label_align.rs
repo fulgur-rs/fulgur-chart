@@ -127,7 +127,7 @@ fn horizontal_bar_value_labels_follow_align() {
             "options":{"indexAxis":"y","plugins":{"legend":{"display":false}},
               "scales":{"x":{"ticks":{"align":"end"}}}}}"#,
     );
-    assert_eq!(label(&scene, "5").2, Anchor::End);
+    assert_eq!(label(&scene, "5.0").2, Anchor::End);
     assert_eq!(label(&scene, "0").2, Anchor::End);
 }
 

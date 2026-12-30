@@ -463,7 +463,9 @@ mod tests {
             )
             .unwrap(),
         );
-        assert!(compact_svg.contains(">1K</text>"));
+        // Chart.js keeps one fraction digit for 999.9 (delta 0.9), so compact notation
+        // prints it as is rather than rounding it up to "1K".
+        assert!(compact_svg.contains(">999.9</text>"));
 
         let vegalite = parse_and_validate_for_render(
             r#"{"mark":"line","data":{"values":[{"category":"a","value":1},{"category":"b","value":2}]},

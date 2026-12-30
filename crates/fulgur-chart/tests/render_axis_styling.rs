@@ -160,7 +160,7 @@ fn linear_axis_format_sets_fraction_digits_and_notation() {
         "format":{"notation":"scientific"}}}}}}"#;
     let scientific_svg = render(scientific);
     assert!(
-        scientific_svg.contains(">1E4</text>"),
+        scientific_svg.contains(">1E4</text>") && scientific_svg.contains(">0E0</text>"),
         "svg={scientific_svg}"
     );
 

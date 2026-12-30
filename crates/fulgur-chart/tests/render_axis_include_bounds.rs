@@ -176,8 +176,8 @@ fn large_decimal_bounds_on_the_step_stay() {
     );
     let labels = texts(&scene);
     assert!(
-        labels.iter().any(|text| text.ends_with(".3"))
-            && labels.iter().any(|text| text.ends_with(".6")),
+        labels.iter().any(|text| text.ends_with(".30"))
+            && labels.iter().any(|text| text.ends_with(".60")),
         "{labels:?}"
     );
 }
@@ -208,7 +208,8 @@ fn bound_snapping_never_reaches_a_neighbouring_tick() {
                     "ticks":{{"stepSize":1,"includeBounds":{include}}}}}}}}}}}"#
         ));
         let labels = texts(&scene);
-        let ticks = labels.iter().filter(|text| text.len() > 10).count();
+        // Chart.js labels each of them "1E15" (scientific past 1e15).
+        let ticks = labels.iter().filter(|text| *text == "1E15").count();
         assert_eq!(ticks, 11, "includeBounds {include}: {labels:?}");
     }
 }
@@ -225,10 +226,12 @@ fn an_off_step_bound_next_to_a_tick_stays_off_the_list() {
     );
     let labels = texts(&scene);
     assert!(
-        !labels.iter().any(|text| text.starts_with("1000000000010")),
+        !labels
+            .iter()
+            .any(|text| text.starts_with("1,000,000,000,010")),
         "{labels:?}"
     );
-    assert!(has(&scene, "1000000000009"), "{labels:?}");
+    assert!(has(&scene, "1,000,000,000,009"), "{labels:?}");
 }
 
 #[test]
@@ -317,7 +320,7 @@ fn rounded_bounds_do_not_add_a_float_error_interval() {
     );
     assert_eq!(y_tick_count(&scene), 11, "{:?}", texts(&scene));
     assert!(
-        has(&scene, "-8.7") && has(&scene, "-7.8"),
+        has(&scene, "-8.70") && has(&scene, "-7.80"),
         "{:?}",
         texts(&scene)
     );
@@ -327,22 +330,23 @@ fn rounded_bounds_do_not_add_a_float_error_interval() {
 fn rounding_past_exact_integers_keeps_bounds_in_place() {
     // 1801439850948199 * 10 is past 2^53, so rounding to the step's decimals would move it
     // to 1801439850948199.25: the explicit min tick and the computed min must stay put.
+    // A standard notation format keeps the digits Chart.js would print as "1.8E15".
     let hard = scene(
         r#"{"type":"line","width":800,"height":450,
             "data":{"labels":["a","b"],"datasets":[{"label":"A","data":[1801439850948199,1801439850948200]}]},
             "options":{"plugins":{"legend":{"display":false}},"scales":{
               "y":{"min":1801439850948199,"max":1801439850948200,
-                   "ticks":{"stepSize":0.1,"includeBounds":false}}}}}"#,
+                   "ticks":{"stepSize":0.1,"includeBounds":false,"format":{"notation":"standard","minimumFractionDigits":0,"maximumFractionDigits":2}}}}}}"#,
     );
-    assert!(has(&hard, "1801439850948199"), "{:?}", texts(&hard));
+    assert!(has(&hard, "1,801,439,850,948,199"), "{:?}", texts(&hard));
     let auto = chartjs::parse(
         r#"{"type":"line","width":800,"height":450,
             "data":{"labels":["a","b"],"datasets":[{"label":"A","data":[1801439850948199,1801439850948200]}]},
             "options":{"plugins":{"legend":{"display":false}},"scales":{
-              "y":{"beginAtZero":false,"ticks":{"stepSize":0.1}}}}}"#,
+              "y":{"beginAtZero":false,"ticks":{"stepSize":0.1,"format":{"notation":"standard","minimumFractionDigits":0,"maximumFractionDigits":2}}}}}}"#,
         true,
     )
     .unwrap();
     let auto = build_scene(&auto, &TextMeasurer::new(DEFAULT_FONT).unwrap());
-    assert!(has(&auto, "1801439850948199"), "{:?}", texts(&auto));
+    assert!(has(&auto, "1,801,439,850,948,199"), "{:?}", texts(&auto));
 }

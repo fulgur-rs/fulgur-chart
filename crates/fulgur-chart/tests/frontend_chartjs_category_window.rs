@@ -62,8 +62,8 @@ fn labels_keep_that_range_and_the_value_scale_fits_its_values() {
     assert_eq!(spec.series[0].values, [5.0, 2.0, 6.0]);
     // Chart.js fits the y scale to 2..6, the values from Feb to Apr.
     let texts = texts(&spec);
-    assert!(texts.iter().any(|t| t == "2"), "{texts:?}");
-    assert!(texts.iter().any(|t| t == "6"), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "2.0"), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "6.0"), "{texts:?}");
     assert!(
         !texts
             .iter()
