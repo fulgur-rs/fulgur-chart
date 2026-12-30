@@ -7,6 +7,7 @@ use super::vegalite::view_size::ViewDefaults;
 use crate::ir::{ChartJsTitleAlign, VegaTitle};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
 
 /// The keys that make a node a composition of views.
 const COMPOSITION_OPERATORS: [&str; 4] = ["layer", "hconcat", "vconcat", "concat"];
@@ -25,8 +26,17 @@ struct ExpandedCompositionContainer {
     path: String,
     raw_spec: Value,
     children: Vec<ExpandedCompositionNode>,
+    /// How the children divide the data of one view.
+    facet: Option<ExpandedFacet>,
     effective_width: Option<Value>,
     effective_height: Option<Value>,
+}
+
+#[derive(Debug, PartialEq)]
+struct ExpandedFacet {
+    facet: crate::ir::VegaFacet,
+    /// The view with the whole data, by which the shared scales are ordered.
+    whole: Option<Box<ExpandedCompositionNode>>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -42,6 +52,19 @@ struct ExpandedUnitSpec {
     /// What the unit says about its legends, read before its channels are rewritten.
     legends: LegendContext,
     color_legend: ColorLegend,
+    /// The rows of all parts of a facet, for a view of one part that draws by them.
+    whole_rows: Option<Rc<Vec<serde_json::Map<String, Value>>>>,
+}
+
+impl ExpandedUnitSpec {
+    /// How the sides of the view are sized. The parts of a facet share the scale of an
+    /// offset channel.
+    fn sizing(&self, defaults: ViewDefaults, strict: bool) -> Result<UnitSizing, String> {
+        let spec = &self.effective_spec;
+        let rows = self.whole_rows.as_deref().map(Vec::as_slice);
+        super::vegalite::view_size::part_sizing(spec, rows, defaults, strict)
+            .map_err(|error| prefix_path(&self.path, error))
+    }
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -83,6 +106,8 @@ pub(super) struct VegaUnitScaleOverrides {
     pub(super) steps: Option<(f64, f64)>,
     /// Whether a bar without a record is a zero, which its value scale then covers.
     pub(super) absent_bars_are_zero: bool,
+    /// The rows of all parts of a facet, of which the unit draws one.
+    pub(super) whole_rows: Option<Rc<Vec<serde_json::Map<String, Value>>>>,
 }
 
 impl VegaUnitScaleOverrides {
@@ -163,6 +188,8 @@ enum ResolvedRawNode {
         path: String,
         resolve: crate::ir::VegaCompositionResolve,
         children: Vec<ResolvedRawNode>,
+        /// That of [`ExpandedFacet::whole`].
+        whole: Option<Box<ResolvedRawNode>>,
     },
 }
 
@@ -232,7 +259,12 @@ fn resolve_raw_node(
             resolve_raw_container(container, &container.children, "layer", output, limits)
         }
         ExpandedCompositionNode::Concat(container) => {
-            resolve_raw_container(container, &container.children, "concat", output, limits)
+            let operator = if container.facet.is_some() {
+                "facet"
+            } else {
+                "concat"
+            };
+            resolve_raw_container(container, &container.children, operator, output, limits)
         }
     }
 }
@@ -273,10 +305,20 @@ fn resolve_raw_container(
             resolve,
             children: resolved_children,
         },
-        "concat" => ResolvedRawNode::Concat {
+        "concat" | "facet" => ResolvedRawNode::Concat {
             path,
             resolve,
             children: resolved_children,
+            whole: container
+                .facet
+                .as_ref()
+                .and_then(|facet| facet.whole.as_deref())
+                .map(|whole| {
+                    // It is not drawn, so its scales belong nowhere else.
+                    let mut unused = ResolvedScaleInput::default();
+                    resolve_raw_node(whole, &mut unused, limits).map(Box::new)
+                })
+                .transpose()?,
         },
         _ => unreachable!("operator comes from fixed list"),
     })
@@ -365,25 +407,27 @@ fn resolved_modes(
 ) -> Result<crate::ir::VegaCompositionResolve, String> {
     use crate::ir::VegaResolutionMode::{Independent, Shared};
     let is_layer = operator == "layer";
+    // The views of a facet share their scales and axes like layers.
+    let shares = is_layer || operator == "facet";
     let x_scale = overrides
         .x_scale
-        .unwrap_or(if is_layer { Shared } else { Independent });
+        .unwrap_or(if shares { Shared } else { Independent });
     let y_scale = overrides
         .y_scale
-        .unwrap_or(if is_layer { Shared } else { Independent });
+        .unwrap_or(if shares { Shared } else { Independent });
     let color_scale = overrides.color_scale.unwrap_or(Shared);
     let size_scale = overrides.size_scale.unwrap_or(Shared);
     let opacity_scale = overrides.opacity_scale.unwrap_or(Shared);
     let x_axis = overrides.x_axis.unwrap_or(if x_scale == Independent {
         Independent
-    } else if is_layer {
+    } else if shares {
         Shared
     } else {
         Independent
     });
     let y_axis = overrides.y_axis.unwrap_or(if y_scale == Independent {
         Independent
-    } else if is_layer {
+    } else if shares {
         Shared
     } else {
         Independent
@@ -402,7 +446,7 @@ fn resolved_modes(
         } else {
             Shared
         });
-    if !is_layer && (x_axis == Shared || y_axis == Shared) {
+    if !shares && (x_axis == Shared || y_axis == Shared) {
         return Err(format!(
             "{}.resolve.axis shared is not supported for concat nodes",
             path_or_root(path)
@@ -592,7 +636,7 @@ fn collect_shared_orders(
         let mut leaves = Vec::new();
         shared_scale_leaves(node, tree, channel, &mut leaves);
         // A scale drawn by one leaf keeps that leaf's own order.
-        if leaves.len() < 2 {
+        if leaves.len() < 2 && !has_facet(node) {
             continue;
         }
         let domains = leaves
@@ -618,6 +662,26 @@ fn expanded_children(node: &ExpandedCompositionNode) -> Option<&[ExpandedComposi
     }
 }
 
+fn has_facet(node: &ExpandedCompositionNode) -> bool {
+    let children = expanded_children(node).unwrap_or_default();
+    whole_view(node).is_some() || children.iter().any(has_facet)
+}
+
+/// The undivided view of a facet.
+fn whole_view(node: &ExpandedCompositionNode) -> Option<&ExpandedCompositionNode> {
+    match node {
+        ExpandedCompositionNode::Concat(container) => container.facet.as_ref()?.whole.as_deref(),
+        _ => None,
+    }
+}
+
+fn raw_whole_view(node: &ResolvedRawNode) -> Option<&ResolvedRawNode> {
+    match node {
+        ResolvedRawNode::Concat { whole, .. } => whole.as_deref(),
+        _ => None,
+    }
+}
+
 /// The leaves under `node` that draw `channel` on its shared discrete scale.
 fn shared_scale_leaves<'a>(
     node: &'a ExpandedCompositionNode,
@@ -637,6 +701,10 @@ fn shared_scale_leaves<'a>(
         scale_mode(resolve, channel) == crate::ir::VegaResolutionMode::Shared
     });
     if !shares {
+        return;
+    }
+    if let (Some(whole), Some(raw_whole)) = (whole_view(node), raw_whole_view(tree)) {
+        shared_scale_leaves(whole, raw_whole, channel, output);
         return;
     }
     let children = expanded_children(node).unwrap_or_default();
@@ -1721,6 +1789,8 @@ fn parse_resolved_node(
     use crate::ir::{VegaCompositionNode, VegaConcatNode, VegaLayerNode};
     match node {
         ExpandedCompositionNode::Unit(unit) => {
+            let (width, height) = unit.sizing(view_defaults, strict)?;
+            let view = super::vegalite::view_size::own_size(width, height);
             let mut effective = unit.effective_spec;
             validate_explicit_dimension(effective.get("width"), &unit.path, "width", limits)?;
             validate_explicit_dimension(effective.get("height"), &unit.path, "height", limits)?;
@@ -1740,8 +1810,6 @@ fn parse_resolved_node(
                 .get(&unit.path)
                 .cloned()
                 .unwrap_or_default();
-            let view = super::vegalite::view_size::view_size(&effective, view_defaults, strict)
-                .map_err(|error| prefix_path(&unit.path, error))?;
             super::vegalite::view_size::write_view_size(&mut effective, view);
             let overrides = VegaUnitScaleOverrides {
                 color_range: scales
@@ -1749,6 +1817,7 @@ fn parse_resolved_node(
                     .get(&unit.path)
                     .copied()
                     .unwrap_or_else(|| unit.legends.color_range()),
+                whole_rows: unit.whole_rows,
                 steps: Some(view.steps),
                 ..VegaUnitScaleOverrides::from_domains(&leaf_scales)
             };
@@ -1916,6 +1985,7 @@ fn parse_resolved_node(
                 limits,
             )?;
             let sizings = child_sizings(&container.children, view_defaults, strict)?;
+            let facet = container.facet;
             let mut children = parse_resolved_children(
                 container.children,
                 scales,
@@ -1947,6 +2017,7 @@ fn parse_resolved_node(
                 height,
                 has_common_side,
                 layout,
+                facet: facet.map(|facet| Box::new(facet.facet)),
                 title: node_title(
                     &container.raw_spec,
                     ChartJsTitleAlign::Start,
@@ -1970,11 +2041,9 @@ fn child_sizings(
     children
         .iter()
         .map(|child| match child {
-            ExpandedCompositionNode::Unit(unit) => {
-                super::vegalite::view_size::axis_sizing(&unit.effective_spec, view_defaults, strict)
-                    .map(|sizing| ChildSizing::Unit(Box::new(sizing)))
-                    .map_err(|error| prefix_path(&unit.path, error))
-            }
+            ExpandedCompositionNode::Unit(unit) => unit
+                .sizing(view_defaults, strict)
+                .map(|sizing| ChildSizing::Unit(Box::new(sizing))),
             ExpandedCompositionNode::Layer(container)
             | ExpandedCompositionNode::Concat(container) => {
                 child_sizings(&container.children, view_defaults, strict)
@@ -3592,6 +3661,7 @@ fn expand_node(
             path: path.to_string(),
             legends,
             color_legend,
+            whole_rows: None,
         })));
     };
 
@@ -3626,8 +3696,23 @@ fn expand_node(
             depth,
         )?);
     }
+    let facet = color_time_keys.facets.get(path).cloned();
+    let facet = facet
+        .map(|facet| {
+            let child_path = format!("{}[0]", operator_path(path, operator));
+            let whole = color_time_keys.facets.whole(path).map(|whole| {
+                expand_node(whole, &own, strict, color_time_keys, &child_path, depth).map(Box::new)
+            });
+            let whole = whole.transpose()?;
+            if let Some(whole) = &whole {
+                share_whole_rows(whole, &mut expanded_children);
+            }
+            Ok::<_, String>(ExpandedFacet { facet, whole })
+        })
+        .transpose()?;
     let container = ExpandedCompositionContainer {
         path: path.to_string(),
+        facet,
         raw_spec: value.clone(),
         children: expanded_children,
         effective_width: object
@@ -3643,6 +3728,47 @@ fn expand_node(
         "layer" => Ok(ExpandedCompositionNode::Layer(container)),
         "hconcat" | "vconcat" | "concat" => Ok(ExpandedCompositionNode::Concat(container)),
         _ => unreachable!("operator comes from fixed list"),
+    }
+}
+
+/// Give the rows of the `whole` view to the parts of a facet that draw by them: bars side by
+/// side, whose offset scale all parts share, and stacked areas.
+fn share_whole_rows(whole: &ExpandedCompositionNode, parts: &mut [ExpandedCompositionNode]) {
+    let layers = match whole {
+        ExpandedCompositionNode::Unit(unit) => {
+            let spec = &unit.effective_spec;
+            let encodes = |channel: &str| {
+                let definition = spec.get("encoding").and_then(|all| all.get(channel));
+                definition.is_some_and(|definition| !definition.is_null())
+            };
+            let needs_rows = match spec.as_object().and_then(super::vegalite::read_mark_name) {
+                Some("bar") => encodes("xOffset") || encodes("yOffset"),
+                Some("area") => encodes("color"),
+                _ => false,
+            };
+            let rows = spec.get("data").and_then(|data| data.get("values"));
+            if let Some(rows) = rows.and_then(Value::as_array).filter(|_| needs_rows) {
+                let rows = rows.iter().filter_map(Value::as_object).cloned();
+                let rows = Rc::new(rows.collect::<Vec<_>>());
+                for part in parts {
+                    if let ExpandedCompositionNode::Unit(part) = part {
+                        part.whole_rows = Some(Rc::clone(&rows));
+                    }
+                }
+            }
+            return;
+        }
+        ExpandedCompositionNode::Layer(layers) => &layers.children,
+        ExpandedCompositionNode::Concat(_) => return,
+    };
+    for (index, layer) in layers.iter().enumerate() {
+        for part in &mut *parts {
+            if let ExpandedCompositionNode::Layer(part) = part
+                && let Some(part) = part.children.get_mut(index)
+            {
+                share_whole_rows(layer, std::slice::from_mut(part));
+            }
+        }
     }
 }
 
@@ -4356,6 +4482,7 @@ mod tests {
         });
         let overrides = VegaUnitScaleOverrides {
             absent_bars_are_zero: false,
+            whole_rows: None,
             color_categories: Some(vec!["red".into(), "blue".into()]),
             color_numeric_domain: None,
             size_numeric_domain: Some((0.0, 10.0)),
@@ -4440,6 +4567,7 @@ mod tests {
         });
         let overrides = VegaUnitScaleOverrides {
             absent_bars_are_zero: false,
+            whole_rows: None,
             color_categories: None,
             color_numeric_domain: Some((0.0, 20.0)),
             size_numeric_domain: None,

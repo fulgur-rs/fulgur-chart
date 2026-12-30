@@ -188,7 +188,7 @@ Supports a data-only, static subset:
 Dynamic JavaScript features (`callback` / `animation` / `interaction` / plugin scripts)
 are not supported. **Unknown keys are silently ignored by default**; use `--strict` to
 detect them as errors. Vega-Lite definitions that would change the drawn data if they were
-dropped (unsupported `transform` steps, facets, data-driven channels without support) are
+dropped (unsupported `transform` steps, data-driven channels without support) are
 errors in both modes.
 
 ## Themes (`options.theme`)
@@ -339,7 +339,7 @@ independent `x` and `y` scales and axes by default, with shared color/size scale
 `resolve` can select supported shared or independent scale, axis, and legend behavior; incompatible
 shared domains and unsupported resolution combinations return path-qualified errors. As in
 Vega-Lite, nested compositions do not inherit a `resolve`, and a concatenation has no `width` or
-`height` to pass on. `facet` is rejected. `arc` and `geoshape` can be used
+`height` to pass on. `arc` and `geoshape` can be used
 in concat views, but cannot share a Cartesian layer frame. Composition uses the same Scene renderer
 in native and WASM builds. SVG keeps image references; PNG and WebP report the existing image-mark
 unsupported error if any composed view contains an image.
@@ -357,9 +357,21 @@ view; a name that is not repeated is an error. `align`, `center`, `bounds` and `
 Vega-Lite, with `row` and `column` values too, and `config.concat` sets the default `spacing` and
 `columns`.
 
+`facet` draws the same unit or layered view for each part of the data. `{"field": "team"}` puts the parts
+one after the other in a grid of `columns`, `{"row": {...}, "column": {...}}` in rows and columns, where
+a pair without data stays empty; the `row`, `column` and `facet` channels of a unit view do the same.
+A definition takes `field`, `type`, `bin`, `timeUnit`, `title`, `sort` (a direction, the values in
+order, or a field with an `op`) and `header`. The views share their scales and axes unless `resolve`
+makes them independent. `header`, `config.header`, `headerRow`, `headerColumn` and `headerFacet` set the
+texts, formats, sides and looks of titles and labels, and `config.facet` the default `spacing` and
+`columns`. Transforms that read several records read those of one part, which is an error for a facet by
+`bin` or `timeUnit`. A facet of a facet, concatenation or `repeat`, and `data` in the `spec` of a facet,
+are errors.
+
 Examples: [bar and line layer](examples/specs/vegalite-layer.json),
-[nested concat with an inner layer](examples/specs/vegalite-nested-concat.json), and
-[repeated histograms](examples/specs/vegalite-repeat.json).
+[nested concat with an inner layer](examples/specs/vegalite-nested-concat.json),
+[repeated histograms](examples/specs/vegalite-repeat.json), and
+[rows and columns with averages](examples/specs/vegalite-facet.json).
 
 ### Text marks
 

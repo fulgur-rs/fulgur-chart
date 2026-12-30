@@ -86,6 +86,12 @@
     },
     {
       "$ref": "#/$defs/VlRepeatSpec"
+    },
+    {
+      "$ref": "#/$defs/VlFacetSpec"
+    },
+    {
+      "$ref": "#/$defs/VlFacetedUnitSpec"
     }
   ],
   "$defs": {
@@ -16015,7 +16021,13 @@
           "$ref": "#/$defs/VlRepeatSpec"
         },
         {
+          "$ref": "#/$defs/VlFacetSpec"
+        },
+        {
           "$ref": "#/$defs/VlCompositionUnitSpec"
+        },
+        {
+          "$ref": "#/$defs/VlFacetedUnitSpec"
         }
       ]
     },
@@ -16522,6 +16534,58 @@
               "type": "null"
             }
           ]
+        },
+        "facet": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlConcatConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "header": {
+          "description": "The defaults of all headers of facets.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlHeader"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "headerRow": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlHeader"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "headerColumn": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlHeader"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "headerFacet": {
+          "description": "Those of a facet without `row` and `column`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlHeader"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false
@@ -16537,7 +16601,7 @@
           "format": "double"
         },
         "columns": {
-          "description": "The views in one row of `concat` and `repeat`.",
+          "description": "The views in one row.",
           "type": [
             "integer",
             "null"
@@ -16547,6 +16611,309 @@
         }
       },
       "additionalProperties": false
+    },
+    "VlHeader": {
+      "description": "The names of the views of a facet and the title above them.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "description": "A text, or `null` or `\"\"` for none."
+        },
+        "labels": {
+          "description": "Whether rows and columns have names.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "labelExpr": {
+          "description": "A Vega expression with `datum.label` and `datum.value`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "format": {
+          "description": "A d3 format of numbers or dates.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "formatType": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlHeaderFormatType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "orient": {
+          "description": "The side of the names and the title.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlHeaderOrient"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "titleAlign": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlHeaderAlign"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "titleAnchor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlHeaderAnchor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "titleAngle": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "titleBaseline": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlHeaderBaseline"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "titleColor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "titleFont": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "titleFontSize": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "titleFontStyle": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "titleFontWeight": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlFontWeight"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "titleLimit": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "titleLineHeight": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "titleOrient": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlHeaderOrient"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "titlePadding": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "labelAlign": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlHeaderAlign"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "labelAnchor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlHeaderAnchor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "labelAngle": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "labelBaseline": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlHeaderBaseline"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "labelColor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "labelFont": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "labelFontSize": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "labelFontStyle": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "labelFontWeight": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlFontWeight"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "labelLimit": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "labelLineHeight": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "labelOrient": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlHeaderOrient"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "labelPadding": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false
+    },
+    "VlHeaderFormatType": {
+      "type": "string",
+      "enum": [
+        "number",
+        "time"
+      ]
+    },
+    "VlHeaderOrient": {
+      "type": "string",
+      "enum": [
+        "top",
+        "bottom",
+        "left",
+        "right"
+      ]
+    },
+    "VlHeaderAlign": {
+      "type": "string",
+      "enum": [
+        "left",
+        "center",
+        "right"
+      ]
+    },
+    "VlHeaderAnchor": {
+      "type": "string",
+      "enum": [
+        "start",
+        "middle",
+        "end"
+      ]
+    },
+    "VlHeaderBaseline": {
+      "type": "string",
+      "enum": [
+        "top",
+        "middle",
+        "bottom",
+        "alphabetic"
+      ]
     },
     "VlVConcatSpec": {
       "type": "object",
@@ -17087,6 +17454,302 @@
       "additionalProperties": false,
       "minProperties": 1
     },
+    "VlFacetSpec": {
+      "description": "One view for each part of the data.",
+      "type": "object",
+      "properties": {
+        "facet": {
+          "$ref": "#/$defs/VlFacet"
+        },
+        "spec": {
+          "description": "The view of each part.",
+          "$ref": "#/$defs/VlFacetedView"
+        },
+        "data": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlCompositionData"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "transform": {
+          "description": "Applied to the data before everything else.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlTransform"
+          }
+        },
+        "resolve": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlCompositionResolve"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "columns": {
+          "description": "The views in one row of a facet without `row` and `column`. All of them when left out.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "spacing": {
+          "description": "The pixels between the views.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRowCol"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "align": {
+          "description": "How the views line up in rows and columns.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRowCol2"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "center": {
+          "description": "Whether the views are centered in their rows and columns.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRowCol3"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bounds": {
+          "description": "Whether the views are placed with or without what is drawn around them.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlGridBounds"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlUnitTitle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "background": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "padding": {
+          "description": "Only at the top level.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPadding"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "autosize": {
+          "description": "Only at the top level. A grid of views always grows around them.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAutosize"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "config": {
+          "description": "Only at the top level.",
+          "$ref": "#/$defs/VlCompositionConfig"
+        },
+        "$schema": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "facet",
+        "spec"
+      ]
+    },
+    "VlFacet": {
+      "anyOf": [
+        {
+          "description": "One view after the other.",
+          "$ref": "#/$defs/VlFacetDefinition"
+        },
+        {
+          "$ref": "#/$defs/VlFacetMapping"
+        }
+      ]
+    },
+    "VlFacetDefinition": {
+      "description": "The field that a facet divides the data by.",
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "type": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlFacetFieldType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBin"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "timeUnit": true,
+        "title": {
+          "description": "The title of the headers. The default names the field."
+        },
+        "sort": {
+          "description": "The order of the views: a direction, the values in order, or a field to order by.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlFacetSort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "header": {
+          "description": "`null` for no title and no names of rows and columns.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlHeader"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "field"
+      ]
+    },
+    "VlFacetFieldType": {
+      "type": "string",
+      "enum": [
+        "nominal",
+        "ordinal",
+        "quantitative",
+        "temporal"
+      ]
+    },
+    "VlFacetSort": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlSortOrder"
+        },
+        {
+          "type": "array",
+          "items": true
+        },
+        {
+          "$ref": "#/$defs/VlFacetSortField"
+        }
+      ]
+    },
+    "VlFacetSortField": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "op": {
+          "description": "How to sum up the field over a part. The default is `min`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "order": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlSortOrder"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "VlFacetMapping": {
+      "description": "A grid of views.",
+      "type": "object",
+      "properties": {
+        "row": {
+          "$ref": "#/$defs/VlFacetDefinition"
+        },
+        "column": {
+          "$ref": "#/$defs/VlFacetDefinition"
+        }
+      },
+      "additionalProperties": false,
+      "minProperties": 1
+    },
+    "VlFacetedView": {
+      "description": "What a facet divides: a view without data of its own.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlLayerSpec"
+        },
+        {
+          "$ref": "#/$defs/VlCompositionUnitSpec"
+        }
+      ]
+    },
     "VlCompositionUnitSpec": {
       "type": "object",
       "properties": {
@@ -17339,6 +18002,351 @@
         }
       },
       "additionalProperties": false
+    },
+    "VlFacetedUnitSpec": {
+      "description": "A unit view with a `row`, `column` or `facet` channel.",
+      "type": "object",
+      "properties": {
+        "mark": {
+          "$ref": "#/$defs/VlCompositionMark"
+        },
+        "encoding": {
+          "$ref": "#/$defs/VlFacetedEncoding",
+          "anyOf": [
+            {
+              "required": [
+                "row"
+              ]
+            },
+            {
+              "required": [
+                "column"
+              ]
+            },
+            {
+              "required": [
+                "facet"
+              ]
+            }
+          ]
+        },
+        "projection": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlProjection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "data": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlCompositionData"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "transform": {
+          "description": "Applied to the data before everything else.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlTransform"
+          }
+        },
+        "resolve": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlCompositionResolve"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "spacing": {
+          "description": "The pixels between the views.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRowCol"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "align": {
+          "description": "How the views line up in rows and columns.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRowCol2"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "center": {
+          "description": "Whether the views are centered in their rows and columns.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRowCol3"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bounds": {
+          "description": "Whether the views are placed with or without what is drawn around them.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlGridBounds"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "width": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewSize"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "height": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewSize"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlUnitTitle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "background": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "padding": {
+          "description": "Only at the top level.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPadding"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "autosize": {
+          "description": "Only at the top level. A grid of views always grows around them.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAutosize"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "config": {
+          "description": "Only at the top level.",
+          "$ref": "#/$defs/VlCompositionConfig"
+        },
+        "$schema": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "mark",
+        "encoding"
+      ]
+    },
+    "VlFacetedEncoding": {
+      "type": "object",
+      "properties": {
+        "row": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlFacetChannel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "column": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlFacetChannel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "facet": {
+          "description": "One view after the other. Not used beside `row` and `column`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlFacetChannel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "x": true,
+        "y": true,
+        "color": true,
+        "size": true,
+        "opacity": true,
+        "fill": true,
+        "stroke": true,
+        "fillOpacity": true,
+        "strokeOpacity": true,
+        "strokeWidth": true,
+        "text": true,
+        "theta": true,
+        "shape": true,
+        "order": true,
+        "url": true,
+        "x2": true,
+        "y2": true,
+        "xError": true,
+        "xError2": true,
+        "yError": true,
+        "yError2": true,
+        "detail": true,
+        "xOffset": true,
+        "yOffset": true
+      },
+      "additionalProperties": false
+    },
+    "VlFacetChannel": {
+      "description": "A facet channel of a unit view, which also places the grid.",
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "type": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlFacetFieldType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBin"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "timeUnit": true,
+        "title": {
+          "description": "The title of the headers. The default names the field."
+        },
+        "sort": {
+          "description": "The order of the views: a direction, the values in order, or a field to order by.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlFacetSort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "header": {
+          "description": "`null` for no title and no names of rows and columns.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlHeader"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "align": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRowCol2"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "center": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRowCol3"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "spacing": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRowCol"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "columns": {
+          "description": "Only for `facet`: the views in one row.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "field"
+      ]
     }
   }
 }

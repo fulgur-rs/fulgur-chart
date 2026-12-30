@@ -473,7 +473,8 @@ mod tests {
         assert!(layer_plot_rect(layer, &measurer).is_some());
         // The plot the composition layout draws, not the one fitting measured.
         let limits = crate::guard::InputLimits::default();
-        let layout = vega_composition::build_view(&root, &measurer, &limits).unwrap();
+        let layout =
+            vega_composition::build_view(&root, Default::default(), &measurer, &limits).unwrap();
         let rect = layout.plot_rect.expect("plot");
         assert!(
             (rect.bottom - rect.top - 200.0).abs() < 0.5,

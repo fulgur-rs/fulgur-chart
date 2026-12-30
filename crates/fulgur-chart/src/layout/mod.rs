@@ -38,6 +38,7 @@ pub(crate) mod vega_axes;
 pub(crate) mod vega_boxplot;
 pub(crate) mod vega_composition;
 pub(crate) mod vega_composition_frame;
+mod vega_facet;
 pub(crate) mod vega_frame;
 mod vega_grid;
 pub(crate) mod vega_legend;

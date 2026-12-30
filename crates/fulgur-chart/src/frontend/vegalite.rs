@@ -56,6 +56,8 @@ mod expr;
 mod expr_date;
 #[path = "vegalite_expr_functions.rs"]
 mod expr_functions;
+#[path = "vegalite_facet.rs"]
+pub(super) mod facet;
 #[path = "vegalite_grid.rs"]
 mod grid;
 #[path = "vegalite_guides.rs"]
@@ -136,7 +138,7 @@ pub(crate) fn validate_vega_image_url(url: &str, max_bytes: usize) -> Result<(),
 ///
 /// `strict` が真のとき、上位/encoding/各チャネルのキーをホワイトリストで検査し、
 /// 最初の未知キーをそのパス付きで Err にする。非 strict は未知キーを無視するが、
-/// 無視すると別のデータを描いてしまうもの(`transform`・facet・データ由来のチャネルなど)は
+/// 無視すると別のデータを描いてしまうもの(`transform`・データ由来のチャネルなど)は
 /// Err にする(`vegalite_ignored.rs`)。
 ///
 /// pre-allocation guard には `InputLimits::default()` を用いる。
@@ -171,6 +173,18 @@ pub fn parse_value_with_limits(
     repeat::expand_repeats(&mut value, limits)?;
     // config.concat sets the defaults of the grid of views (vegalite_grid.rs).
     grid::apply_concat_config(&mut value, strict, limits)?;
+    // A facet is one view until its data is divided (vegalite_facet.rs).
+    let facets = facet::prepare(&mut value, strict)?;
+    parse_prepared_value(value, strict, limits, &facets)
+        .map_err(|error| facets.rename_places(error))
+}
+
+fn parse_prepared_value(
+    mut value: Value,
+    strict: bool,
+    limits: &crate::guard::InputLimits,
+    facets: &facet::Prepared,
+) -> Result<ChartSpec, String> {
     // Parameters in `condition`s are resolved, and conditional fields become the channel
     // (vegalite_condition.rs).
     condition::resolve_conditions(&mut value)?;
@@ -194,7 +208,8 @@ pub fn parse_value_with_limits(
     // shape domains could only rank lexically.
     stroke_dash::reject_time_unit(&value)?;
     // encoding.<channel>.timeUnit becomes a channel on a derived field (vegalite_timeunit.rs).
-    let color_time_keys = timeunit::apply_time_units(&mut value, limits)?;
+    let mut color_time_keys = timeunit::apply_time_units(&mut value, limits)?;
+    color_time_keys.facets = facet::split(&mut value, facets, limits)?;
     // A layer of one arc and text marks shares the arc's polar frame (vegalite_arc_text.rs).
     if let Some(mut spec) =
         arc_text::parse_polar_layer(&value, strict, limits, &color_time_keys, &legend_config)?
@@ -973,6 +988,9 @@ fn parse_unit_after_aggregate(
         vega_color_ramp = color_ramp;
     }
 
+    // A stacked area in one part of a facet drops to zero where only other parts have records,
+    // and bars side by side leave room for the groups of the other parts.
+    let whole_rows = scale_overrides.whole_rows.as_deref().map(Vec::as_slice);
     let temporal_data = if temporal_line {
         validate_temporal_color_channel(encoding)?;
         validate_temporal_view(top)?;
@@ -996,6 +1014,7 @@ fn parse_unit_after_aggregate(
             trail_size_field.as_deref(),
             is_trail,
             matches!(kind, ChartKind::Line { stacked: true, .. }),
+            whole_rows.filter(|_| matches!(kind, ChartKind::Line { stacked: true, .. })),
             limits,
             &orders,
             scale_overrides.color_categories.as_deref(),
@@ -1064,13 +1083,14 @@ fn parse_unit_after_aggregate(
                     scale_overrides.color_categories.as_deref(),
                     scale_overrides.size_numeric_domain,
                     scale_overrides.absent_bars_are_zero,
+                    whole_rows,
                 )?;
                 trail_size_domain = size_domain;
                 (
                     series,
                     orders.channel_categories(
                         category_channel(&kind),
-                        &records,
+                        category_rows(&kind, &records, whole_rows),
                         x_field.as_deref(),
                     ),
                     None,
@@ -2935,6 +2955,19 @@ fn category_channel(kind: &ChartKind) -> &'static str {
     }
 }
 
+/// The records whose categories the marks cover, out of the drawn ones and those of all parts
+/// of a facet.
+fn category_rows<'a>(
+    kind: &ChartKind,
+    records: &'a [Map<String, Value>],
+    whole_rows: Option<&'a [Map<String, Value>]>,
+) -> &'a [Map<String, Value>] {
+    match kind {
+        ChartKind::Line { stacked: true, .. } => whole_rows.unwrap_or(records),
+        _ => records,
+    }
+}
+
 /// Categorical series, and the domain of the summed sizes of a trail.
 type CategoricalData = (Vec<Series>, Option<(f64, f64)>);
 
@@ -2957,8 +2990,13 @@ fn build_categorical(
     color_palette_domain: Option<&[String]>,
     size_domain_override: Option<(f64, f64)>,
     absent_bars_are_zero: bool,
+    whole_rows: Option<&[Map<String, Value>]>,
 ) -> Result<CategoricalData, String> {
-    let categories = orders.channel_categories(category_channel(kind), records, x_field.as_deref());
+    let categories = orders.channel_categories(
+        category_channel(kind),
+        category_rows(kind, records, whole_rows),
+        x_field.as_deref(),
+    );
     let is_trail = matches!(kind, ChartKind::Trail);
     let series_type = match kind {
         ChartKind::Line { .. } | ChartKind::Trail => SeriesType::Line,
@@ -2970,7 +3008,13 @@ fn build_categorical(
     };
 
     let group_names: Vec<String> = match color_field {
-        Some(_) => orders.channel_categories("color", records, color_field.as_deref()),
+        Some(_) => {
+            let rows = match kind {
+                ChartKind::Bar { .. } => whole_rows.unwrap_or(records),
+                _ => records,
+            };
+            orders.channel_categories("color", rows, color_field.as_deref())
+        }
         None => vec![y_field.clone().unwrap_or_default()],
     };
     if matches!(kind, ChartKind::Bar { .. }) {
@@ -3248,6 +3292,7 @@ fn build_temporal_line(
         trail_size_field,
         is_trail,
         false,
+        None,
         limits,
         &sort::CategoryOrders::default(),
         None,
@@ -3267,6 +3312,7 @@ fn build_temporal_line_with_overrides(
     trail_size_field: Option<&str>,
     is_trail: bool,
     fill_absent: bool,
+    whole_rows: Option<&[Map<String, Value>]>,
     limits: &crate::guard::InputLimits,
     orders: &sort::CategoryOrders,
     color_palette_domain: Option<&[String]>,
@@ -3301,6 +3347,16 @@ fn build_temporal_line_with_overrides(
     let mut paths: Vec<Vec<(i64, f64, f64)>> = vec![Vec::new(); group_names.len()];
     preflight_temporal_shape(0, group_names.len(), limits)?;
 
+    for timestamp in whole_rows
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row.get(x_field))
+    {
+        domain
+            .entry(vega_millis(x_field, timestamp)?)
+            .or_insert_with(|| category_value(timestamp));
+        preflight_temporal_shape(domain.len(), group_names.len(), limits)?;
+    }
     for record in records {
         let timestamp = record.get(x_field).ok_or_else(|| {
             format!(

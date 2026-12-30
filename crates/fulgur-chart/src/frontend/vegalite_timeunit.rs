@@ -447,6 +447,8 @@ pub(in crate::frontend) struct ColorTimeKeys {
     views: HashSet<String>,
     /// The derived `x` fields, whose axis labels stay horizontal.
     x_fields: HashSet<String>,
+    /// The nodes whose views were split up into facets later.
+    pub(in crate::frontend) facets: super::facet::Facets,
     /// The field each derived one comes from, and what Vega-Lite calls the derived one.
     sources: HashMap<String, (String, String)>,
     /// The budget for the tests of the conditions of the whole spec.
@@ -464,7 +466,7 @@ struct DatedChannel {
 impl ColorTimeKeys {
     /// Whether the view at `leaf` has a time unit on any channel.
     pub(in crate::frontend) fn has_time_unit(&self, leaf: &str) -> bool {
-        self.views.contains(leaf)
+        self.views.contains(&*self.facets.undivided(leaf))
     }
 
     /// The field that the derived `field` comes from, and Vega-Lite's name of the latter.
@@ -481,7 +483,9 @@ impl ColorTimeKeys {
         leaf: &str,
         channel: &str,
     ) -> Option<(&HashMap<String, i64>, Option<bool>)> {
-        let dated = self.channels.get(&(leaf.to_owned(), channel.to_owned()))?;
+        let dated = self
+            .channels
+            .get(&(self.facets.undivided(leaf).into_owned(), channel.to_owned()))?;
         let labels = self.chronologies.get(&dated.unit)?;
         Some((labels, dated.direction))
     }
@@ -529,6 +533,7 @@ pub(in crate::frontend) fn color_time_key<'a>(
     field: &str,
     leaf: &str,
 ) -> Option<&'a ColorTimeKey> {
+    let leaf = &*keys.facets.undivided(leaf);
     keys.colors
         .iter()
         .find(|key| key.field == field && key.leaves.iter().any(|path| path == leaf))
@@ -1010,6 +1015,25 @@ fn mark_name(object: &Map<String, Value>) -> Option<&str> {
         Value::Object(mark) => mark.get("type")?.as_str(),
         _ => None,
     }
+}
+
+/// The date that the time unit `raw` makes of `field` in each record, in Unix milliseconds,
+/// with its label.
+pub(super) fn record_dates(
+    records: &[&Map<String, Value>],
+    field: &str,
+    raw: &Value,
+    path: &str,
+) -> Result<Vec<Option<(i64, String)>>, String> {
+    let unit = parse_time_unit_param(raw, path)?;
+    let date = |record: &&Map<String, Value>| {
+        let truncated = read_timestamp(record, field)?.and_then(|date| unit.truncate(date));
+        Ok(truncated.map(|date| {
+            let nanos = date.assume_utc().unix_timestamp_nanos();
+            ((nanos / 1_000_000) as i64, unit.label(date))
+        }))
+    };
+    records.iter().map(date).collect()
 }
 
 fn parse_time_unit_param(raw: &Value, path: &str) -> Result<TimeUnit, String> {

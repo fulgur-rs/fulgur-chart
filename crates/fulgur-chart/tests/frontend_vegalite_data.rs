@@ -206,14 +206,11 @@ fn takes_the_format_from_the_definition_then_the_extension() {
 }
 
 #[test]
-fn asks_for_no_data_when_the_composition_is_unsupported() {
-    let mut spec = bar(json!({"url": "d.json"}));
-    spec["facet"] = json!([]);
-    let error = data_requests(&json!({"layer": [spec]}), &DataLimits::default()).unwrap_err();
-    assert!(
-        matches!(&error, DataError::InvalidSpec { path, .. } if *path == "layer[0].facet"),
-        "{error:?}"
-    );
+fn asks_for_the_data_in_and_around_a_facet() {
+    let view = json!({"layer": [{"mark": "bar"}, {"mark": "rule", "data": {"url": "b.json"}}]});
+    let spec = json!({"data": {"url": "a.json"}, "facet": {"field": "g"}, "spec": view});
+    let found: Vec<String> = urls(&spec).into_iter().map(|(url, _)| url).collect();
+    assert_eq!(found, ["a.json", "b.json"]);
 }
 
 #[test]
