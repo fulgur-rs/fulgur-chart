@@ -1646,9 +1646,31 @@ pub struct VegaScaleSpec {
     /// `constant` of a symlog scale.
     pub constant: Option<f64>,
     pub clamp: Option<bool>,
+    /// What the scale uses for the properties above that no view sets.
+    pub implicit: VegaImplicitScale,
+}
+
+/// Properties of a continuous scale that Vega-Lite takes from `config.scale` and `sort`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VegaImplicitScale {
+    pub padding: Option<f64>,
+    pub clamp: Option<bool>,
+    pub reverse: Option<bool>,
 }
 
 impl VegaScaleSpec {
+    pub fn padding(&self) -> Option<f64> {
+        self.padding.or(self.implicit.padding)
+    }
+
+    pub fn clamps(&self) -> bool {
+        self.clamp.or(self.implicit.clamp) == Some(true)
+    }
+
+    pub fn reverses(&self) -> bool {
+        self.reverse.or(self.implicit.reverse) == Some(true)
+    }
+
     /// The curve of a numeric scale. Vega-Lite drops parameters of other types.
     pub fn curve(&self) -> VegaScaleCurve {
         match self.numeric_type {
@@ -1927,6 +1949,12 @@ impl BandPadding {
     /// Vega-Lite's point scale: d3 `scalePoint` with a padding of half a step. The points
     /// stand where the bands of `BandPadding::default()` have their centers.
     pub const POINT: Self = Self::new(1.0, 0.5);
+    /// Vega-Lite `config.scale.barBandPaddingInner`, and half of it outside.
+    pub const BAR: Self = Self::new(0.1, 0.05);
+    /// Vega-Lite `config.scale.tickBandPaddingInner`, and half of it outside.
+    pub const TICK: Self = Self::new(0.25, 0.125);
+    /// The padding of a scale whose bands an offset channel splits.
+    pub const OFFSET: Self = Self::new(0.2, 0.2);
 
     pub const fn new(inner: f64, outer: f64) -> Self {
         Self {
@@ -2015,11 +2043,44 @@ pub enum BandKind {
     Point,
 }
 
-/// The properties of a discrete Vega-Lite position scale that a spec sets, and the padding
-/// the scale has without them.
+/// The members of `config.scale` that set up discrete position scales.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VegaBandConfig {
+    pub inner: Option<f64>,
+    pub outer: Option<f64>,
+    pub bar_inner: Option<f64>,
+    pub rect_inner: Option<f64>,
+    pub tick_inner: Option<f64>,
+    pub nested_inner: Option<f64>,
+    pub nested_outer: Option<f64>,
+    pub point: Option<f64>,
+    pub round: Option<bool>,
+    pub reverse: Option<bool>,
+}
+
+impl VegaBandConfig {
+    /// The inner padding of a band scale, and the outer one if the inner does not decide it.
+    fn band(&self, default: BandPadding) -> (f64, Option<f64>) {
+        if default == BandPadding::OFFSET {
+            let outer = self.nested_outer.unwrap_or(default.outer);
+            return (self.nested_inner.unwrap_or(default.inner), Some(outer));
+        }
+        let (own, inner) = match default {
+            BandPadding::BAR => (self.bar_inner, default.inner),
+            BandPadding::TICK => (self.tick_inner, default.inner),
+            _ => (self.rect_inner, 0.0),
+        };
+        (self.inner.or(own).unwrap_or(inner), self.outer)
+    }
+}
+
+/// The properties of a discrete Vega-Lite position scale that a spec sets, and what the
+/// scale has without them.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct VegaBandOptions {
+    /// The padding Vega-Lite has for the mark, which `config` can change.
     pub default: BandPadding,
+    pub config: VegaBandConfig,
     pub kind: Option<BandKind>,
     pub padding: Option<f64>,
     pub padding_inner: Option<f64>,
@@ -2040,28 +2101,26 @@ impl VegaBandOptions {
     /// The inner and outer padding that size a view by steps: as written, like Vega does.
     pub(crate) fn sizing(&self) -> BandPadding {
         if self.is_point() {
-            let outer = self.padding_outer.or(self.padding).unwrap_or(0.5);
+            let outer = self.padding_outer.or(self.padding);
+            let outer = outer.unwrap_or(self.point_padding());
             return BandPadding::new(1.0, outer);
         }
-        let default = if self.default == BandPadding::POINT {
-            BandPadding::default()
-        } else {
-            self.default
-        };
         if let Some(padding) = self.padding {
             return BandPadding::new(
                 self.padding_inner.unwrap_or(padding),
                 self.padding_outer.unwrap_or(padding),
             );
         }
-        let inner = self.padding_inner.unwrap_or(default.inner);
         // Vega-Lite derives the outer padding from the inner one, except on a scale whose
         // bands an offset channel splits.
-        let outer = self.padding_outer.unwrap_or(match self.padding_inner {
-            Some(inner) if default.outer * 2.0 == default.inner => inner / 2.0,
-            _ => default.outer,
-        });
+        let (inner, outer) = self.config.band(self.default);
+        let inner = self.padding_inner.unwrap_or(inner);
+        let outer = self.padding_outer.or(outer).unwrap_or(inner / 2.0);
         BandPadding::new(inner, outer)
+    }
+
+    fn point_padding(&self) -> f64 {
+        self.config.point.unwrap_or(BandPadding::POINT.outer)
     }
 
     /// The paddings of the scale. Vega keeps them within a step.
@@ -2070,14 +2129,14 @@ impl VegaBandOptions {
         if self.is_point() && self.padding.is_none() {
             // The default `padding` of a point scale overrides a `paddingOuter`, which then
             // only sizes the view.
-            padding.outer = 0.5;
+            padding.outer = self.point_padding();
         }
         BandPadding {
             inner: padding.inner.clamp(0.0, 1.0),
             outer: padding.outer.clamp(0.0, 1.0),
             align: self.align.unwrap_or(0.5).clamp(0.0, 1.0),
-            round: self.round.unwrap_or(false),
-            reverse: self.reverse.unwrap_or(false),
+            round: self.round.or(self.config.round).unwrap_or(false),
+            reverse: self.reverse.or(self.config.reverse).unwrap_or(false),
             length: None,
         }
     }
@@ -3138,6 +3197,8 @@ pub struct VegaTickData {
     /// Vega-Lite finds no orientation for a single discrete channel: the ticks then run
     /// across the whole view.
     pub spans_view: bool,
+    /// The share of the view that ticks without a channel along them take.
+    pub view_share: f64,
     pub thickness: f64,
 }
 

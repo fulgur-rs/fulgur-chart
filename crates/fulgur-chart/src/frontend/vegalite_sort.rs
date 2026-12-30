@@ -486,8 +486,23 @@ pub(in crate::frontend) fn reorder_labels(
     moved
 }
 
-/// Vega-Lite's `sort` on a continuous channel reverses its axis, which is not supported:
-/// accept only the values that keep the default direction.
+/// Vega-Lite's `"descending"` on a continuous channel reverses its scale, see
+/// `PositionScales`. No other `sort` means anything there.
+pub(in crate::frontend) fn check_measure_sort(
+    encoding: &Map<String, Value>,
+    channel: &str,
+) -> Result<(), String> {
+    let sort = encoding
+        .get(channel)
+        .and_then(|binding| binding.get("sort"));
+    if sort.and_then(Value::as_str) == Some("descending") {
+        return Ok(());
+    }
+    check_continuous_sort(encoding, channel)
+}
+
+/// The same for a composite mark, whose parts do not get the `sort`: accept only the values
+/// that keep the default direction.
 pub(in crate::frontend) fn check_continuous_sort(
     encoding: &Map<String, Value>,
     channel: &str,

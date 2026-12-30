@@ -305,7 +305,7 @@ pub(super) fn parse_rule_spec(
             continue;
         };
         if kind != Some(PositionKind::Category) {
-            super::sort::check_continuous_sort(encoding, channel)?;
+            super::sort::check_measure_sort(encoding, channel)?;
             continue;
         }
         let order = orders.ranged_categories(channel, &records, field, field2.as_deref());
@@ -509,7 +509,7 @@ pub(super) fn parse_rule_spec(
             if kind == Some(PositionKind::Category) {
                 axis.grid.display = false;
                 if mark_name == "bar" {
-                    axis.band_padding = super::BAR_BAND_PADDING;
+                    axis.band_padding = crate::ir::BandPadding::BAR;
                 }
             }
         }

@@ -88,6 +88,8 @@ mod rule;
 pub(super) mod scale;
 #[path = "vegalite_scale_binding.rs"]
 mod scale_binding;
+#[path = "vegalite_scale_config.rs"]
+pub(super) mod scale_config;
 #[path = "vegalite_shape.rs"]
 pub(super) mod shape;
 #[path = "vegalite_sort.rs"]
@@ -214,6 +216,8 @@ fn parse_prepared_value(
     legend::check_legend_values(&value)?;
     // config.axis, config.axisX, ... likewise of every axis (vegalite_axis_config.rs).
     let axis_config = axis_config::AxisConfig::take(&mut value, strict)?;
+    // config.scale likewise of the position scales (vegalite_scale_config.rs).
+    let scale_config = scale_config::ScaleConfig::take(&mut value, strict)?;
     // config.view sizes are for views without a width or height (vegalite_view_size.rs).
     let view_defaults = view_size::take_view_defaults(&mut value, strict)?;
     let legends = guides::LegendContext::capture(&value, &legend_config);
@@ -225,6 +229,7 @@ fn parse_prepared_value(
     // encoding.<channel>.timeUnit becomes a channel on a derived field (vegalite_timeunit.rs).
     let mut color_time_keys = timeunit::apply_time_units(&mut value, limits)?;
     color_time_keys.axes = axis_config;
+    color_time_keys.scales = scale_config;
     color_time_keys.facets = facet::split(&mut value, facets, limits)?;
     // A layer of one arc and text marks shares the arc's polar frame (vegalite_arc_text.rs).
     if let Some(mut spec) =
@@ -272,7 +277,7 @@ fn parse_prepared_value(
             }
         }
     }
-    let bands = scale::PositionScales::bands_of(&value);
+    let bands = scale::PositionScales::bands_of(&value, &scale_config);
     let drawn_value = drawn.as_ref().unwrap_or(&value);
     let size = view_size::view_size(drawn_value, &bands, view_defaults, strict)?;
     drop(drawn);
@@ -303,7 +308,7 @@ fn parse_preprocessed_unit(
     // An arc under text layers comes here directly.
     mark::drop_overridden_color(&mut value);
     // encoding.<x|y>.scale is applied to the parsed axes (vegalite_scale.rs).
-    let scales = scale::PositionScales::take(&mut value)?;
+    let scales = scale::PositionScales::take(&mut value, &color_time_keys.scales)?;
     // encoding.<x|y>.axis likewise (vegalite_axis.rs). Axis titles name the fields before
     // aggregates rename them (vegalite_axis_titles.rs).
     let axes = axis::PositionAxes::take(&mut value, &color_time_keys.axes, strict)?;
@@ -1166,9 +1171,9 @@ fn parse_unit_after_aggregate(
     let mut band_padding = crate::ir::BandPadding::default();
     if bar_stack.is_some() {
         band_padding = if bar_offset_field.is_some() {
-            OFFSET_BAND_PADDING
+            crate::ir::BandPadding::OFFSET
         } else {
-            BAR_BAND_PADDING
+            crate::ir::BandPadding::BAR
         };
         for s in &mut series {
             s.bar_geometry = Some(crate::ir::BarGeometryOptions {
@@ -1753,10 +1758,6 @@ fn parse_geoshape_mark_style(mark: Option<&Value>) -> Result<GeoShapeStyle, Stri
     })
 }
 
-/// The padding of a scale whose bands an offset channel splits.
-const OFFSET_BAND_PADDING: crate::ir::BandPadding = crate::ir::BandPadding::new(0.2, 0.2);
-/// Vega-Lite `config.scale.barBandPaddingInner`, and half of it outside.
-const BAR_BAND_PADDING: crate::ir::BandPadding = crate::ir::BandPadding::new(0.1, 0.05);
 const GEOSHAPE_DEFAULT_COLOR: Color = Color {
     r: 76,
     g: 120,

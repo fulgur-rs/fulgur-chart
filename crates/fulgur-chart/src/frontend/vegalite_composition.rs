@@ -3345,7 +3345,13 @@ fn shared_numeric_scale(
                 zero: first.zero,
                 nice: first.nice || scale.nice,
                 bin_step: first.bin_step.or(scale.bin_step),
-                bins: first.bins.or(scale.bins),
+                bins: match (first.bins, scale.bins) {
+                    // The parts of a facet each know the bins of their own records.
+                    (Some(bins), Some(other)) if first.bin_step == scale.bin_step => {
+                        Some((bins.0.min(other.0), bins.1.max(other.1)))
+                    }
+                    (bins, other) => bins.or(other),
+                },
             }),
             (first, scale) => first.or(scale),
         };
@@ -3798,8 +3804,8 @@ fn expand_node(
         super::vegalite::mark::drop_overridden_color(&mut effective);
         let position_axes = PositionAxes::take(&mut effective, &color_time_keys.axes, strict)
             .map_err(|error| prefix_path(path, error))?;
-        let position_scales =
-            PositionScales::take(&mut effective).map_err(|error| prefix_path(path, error))?;
+        let position_scales = PositionScales::take(&mut effective, &color_time_keys.scales)
+            .map_err(|error| prefix_path(path, error))?;
         let color_legend = super::vegalite::legend::take_color_legend(&mut effective)
             .map_err(|error| prefix_path(path, error))?;
         let raw_spec = (has_encoding_aggregate(&effective)

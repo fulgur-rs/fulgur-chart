@@ -269,7 +269,9 @@ fn check_path(
                 format!("on a quantitative axis is not supported on {mark} marks yet"),
             ));
         }
-        if says("sort").is_some_and(|sort| !sort.is_null() && sort != "ascending") {
+        if says("sort")
+            .is_some_and(|sort| !sort.is_null() && sort != "ascending" && sort != "descending")
+        {
             return Err((
                 "encoding.x.sort".into(),
                 format!("on a quantitative axis is not supported on {mark} marks yet"),

@@ -10,8 +10,6 @@ use crate::scene::{Prim, Scene};
 use crate::text::TextMeasurer;
 
 const DEFAULT_DISCRETE_STEP: f64 = 20.0;
-/// `1 - config.scale.tickBandPaddingInner`, the share of a view without a channel.
-const VIEW_FRACTION: f64 = 0.75;
 /// `config.tick.minBandSize`.
 const MIN_BAND_LENGTH: f64 = 0.25;
 /// `config.tick.continuousBandSize`.
@@ -77,7 +75,7 @@ fn default_length(
         VegaTickOrient::Vertical => (mark.y, ErrorAxis::Y, frame.plot_bottom - frame.plot_top),
     };
     match position {
-        VegaTickPosition::Center => VIEW_FRACTION * span,
+        VegaTickPosition::Center => data.view_share * span,
         VegaTickPosition::Category(_) => {
             let axis_spec = match axis {
                 ErrorAxis::X => &spec.x_axis,

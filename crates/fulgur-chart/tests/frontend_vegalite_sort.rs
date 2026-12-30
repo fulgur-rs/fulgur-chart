@@ -292,12 +292,10 @@ fn temporal_series_follow_the_color_sort() {
 }
 
 #[test]
-fn temporal_x_still_rejects_a_sort() {
+fn temporal_x_rejects_a_sort_by_values() {
     for mark in ["line", "area", "trail"] {
-        let json = time_series(mark, "").replace(
-            r#""type":"temporal""#,
-            r#""type":"temporal","sort":"descending""#,
-        );
+        let json = time_series(mark, "")
+            .replace(r#""type":"temporal""#, r#""type":"temporal","sort":"-y""#);
         let error = vegalite::parse(&json, true).expect_err(mark);
         assert!(error.contains("sort"), "{mark}: {error}");
     }
@@ -960,7 +958,7 @@ fn numeric_categories_sort_numerically_on_every_mark() {
 }
 
 #[test]
-fn a_continuous_channel_rejects_a_reversing_sort() {
+fn a_continuous_channel_only_sorts_by_direction() {
     for mark in ["tick", "rule", "errorbar", "boxplot"] {
         let json = |sort: &str| {
             format!(
@@ -973,7 +971,15 @@ fn a_continuous_channel_rejects_a_reversing_sort() {
             vegalite::parse(&json(r#""ascending""#), true).is_ok(),
             "{mark}"
         );
-        let error = vegalite::parse(&json(r#""descending""#), true).unwrap_err();
+        // The parts of a composite mark do not get the `sort` of their channel.
+        let descending = vegalite::parse(&json(r#""descending""#), true);
+        if matches!(mark, "tick" | "rule") {
+            assert!(descending.unwrap().y_axis.ticks.reverse, "{mark}");
+        } else {
+            let error = descending.unwrap_err();
+            assert!(error.contains("encoding.y.sort"), "{mark}: {error}");
+        }
+        let error = vegalite::parse(&json(r#""x""#), true).unwrap_err();
         assert!(error.contains("encoding.y.sort"), "{mark}: {error}");
     }
 }

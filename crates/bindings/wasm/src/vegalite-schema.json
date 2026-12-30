@@ -4317,6 +4317,16 @@
               "type": "null"
             }
           ]
+        },
+        "scale": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlScaleConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false
@@ -5107,6 +5117,131 @@
         "zindex": {
           "type": [
             "number",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "VlScaleConfig": {
+      "description": "`config.scale`: the defaults of position scales, which `encoding.<x|y>.scale` overrides.",
+      "type": "object",
+      "properties": {
+        "bandPaddingInner": {
+          "description": "The gap between bands of any mark, as a share of a step.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 10000.0
+        },
+        "bandPaddingOuter": {
+          "description": "The padding around the bands, instead of half the inner one.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 10000.0
+        },
+        "barBandPaddingInner": {
+          "description": "The gap between bars, 0.1 by default.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 10000.0
+        },
+        "rectBandPaddingInner": {
+          "description": "The gap between the bands of marks other than bars and ticks, 0 by default.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 10000.0
+        },
+        "tickBandPaddingInner": {
+          "description": "The gap between ticks, 0.25 by default.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 10000.0
+        },
+        "bandWithNestedOffsetPaddingInner": {
+          "description": "The gap between the groups of an offset channel, 0.2 by default.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 10000.0
+        },
+        "bandWithNestedOffsetPaddingOuter": {
+          "description": "The padding around the groups of an offset channel, 0.2 by default.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 10000.0
+        },
+        "pointPadding": {
+          "description": "The padding around the categories of a point scale, 0.5 by default.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 10000.0
+        },
+        "continuousPadding": {
+          "description": "Pixels by which the domains of continuous scales are extended.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 10000.0
+        },
+        "clamp": {
+          "description": "Keep values outside the domain at its ends.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "round": {
+          "description": "Put bands on whole pixels. Continuous scales do not support it yet.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "xReverse": {
+          "description": "Let x scales run from right to left.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "zero": {
+          "description": "Whether scales include zero by default. Bars and areas always do.",
+          "type": [
+            "boolean",
             "null"
           ]
         }
@@ -7598,6 +7733,17 @@
               "type": "null"
             }
           ]
+        },
+        "sort": {
+          "description": "`\"descending\"` reverses the scale.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlScaleSort"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -7609,6 +7755,14 @@
       "type": "string",
       "enum": [
         "count"
+      ]
+    },
+    "VlScaleSort": {
+      "description": "`encoding.<x|y>.sort` for a continuous scale.",
+      "type": "string",
+      "enum": [
+        "ascending",
+        "descending"
       ]
     },
     "VlFieldOrValue": {
@@ -8439,6 +8593,16 @@
               "type": "null"
             }
           ]
+        },
+        "scale": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlScaleConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false
@@ -8839,6 +9003,17 @@
               "type": "null"
             }
           ]
+        },
+        "sort": {
+          "description": "`\"descending\"` reverses the scale.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlScaleSort"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -8964,6 +9139,17 @@
               "type": "null"
             }
           ]
+        },
+        "sort": {
+          "description": "`\"descending\"` reverses the scale.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlScaleSort"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -9034,6 +9220,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sort": {
+          "description": "`\"descending\"` reverses the scale.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlScaleSort"
             },
             {
               "type": "null"
@@ -9715,6 +9912,17 @@
               "type": "null"
             }
           ]
+        },
+        "sort": {
+          "description": "`\"descending\"` reverses the scale.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlScaleSort"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -9790,6 +9998,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sort": {
+          "description": "`\"descending\"` reverses the scale.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlScaleSort"
             },
             {
               "type": "null"
@@ -11099,6 +11318,17 @@
               "type": "null"
             }
           ]
+        },
+        "sort": {
+          "description": "`\"descending\"` reverses the scale.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlScaleSort"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -11185,6 +11415,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sort": {
+          "description": "`\"descending\"` reverses the scale.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlScaleSort"
             },
             {
               "type": "null"
@@ -11468,6 +11709,17 @@
               "type": "null"
             }
           ]
+        },
+        "sort": {
+          "description": "`\"descending\"` reverses the scale.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlScaleSort"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -11553,6 +11805,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sort": {
+          "description": "`\"descending\"` reverses the scale.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlScaleSort"
             },
             {
               "type": "null"
@@ -15806,6 +16069,17 @@
               "type": "null"
             }
           ]
+        },
+        "sort": {
+          "description": "`\"descending\"` reverses the scale.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlScaleSort"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -15869,6 +16143,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlPositionScale"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sort": {
+          "description": "`\"descending\"` reverses the scale.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlScaleSort"
             },
             {
               "type": "null"
@@ -16107,6 +16392,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlAnyPositionScale"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sort": {
+          "description": "`\"descending\"` reverses the scale.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlScaleSort"
             },
             {
               "type": "null"
@@ -18488,6 +18784,16 @@
               "type": "null"
             }
           ]
+        },
+        "scale": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlScaleConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false
@@ -20107,6 +20413,16 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scale": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlScaleConfig"
             },
             {
               "type": "null"

@@ -419,7 +419,7 @@ fn what_cannot_be_drawn_is_an_error() {
         error(spec)
     };
     assert!(x("timeUnit", json!("month")).starts_with("encoding.x.timeUnit "));
-    assert!(x("sort", json!("descending")).starts_with("encoding.x.sort "));
+    assert!(x("sort", json!("y")).starts_with("encoding.x.sort "));
 
     for (order, expected) in [
         (json!([{"field": "o"}]), "encoding.order must be an object"),
