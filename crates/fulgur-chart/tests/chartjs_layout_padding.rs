@@ -212,7 +212,7 @@ fn strict_mode_types_the_layout_options() {
     for layout in [
         json!({"padding": "10"}),
         json!({"padding": {"topp": 1}}),
-        json!({"autoPadding": false}),
+        json!({"autoPadding": "no"}),
         json!(3),
     ] {
         let spec = chart("bar", json!({"layout": layout}));

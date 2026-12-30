@@ -5702,6 +5702,7 @@ fn parse_chart(
         radial_scale,
         value_axes,
         layout_padding: layout_padding(raw.options.layout.as_ref()),
+        chartjs_auto_padding: auto_padding(raw.options.layout.as_ref()),
         chartjs_canvas_fit: None,
         chartjs_annotations: Vec::new(),
     };
@@ -7425,6 +7426,7 @@ fn parse_treemap(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         radial_scale: None,
         value_axes: None,
         layout_padding: None,
+        chartjs_auto_padding: None,
         chartjs_canvas_fit: None,
         chartjs_annotations: Vec::new(),
     })
@@ -7932,6 +7934,7 @@ fn parse_matrix(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         radial_scale: None,
         value_axes: None,
         layout_padding: layout_padding(raw.options.layout.as_ref()),
+        chartjs_auto_padding: None,
         chartjs_canvas_fit: None,
         chartjs_annotations: Vec::new(),
     })
@@ -8310,6 +8313,7 @@ fn parse_sankey(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         radial_scale: None,
         value_axes: None,
         layout_padding: None,
+        chartjs_auto_padding: None,
         chartjs_canvas_fit: None,
         chartjs_annotations: Vec::new(),
     })
@@ -8552,6 +8556,7 @@ fn parse_gauge(input: ChartJsInput<'_>, radial: bool) -> Result<ChartSpec, Strin
         radial_scale: None,
         value_axes: None,
         layout_padding: None,
+        chartjs_auto_padding: None,
         chartjs_canvas_fit: None,
         chartjs_annotations: Vec::new(),
     })
@@ -8839,6 +8844,7 @@ fn parse_wordcloud(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         radial_scale: None,
         value_axes: None,
         layout_padding: None,
+        chartjs_auto_padding: None,
         chartjs_canvas_fit: None,
         chartjs_annotations: Vec::new(),
     })
@@ -8848,6 +8854,20 @@ fn parse_wordcloud(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
 /// object whose sides fall back to `x` (left, right) and `y` (top, bottom). A side that is
 /// not a number reads as 0, as `+value || 0` does. Sides are bounded so that a padded
 /// chart stays within the layout limits.
+/// Chart.js `options.layout.autoPadding` (default `true`), read as JavaScript truthiness
+/// as Chart.js does (`autoPadding ? minPadding : 0`).
+fn auto_padding(layout: Option<&serde_json::Value>) -> Option<crate::ir::LayoutPadding> {
+    use serde_json::Value;
+    let on = match layout.and_then(|layout| layout.get("autoPadding")) {
+        None => true,
+        Some(Value::Null | Value::Bool(false)) => false,
+        Some(Value::Number(number)) => number.as_f64().is_some_and(|n| n != 0.0 && !n.is_nan()),
+        Some(Value::String(text)) => !text.is_empty(),
+        Some(_) => true,
+    };
+    on.then(crate::ir::LayoutPadding::default)
+}
+
 fn layout_padding(layout: Option<&serde_json::Value>) -> Option<crate::ir::LayoutPadding> {
     use serde_json::Value;
     const LIMIT: f64 = crate::guard::DEFAULT_MAX_DIMENSION_PX;

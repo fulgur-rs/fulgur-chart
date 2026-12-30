@@ -132,6 +132,17 @@ pub(crate) fn chart_view_spec(spec: &ChartSpec, layout: &ChartJsTitleLayout) -> 
     if matches!(spec.size_mode, SizeMode::Canvas) {
         child.width = layout.viewport_width;
         child.height = layout.viewport_height;
+        // The title boxes count toward the room `autoPadding` keeps from the canvas edges.
+        child.chartjs_auto_padding =
+            spec.chartjs_auto_padding
+                .map(|outside| crate::ir::LayoutPadding {
+                    top: outside.top + layout.top,
+                    right: outside.right
+                        + (spec.width - layout.left - layout.viewport_width).max(0.0),
+                    bottom: outside.bottom
+                        + (spec.height - layout.top - layout.viewport_height).max(0.0),
+                    left: outside.left + layout.left,
+                });
         if let Some(legend) = child.legend_options.chartjs.as_deref_mut() {
             legend.canvas_inset = (
                 layout.left,

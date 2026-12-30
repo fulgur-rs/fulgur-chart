@@ -4803,6 +4803,13 @@
               "type": "null"
             }
           ]
+        },
+        "autoPadding": {
+          "description": "Keep room at the chart edges for the points and lines that reach past the chart\narea (Chart.js `autoPadding`, on by default).",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "additionalProperties": false

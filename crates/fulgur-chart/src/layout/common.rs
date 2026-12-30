@@ -3031,6 +3031,8 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
                 legend_bottom,
                 x_title_h,
             );
+            let (plot_left, plot_top, plot_right, plot_bottom) =
+                chartjs_auto_padded_edges(spec, (plot_left, plot_top, plot_right, plot_bottom));
             (
                 spec.width,
                 spec.height,
@@ -4650,6 +4652,103 @@ pub(crate) fn chartjs_line_overflow(series: &crate::ir::Series, point_count: usi
         / 2.0
 }
 
+/// Chart.js `getMaxOverflow()` of every dataset, the widest of them: how far points and
+/// lines may reach past the chart area. Bar-like datasets reach nothing; line datasets
+/// (and scatter datasets with `showLine`) half the widest of the line and the end points;
+/// scatter points and bubbles half their widest point.
+pub(crate) fn chartjs_max_overflow(spec: &ChartSpec) -> f64 {
+    use crate::ir::SeriesType;
+    let widest_point = |series: &crate::ir::Series, bubble: bool| {
+        (0..series.points.len())
+            .map(|index| {
+                if !bubble {
+                    return chartjs_point_size(series, index);
+                }
+                let radius = super::scatter::point_radius(
+                    &ChartKind::Bubble,
+                    true,
+                    &series.points[index],
+                    series.marker_radius_at(index),
+                );
+                chartjs_bubble_size(radius, series.marker_border_width_at(index))
+            })
+            .fold(0.0, f64::max)
+            / 2.0
+    };
+    let line = |series: &crate::ir::Series| {
+        let count = if series.points.is_empty() {
+            series.values.len()
+        } else {
+            series.points.len()
+        };
+        chartjs_line_overflow(series, count)
+    };
+    let shows_line = |series: &crate::ir::Series| {
+        series
+            .line_style
+            .as_ref()
+            .is_some_and(|style| style.show_line)
+    };
+    spec.series
+        .iter()
+        .map(|series| {
+            let own_type = match (&spec.kind, series.series_type) {
+                (_, SeriesType::Line) => SeriesType::Line,
+                (_, SeriesType::Scatter) => SeriesType::Scatter,
+                (_, SeriesType::Bubble) => SeriesType::Bubble,
+                (ChartKind::Line { .. }, SeriesType::Bar) => SeriesType::Line,
+                (ChartKind::Scatter, SeriesType::Bar) => SeriesType::Scatter,
+                (ChartKind::Bubble, SeriesType::Bar) => SeriesType::Bubble,
+                // Bars, and the series of charts without Chart.js points or lines.
+                _ => return 0.0,
+            };
+            match own_type {
+                SeriesType::Line => line(series),
+                SeriesType::Scatter if shows_line(series) => line(series),
+                SeriesType::Scatter => widest_point(series, false),
+                _ => widest_point(series, true),
+            }
+        })
+        .filter(|overflow| overflow.is_finite())
+        .fold(0.0, f64::max)
+}
+
+/// Chart.js `PointElement.size()` of a bubble of `radius`: the hover radius (4) is the
+/// least radius a drawn bubble counts with, and the border adds to it.
+fn chartjs_bubble_size(radius: f64, border_width: f64) -> f64 {
+    const HOVER_RADIUS: f64 = 4.0;
+    if radius.is_nan() || radius <= 0.0 {
+        return 0.0;
+    }
+    (radius.max(HOVER_RADIUS) + border_width.max(0.0)) * 2.0
+}
+
+/// Chart.js `layout.autoPadding`: moves the plot edges (left, top, right, bottom) in so
+/// each keeps at least the widest dataset overflow from the chart's edge, less the room a
+/// padded parent already keeps there.
+pub(crate) fn chartjs_auto_padded_edges(
+    spec: &ChartSpec,
+    (left, top, right, bottom): (f64, f64, f64, f64),
+) -> (f64, f64, f64, f64) {
+    // Only a canvas has the edges Chart.js pads from.
+    let Some(outside) = spec
+        .chartjs_auto_padding
+        .filter(|_| matches!(spec.size_mode, SizeMode::Canvas))
+    else {
+        return (left, top, right, bottom);
+    };
+    let overflow = chartjs_max_overflow(spec);
+    if overflow <= 0.0 {
+        return (left, top, right, bottom);
+    }
+    let room = |kept: f64| (overflow - kept).max(0.0);
+    let left = left.max(room(outside.left));
+    let top = top.max(room(outside.top));
+    let right = right.min(spec.width - room(outside.right)).max(left);
+    let bottom = bottom.min(spec.height - room(outside.bottom)).max(top);
+    (left, top, right, bottom)
+}
+
 /// Chart.js `defaultClip` rectangle of a line dataset: a side whose scale sets `min` or
 /// `max` clips at the plot edge, the others allow `overflow` pixels past it (sides swap on a
 /// reversed scale). Chart.js picks the sides by axis, not by pixel direction: `left` /
@@ -5754,6 +5853,7 @@ mod tests {
             radial_scale: None,
             value_axes: None,
             layout_padding: None,
+            chartjs_auto_padding: None,
             chartjs_canvas_fit: None,
             chartjs_annotations: Vec::new(),
         }

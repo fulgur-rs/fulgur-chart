@@ -2834,6 +2834,11 @@ pub struct ChartSpec {
     /// Chart.js `options.layout.padding`: space kept free around everything the chart
     /// draws, titles and legend included. `None` keeps no space.
     pub layout_padding: Option<LayoutPadding>,
+    /// Chart.js `options.layout.autoPadding`: the chart area keeps at least the widest
+    /// dataset overflow (`getMaxOverflow`) from each edge of the chart. `None` keeps no
+    /// such room. The value is the room a padded parent already keeps outside this chart
+    /// (its `layout.padding`), which counts toward it.
+    pub chartjs_auto_padding: Option<LayoutPadding>,
     /// Chart.js `maintainAspectRatio` sizing: the container the chart is fitted into.
     /// `None` uses `width` / `height` as they are.
     pub chartjs_canvas_fit: Option<ChartJsCanvasFit>,
@@ -3359,6 +3364,7 @@ mod radial_axis_tests {
             radial_scale: None,
             value_axes: None,
             layout_padding: None,
+            chartjs_auto_padding: None,
             chartjs_canvas_fit: None,
             chartjs_annotations: Vec::new(),
         }

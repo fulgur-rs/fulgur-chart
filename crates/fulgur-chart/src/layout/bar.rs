@@ -2071,6 +2071,11 @@ fn build_horizontal_with_geometry_using_temporal_values(
         legend_bottom,
         x_title_h,
     );
+    let (plot_left, plot_top, plot_right, plot_bottom) =
+        crate::layout::common::chartjs_auto_padded_edges(
+            spec,
+            (plot_left, plot_top, plot_right, plot_bottom),
+        );
     let y_temporal_scale =
         y_temporal_positions
             .zip(y_temporal_domain)
