@@ -265,7 +265,16 @@ fn layers_with_and_without_a_unit_count_ticks_by_size() {
     let hours = r#""timeUnit":"hours","#;
     assert_eq!(layers(hours, ""), layers("", ""));
     assert_eq!(layers("", hours), layers("", ""));
-    assert!(layers(hours, hours) > layers("", ""));
+
+    let x = r#"{"timeUnit":"hours","field":"t","type":"temporal"}"#;
+    let counted = x.replace('}', r#","axis":{"tickCount":10}}"#);
+    let twice = |x: &str| {
+        let layer = format!(r#"{{"mark":"point","encoding":{{"x":{x},"y":{V}}}}}"#);
+        drawn(&format!(
+            r#"{{"width":200,"data":{data},"layer":[{layer},{layer}]}}"#
+        ))
+    };
+    assert_eq!(twice(x), twice(&counted));
 }
 
 #[test]

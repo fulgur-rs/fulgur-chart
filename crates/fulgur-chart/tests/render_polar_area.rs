@@ -342,3 +342,22 @@ fn polar_area_overflowing_domain_preserves_hard_bounds_ratio() {
     );
     assert!(!wide.contains("NaN") && !wide.contains("inf"));
 }
+
+#[test]
+fn polar_area_grace_pads_the_radial_range_in_strict_mode() {
+    // Chart.js 4.6.2: data 3..12 with grace "10%" → ticks 0..14 by 2 (the zero label is not
+    // drawn).
+    let spec = chartjs::parse(
+        r#"{"type":"polarArea","data":{"labels":["a","b","c"],"datasets":[{"data":[3,7,12]}]},
+        "options":{"scales":{"r":{"grace":"10%"}}}}"#,
+        true,
+    )
+    .expect("strict mode accepts scales.r.grace");
+    let svg = fulgur_chart::render::render_chart(&spec);
+    let labels: Vec<&str> = svg
+        .split('>')
+        .filter_map(|chunk| chunk.strip_suffix("</text"))
+        .filter(|text| text.parse::<f64>().is_ok())
+        .collect();
+    assert_eq!(labels, ["2", "4", "6", "8", "10", "12", "14"]);
+}

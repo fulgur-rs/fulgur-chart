@@ -175,6 +175,13 @@ struct RawRadialAxis {
     suggested_max: Option<f64>,
     #[serde(rename = "beginAtZero", default)]
     begin_at_zero: Option<bool>,
+    /// A `grace` of the wrong type is dropped alone (strict mode reports it from the raw
+    /// JSON), so the axis keeps its other keys.
+    #[serde(
+        default,
+        deserialize_with = "crate::schema::common::deserialize_lenient_grace"
+    )]
+    grace: Option<AxisGraceOption>,
     #[serde(default)]
     display: Option<bool>,
     #[serde(default)]
@@ -6334,6 +6341,7 @@ fn parse_chart(
                     || r.suggested_min.is_some()
                     || r.suggested_max.is_some()
                     || r.begin_at_zero.is_some()
+                    || r.grace.is_some()
             })
             .map(|r| RadialAxis {
                 min: r.min,
@@ -6345,6 +6353,7 @@ fn parse_chart(
                 begin_at_zero: r
                     .begin_at_zero
                     .unwrap_or(matches!(kind, ChartKind::PolarArea)),
+                grace: r.grace.as_ref().and_then(axis_grace),
             })
     } else {
         None
@@ -7575,6 +7584,7 @@ fn check_unknown_keys(
                     "suggestedMin",
                     "suggestedMax",
                     "beginAtZero",
+                    "grace",
                     "display",
                     "reverse",
                     "startAngle",
@@ -7642,10 +7652,6 @@ fn check_unknown_keys(
                                 ));
                             }
                         }
-                        if allow_radial_scale {
-                            check_radial_axis(ax)?;
-                            continue;
-                        }
                         if let Some(grace) = ax.get("grace").filter(|value| !value.is_null()) {
                             let valid = serde_json::from_value::<AxisGraceOption>(grace.clone())
                                 .ok()
@@ -7657,6 +7663,10 @@ fn check_unknown_keys(
                                     "options.scales.{axis}.grace: expected a number or a percentage string such as \"5%\""
                                 ));
                             }
+                        }
+                        if allow_radial_scale {
+                            check_radial_axis(ax)?;
+                            continue;
                         }
                         if let Some(ticks) = ax.get("ticks").and_then(|v| v.as_object()) {
                             check_object(

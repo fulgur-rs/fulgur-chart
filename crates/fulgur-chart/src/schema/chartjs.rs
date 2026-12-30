@@ -1693,6 +1693,14 @@ pub struct RadialLinearAxisOptions {
     pub suggested_max: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub begin_at_zero: Option<bool>,
+    /// Room added past the data range: a value in data units, or a percentage of half the
+    /// range such as `"5%"`. An explicit `min` / `max` is kept.
+    #[serde(
+        default,
+        deserialize_with = "super::common::deserialize_lenient_grace",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub grace: Option<super::common::AxisGraceOption>,
     /// Draw the scale (default `true`). `false` keeps the domain but draws no grid,
     /// angle lines, point labels or tick labels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
