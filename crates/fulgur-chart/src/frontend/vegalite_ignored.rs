@@ -522,8 +522,15 @@ fn check_positions(
             "line" | "point" | "circle" | "square" => {
                 !matches!(stack, Value::Null | Value::Bool(false))
             }
-            // Areas pile up along y alone.
-            "area" => channel == "x" && !matches!(stack, Value::Null | Value::Bool(false)),
+            // Areas pile up along y alone. A stack on a binned x means nothing.
+            "area" => {
+                channel == "x"
+                    && !matches!(stack, Value::Null | Value::Bool(false))
+                    && matches!(
+                        definition.get("bin"),
+                        None | Some(Value::Null | Value::Bool(false))
+                    )
+            }
             _ => false,
         };
         if ignored && !has_nothing_to_stack(encoding, channel, color_is_overridden) {

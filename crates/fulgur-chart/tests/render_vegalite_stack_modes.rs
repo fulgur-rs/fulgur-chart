@@ -240,6 +240,16 @@ fn an_area_cannot_stack_along_x() {
 }
 
 #[test]
+fn a_stack_on_the_binned_x_of_an_area_changes_nothing() {
+    let mut spec = stacked("area", "zero", false);
+    spec["encoding"]["x"] = json!({"field": "n", "type": "quantitative", "bin": true});
+    let plain = vegalite::parse_value(spec.clone(), false).unwrap();
+    spec["encoding"]["x"]["stack"] = json!("zero");
+    let same = vegalite::parse_value(spec, false).unwrap();
+    assert_eq!(format!("{plain:?}"), format!("{same:?}"));
+}
+
+#[test]
 fn centered_stacks_beyond_the_largest_number_are_an_error() {
     let huge = json!([
         {"k": "P", "n": 1, "s": "a", "v": 1e308}, {"k": "P", "n": 1, "s": "b", "v": 1e308},
