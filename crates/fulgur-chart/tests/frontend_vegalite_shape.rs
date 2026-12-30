@@ -221,8 +221,8 @@ fn unsupported_forms_are_rejected() {
         (r#","shape":{"value":3}"#, "must be a string"),
         (r#","shape":{"type":"nominal"}"#, "field or a value"),
         (
-            r#","shape":{"field":"s"},"color":{"field":"s","scale":{"scheme":"set1"}}"#,
-            "color.scale with a shape",
+            r#","shape":{"field":"s"},"color":{"field":"s","scale":{"domain":["a"]}}"#,
+            "color.scale.domain with a shape",
         ),
         (
             r#","shape":{"field":"s","legend":{"title":"A"}},"color":{"field":"s","legend":{"title":"B"}}"#,

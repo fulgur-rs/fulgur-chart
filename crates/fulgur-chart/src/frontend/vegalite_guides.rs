@@ -18,6 +18,7 @@ use crate::ir::{
 };
 use crate::layout::vega_legend::single_value_label;
 use serde_json::{Map, Value};
+use std::collections::HashMap;
 
 /// `config.legend.symbolSize` as half a symbol side.
 const SYMBOL_RADIUS: f64 = 5.0;
@@ -611,13 +612,14 @@ impl LegendContext {
             .filter(|_| color_field)
             .map(|color| ColorRange::of(name, color))
             .unwrap_or_default();
-        let color_hidden = encoding
-            .get("color")
-            .and_then(|color| color.get("legend"))
-            .is_some_and(|legend| {
-                matches!(legend, Value::Null | Value::Bool(false))
-                    || legend.get("orient").and_then(Value::as_str) == Some("none")
-            });
+        let color_hidden = color_range.is_unscaled()
+            || encoding
+                .get("color")
+                .and_then(|color| color.get("legend"))
+                .is_some_and(|legend| {
+                    matches!(legend, Value::Null | Value::Bool(false))
+                        || legend.get("orient").and_then(Value::as_str) == Some("none")
+                });
         let title_channel = if color_field {
             Some("color")
         } else {
@@ -711,7 +713,17 @@ impl LegendContext {
     }
 
     pub(in crate::frontend) fn color_range(&self) -> ColorRange {
-        self.color_range
+        self.color_range.clone()
+    }
+
+    /// Read the listed colors again once their dates are labels.
+    pub(super) fn reread_color_domain(&mut self, value: &Value) {
+        let color = value.get("encoding").and_then(|all| all.get("color"));
+        if self.color_range.listed_values().is_some()
+            && let Some(color) = color
+        {
+            self.color_range = ColorRange::of(&self.mark, color);
+        }
     }
 
     pub(super) fn hides_color(&self) -> bool {
@@ -858,7 +870,20 @@ pub(super) fn apply_legends(
     } else if spec.legend != LegendPos::None && entries.iter().any(named) {
         let strokes = spec.legend_options.legend_strokes.as_ref();
         let encoding = context.encoding(LegendKind::Color, mark_color(spec, context), &symbols);
+        // The order of the scale's domain, where the spec lists it, is not that of the series.
+        let series: HashMap<&str, usize> = spec
+            .series
+            .iter()
+            .enumerate()
+            .map(|(index, series)| (series.name.as_str(), index))
+            .collect();
+        let listed = &spec.legend_options.vega_color_domain;
+        let place = |index: usize| match listed.get(index) {
+            Some((value, _)) if !series.is_empty() => series.get(value.as_str()).copied(),
+            _ => Some(index),
+        };
         let entries = color_legend(entries, &symbols, &options, |index, color| {
+            let index = index.and_then(place);
             let shape = index
                 .and_then(|index| plotted_shape(spec, index))
                 .filter(|_| context.mark == "point")

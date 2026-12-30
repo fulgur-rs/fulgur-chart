@@ -14,7 +14,7 @@
 use super::timeunit::ColorTimeKeys;
 use crate::ir::{ChartKind, ChartSpec};
 use serde_json::{Map, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// `encoding.order` of a stacked bar or area: `Some(true)` for a descending sort.
 #[derive(Debug, Default)]
@@ -26,6 +26,9 @@ pub(in crate::frontend) struct StackOrder {
     /// numerically. `None` when the inline data could not be read; the names are
     /// then compared numerically whenever they parse as numbers.
     numeric: Option<HashSet<String>>,
+    /// The place of each value in the domain that the color scale lists, and where the data
+    /// has it first. Unlisted values have the place -1.
+    listed: Option<HashMap<String, (i64, usize)>>,
     /// The date behind each label of a time-unit color field.
     time_keys: Option<super::timeunit::ColorTimeKey>,
 }
@@ -42,6 +45,7 @@ pub(in crate::frontend) fn take_stack_order(
     strict: bool,
     color_time_keys: &ColorTimeKeys,
     leaf: &str,
+    listed: Option<&[String]>,
 ) -> Result<StackOrder, String> {
     let Some(top) = value.as_object_mut() else {
         return Ok(StackOrder::default());
@@ -69,8 +73,10 @@ pub(in crate::frontend) fn take_stack_order(
         .as_deref()
         .and_then(|field| numeric_names(top, field));
     let Some(order) = removed else {
+        let places = listed.zip(color_field.as_deref());
         return Ok(StackOrder {
             descending: None,
+            listed: places.map(|(listed, field)| places_of(top, field, listed)),
             temporal,
             numeric,
             time_keys,
@@ -106,6 +112,7 @@ pub(in crate::frontend) fn take_stack_order(
     };
     Ok(StackOrder {
         descending: Some(descending),
+        listed: None,
         temporal,
         numeric,
         time_keys,
@@ -143,7 +150,19 @@ pub(in crate::frontend) fn apply_stack_order(spec: &mut ChartSpec, order: StackO
         Some(names) => names.contains(name),
         None => name.parse::<f64>().is_ok_and(f64::is_finite),
     };
-    if let Some(keys) = &order.time_keys {
+    if let Some(places) = &order.listed {
+        let place = |index: usize| {
+            let known = places.get(&spec.series[index].name).copied();
+            known.unwrap_or((-1, usize::MAX))
+        };
+        stack.sort_by(|&a, &b| {
+            let ((a, a_seen), (b, b_seen)) = (place(a), place(b));
+            // Reversed below.
+            let seen = a_seen.cmp(&b_seen);
+            a.cmp(&b)
+                .then(if descending { seen.reverse() } else { seen })
+        });
+    } else if let Some(keys) = &order.time_keys {
         // A missing date has no key, and `None` sorts before the dates.
         stack.sort_by_key(|&index| keys.date(&spec.series[index].name));
     } else if let Some(times) = order
@@ -220,6 +239,32 @@ pub(super) fn compare_values(
         (None, Some(_)) => std::cmp::Ordering::Greater,
         (None, None) => a.cmp(b),
     }
+}
+
+/// The place of each value of `field` among the `listed` ones and in the inline data.
+fn places_of(
+    top: &Map<String, Value>,
+    field: &str,
+    listed: &[String],
+) -> HashMap<String, (i64, usize)> {
+    let mut places = listed_places(listed);
+    let rows = top.get("data").and_then(|data| data.get("values"));
+    let rows = rows.and_then(Value::as_array).into_iter().flatten();
+    for (seen, value) in rows.filter_map(|row| row.get(field)).enumerate() {
+        places
+            .entry(super::category_value(value))
+            .or_insert((-1, seen));
+    }
+    places
+}
+
+/// The place of each of the `listed` values of a color scale.
+pub(super) fn listed_places(listed: &[String]) -> HashMap<String, (i64, usize)> {
+    let mut places = HashMap::with_capacity(listed.len());
+    for (place, value) in listed.iter().enumerate() {
+        places.entry(value.clone()).or_insert((place as i64, 0));
+    }
+    places
 }
 
 /// The series names (as the categorical frontend writes them) of the inline data

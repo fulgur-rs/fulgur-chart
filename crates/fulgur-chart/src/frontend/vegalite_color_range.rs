@@ -1,12 +1,15 @@
-//! The colors Vega-Lite gives a color field when the spec names none.
+//! The colors of a color field: `encoding.color.scale`, and what Vega-Lite takes without it.
 //!
-//! The range follows the type of the field and the mark (`config.range`): nominal values
+//! The default range follows the type of the field and the mark (`config.range`): nominal values
 //! take the categorical palette, ordinal values evenly spaced samples of `blues`, and
 //! numbers a continuous ramp, `yellowgreenblue` on heatmaps and maps and `blues` elsewhere.
 
+use super::color_schemes::{CONTINUOUS, DISCRETE};
 use crate::ir::{ChartKind, ChartSpec, Color, VegaColorRamp};
 use crate::palette::VEGALITE_PALETTE;
 use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 const fn rgb(hex: u32) -> Color {
     Color {
@@ -47,17 +50,22 @@ static YELLOW_GREEN_BLUE: [Color; 11] = [
     rgb(0x1c3185),
 ];
 
-/// The default range of a color scale.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// The range and the domain of a color scale.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(in crate::frontend) struct ColorRange {
     scheme: Scheme,
     /// Whether `sort: "descending"` turns a continuous scale around.
-    reversed: bool,
-    /// Whether the spec names the scheme.
-    explicit: bool,
+    descending: bool,
+    /// `scale.reverse`, which wins over the sort.
+    reverse: Option<bool>,
+    /// `scale.clamp`: numbers beyond the domain take its last colors.
+    clamp: bool,
+    domain: Domain,
+    /// Whether the field is nominal, whose listed values also order stacks.
+    is_nominal: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 enum Scheme {
     /// `config.range.category`.
     #[default]
@@ -68,9 +76,96 @@ enum Scheme {
     Ramp,
     /// `config.range.heatmap`.
     Heatmap,
-    /// The categorical palette, named for a continuous scale.
-    CategoryRamp,
+    /// The colors that the spec names, for a discrete scale.
+    Discrete(Rc<Named>),
+    /// The same for a scale of numbers.
+    Continuous(Rc<Named>),
+    /// `scale: null`: the values are colors themselves.
+    Values,
 }
+
+/// `scale.scheme` or `scale.range`.
+#[derive(Debug, PartialEq)]
+struct Named {
+    colors: Vec<Color>,
+    /// Whether the colors are steps of a ramp and not a palette.
+    is_ramp: bool,
+    /// How many steps of the ramp a discrete scale takes. The default is one for each value.
+    count: Option<usize>,
+    /// The part of the ramp in use.
+    extent: (f64, f64),
+    /// The space between the colors of a palette on a scale of numbers.
+    space: Space,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Space {
+    Rgb,
+    Hcl,
+}
+
+/// What the spec says about the domain.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Domain {
+    values: Option<Rc<Vec<String>>>,
+    /// The first and the last number of `scale.domain`.
+    ends: Option<(f64, f64)>,
+    min: Option<f64>,
+    max: Option<f64>,
+    mid: Option<f64>,
+    /// `scale.zero`.
+    zero: bool,
+}
+
+impl Domain {
+    /// The ends of the scale, and the middle point if there is one, over the numbers `data`.
+    fn points(&self, data: (f64, f64)) -> Vec<f64> {
+        let (mut first, mut last) = self.ends.unwrap_or(data);
+        if self.zero {
+            (first, last) = (first.min(0.0), last.max(0.0));
+        }
+        let mut points = vec![self.min.unwrap_or(first), self.max.unwrap_or(last)];
+        if let Some(mid) = self.mid {
+            // Vega also adds one beyond the ends.
+            let place = if mid > points[1] {
+                2
+            } else {
+                usize::from(mid >= points[0])
+            };
+            points.insert(place, mid);
+        }
+        points
+    }
+}
+
+/// The options of a color scale that are read here.
+const OPTIONS: &[&str] = &[
+    "type",
+    "scheme",
+    "range",
+    "domain",
+    "domainMin",
+    "domainMax",
+    "domainMid",
+    "zero",
+    "reverse",
+    "clamp",
+    "interpolate",
+];
+
+/// The color of a value that has none, as outside of a listed domain.
+const INVISIBLE: Color = Color {
+    r: 0,
+    g: 0,
+    b: 0,
+    a: 0.0,
+};
+
+/// How many steps describe a scale whose colors are not at even distances.
+const EVEN_STEPS: usize = 128;
+
+/// The most values that a domain can list, and colors that a range can.
+const MAX_LISTED: usize = 10_000;
 
 impl Scheme {
     fn continuous(mark: &str) -> Self {
@@ -81,120 +176,457 @@ impl Scheme {
         }
     }
 
-    fn is_continuous(self) -> bool {
-        matches!(self, Self::Ramp | Self::Heatmap | Self::CategoryRamp)
+    fn is_continuous(&self) -> bool {
+        matches!(self, Self::Ramp | Self::Heatmap | Self::Continuous(_))
     }
 }
 
+/// Whether the channel has a continuous scale, as far as its definition tells.
+fn holds_numbers(channel: &Value) -> bool {
+    // `argmin` and `argmax` pick a value of any type, so they do not imply numbers.
+    let aggregated = channel.get("aggregate").is_some_and(Value::is_string);
+    match channel.get("type").and_then(Value::as_str) {
+        Some(kind) => kind == "quantitative" && !is_binned(channel),
+        None => aggregated && !is_binned(channel),
+    }
+}
+
+fn is_binned(channel: &Value) -> bool {
+    channel
+        .get("bin")
+        .is_some_and(|bin| !matches!(bin, Value::Null | Value::Bool(false)))
+}
+
 impl ColorRange {
-    /// The range of `channel`, the color channel of a `mark`.
+    /// The range of `channel`, the color channel of a `mark`. [`Self::take_scale`] reports
+    /// what is wrong with it.
     pub(super) fn of(mark: &str, channel: &Value) -> Self {
-        let binned = channel
-            .get("bin")
-            .is_some_and(|bin| !matches!(bin, Value::Null | Value::Bool(false)));
-        // `argmin` and `argmax` pick a value of any type, so they do not imply numbers.
-        let aggregated = channel.get("aggregate").is_some_and(Value::is_string);
-        // The only scheme a spec can name so far is the categorical palette.
-        let named = channel.get("scale").and_then(|scale| scale.get("scheme"));
-        let explicit = named.and_then(Value::as_str) == Some("tableau10");
-        let scheme = match channel.get("type").and_then(Value::as_str) {
-            Some("quantitative") if explicit && !binned => Scheme::CategoryRamp,
-            None if explicit && aggregated && !binned => Scheme::CategoryRamp,
-            _ if explicit => Scheme::Category,
-            Some("ordinal") => Scheme::Ordinal,
-            Some("quantitative") | None if binned => Scheme::Category,
-            Some("quantitative") => Scheme::continuous(mark),
-            None if aggregated => Scheme::continuous(mark),
-            _ => Scheme::Category,
+        Self::parse(mark, channel).unwrap_or_else(|_| Self {
+            scheme: Self::default_scheme(mark, channel),
+            ..Self::default()
+        })
+    }
+
+    /// Check the scale of the color channel of the unit `value` and take it out: only
+    /// [`Self::of`] reads it.
+    pub(in crate::frontend) fn take_scale(value: &mut Value) -> Result<(), String> {
+        let Some(top) = value.as_object_mut() else {
+            return Ok(());
         };
-        Self {
-            scheme,
-            reversed: channel.get("sort").and_then(Value::as_str) == Some("descending"),
-            explicit,
+        let Some(mark) = super::read_mark_name(top).map(str::to_owned) else {
+            return Ok(());
+        };
+        let color = top
+            .get_mut("encoding")
+            .and_then(|encoding| encoding.get_mut("color"));
+        let Some(color) = color else {
+            return Ok(());
+        };
+        let has_source = ["field", "aggregate"]
+            .iter()
+            .any(|key| color.get(key).is_some_and(|value| !value.is_null()));
+        match color.get("scale") {
+            Some(Value::Object(_) | Value::Null) if has_source => {}
+            Some(_) if has_source => return Err("encoding.color.scale must be an object".into()),
+            _ => return Ok(()),
+        }
+        let range = Self::parse(&mark, color)?;
+        if let Some(color) = color.as_object_mut() {
+            color.remove("scale");
+        }
+        let Some(listed) = range.stack_values() else {
+            return Ok(());
+        };
+        let listed = Value::from(listed.as_ref().clone());
+        let Some(encoding) = top.get_mut("encoding").and_then(Value::as_object_mut) else {
+            return Ok(());
+        };
+        // Grouped and stacked marks follow the listed values, as in Vega-Lite.
+        let given =
+            |channel: &Value, key: &str| channel.get(key).is_some_and(|value| !value.is_null());
+        let is_offset = |channel: &&str| {
+            let channel = encoding.get(*channel);
+            channel.is_some_and(|channel| given(channel, "field"))
+        };
+        let offset = ["xOffset", "yOffset"].into_iter().find(is_offset);
+        if let Some(offset) = offset
+            && !encoding.contains_key("order")
+            && let Some(Value::Object(offset)) = encoding.get_mut(offset)
+        {
+            if offset.get("sort").is_none_or(Value::is_null) {
+                offset.insert("sort".into(), listed.clone());
+                // The scale ignores this sort, which the offsets must share.
+                if let Some(Value::Object(color)) = encoding.get_mut("color") {
+                    color.insert("sort".into(), listed);
+                }
+            }
+        } else if super::point_stack::is_placed_mark(&mark)
+            && let Some(Value::Object(color)) = encoding.get_mut("color")
+        {
+            color.insert(super::point_stack::LISTED_KEY.into(), listed);
+        }
+        Ok(())
+    }
+
+    fn default_scheme(mark: &str, channel: &Value) -> Scheme {
+        match channel.get("type").and_then(Value::as_str) {
+            Some("ordinal") => Scheme::Ordinal,
+            _ if holds_numbers(channel) => Scheme::continuous(mark),
+            _ => Scheme::Category,
         }
     }
 
-    pub(in crate::frontend) fn is_continuous(self) -> bool {
+    fn parse(mark: &str, channel: &Value) -> Result<Self, String> {
+        let mut range = Self {
+            scheme: Self::default_scheme(mark, channel),
+            descending: channel.get("sort").and_then(Value::as_str) == Some("descending"),
+            is_nominal: matches!(
+                channel.get("type").and_then(Value::as_str),
+                None | Some("nominal")
+            ) && !holds_numbers(channel),
+            ..Self::default()
+        };
+        if channel.get("scale").is_some_and(Value::is_null) {
+            if holds_numbers(channel) {
+                return Err("encoding.color.scale null needs a field of colors".into());
+            }
+            range.scheme = Scheme::Values;
+            return Ok(range);
+        }
+        let Some(scale) = channel.get("scale").and_then(Value::as_object) else {
+            return Ok(range);
+        };
+        const PATH: &str = "encoding.color.scale";
+        let numbers = holds_numbers(channel);
+        if channel.get("type").and_then(Value::as_str) == Some("temporal")
+            && !scale.values().all(Value::is_null)
+        {
+            return Err(format!("{PATH} is not supported on dates yet"));
+        }
+        if let Some(key) = scale.keys().find(|key| !OPTIONS.contains(&key.as_str())) {
+            return Err(format!("{PATH}.{key} is not supported yet"));
+        }
+        let given = |key: &str| scale.get(key).filter(|value| !value.is_null());
+        let flag = |key: &str| match given(key) {
+            None => Ok(None),
+            Some(Value::Bool(flag)) => Ok(Some(*flag)),
+            Some(_) => Err(format!("{PATH}.{key} must be a boolean")),
+        };
+        let number = |key: &str| match given(key) {
+            None => Ok(None),
+            Some(value) => value
+                .as_f64()
+                .filter(|value| value.is_finite())
+                .map(Some)
+                .ok_or_else(|| format!("{PATH}.{key} must be a number")),
+        };
+        if let Some(kind) = given("type") {
+            let own = if numbers { "linear" } else { "ordinal" };
+            if kind != own {
+                return Err(format!(
+                    "{PATH}.type must be \"{own}\" for this field for now"
+                ));
+            }
+        }
+        if !numbers {
+            let only_numbers = ["domainMin", "domainMax", "domainMid", "zero", "clamp"];
+            if let Some(key) = only_numbers.iter().find(|key| given(key).is_some()) {
+                return Err(format!("{PATH}.{key} needs a field of numbers"));
+            }
+        }
+        range.reverse = flag("reverse")?;
+        range.clamp = flag("clamp")?.unwrap_or(false);
+        let space = match given("interpolate").map(|space| (space, space.as_str())) {
+            None if channel.get("type").and_then(Value::as_str) == Some("nominal") => Space::Rgb,
+            None | Some((_, Some("hcl"))) => Space::Hcl,
+            Some((_, Some("rgb"))) => Space::Rgb,
+            Some(_) => {
+                return Err(format!(
+                    "{PATH}.interpolate must be \"rgb\" or \"hcl\" for now"
+                ));
+            }
+        };
+        // Vega-Lite reads the range first.
+        let named = match (given("range"), given("scheme")) {
+            (Some(Value::Array(colors)), _) => {
+                let least = if numbers { 2 } else { 1 };
+                if !(least..=MAX_LISTED).contains(&colors.len()) {
+                    return Err(format!(
+                        "{PATH}.range must list {least} to {MAX_LISTED} colors"
+                    ));
+                }
+                let colors = colors
+                    .iter()
+                    .map(parse_listed_color)
+                    .collect::<Result<_, _>>()?;
+                Some(Named {
+                    colors,
+                    is_ramp: false,
+                    count: None,
+                    extent: (0.0, 1.0),
+                    space,
+                })
+            }
+            (Some(_), _) => return Err(format!("{PATH}.range must be an array of colors")),
+            (None, Some(scheme)) => Some(Named {
+                space,
+                ..parse_scheme(scheme)?
+            }),
+            (None, None) => None,
+        };
+        if let Some(named) = named {
+            let named = Rc::new(named);
+            range.scheme = if numbers {
+                Scheme::Continuous(named)
+            } else {
+                Scheme::Discrete(named)
+            };
+        }
+        range.domain = Domain {
+            values: None,
+            ends: None,
+            min: number("domainMin")?,
+            max: number("domainMax")?,
+            mid: number("domainMid")?,
+            zero: flag("zero")?.unwrap_or(false),
+        };
+        match given("domain") {
+            None => {}
+            Some(Value::Array(values)) if numbers => {
+                let ends: Option<Vec<f64>> = values
+                    .iter()
+                    .map(|value| value.as_f64().filter(|value| value.is_finite()))
+                    .collect();
+                let sorted = |ends: &[f64]| ends.windows(2).all(|pair| pair[0] <= pair[1]);
+                match ends.as_deref() {
+                    Some([min, max]) => range.domain.ends = Some((*min, *max)),
+                    Some([min, mid, max])
+                        if range.domain.mid.is_none() && sorted(&[*min, *mid, *max]) =>
+                    {
+                        range.domain.ends = Some((*min, *max));
+                        range.domain.mid = Some(*mid);
+                    }
+                    _ => {
+                        return Err(format!(
+                            "{PATH}.domain must be two numbers, or three in ascending order, for now"
+                        ));
+                    }
+                }
+            }
+            Some(Value::Array(values)) => {
+                if !(1..=MAX_LISTED).contains(&values.len()) {
+                    return Err(format!("{PATH}.domain must list 1 to {MAX_LISTED} values"));
+                }
+                let mut seen = HashSet::new();
+                let mut labels = Vec::with_capacity(values.len());
+                for value in values {
+                    if !(value.is_string() || value.is_number() || value.is_boolean()) {
+                        return Err(format!(
+                            "{PATH}.domain must list strings, numbers or booleans"
+                        ));
+                    }
+                    let label = super::category_value(value);
+                    if seen.insert(label.clone()) {
+                        labels.push(label);
+                    }
+                }
+                range.domain.values = Some(Rc::new(labels));
+            }
+            Some(_) => return Err(format!("{PATH}.domain must be an array for now")),
+        }
+        if given("domainMid").is_some() && matches!(range.scheme, Scheme::Ramp | Scheme::Heatmap) {
+            // `config.range.diverging`.
+            let named = Named {
+                extent: (1.0, 0.0),
+                ..parse_scheme(&"blueorange".into())?
+            };
+            range.scheme = Scheme::Continuous(Rc::new(named));
+        }
+        Ok(range)
+    }
+
+    pub(in crate::frontend) fn is_continuous(&self) -> bool {
         self.scheme.is_continuous()
     }
 
+    /// The values that the spec lists as the domain of a discrete scale.
+    pub(in crate::frontend) fn listed_values(&self) -> Option<&[String]> {
+        self.domain.values.as_ref().map(|values| values.as_slice())
+    }
+
+    /// Whether the values are colors, without a scale.
+    pub(in crate::frontend) fn is_unscaled(&self) -> bool {
+        self.scheme == Scheme::Values
+    }
+
+    /// The listed values by which the marks of this view stack.
+    pub(in crate::frontend) fn stack_values(&self) -> Option<Rc<Vec<String>>> {
+        self.domain.values.clone().filter(|_| self.is_nominal)
+    }
+
     /// The range of a scale that views with `ranges` share: that of the first view, or of the
-    /// first that names its scheme, turned around when any of them is.
+    /// first that names its colors, turned around when any of them is. What the views list as
+    /// the domain is joined.
     pub(in crate::frontend) fn shared(ranges: &[Self]) -> Option<Self> {
         let first = ranges.first()?;
+        let is_named =
+            |range: &&Self| matches!(range.scheme, Scheme::Discrete(_) | Scheme::Continuous(_));
+        let named = ranges.iter().find(is_named).unwrap_or(first);
+        let lists: Vec<_> = ranges
+            .iter()
+            .filter_map(|range| range.domain.values.as_ref())
+            .collect();
+        let values = match lists.as_slice() {
+            [] => None,
+            [list] => Some(Rc::clone(list)),
+            [list, rest @ ..] if rest.iter().all(|other| other == list) => Some(Rc::clone(list)),
+            lists => {
+                let mut seen = HashSet::new();
+                let values = lists.iter().flat_map(|list| list.iter());
+                let values = values.filter(|value| seen.insert(value.as_str()));
+                Some(Rc::new(values.cloned().collect()))
+            }
+        };
+        let end = |pick: fn(&Domain) -> Option<f64>, join: fn(f64, f64) -> f64| {
+            let ends = ranges.iter().filter_map(|range| pick(&range.domain));
+            ends.reduce(join)
+        };
+        let pairs = ranges.iter().filter_map(|range| range.domain.ends);
+        let ends = pairs.reduce(|one, other| {
+            if one == other {
+                return one;
+            }
+            let min = one.0.min(one.1).min(other.0).min(other.1);
+            (min, one.0.max(one.1).max(other.0).max(other.1))
+        });
         Some(Self {
-            reversed: ranges.iter().any(|range| range.reversed),
-            ..*ranges.iter().find(|range| range.explicit).unwrap_or(first)
+            scheme: named.scheme.clone(),
+            descending: ranges.iter().any(|range| range.descending),
+            reverse: ranges.iter().find_map(|range| range.reverse),
+            clamp: ranges.iter().any(|range| range.clamp),
+            domain: Domain {
+                values,
+                ends,
+                min: end(|domain| domain.min, f64::min),
+                max: end(|domain| domain.max, f64::max),
+                mid: ranges.iter().find_map(|range| range.domain.mid),
+                zero: ranges.iter().any(|range| range.domain.zero),
+            },
+            is_nominal: ranges.iter().all(|range| range.is_nominal),
         })
     }
 
     /// This range for a rect or a map whose colors turned out to be numbers.
-    pub(in crate::frontend) fn for_numbers(self) -> Self {
+    pub(in crate::frontend) fn for_numbers(&self) -> Self {
         Self {
-            scheme: if self.scheme.is_continuous() {
-                self.scheme
-            } else if self.explicit {
-                Scheme::CategoryRamp
-            } else {
-                Scheme::Heatmap
+            scheme: match &self.scheme {
+                Scheme::Discrete(named) => Scheme::Continuous(Rc::clone(named)),
+                scheme if scheme.is_continuous() => scheme.clone(),
+                _ => Scheme::Heatmap,
             },
-            ..self
+            ..self.clone()
         }
     }
 
     /// The continuous scale over `domain`, for a field of numbers.
-    pub(super) fn ramp(self, domain: (f64, f64)) -> Option<VegaColorRamp> {
-        let mut colors = match self.scheme {
-            Scheme::Category | Scheme::Ordinal => return None,
-            Scheme::Ramp => BLUES.to_vec(),
-            Scheme::Heatmap => YELLOW_GREEN_BLUE.to_vec(),
-            Scheme::CategoryRamp => hcl_steps(VEGALITE_PALETTE),
+    pub(super) fn scale(&self, domain: (f64, f64)) -> Option<ColorScale> {
+        let ramp = |colors: &[Color]| Colors::Even(colors.to_vec());
+        let colors = match &self.scheme {
+            Scheme::Category | Scheme::Ordinal | Scheme::Discrete(_) | Scheme::Values => {
+                return None;
+            }
+            Scheme::Ramp => ramp(&BLUES),
+            Scheme::Heatmap => ramp(&YELLOW_GREEN_BLUE),
+            Scheme::Continuous(named) if named.is_ramp || named.space == Space::Rgb => {
+                ramp(&named.colors)
+            }
+            Scheme::Continuous(named) => {
+                Colors::Hcl(named.colors.iter().map(|color| hcl(*color)).collect())
+            }
         };
-        if self.reversed {
-            colors.reverse();
+        let mut extent = match &self.scheme {
+            Scheme::Continuous(named) if named.is_ramp => named.extent,
+            _ => (0.0, 1.0),
+        };
+        if self.reverse.unwrap_or(self.descending) {
+            extent = (extent.1, extent.0);
         }
-        Some(VegaColorRamp {
-            min: domain.0,
-            max: domain.1,
+        Some(ColorScale {
+            points: self.domain.points(domain),
             colors,
+            extent,
+            clamp: self.clamp,
         })
     }
 
-    /// The colors of the discrete `values`, in the order of the scale's domain. A numeric
-    /// scale spans `domain`, or the values themselves.
-    pub(super) fn palette(self, values: &[String], domain: Option<(f64, f64)>) -> Vec<Color> {
-        match self.scheme {
-            Scheme::Category => VEGALITE_PALETTE.to_vec(),
-            Scheme::Ordinal => {
-                let spaces = values.len() as f64 + 1.0;
-                (1..=values.len().max(1))
-                    .map(|index| sample(&BLUES, index as f64 / spaces))
-                    .collect()
-            }
-            Scheme::Ramp | Scheme::Heatmap | Scheme::CategoryRamp => {
-                let Some(ramp) = domain
-                    .or_else(|| numeric_extent(values))
-                    .and_then(|domain| self.ramp(domain))
-                else {
-                    return VEGALITE_PALETTE.to_vec();
-                };
-                values
-                    .iter()
-                    .map(|value| color_at(&ramp, value.parse().unwrap_or(f64::NAN)))
-                    .collect()
-            }
+    /// The colors of the discrete `values`, in the order of the scale's domain unless the
+    /// spec lists one. A numeric scale spans `domain`, or the values themselves.
+    pub(super) fn palette(&self, values: &[String], domain: Option<(f64, f64)>) -> Vec<Color> {
+        if self.is_continuous() {
+            let scale = domain
+                .or_else(|| numeric_extent(values))
+                .and_then(|domain| self.scale(domain));
+            let Some(scale) = scale else {
+                return VEGALITE_PALETTE.to_vec();
+            };
+            return values
+                .iter()
+                .map(|value| scale.color(value.parse().unwrap_or(f64::NAN)))
+                .collect();
         }
+        if self.is_unscaled() {
+            let parsed = values.iter().map(|value| crate::color::parse_color(value));
+            return parsed.map(|color| color.unwrap_or(INVISIBLE)).collect();
+        }
+        let Some(listed) = self.listed_values() else {
+            let colors = self.discrete(values.len());
+            let count = colors.len().max(values.len());
+            return colors.into_iter().cycle().take(count).collect();
+        };
+        let colors = self.discrete(listed.len());
+        let listed = listed.iter().map(String::as_str);
+        let listed: HashMap<&str, Color> = listed.zip(colors.iter().copied().cycle()).collect();
+        // Other values have no color.
+        let color = |value: &String| listed.get(value.as_str()).copied();
+        values
+            .iter()
+            .map(|value| color(value).unwrap_or(INVISIBLE))
+            .collect()
+    }
+
+    /// The colors of a discrete scale of `count` values, which are used in turn. Only
+    /// `reverse` turns them around.
+    fn discrete(&self, count: usize) -> Vec<Color> {
+        let steps = |colors: &[Color], count: usize, (from, to): (f64, f64)| -> Vec<Color> {
+            let spaces = count as f64 + 1.0;
+            (1..=count.max(1))
+                .map(|index| sample(colors, from + (to - from) * index as f64 / spaces))
+                .collect()
+        };
+        let mut colors = match &self.scheme {
+            Scheme::Discrete(named) if !named.is_ramp => named.colors.clone(),
+            Scheme::Discrete(named) => {
+                steps(&named.colors, named.count.unwrap_or(count), named.extent)
+            }
+            Scheme::Ordinal => steps(&BLUES, count, (0.0, 1.0)),
+            _ => VEGALITE_PALETTE.to_vec(),
+        };
+        if self.reverse == Some(true) {
+            colors.reverse();
+        }
+        colors
     }
 
     /// Give the series (or slices, or groups) of a parsed chart their colors in this range.
     /// `shared` and `domain` are the domain of a scale shared with other views.
     pub(super) fn recolor(
-        self,
+        &self,
         spec: &mut ChartSpec,
         shared: Option<&[String]>,
         domain: Option<(f64, f64)>,
     ) {
-        if self.scheme == Scheme::Category {
+        let listed = self.listed_values();
+        if self.scheme == Scheme::Category && self.reverse != Some(true) && listed.is_none() {
             return;
         }
         let names: Vec<String> = match (&spec.kind, shared) {
@@ -213,7 +645,7 @@ impl ColorRange {
                 .collect(),
         };
         let palette = self.palette(&names, domain);
-        let mut colors = std::collections::HashMap::with_capacity(names.len());
+        let mut colors = HashMap::with_capacity(names.len());
         for (name, color) in names.iter().zip(palette) {
             colors.entry(name.as_str()).or_insert(color);
         }
@@ -252,8 +684,15 @@ impl ColorRange {
                 }
             }
         }
-        if let Some(domain) = domain.or_else(|| numeric_extent(&names)) {
-            spec.legend_options.vega_color_ramp = self.ramp(domain);
+        if let Some(listed) = listed {
+            let colors = self.palette(listed, None);
+            // The legend shows the listed values, with or without data.
+            spec.legend_options.vega_color_domain = listed.iter().cloned().zip(colors).collect();
+        }
+        if self.is_continuous()
+            && let Some(domain) = domain.or_else(|| numeric_extent(&names))
+        {
+            spec.legend_options.vega_color_ramp = self.scale(domain).map(|scale| scale.ramp());
         }
     }
 }
@@ -267,6 +706,191 @@ pub(super) fn numeric_extent(values: &[String]) -> Option<(f64, f64)> {
         .reduce(|(min, max), (value, _)| (min.min(value), max.max(value)))
 }
 
+/// A continuous scale of colors.
+pub(super) struct ColorScale {
+    /// The ends of the domain, in the order of the colors, and the middle point if any.
+    points: Vec<f64>,
+    colors: Colors,
+    /// The places of the ends on the way through the colors, from 0 to 1.
+    extent: (f64, f64),
+    clamp: bool,
+}
+
+/// Evenly spaced colors, and how to go from one to the next.
+enum Colors {
+    Even(Vec<Color>),
+    /// Hue, chroma and luminance, between which Vega-Lite goes for listed colors.
+    Hcl(Vec<[f64; 3]>),
+}
+
+impl ColorScale {
+    /// The color of `value`. Beyond the domain, the last colors go on changing as they did
+    /// unless the scale is clamped.
+    pub(super) fn color(&self, value: f64) -> Color {
+        // The share of the way from `from` to `to`; halved, so that it cannot overflow.
+        let share = |from: f64, to: f64| {
+            let length = to / 2.0 - from / 2.0;
+            (length != 0.0).then_some((value / 2.0 - from / 2.0) / length)
+        };
+        let place = match self.points[..] {
+            [from, to] => share(from, to).unwrap_or(0.5),
+            [from, mid, to, ..] => {
+                let is_first = if to < from { value > mid } else { value < mid };
+                let part = if is_first {
+                    share(mid, from).map(|share| -share)
+                } else {
+                    share(mid, to)
+                };
+                0.5 + part.unwrap_or(0.0) / 2.0
+            }
+            _ => 0.5,
+        };
+        let place = if place.is_nan() { 0.0 } else { place };
+        let place = if self.clamp {
+            place.clamp(0.0, 1.0)
+        } else {
+            place
+        };
+        self.at(place)
+    }
+
+    /// The color at `place`, 0 to 1, of the scale.
+    fn at(&self, place: f64) -> Color {
+        let place = self.extent.0 + (self.extent.1 - self.extent.0) * place;
+        match &self.colors {
+            Colors::Even(colors) => sample(colors, place),
+            Colors::Hcl(colors) => {
+                let last = colors.len() - 1;
+                let place = place * last as f64;
+                let index = (place.floor() as usize).min(last.saturating_sub(1));
+                let (from, to) = (colors[index], colors[(index + 1).min(last)]);
+                let t = place - index as f64;
+                // The shorter way around the hue circle.
+                let turn = (to[0] - from[0] + 180.0).rem_euclid(360.0) - 180.0;
+                let mix = |from: f64, to: f64, change: f64| match (from.is_nan(), to.is_nan()) {
+                    (false, false) => from + change * t,
+                    // What one side lacks is that of the other.
+                    (true, false) => to,
+                    (false, true) => from,
+                    (true, true) => 0.0,
+                };
+                from_hcl([
+                    mix(from[0], to[0], turn),
+                    mix(from[1], to[1], to[1] - from[1]),
+                    mix(from[2], to[2], to[2] - from[2]),
+                ])
+            }
+        }
+    }
+
+    /// The scale with evenly spaced colors from its smallest to its largest number.
+    pub(super) fn ramp(&self) -> VegaColorRamp {
+        let min = self.points.iter().copied().fold(f64::INFINITY, f64::min);
+        let max = self.points.iter().copied();
+        let max = max.fold(f64::NEG_INFINITY, f64::max);
+        let colors = match &self.colors {
+            Colors::Even(colors)
+                if self.points.len() == 2 && matches!(self.extent, (0.0, 1.0) | (1.0, 0.0)) =>
+            {
+                let mut colors = colors.clone();
+                if (self.points[0] > self.points[1]) != (self.extent == (1.0, 0.0)) {
+                    colors.reverse();
+                }
+                colors
+            }
+            _ => (0..=EVEN_STEPS)
+                .map(|step| step as f64 / EVEN_STEPS as f64)
+                .map(|place| {
+                    if min == max {
+                        self.at(place)
+                    } else {
+                        self.color(min * (1.0 - place) + max * place)
+                    }
+                })
+                .collect(),
+        };
+        VegaColorRamp {
+            min,
+            max,
+            colors,
+            descending: self.points[0] > self.points[self.points.len() - 1],
+        }
+    }
+}
+
+fn parse_listed_color(color: &Value) -> Result<Color, String> {
+    color
+        .as_str()
+        .and_then(crate::color::parse_color)
+        .ok_or_else(|| "encoding.color.scale.range must list valid CSS colors".to_string())
+}
+
+/// `scale.scheme`: a name, or `{name, count, extent}`.
+fn parse_scheme(scheme: &Value) -> Result<Named, String> {
+    const PATH: &str = "encoding.color.scale.scheme";
+    let (name, count, extent) = match scheme {
+        Value::String(name) => (name, None, None),
+        Value::Object(scheme) => {
+            super::check_object(scheme, &["name", "count", "extent"], PATH)?;
+            let given = |key: &str| scheme.get(key).filter(|value| !value.is_null());
+            let name = match given("name") {
+                Some(Value::String(name)) => name,
+                _ => return Err(format!("{PATH}.name must be a string")),
+            };
+            (name, given("count"), given("extent"))
+        }
+        _ => return Err(format!("{PATH} must be a name or an object")),
+    };
+    let lower = name.to_ascii_lowercase();
+    let find = |table: &[(&str, &'static str)]| {
+        let place = table.binary_search_by(|(name, _)| (*name).cmp(&lower));
+        place.ok().map(|place| table[place].1)
+    };
+    let (colors, is_ramp) = match (find(DISCRETE), find(CONTINUOUS)) {
+        (Some(colors), _) => (colors, false),
+        (None, Some(colors)) => (colors, true),
+        (None, None) => {
+            let name = crate::temporal::bounded_error_fragment(name);
+            return Err(format!("{PATH} {name} is not a color scheme of Vega"));
+        }
+    };
+    let count = match count {
+        None => None,
+        Some(count) => Some(
+            count
+                .as_u64()
+                .and_then(|count| usize::try_from(count).ok())
+                .filter(|count| (1..=MAX_LISTED).contains(count))
+                .ok_or_else(|| format!("{PATH}.count must be from 1 to {MAX_LISTED}"))?,
+        ),
+    };
+    let extent = match extent {
+        None => (0.0, 1.0),
+        Some(extent) => {
+            let part = |index: usize| {
+                let part = extent.get(index)?.as_f64()?;
+                (0.0..=1.0).contains(&part).then_some(part)
+            };
+            part(0)
+                .zip(part(1))
+                .filter(|_| extent.as_array().is_some_and(|extent| extent.len() == 2))
+                .ok_or_else(|| format!("{PATH}.extent must be two numbers from 0 to 1"))?
+        }
+    };
+    let digits = colors.as_bytes().chunks(6);
+    let colors = digits
+        .filter_map(|digits| u32::from_str_radix(std::str::from_utf8(digits).ok()?, 16).ok())
+        .map(rgb)
+        .collect();
+    Ok(Named {
+        colors,
+        is_ramp,
+        count,
+        extent,
+        space: Space::Hcl,
+    })
+}
+
 /// The color of `value`; the middle of the ramp when its domain is a single value.
 pub(super) fn color_at(ramp: &VegaColorRamp, value: f64) -> Color {
     let range = ramp.max - ramp.min;
@@ -278,34 +902,11 @@ pub(super) fn color_at(ramp: &VegaColorRamp, value: f64) -> Color {
     sample(&ramp.colors, position)
 }
 
-/// Evenly spaced colors on the way through `colors` in the HCL space, where Vega-Lite
-/// interpolates between the colors of a categorical scheme.
-fn hcl_steps(colors: &[Color]) -> Vec<Color> {
-    const STEPS: usize = 8;
-    let mut steps: Vec<Color> = colors
-        .windows(2)
-        .flat_map(|pair| {
-            let (from, to) = (hcl(pair[0]), hcl(pair[1]));
-            // The shorter way around the hue circle.
-            let turn = (to[0] - from[0] + 180.0).rem_euclid(360.0) - 180.0;
-            (0..STEPS).map(move |step| {
-                let t = step as f64 / STEPS as f64;
-                from_hcl([
-                    from[0] + turn * t,
-                    from[1] + (to[1] - from[1]) * t,
-                    from[2] + (to[2] - from[2]) * t,
-                ])
-            })
-        })
-        .collect();
-    steps.extend(colors.last());
-    steps
-}
-
 /// The D50 white point of d3-color's CIELAB.
 const WHITE: [f64; 3] = [0.96422, 1.0, 0.82521];
 
-/// The hue in degrees, chroma and luminance of `color`, as d3-color has them.
+/// The hue in degrees, chroma and luminance of `color`, as d3-color has them. A grey has no
+/// hue (`NaN`).
 fn hcl(color: Color) -> [f64; 3] {
     let [r, g, b] = [color.r, color.g, color.b].map(|part| {
         let part = f64::from(part) / 255.0;
@@ -327,6 +928,15 @@ fn hcl(color: Color) -> [f64; 3] {
             part / (3.0 * (6.0_f64 / 29.0).powi(2)) + 4.0 / 29.0
         }
     });
+    if color.r == color.g && color.g == color.b {
+        // Black and white have no chroma either: they fade without it.
+        let chroma = if matches!(color.r, 0 | 255) {
+            f64::NAN
+        } else {
+            0.0
+        };
+        return [f64::NAN, chroma, 116.0 * y - 16.0];
+    }
     let (a, b) = (500.0 * (x - y), 200.0 * (y - z));
     [b.atan2(a).to_degrees(), a.hypot(b), 116.0 * y - 16.0]
 }
@@ -360,14 +970,16 @@ fn from_hcl([hue, chroma, luminance]: [f64; 3]) -> Color {
     Color { r, g, b, a: 1.0 }
 }
 
-/// The color at `position` (0 to 1) of evenly spaced `colors`.
+/// The color at `position` (0 to 1) of evenly spaced `colors`. Other positions prolong the
+/// first or the last step.
 fn sample(colors: &[Color], position: f64) -> Color {
     let last = colors.len() - 1;
     let position = if position.is_nan() {
         0.0
     } else {
-        position.clamp(0.0, 1.0) * last as f64
+        position * last as f64
     };
+    // Negative and huge numbers saturate.
     let index = (position.floor() as usize).min(last.saturating_sub(1));
     let (from, to) = (colors[index], colors[(index + 1).min(last)]);
     let t = position - index as f64;
@@ -377,7 +989,7 @@ fn sample(colors: &[Color], position: f64) -> Color {
         r: mix(from.r, to.r),
         g: mix(from.g, to.g),
         b: mix(from.b, to.b),
-        a: 1.0,
+        a: (from.a + (to.a - from.a) * t as f32).clamp(0.0, 1.0),
     }
 }
 
@@ -388,6 +1000,7 @@ mod tests {
 
     fn range(scheme: Scheme) -> ColorRange {
         ColorRange {
+            is_nominal: matches!(scheme, Scheme::Category),
             scheme,
             ..ColorRange::default()
         }
@@ -428,16 +1041,18 @@ mod tests {
     #[test]
     fn a_shared_scale_takes_the_first_range_and_any_reversal() {
         let of = |mark: &str, channel: Value| ColorRange::of(mark, &channel);
-        let shared = |ranges: &[ColorRange]| ColorRange::shared(ranges);
+        let shared = |ranges: [&ColorRange; 2]| ColorRange::shared(&ranges.map(Clone::clone));
         let (nominal, ordinal) = (range(Scheme::Category), range(Scheme::Ordinal));
-        assert_eq!(shared(&[nominal, ordinal]), Some(nominal));
-        assert_eq!(shared(&[ordinal, nominal]), Some(ordinal));
+        let scheme = |range: &ColorRange| Some(range.scheme.clone());
+        let shared_scheme = |ranges| scheme(&shared(ranges)?);
+        assert_eq!(shared_scheme([&nominal, &ordinal]), scheme(&nominal));
+        assert_eq!(shared_scheme([&ordinal, &nominal]), scheme(&ordinal));
         let named = json!({"type":"ordinal","scale":{"scheme":"tableau10"}});
         let named = of("line", named);
-        assert_eq!(named.scheme, Scheme::Category);
-        assert_eq!(shared(&[ordinal, named]), Some(named));
+        assert!(matches!(named.scheme, Scheme::Discrete(_)));
+        assert_eq!(shared_scheme([&ordinal, &named]), scheme(&named));
         let numbers = json!({"type":"quantitative","scale":{"scheme":"tableau10"}});
-        let ramp = of("bar", numbers).ramp((0.0, 1.0)).unwrap();
+        let ramp = of("bar", numbers).scale((0.0, 1.0)).unwrap();
         // From Vega 6.
         for (position, color) in [
             (0.0, rgb(0x4c78a8)),
@@ -446,7 +1061,7 @@ mod tests {
             (0.5, rgb(0x9dba3b)),
             (1.0, rgb(0xbab0ac)),
         ] {
-            let actual = color_at(&ramp, position);
+            let actual = ramp.color(position);
             for (actual, color) in [
                 (actual.r, color.r),
                 (actual.g, color.g),
@@ -457,24 +1072,21 @@ mod tests {
         }
         let up = of("bar", json!({"type":"quantitative"}));
         let down = of("circle", json!({"type":"quantitative","sort":"descending"}));
-        assert_eq!(shared(&[up, down]), Some(down));
-        assert_eq!(shared(&[]), None);
-        let ramp = down.ramp((0.0, 1.0)).unwrap();
-        assert_eq!(
-            (color_at(&ramp, 0.0), color_at(&ramp, 1.0)),
-            (BLUES[10], BLUES[0])
-        );
+        assert_eq!(shared([&up, &down]), Some(down.clone()));
+        assert_eq!(ColorRange::shared(&[]), None);
+        let ramp = down.scale((0.0, 1.0)).unwrap();
+        assert_eq!((ramp.color(0.0), ramp.color(1.0)), (BLUES[10], BLUES[0]));
     }
 
     #[test]
     fn numbers_interpolate_between_the_scheme_colors() {
-        let ramp = range(Scheme::Heatmap).ramp((4.0, 31.0)).unwrap();
-        assert_eq!(color_at(&ramp, 4.0), YELLOW_GREEN_BLUE[0]);
-        assert_eq!(color_at(&ramp, 31.0), YELLOW_GREEN_BLUE[10]);
-        assert_eq!(color_at(&ramp, 6.0), rgb(0xe0f3b6));
-        let single = range(Scheme::Ramp).ramp((3.0, 3.0)).unwrap();
-        assert_eq!(color_at(&single, 3.0), BLUES[5]);
-        let wide = range(Scheme::Ramp).ramp((-f64::MAX, f64::MAX)).unwrap();
-        assert_eq!(color_at(&wide, 0.0), BLUES[5]);
+        let ramp = range(Scheme::Heatmap).scale((4.0, 31.0)).unwrap();
+        assert_eq!(ramp.color(4.0), YELLOW_GREEN_BLUE[0]);
+        assert_eq!(ramp.color(31.0), YELLOW_GREEN_BLUE[10]);
+        assert_eq!(ramp.color(6.0), rgb(0xe0f3b6));
+        let single = range(Scheme::Ramp).scale((3.0, 3.0)).unwrap();
+        assert_eq!(single.color(3.0), BLUES[5]);
+        let wide = range(Scheme::Ramp).scale((-f64::MAX, f64::MAX)).unwrap();
+        assert_eq!(wide.color(0.0), BLUES[5]);
     }
 }

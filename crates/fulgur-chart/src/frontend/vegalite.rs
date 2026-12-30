@@ -42,6 +42,8 @@ pub(super) mod bin;
 pub(super) mod channels;
 #[path = "vegalite_color_range.rs"]
 pub(super) mod color_range;
+#[path = "vegalite_color_schemes.rs"]
+mod color_schemes;
 #[path = "vegalite_composed_legends.rs"]
 pub(super) mod composed_legends;
 #[path = "vegalite_condition.rs"]
@@ -222,7 +224,7 @@ fn parse_prepared_value(
     let scale_config = scale_config::ScaleConfig::take(&mut value, strict)?;
     // config.view sizes are for views without a width or height (vegalite_view_size.rs).
     let view_defaults = view_size::take_view_defaults(&mut value, strict)?;
-    let legends = guides::LegendContext::capture(&value, &legend_config);
+    let mut legends = guides::LegendContext::capture(&value, &legend_config);
     // encoding.<x|y>.bin becomes a pre-binned channel pair (vegalite_bin.rs).
     bin::apply_bins(&mut value, limits)?;
     // The time-unit rewrite would turn the field into display labels, which the dash and
@@ -233,6 +235,7 @@ fn parse_prepared_value(
     color_time_keys.axes = axis_config;
     color_time_keys.scales = scale_config;
     color_time_keys.facets = facet::split(&mut value, facets, limits)?;
+    legends.reread_color_domain(&value);
     // A layer of one arc and text marks shares the arc's polar frame (vegalite_arc_text.rs).
     if let Some(mut spec) =
         arc_text::parse_polar_layer(&value, strict, limits, &color_time_keys, &legend_config)?
@@ -261,6 +264,7 @@ fn parse_prepared_value(
     }
     // An explicit fill / stroke value replaces the color encoding (vegalite_mark.rs).
     mark::drop_overridden_color(&mut value);
+    color_range::ColorRange::take_scale(&mut value)?;
     aggregate::write_position_types(&mut value);
     // The view size and the shape and stroke domains read the drawn records
     // (vegalite_missing.rs). Aggregates read the raw ones, so with them the records stay
@@ -310,6 +314,8 @@ fn parse_preprocessed_unit(
 ) -> Result<ChartSpec, String> {
     // An arc under text layers comes here directly.
     mark::drop_overridden_color(&mut value);
+    // The legend context holds encoding.color.scale (vegalite_color_range.rs).
+    color_range::ColorRange::take_scale(&mut value)?;
     // encoding.<x|y>.scale is applied to the parsed axes (vegalite_scale.rs).
     let scales = scale::PositionScales::take(&mut value, &color_time_keys.scales)?;
     // encoding.<x|y>.axis likewise (vegalite_axis.rs). Axis titles name the fields before
@@ -329,6 +335,29 @@ fn parse_preprocessed_unit(
     let detail = detail::take_detail(&mut value, strict)?;
     // shape on points likewise (vegalite_shape.rs).
     let (shape, shape_legend) = shape::take_shape(&mut value, strict)?;
+    let color_range = legends.color_range();
+    if matches!(shape, Some(shape::Shape::Field { recolor: false, .. }))
+        && (color_range.listed_values().is_some() || color_range.is_unscaled())
+    {
+        // The legend would follow the domain of the shapes instead.
+        return Err(
+            "encoding.color.scale.domain with a shape on the same field is not supported yet"
+                .into(),
+        );
+    }
+    if color_range.is_unscaled()
+        && line_stroke
+            .as_ref()
+            .is_some_and(stroke_dash::LineStroke::shares_the_color_field)
+        && !matches!(&stroke_legend, Some((_, Value::Null)))
+    {
+        // The strokes would have a legend of their own.
+        return Err(
+            "encoding.color.scale null with strokeDash or strokeWidth on the same field is not \
+             supported yet"
+                .into(),
+        );
+    }
     let mut color_legend = color_legend;
     let mut legends = legends.clone();
     if line_stroke
@@ -356,9 +385,17 @@ fn parse_preprocessed_unit(
         color_legend.merge_field_legend(raw, "encoding.shape.legend")?;
     }
     // Stack order and encoding.order of stacked bars / areas (vegalite_stack_order.rs).
-    let order = stack_order::take_stack_order(&mut value, strict, color_time_keys, "")?;
+    let listed = legends.color_range().stack_values();
+    let order = stack_order::take_stack_order(
+        &mut value,
+        strict,
+        color_time_keys,
+        "",
+        listed.as_deref().map(Vec::as_slice),
+    )?;
     let overrides = super::vegalite_composition::VegaUnitScaleOverrides {
         color_range: legends.color_range(),
+        stack_values: listed,
         steps: Some(steps),
         ..Default::default()
     };
@@ -553,6 +590,7 @@ pub(super) fn parse_unit_value_with_overrides(
     if let Some(geometry) = &mut arc_geometry {
         // A time-unit color stacks by the dates behind its labels.
         geometry.use_color_time_keys(color_time_keys, leaf);
+        geometry.use_stack_values(scale_overrides.stack_values.as_ref());
     }
     // interpolate / tension on line and area marks (vegalite_interpolate.rs).
     let curve = interpolate::take_interpolation(value)?;
@@ -1014,7 +1052,7 @@ fn parse_unit_after_aggregate(
             &y_field,
             &color_field,
             color_type,
-            scale_overrides.color_range,
+            &scale_overrides.color_range,
             limits,
             scale_overrides.color_numeric_domain,
             scale_overrides.color_categories.as_deref(),
@@ -1032,7 +1070,6 @@ fn parse_unit_after_aggregate(
     let path_data = if let Some(path_scale) = path_scale {
         validate_temporal_color_channel(encoding)?;
         validate_temporal_view(top)?;
-        validate_temporal_color_scheme(encoding)?;
         Some(build_temporal_line_with_overrides(
             path_scale,
             &records,
@@ -1482,7 +1519,7 @@ fn parse_geoshape_spec(
             field,
             type_hint.clone(),
             &orders,
-            scale_overrides.color_range,
+            &scale_overrides.color_range,
             scale_overrides.color_categories.as_deref(),
             scale_overrides.color_numeric_domain,
         )?;
@@ -1702,6 +1739,7 @@ fn parse_geoshape_color_encoding(value: &Value) -> Result<GeoshapeColorEncoding,
     let channel = value
         .as_object()
         .ok_or_else(|| "encoding.color must be an object".to_string())?;
+    // A scale of a field is in the legend context by now.
     if channel.contains_key("scale") {
         return Err("encoding.color.scale is unsupported for geoshape".to_string());
     }
@@ -1806,7 +1844,7 @@ fn resolve_geoshape_colors(
     field: &str,
     type_hint: Option<String>,
     orders: &sort::CategoryOrders,
-    color_range: color_range::ColorRange,
+    color_range: &color_range::ColorRange,
     shared_categories: Option<&[String]>,
     shared_numeric_domain: Option<(f64, f64)>,
 ) -> Result<GeoshapeColors, String> {
@@ -1876,14 +1914,14 @@ fn resolve_geoshape_colors(
                     ..GeoshapeColors::default()
                 });
             };
-            let ramp = color_range.for_numbers().ramp((min, max));
+            let scale = color_range.for_numbers().scale((min, max));
             Ok(GeoshapeColors {
                 fills: numbers
                     .into_iter()
-                    .map(|value| Some(color_range::color_at(ramp.as_ref()?, value?)))
+                    .map(|value| Some(scale.as_ref()?.color(value?)))
                     .collect(),
                 domain: Vec::new(),
-                ramp,
+                ramp: scale.map(|scale| scale.ramp()),
             })
         }
         ColorType::Nominal => {
@@ -3994,31 +4032,6 @@ fn validate_temporal_color_channel(encoding: &Map<String, Value>) -> Result<(), 
     }
 }
 
-fn validate_temporal_color_scheme(encoding: &Map<String, Value>) -> Result<(), String> {
-    let Some(scale) = encoding
-        .get("color")
-        .and_then(Value::as_object)
-        .and_then(|color| color.get("scale"))
-        .filter(|scale| !scale.is_null())
-    else {
-        return Ok(());
-    };
-    let Some(scale) = scale.as_object() else {
-        return Err("encoding.color.scale must be an object".to_string());
-    };
-    match scale.get("scheme") {
-        Some(Value::String(scheme)) if scheme == "tableau10" => Ok(()),
-        Some(Value::String(_)) => {
-            Err("encoding.color.scale.scheme must be \"tableau10\"".to_string())
-        }
-        Some(other) => Err(format!(
-            "encoding.color.scale.scheme must be a string, got {}",
-            json_value_type(other)
-        )),
-        None => Err("encoding.color.scale.scheme is required".to_string()),
-    }
-}
-
 fn temporal_config(top: &Map<String, Value>) -> Result<Option<&Map<String, Value>>, String> {
     match top.get("config") {
         None | Some(Value::Null) => Ok(None),
@@ -4416,10 +4429,10 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
                     } else {
                         &["field", "type", "stack"]
                     }
-                } else if (temporal_area || temporal_trail) && matches!(*channel, "x" | "y") {
+                } else if (temporal_area || temporal_trail)
+                    && matches!(*channel, "x" | "y" | "color")
+                {
                     &["field", "type", "title"]
-                } else if (temporal_area || temporal_trail) && *channel == "color" {
-                    &["field", "type", "title", "scale"]
                 } else {
                     &["field", "type"]
                 };
@@ -4435,14 +4448,6 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
                     channel_allowed.push("sort");
                 }
                 check_object(ch, &channel_allowed, &format!("encoding.{channel}"))?;
-                // temporal area/trail の color.scale は scheme のみ(range 等は黙って無視
-                // されるため strict では拒否し、schema の deny_unknown_fields と揃える)。
-                if (temporal_area || temporal_trail)
-                    && *channel == "color"
-                    && let Some(scale) = ch.get("scale").and_then(Value::as_object)
-                {
-                    check_object(scale, &["scheme"], "encoding.color.scale")?;
-                }
             }
         }
 
@@ -4688,25 +4693,6 @@ fn check_line_keys(top: &Map<String, Value>, encoding: &Map<String, Value>) -> R
         }
         check_line_optional_string(color, "type", "encoding.color.type")?;
         check_line_optional_string(color, "title", "encoding.color.title")?;
-        if let Some(scale) = color.get("scale").filter(|scale| !scale.is_null()) {
-            let scale = scale
-                .as_object()
-                .ok_or_else(|| "encoding.color.scale must be an object".to_string())?;
-            check_line_object(scale, &["scheme"], "encoding.color.scale")?;
-            match scale.get("scheme") {
-                Some(Value::String(value)) if value == "tableau10" => {}
-                Some(Value::String(_)) => {
-                    return Err("encoding.color.scale.scheme must be \"tableau10\"".to_string());
-                }
-                Some(other) => {
-                    return Err(format!(
-                        "encoding.color.scale.scheme must be a string, got {}",
-                        json_value_type(other)
-                    ));
-                }
-                None => return Err("encoding.color.scale.scheme is required".to_string()),
-            }
-        }
     }
 
     check_line_optional_string(top, "background", "background")?;
@@ -4901,7 +4887,7 @@ fn parse_rect_kind(
     y_field: &Option<String>,
     color_field: &Option<String>,
     color_type: ColorType,
-    color_range: color_range::ColorRange,
+    color_range: &color_range::ColorRange,
     limits: &crate::guard::InputLimits,
     color_numeric_domain: Option<(f64, f64)>,
     color_categories: Option<&[String]>,
@@ -4946,7 +4932,7 @@ fn build_rect(
     y_field: &str,
     color_field: &str,
     color_type: ColorType,
-    color_range: color_range::ColorRange,
+    color_range: &color_range::ColorRange,
     limits: &crate::guard::InputLimits,
     color_numeric_domain: Option<(f64, f64)>,
     color_categories: Option<&[String]>,
@@ -5056,9 +5042,9 @@ fn build_rect(
                 min_v = domain_min;
                 max_v = domain_max;
             }
-            let ramp = color_range
+            let scale = color_range
                 .for_numbers()
-                .ramp((min_v, max_v))
+                .scale((min_v, max_v))
                 .filter(|_| min_v.is_finite() && max_v.is_finite());
             let cells = cell_values
                 .iter()
@@ -5066,12 +5052,13 @@ fn build_rect(
                     row.iter()
                         .map(|value| {
                             let value = value.filter(|value| value.is_finite())?;
-                            Some(color_range::color_at(ramp.as_ref()?, value))
+                            Some(scale.as_ref()?.color(value))
                         })
                         .collect()
                 })
                 .collect();
 
+            let ramp = scale.map(|scale| scale.ramp());
             Ok((x_labels, y_labels, cells, ramp))
         }
         ColorType::Nominal => {

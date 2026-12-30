@@ -114,6 +114,8 @@ pub(super) struct VegaUnitScaleOverrides {
     pub(super) opacity_numeric_domain: Option<(f64, f64)>,
     /// The default colors of the unit's color field.
     pub(super) color_range: ColorRange,
+    /// The values that `encoding.color.scale.domain` of the unit lists, which order its stacks.
+    pub(super) stack_values: Option<Rc<Vec<String>>>,
     /// The steps between categories on x and y.
     pub(super) steps: Option<(f64, f64)>,
     /// The rows of all parts of a facet, of which the unit draws one.
@@ -260,6 +262,9 @@ fn resolve_raw_node(
         ExpandedCompositionNode::Unit(unit) => {
             let mut scales = raw_unit_scales(&unit.effective_spec, &unit.path, limits)?;
             scales.color_range = unit.legends.color_range();
+            if scales.color_range.is_unscaled() {
+                scales.domains.color = None;
+            }
             if scales.kinds.get("color") == Some(&RawScaleType::Numeric) {
                 // The channel may leave its type to the data.
                 scales.color_range = scales.color_range.for_numbers();
@@ -1482,7 +1487,7 @@ fn collect_color_ranges(node: &ResolvedRawNode, ranges: &mut Vec<ColorRange>) {
     match node {
         ResolvedRawNode::Unit { scales, .. } => {
             if scales.domains.color.is_some() {
-                ranges.push(scales.color_range);
+                ranges.push(scales.color_range.clone());
             }
         }
         _ if shares_color(node) => {
@@ -1522,7 +1527,7 @@ fn assign_color_ranges(
         })
         .flatten();
     for child in raw_node_children(node).unwrap_or_default() {
-        assign_color_ranges(child, range, output);
+        assign_color_ranges(child, range.clone(), output);
     }
 }
 
@@ -1854,8 +1859,9 @@ fn parse_resolved_node(
                 color_range: scales
                     .color_ranges
                     .get(&unit.path)
-                    .copied()
+                    .cloned()
                     .unwrap_or_else(|| unit.legends.color_range()),
+                stack_values: unit.legends.color_range().stack_values(),
                 whole_rows: unit.whole_rows,
                 stack_total: unit.stack_total,
                 share_axes: unit.share_axes,
@@ -1869,6 +1875,7 @@ fn parse_resolved_node(
                 strict,
                 color_time_keys,
                 &unit.path,
+                overrides.stack_values.as_deref().map(Vec::as_slice),
             )
             .map_err(|error| prefix_path(&unit.path, error))?;
             let (mut spec, records) = super::vegalite::parse_unit_value_with_overrides(
@@ -1896,13 +1903,14 @@ fn parse_resolved_node(
             .map_err(|error| prefix_path(&unit.path, error))?;
             super::vegalite::mark::apply_mark_style(&mut spec, mark_style, &records);
             super::vegalite::stack_order::apply_stack_order(&mut spec, order);
+            let listed = overrides.color_range.listed_values();
             let color_domain = match &leaf_scales.color {
                 Some(crate::ir::VegaScaleDomain::Categories(categories)) => {
-                    Some(categories.as_slice())
+                    Some(listed.unwrap_or(categories))
                 }
                 _ => None,
             };
-            if let Some(domain) = color_domain.filter(|_| draws_part) {
+            if let Some(domain) = color_domain.filter(|_| draws_part && listed.is_none()) {
                 // Bars side by side have the groups of other parts, which a color scale of
                 // the part alone does not know.
                 let own: HashSet<&str> = domain.iter().map(String::as_str).collect();
@@ -3870,6 +3878,7 @@ fn expand_node(
         super::vegalite::stroke_dash::reject_composed_line_stroke(&effective)?;
         super::vegalite::shape::reject_composed_shape(&effective)?;
         super::vegalite::mark::drop_overridden_color(&mut effective);
+        ColorRange::take_scale(&mut effective).map_err(|error| prefix_path(path, error))?;
         super::vegalite::aggregate::write_position_types(&mut effective);
         let position_axes = PositionAxes::take(&mut effective, &color_time_keys.axes, strict)
             .map_err(|error| prefix_path(path, error))?;
@@ -3926,6 +3935,7 @@ fn expand_node(
                 true,
                 color_time_keys,
                 path,
+                None,
             )
             .map_err(|error| prefix_path(path, error))?;
             super::vegalite::channels::strip_channels(&mut checked)
@@ -4825,6 +4835,7 @@ mod tests {
             size_numeric_domain: Some((0.0, 10.0)),
             opacity_numeric_domain: None,
             color_range: Default::default(),
+            stack_values: None,
             steps: None,
         };
         let parsed = crate::frontend::vegalite::parse_unit_value_with_overrides(
@@ -4911,6 +4922,7 @@ mod tests {
             size_numeric_domain: None,
             opacity_numeric_domain: None,
             color_range: Default::default(),
+            stack_values: None,
             steps: None,
         };
         let parsed = crate::frontend::vegalite::parse_unit_value_with_overrides(

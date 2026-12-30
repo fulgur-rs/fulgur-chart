@@ -570,6 +570,12 @@ pub(in crate::frontend) fn apply_color_legend(
     context: &super::guides::LegendContext,
 ) -> Result<LegendProperties, String> {
     let default_title = context.title();
+    if context.color_range().is_unscaled() {
+        // There is no scale to describe.
+        spec.legend = LegendPos::None;
+        set_title(spec, None);
+        return Ok(LegendProperties::default());
+    }
     if !legend.handled {
         // Other marks draw a legend whenever they have a color field and do not hide it.
         if context.hides_color() {

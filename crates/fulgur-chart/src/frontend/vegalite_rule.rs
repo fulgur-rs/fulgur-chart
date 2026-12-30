@@ -341,7 +341,7 @@ pub(super) fn parse_rule_spec(
                 super::sort::check_continuous_sort(encoding, "color")?;
             }
             let domain = scale_overrides.color_numeric_domain;
-            continuous_colors(&records, field, scale_overrides.color_range, domain)?
+            continuous_colors(&records, field, &scale_overrides.color_range, domain)?
         }
         None => (Vec::new(), None),
     };
@@ -488,6 +488,8 @@ pub(super) fn parse_rule_spec(
                 color_field.as_deref(),
                 &color_categories,
                 color_time_key,
+                scale_overrides.stack_values.as_deref().map(Vec::as_slice),
+                y_baseline,
             );
             let ranks: Vec<usize> = series
                 .iter()
@@ -1026,7 +1028,7 @@ pub(in crate::frontend) fn has_continuous_color(mark: &str, encoding: &Map<Strin
 fn continuous_colors(
     records: &[Map<String, Value>],
     field: &str,
-    range: super::color_range::ColorRange,
+    range: &super::color_range::ColorRange,
     domain: Option<(f64, f64)>,
 ) -> Result<(Vec<Color>, Option<crate::ir::VegaColorRamp>), String> {
     let values = records
@@ -1041,14 +1043,14 @@ fn continuous_colors(
         .collect::<Result<Vec<_>, _>>()?;
     let extent = values.iter().map(|value| (*value, *value));
     let extent = extent.reduce(|(min, max), (value, _)| (min.min(value), max.max(value)));
-    let ramp = domain
+    let scale = domain
         .or(extent)
-        .and_then(|domain| range.for_numbers().ramp(domain));
-    let colors = ramp.as_ref().map(|ramp| {
-        let color_at = |value: &f64| super::color_range::color_at(ramp, *value);
-        values.iter().map(color_at).collect()
-    });
-    Ok((colors.unwrap_or_default(), ramp))
+        .and_then(|domain| range.for_numbers().scale(domain));
+    let Some(scale) = scale else {
+        return Ok((Vec::new(), None));
+    };
+    let colors = values.iter().map(|value| scale.color(*value)).collect();
+    Ok((colors, Some(scale.ramp())))
 }
 
 fn parse_color_channel(
@@ -1262,10 +1264,28 @@ fn stack_ranks(
     field: Option<&str>,
     categories: &[String],
     time_key: Option<&super::timeunit::ColorTimeKey>,
+    listed: Option<&[String]>,
+    vertical: bool,
 ) -> HashMap<String, usize> {
     let mut ascending = categories.to_vec();
     let sort = encoding.get("color").and_then(|color| color.get("sort"));
-    if let Some(key) = time_key {
+    if let Some(listed) = listed {
+        // By the domain of the color scale, then as in the data. Those on y are piled from
+        // the last.
+        let places = super::stack_order::listed_places(listed);
+        let mut seen = HashMap::new();
+        for record in records {
+            let next = seen.len();
+            seen.entry(super::field_category(record, field))
+                .or_insert(next);
+        }
+        ascending.sort_by(|a, b| {
+            let place = |label: &String| places.get(label).map_or(-1, |place| place.0);
+            let order = seen.get(a).cmp(&seen.get(b));
+            let order = if vertical { order.reverse() } else { order };
+            place(a).cmp(&place(b)).then(order)
+        });
+    } else if let Some(key) = time_key {
         // Time units stack by their dates. A missing one has none and comes first.
         ascending.sort_by_key(|label| key.date(label));
     } else if sort.is_some_and(|sort| sort != "ascending") {
