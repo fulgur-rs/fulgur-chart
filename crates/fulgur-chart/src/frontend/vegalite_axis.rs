@@ -9,6 +9,7 @@
 //! `labelExpr`, date formats, conditional values, and the ones that [`SUPPORTED_KEYS`] and
 //! [`WITHOUT_EFFECT`] do not name.
 
+use super::axis_config::{AxisConfig, GRID_OFFSET, ScaleClass};
 use super::axis_defaults::{self, BLACK, LINE_COLOR};
 use super::axis_titles::AxisTitles;
 use crate::d3format::NumberFormat;
@@ -92,12 +93,18 @@ const WITHOUT_EFFECT: &[&str] = &["aria", "description"];
 /// component. An `axis` object holds `false` there.
 const DISABLE: &str = "disable";
 
+/// The key of a title from `config`. That of a channel is not among its properties.
+const TITLE: &str = "title";
+
+/// Axis properties that `config` cannot set.
+const CHANNEL_KEYS: &[&str] = &["format", "formatType", "values"];
+
 /// The most ticks a `tickCount` or `values` may ask for.
 const MAX_TICKS: usize = 1_000;
 
 /// The axis of one channel as the spec sets it.
 #[derive(Clone, Debug, Default, PartialEq)]
-struct ChannelAxis {
+pub(super) struct ChannelAxis {
     /// Two layers want this axis on different sides, so each of them keeps its own.
     apart: bool,
     /// The view has no such channel, or one without a scale.
@@ -114,12 +121,18 @@ pub(in crate::frontend) struct PositionAxes {
     titles: AxisTitles,
     x: ChannelAxis,
     y: ChannelAxis,
+    /// What the axes look like where no view says it.
+    config: AxisConfig,
 }
 
 impl PositionAxes {
     /// Take the axes and their titles out of a unit spec whose aggregates are still in
     /// place, so that no mark has to handle them itself.
-    pub(in crate::frontend) fn take(value: &mut Value, strict: bool) -> Result<Self, String> {
+    pub(in crate::frontend) fn take(
+        value: &mut Value,
+        config: &AxisConfig,
+        strict: bool,
+    ) -> Result<Self, String> {
         let titles = AxisTitles::take(value, strict)?;
         let mut encoding = value.get_mut("encoding").and_then(Value::as_object_mut);
         let mut axis = |channel: &str| {
@@ -135,6 +148,7 @@ impl PositionAxes {
             titles,
             x: axis("x")?,
             y: axis("y")?,
+            config: config.clone(),
         })
     }
 
@@ -144,6 +158,12 @@ impl PositionAxes {
             titles: self.titles.merge(other.titles),
             x: self.x.merge(other.x),
             y: self.y.merge(other.y),
+            // All views have the same, or none if they have no axes.
+            config: if self.config.is_empty() {
+                other.config
+            } else {
+                self.config
+            },
         }
     }
 
@@ -160,6 +180,7 @@ impl PositionAxes {
             titles: self.titles.only(x, y),
             x: keep(self.x, x),
             y: keep(self.y, y),
+            config: self.config,
         }
     }
 
@@ -184,13 +205,48 @@ impl PositionAxes {
             return Ok(());
         }
         let continuous = axis_defaults::continuous_axes(spec);
-        if x {
-            self.titles.apply_x(spec);
-            self.x.apply(&mut spec.x_axis, "x", continuous.0)?;
-        }
-        if y {
-            self.titles.apply_y(spec);
-            self.y.apply(&mut spec.y_axis, "y", continuous.1)?;
+        for (channel, shared, continuous) in [("x", x, continuous.0), ("y", y, continuous.1)] {
+            if !shared {
+                continue;
+            }
+            let (own, axis) = if channel == "x" {
+                (&self.x, &spec.x_axis)
+            } else {
+                (&self.y, &spec.y_axis)
+            };
+            let set = own.with_defaults(&self.config, axis, channel, continuous, false);
+            // A layer can move the axis to its other side, which takes other defaults.
+            let moved = (self.config.has_sides(channel) && !own.properties.contains_key("orient"))
+                .then(|| own.with_defaults(&self.config, axis, channel, continuous, true));
+            let axis = if channel == "x" {
+                self.titles.apply_x(spec, set.properties.get(TITLE));
+                &mut spec.x_axis
+            } else {
+                self.titles.apply_y(spec, set.properties.get(TITLE));
+                &mut spec.y_axis
+            };
+            let other_side = match moved {
+                None => None,
+                Some(moved) => {
+                    let look = axis.ticks.vega_look_mut();
+                    let mut other = look
+                        .other_side
+                        .take()
+                        .unwrap_or_else(|| Box::new(axis.clone()));
+                    moved.apply(&mut other, channel, continuous)?;
+                    Some(other)
+                }
+            };
+            set.apply(axis, channel, continuous)?;
+            if set.properties.is_empty() && other_side.is_none() {
+                continue;
+            }
+            let look = axis.ticks.vega_look_mut();
+            look.other_side = other_side;
+            look.grid_set |= own.properties.contains_key("grid");
+            if !own.properties.contains_key("orient") {
+                look.default_opposite = look.opposite.take() == Some(true);
+            }
         }
         Ok(())
     }
@@ -400,15 +456,120 @@ impl ChannelAxis {
         self
     }
 
+    /// The properties of `config.<member>`, which are read once here to report errors under
+    /// their own name.
+    pub(super) fn check_config(
+        mut properties: Map<String, Value>,
+        member: &str,
+        strict: bool,
+    ) -> Result<Map<String, Value>, String> {
+        let known = |key: &str| {
+            key == DISABLE
+                || key == TITLE
+                || (SUPPORTED_KEYS.contains(&key) && !CHANNEL_KEYS.contains(&key))
+        };
+        if strict
+            && let Some(key) = properties
+                .keys()
+                .find(|key| !known(key) && !WITHOUT_EFFECT.contains(&key.as_str()))
+        {
+            return Err(format!(
+                "unknown key: config.{member}.{}",
+                bounded_error_fragment(key)
+            ));
+        }
+        properties.retain(|key, value| known(key) && (key == TITLE || !value.is_null()));
+        if properties
+            .get(TITLE)
+            .is_some_and(|title| !title.is_null() && !title.is_string())
+        {
+            return Err(format!("config.{member}.title must be a string or null"));
+        }
+        // `orient` names the sides of one of the axes.
+        let vertical = member.starts_with("axisY")
+            || matches!(
+                properties.get("orient").and_then(Value::as_str),
+                Some("left" | "right")
+            ) && !member.starts_with("axisX");
+        let channel = if vertical { "y" } else { "x" };
+        let axis = Self {
+            properties,
+            ..Self::default()
+        };
+        axis.apply_as(
+            &mut super::plain_axis_spec(),
+            channel,
+            true,
+            format!("config.{member}"),
+        )?;
+        Ok(axis.properties)
+    }
+
+    /// This axis with what `config` says about the properties it does not set. `moved` is
+    /// whether a layer moves it to its other side.
+    fn with_defaults(
+        &self,
+        config: &AxisConfig,
+        axis: &AxisSpec,
+        channel: &str,
+        continuous: bool,
+        moved: bool,
+    ) -> Self {
+        let mut own = self.clone();
+        if own.absent || config.is_empty() {
+            return own;
+        }
+        let kind = self.kind.as_deref();
+        let scale = if axis.time.is_some() || kind == Some("temporal") {
+            ScaleClass::Temporal
+        } else if continuous || kind == Some("quantitative") {
+            ScaleClass::Quantitative
+        } else if axis_defaults::is_point_scale(axis) {
+            ScaleClass::Point
+        } else {
+            ScaleClass::Band
+        };
+        for (key, value) in config.defaults(channel, scale, &self.properties, moved) {
+            // Only the ticks of numbers can be counted, see `apply_ticks`.
+            let applies = match key.as_str() {
+                "tickCount" => {
+                    !self.is_drawn_as_categories(continuous)
+                        && axis.scale_kind != ScaleKind::Logarithmic
+                }
+                "tickMinStep" => continuous && scale == ScaleClass::Quantitative,
+                _ => true,
+            };
+            if applies {
+                own.properties.entry(key).or_insert(value);
+            }
+        }
+        own
+    }
+
     /// Set the axis of a chart. Every property only depends on what the spec says, not on
     /// what the axis had, so that the merged axis of a layer can follow a view's own.
     fn apply(&self, axis: &mut AxisSpec, channel: &str, continuous: bool) -> Result<(), String> {
+        self.apply_as(
+            axis,
+            channel,
+            continuous,
+            format!("encoding.{channel}.axis"),
+        )
+    }
+
+    fn apply_as(
+        &self,
+        axis: &mut AxisSpec,
+        channel: &str,
+        continuous: bool,
+        path: String,
+    ) -> Result<(), String> {
         if self.properties.is_empty() {
             return Ok(());
         }
         let read = Reader {
             properties: &self.properties,
-            path: format!("encoding.{channel}.axis"),
+            path,
         };
         axis.ticks.vega_look_mut().disabled = read.boolean(DISABLE)?.unwrap_or(false);
         self.apply_lines(axis, &read)?;
@@ -421,7 +582,6 @@ impl ChannelAxis {
     /// The grid lines, the axis line and the look of the tick marks.
     fn apply_lines(&self, axis: &mut AxisSpec, read: &Reader<'_>) -> Result<(), String> {
         let grid = read.boolean("grid")?;
-        axis.ticks.vega_look_mut().grid_set |= grid.is_some();
         set(&mut axis.grid.display, grid);
         let grid_default = crate::palette::vegalite_theme().grid_color;
         set_some(&mut axis.grid.color, read.paint("grid", grid_default)?);
@@ -689,6 +849,7 @@ impl ChannelAxis {
         let look = axis.ticks.vega_look_mut();
         set_some(&mut look.opposite, opposite);
         set(&mut look.offset, read.number("offset")?);
+        set(&mut look.grid_offset, read.number(GRID_OFFSET)?);
         set(&mut look.position, read.number("position")?);
         set(&mut look.min_extent, read.number("minExtent")?);
         set(&mut look.max_extent, read.number("maxExtent")?);

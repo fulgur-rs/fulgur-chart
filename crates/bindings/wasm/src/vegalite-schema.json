@@ -4078,16 +4078,6 @@
             }
           ]
         },
-        "axis": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlAxisConfig"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "tick": {
           "anyOf": [
             {
@@ -4102,6 +4092,226 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlLegendConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axis": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisBand": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisBottom": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisDiscrete": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisLeft": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisPoint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisQuantitative": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisRight": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisTemporal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisTop": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisX": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisXBand": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisXDiscrete": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisXPoint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisXQuantitative": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisXTemporal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisY": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisYBand": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisYDiscrete": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisYPoint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisYQuantitative": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisYTemporal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
             },
             {
               "type": "null"
@@ -4181,27 +4391,6 @@
           "$ref": "#/$defs/VlViewStep"
         }
       ]
-    },
-    "VlAxisConfig": {
-      "type": "object",
-      "properties": {
-        "grid": {
-          "type": [
-            "boolean",
-            "null"
-          ]
-        },
-        "gridOpacity": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "minimum": 0.0,
-          "maximum": 1.0
-        }
-      },
-      "additionalProperties": false
     },
     "VlTickConfig": {
       "type": "object",
@@ -4447,6 +4636,465 @@
           ],
           "minimum": 0,
           "maximum": 10000
+        }
+      },
+      "additionalProperties": false
+    },
+    "VlAxisConfig": {
+      "description": "`config.axis` and the like: the defaults of position axes, which `encoding.<x|y>.axis`\noverrides.",
+      "type": "object",
+      "properties": {
+        "disable": {
+          "description": "Leave out the axes of channels without an `axis`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "title": {
+          "description": "`null` removes the titles that come from field names.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bandPosition": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "domain": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "domainColor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "domainDash": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "domainOpacity": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "domainWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "grid": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "gridColor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gridDash": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "gridOpacity": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "gridWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "labelAlign": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTextAlign"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "labelAngle": {
+          "description": "Degrees; any angle.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "labelBaseline": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTextBaseline"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "labelBound": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlSwitchOrNumber"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "labelColor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "labelFlush": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlSwitchOrNumber"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "labelFlushOffset": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "labelFont": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "labelFontSize": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "exclusiveMinimum": 0.0
+        },
+        "labelFontStyle": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "labelFontWeight": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlFontWeight"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "labelLimit": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "labelOffset": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "labelOpacity": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "labelOverlap": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLabelOverlap"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "labelPadding": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "labelSeparation": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "labels": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "maxExtent": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "minExtent": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "offset": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "orient": {
+          "description": "`bottom` or `top` for x, `left` or `right` for y.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisOrient"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "position": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "tickBand": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTickBand"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tickColor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tickCount": {
+          "description": "About how many ticks a continuous axis has.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1000
+        },
+        "tickDash": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "tickMinStep": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "tickOffset": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "tickOpacity": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "tickSize": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "tickWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "ticks": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "titleAlign": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTextAlign"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "titleAnchor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTitleAnchor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "titleAngle": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "titleBaseline": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTextBaseline"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "titleColor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "titleFont": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "titleFontSize": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "exclusiveMinimum": 0.0
+        },
+        "titleFontStyle": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "titleFontWeight": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlFontWeight"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "titleLimit": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "titleOpacity": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "titlePadding": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "titleX": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "titleY": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "zindex": {
+          "type": [
+            "number",
+            "null"
+          ]
         }
       },
       "additionalProperties": false
@@ -7552,6 +8200,226 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlLegendConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axis": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisBand": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisBottom": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisDiscrete": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisLeft": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisPoint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisQuantitative": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisRight": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisTemporal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisTop": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisX": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisXBand": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisXDiscrete": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisXPoint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisXQuantitative": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisXTemporal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisY": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisYBand": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisYDiscrete": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisYPoint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisYQuantitative": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisYTemporal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
             },
             {
               "type": "null"
@@ -17386,6 +18254,226 @@
               "type": "null"
             }
           ]
+        },
+        "axis": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisBand": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisBottom": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisDiscrete": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisLeft": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisPoint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisQuantitative": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisRight": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisTemporal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisTop": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisX": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisXBand": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisXDiscrete": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisXPoint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisXQuantitative": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisXTemporal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisY": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisYBand": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisYDiscrete": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisYPoint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisYQuantitative": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisYTemporal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false
@@ -18781,6 +19869,16 @@
             }
           ]
         },
+        "tick": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTickConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "axis": {
           "anyOf": [
             {
@@ -18791,10 +19889,210 @@
             }
           ]
         },
-        "tick": {
+        "axisBand": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlTickConfig"
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisBottom": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisDiscrete": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisLeft": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisPoint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisQuantitative": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisRight": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisTemporal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisTop": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisX": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisXBand": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisXDiscrete": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisXPoint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisXQuantitative": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisXTemporal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisY": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisYBand": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisYDiscrete": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisYPoint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisYQuantitative": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axisYTemporal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisConfig"
             },
             {
               "type": "null"

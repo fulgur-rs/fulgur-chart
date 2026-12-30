@@ -465,6 +465,7 @@ data, and scales on the temporal axis of a bar chart are rejected for now.
 
 Examples: [a fixed domain](examples/specs/vegalite-scale.json),
 [a log scale](examples/specs/vegalite-scale-log.json),
+[defaults for every axis](examples/specs/vegalite-axis-config.json),
 [bands](examples/specs/vegalite-scale-band.json) and
 [dates](examples/specs/vegalite-scale-time.json).
 
@@ -472,7 +473,7 @@ Examples: [a fixed domain](examples/specs/vegalite-scale.json),
 
 Axes follow Vega's default look: 10px black labels, bold 11px titles, gray axis lines and 5px tick
 marks on both sides, and light grid lines on continuous, unbinned axes only
-(`config.axis.grid: true` adds them to the others). The x labels of nominal and ordinal fields
+(`"grid": true` adds them to the others). The x labels of nominal and ordinal fields
 without a time unit read bottom to top, up to 180px.
 
 Continuous axes ask for one tick per 40px. Numbers have thousands separators and as many decimals as
@@ -505,6 +506,12 @@ Formats are d3-format specifiers (`",.2f"`, `".0%"`, `"~s"`, `"$,d"`, ...) rende
 does with its default en-US locale, including the `−` minus sign. Layers that share an axis merge
 these properties one by one, and the first layer that sets one wins. `labelExpr`, time formats,
 tick intervals (`tickCount: "month"`) and conditional values are rejected for now.
+
+`config.axis` sets the defaults of these properties for all axes, except `format`, `formatType`
+and `values`. `axisX` and `axisY`, then `axisBottom`, `axisTop`, `axisLeft` and `axisRight`, then
+`axisDiscrete`, `axisBand`, `axisPoint`, `axisQuantitative` and `axisTemporal`, and last those of
+one channel (`axisXBand`, `axisYQuantitative`, ...) each override the ones before. `disable: true`
+leaves out the axes. Only the `config` of the whole spec counts, not one inside a view.
 
 ### Titles, padding, background, and description
 

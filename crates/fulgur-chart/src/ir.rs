@@ -1364,8 +1364,15 @@ pub struct VegaAxisLook {
     /// `orient`: `true` for the side opposite of the default (top or right). `None` lets
     /// layers with axes of their own choose a side.
     pub opposite: Option<bool>,
+    /// The side that `config` asks for, which still lets layers choose.
+    pub default_opposite: bool,
+    /// How the axis looks if a layer moves it to the other side, where other members of
+    /// `config` apply. `None` if it looks the same.
+    pub other_side: Option<Box<AxisSpec>>,
     /// `offset`: distance of the axis from the view.
     pub offset: f64,
+    /// The offset from `config.axis`, which Vega gives the grid lines too.
+    pub grid_offset: f64,
     /// `position`: shift of the axis along the view.
     pub position: f64,
     pub min_extent: f64,
@@ -1397,7 +1404,10 @@ impl Default for VegaAxisLook {
             grid_only: false,
             grid_set: false,
             opposite: None,
+            default_opposite: false,
+            other_side: None,
             offset: 0.0,
+            grid_offset: 0.0,
             position: 0.0,
             min_extent: 0.0,
             max_extent: 200.0,
@@ -1411,6 +1421,65 @@ impl Default for VegaAxisLook {
             grid_dash: Vec::new(),
             labels: VegaAxisLabels::default(),
             title: VegaAxisTitleLook::default(),
+        }
+    }
+}
+
+impl VegaAxisLook {
+    /// Whether the axis starts out on the side opposite of the default.
+    pub(crate) fn starts_opposite(&self) -> bool {
+        self.opposite.unwrap_or(self.default_opposite)
+    }
+}
+
+impl AxisSpec {
+    /// Take the look that the axis has on the other side.
+    pub(crate) fn change_sides(&mut self) {
+        let Some(look) = self.ticks.vega_look.as_mut() else {
+            return;
+        };
+        let Some(other) = look.other_side.take() else {
+            return;
+        };
+        let other = *other;
+        // The layouts of the marks have the drawn parts put aside.
+        let (title, grid, border, hide_labels) = match self.ticks.vega_parts.as_deref_mut() {
+            Some(parts) => (
+                &mut parts.title,
+                &mut parts.grid,
+                &mut parts.border,
+                &mut parts.hide_labels,
+            ),
+            None => (
+                &mut self.title,
+                &mut self.grid,
+                &mut self.border,
+                &mut self.ticks.hide_labels,
+            ),
+        };
+        *grid = other.grid;
+        *border = other.border;
+        *hide_labels = other.ticks.hide_labels;
+        if let (Some(title), Some(styled)) = (title, other.title) {
+            let text = std::mem::take(&mut title.text);
+            *title = AxisTitle { text, ..styled };
+        }
+        self.ticks.label_color = other.ticks.label_color;
+        self.ticks.label_font_size = other.ticks.label_font_size;
+        self.ticks.label_font_family = other.ticks.label_font_family;
+        self.ticks.label_font_weight = other.ticks.label_font_weight;
+        self.ticks.label_font_style = other.ticks.label_font_style;
+        self.ticks.label_padding = other.ticks.label_padding;
+        if let Some(styled) = other.ticks.vega_look {
+            **look = VegaAxisLook {
+                absent: look.absent,
+                disabled: look.disabled,
+                grid_only: look.grid_only,
+                grid_set: look.grid_set,
+                opposite: look.opposite,
+                default_opposite: look.default_opposite,
+                ..*styled
+            };
         }
     }
 }

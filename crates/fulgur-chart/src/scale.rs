@@ -107,10 +107,12 @@ impl VegaScaleCurve {
 
     /// Where a value stands on the curve. Steps along it are even.
     pub(crate) fn lift(self, value: f64) -> f64 {
+        /// The smallest number above zero, which is a subnormal one.
+        const LEAST: f64 = f64::from_bits(1);
         match self {
             Self::Linear => value,
-            Self::Log { negative: true, .. } => -(-value).max(f64::MIN_POSITIVE).ln(),
-            Self::Log { .. } => value.max(f64::MIN_POSITIVE).ln(),
+            Self::Log { negative: true, .. } => -(-value).max(LEAST).ln(),
+            Self::Log { .. } => value.max(LEAST).ln(),
             Self::Pow(0.5) => value.abs().sqrt().copysign(value),
             Self::Pow(exponent) => value.abs().powf(exponent).copysign(value),
             Self::Symlog(constant) => (value / constant).abs().ln_1p().copysign(value),
@@ -1404,7 +1406,7 @@ fn vega_nice_log_domain(min: f64, max: f64, base: f64) -> (f64, f64) {
     // Rounding in the logarithm can pull a bound just inside the data, see
     // `vega_nice_domain`.
     let (low, high) = (low.min(min), high.max(max));
-    if low.is_finite() && high.is_finite() && low * high > 0.0 {
+    if low.is_finite() && high.is_finite() && (low > 0.0 || high < 0.0) {
         (low, high)
     } else {
         (min, max)
@@ -1618,30 +1620,14 @@ fn vega_ticks(
         }
         Some(ticks)
     };
-    // `tickCount` and `tickMinStep` thin out the bin boundaries.
-    if (vega.count.is_some() || vega.min_step.is_some())
-        && let Some(step) = bins.filter(|step| step.is_finite() && *step > 0.0)
+    // Binned axes tick on all bin boundaries. Only `tickMinStep` thins them out.
+    if let Some(step) = bins.filter(|step| step.is_finite() && *step > 0.0)
         && let Some(ticks) = bin_ticks(step)
     {
         return NiceTicks {
             step,
             ticks: vega_thinned_ticks(ticks, count),
             ..empty
-        };
-    }
-    // Binned axes tick on the bin boundaries, at least one bin apart.
-    if let Some(step) = options
-        .step_size
-        .filter(|step| step.is_finite() && *step > 0.0)
-        .map(|step| step.max(d3_tick_step(max - min, count)))
-        && let Some(ticks) = bin_ticks(step)
-    {
-        return NiceTicks {
-            min,
-            max,
-            step,
-            ticks,
-            overflow,
         };
     }
     let Some((first, last, increment)) = d3_tick_spec(min, max, count) else {
@@ -1689,21 +1675,16 @@ pub(crate) fn vega_axis_tick_count(
 ) -> f64 {
     let bins = bins.filter(|step| *step > 0.0);
     let logarithmic = matches!(vega.curve, VegaScaleCurve::Log { .. });
-    let limited = vega.count.is_some() || vega.min_step.is_some();
     let default = || {
         if logarithmic {
             return LOG_TICK_COUNT;
         }
-        let per_tick = if dense || bins.is_some() && limited {
-            4.0
-        } else {
-            1.0
-        };
+        let per_tick = if dense || bins.is_some() { 4.0 } else { 1.0 };
         vega_tick_count(vega.extent.unwrap_or(DEFAULT_VEGA_EXTENT) * per_tick)
     };
     let mut count = vega.count.unwrap_or_else(default);
     let span = (ticks.max - ticks.min).abs();
-    if let Some(step) = bins.filter(|_| limited) {
+    if let Some(step) = bins {
         // All the bin boundaries.
         count = count.max((span / step).round() + 1.0);
     }
@@ -2288,13 +2269,14 @@ mod tests {
         };
         let ticks = configured_ticks(5.0, 20.0, &options, Some(5.0), Some(20.0));
         assert_eq!(ticks.ticks, vec![5.0, 10.0, 15.0, 20.0]);
-        // A shorter view skips bins.
+        // A shorter view keeps them all: Vega counts at least as many ticks as bins, and
+        // leaves it to the labels to skip some.
         let options = AxisTickOptions {
             step_size: Some(5.0),
-            ..vega_options(false, 60.0)
+            ..vega_options(false, 20.0)
         };
         let ticks = configured_ticks(5.0, 20.0, &options, Some(5.0), Some(20.0));
-        assert_eq!(ticks.ticks, vec![10.0, 20.0]);
+        assert_eq!(ticks.ticks, vec![5.0, 10.0, 15.0, 20.0]);
     }
 
     #[test]

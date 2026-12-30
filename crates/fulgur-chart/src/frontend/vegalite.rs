@@ -30,6 +30,8 @@ mod arc_text;
 pub(super) mod autosize;
 #[path = "vegalite_axis.rs"]
 pub(super) mod axis;
+#[path = "vegalite_axis_config.rs"]
+pub(super) mod axis_config;
 #[path = "vegalite_axis_defaults.rs"]
 mod axis_defaults;
 #[path = "vegalite_axis_titles.rs"]
@@ -210,6 +212,8 @@ fn parse_prepared_value(
     // config.legend sets the defaults of every legend (vegalite_legend.rs).
     let legend_config = legend::take_legend_config(&mut value, strict)?;
     legend::check_legend_values(&value)?;
+    // config.axis, config.axisX, ... likewise of every axis (vegalite_axis_config.rs).
+    let axis_config = axis_config::AxisConfig::take(&mut value, strict)?;
     // config.view sizes are for views without a width or height (vegalite_view_size.rs).
     let view_defaults = view_size::take_view_defaults(&mut value, strict)?;
     let legends = guides::LegendContext::capture(&value, &legend_config);
@@ -220,6 +224,7 @@ fn parse_prepared_value(
     stroke_dash::reject_time_unit(&value)?;
     // encoding.<channel>.timeUnit becomes a channel on a derived field (vegalite_timeunit.rs).
     let mut color_time_keys = timeunit::apply_time_units(&mut value, limits)?;
+    color_time_keys.axes = axis_config;
     color_time_keys.facets = facet::split(&mut value, facets, limits)?;
     // A layer of one arc and text marks shares the arc's polar frame (vegalite_arc_text.rs).
     if let Some(mut spec) =
@@ -301,7 +306,7 @@ fn parse_preprocessed_unit(
     let scales = scale::PositionScales::take(&mut value)?;
     // encoding.<x|y>.axis likewise (vegalite_axis.rs). Axis titles name the fields before
     // aggregates rename them (vegalite_axis_titles.rs).
-    let axes = axis::PositionAxes::take(&mut value, strict)?;
+    let axes = axis::PositionAxes::take(&mut value, &color_time_keys.axes, strict)?;
     // encoding.color.legend likewise (vegalite_legend.rs).
     let color_legend = legend::take_color_legend(&mut value)?;
     // title / background / description (vegalite_view.rs).
@@ -1190,7 +1195,7 @@ fn parse_unit_after_aggregate(
         ChartKind::Scatter | ChartKind::Bubble | ChartKind::Square
     );
     let grid = if continuous_line {
-        Some(temporal_axis_grid(top, theme.grid_color, theme.text_color)?)
+        Some(temporal_axis_grid(theme.text_color))
     } else {
         None
     };
@@ -1512,8 +1517,8 @@ fn parse_geoshape_spec(
         categories: Vec::new(),
         x_positions: XPositions::Category,
         y_positions: XPositions::Category,
-        x_axis: geoshape_axis_spec(),
-        y_axis: geoshape_axis_spec(),
+        x_axis: plain_axis_spec(),
+        y_axis: plain_axis_spec(),
         legend: LegendPos::None,
         legend_options: crate::ir::LegendOptions {
             vega_color_domain: colors.domain,
@@ -1613,7 +1618,8 @@ fn geoshape_field_value<'a>(
         })
 }
 
-fn geoshape_axis_spec() -> AxisSpec {
+/// An axis without any settings.
+fn plain_axis_spec() -> AxisSpec {
     AxisSpec {
         title: None,
         min: None,
@@ -3866,51 +3872,11 @@ fn validate_temporal_view(top: &Map<String, Value>) -> Result<(), String> {
     Ok(())
 }
 
-fn temporal_axis_grid(
-    top: &Map<String, Value>,
-    theme_grid_color: Color,
-    theme_text_color: Color,
-) -> Result<AxisGrid, String> {
-    let axis = temporal_config(top)?
-        .and_then(|config| config.get("axis"))
-        .filter(|value| !value.is_null())
-        .map(|value| {
-            value
-                .as_object()
-                .ok_or_else(|| "config.axis must be an object".to_string())
-        })
-        .transpose()?;
-    if let Some(axis) = axis {
-        check_line_optional_bool(axis, "grid", "config.axis.grid")?;
-    }
-    let opacity = match axis
-        .and_then(|axis| axis.get("gridOpacity"))
-        .filter(|value| !value.is_null())
-    {
-        Some(value) => {
-            let Some(opacity) = value.as_f64() else {
-                return Err(format!(
-                    "config.axis.gridOpacity must be a number, got {}",
-                    json_value_type(value)
-                ));
-            };
-            if !opacity.is_finite() || !(0.0..=1.0).contains(&opacity) {
-                return Err("config.axis.gridOpacity must be between 0.0 and 1.0".to_string());
-            }
-            Some(opacity)
-        }
-        None => None,
-    };
-    let mut grid_color = theme_grid_color;
-    if let Some(opacity) = opacity {
-        grid_color.a *= opacity as f32;
-    }
-    Ok(AxisGrid {
-        display: axis
-            .and_then(|axis| axis.get("grid"))
-            .and_then(Value::as_bool)
-            .unwrap_or(true),
-        color: opacity.map(|_| grid_color),
+/// The grid of the axes of marks over time. `config.axis` is applied later.
+fn temporal_axis_grid(theme_text_color: Color) -> AxisGrid {
+    AxisGrid {
+        display: true,
+        color: None,
         line_width: 1.0,
         draw_ticks: true,
         tick_marks_hidden: false,
@@ -3918,7 +3884,7 @@ fn temporal_axis_grid(
         tick_width: None,
         tick_length: 4.0,
         offset: false,
-    })
+    }
 }
 
 /// point（scatter）の系列を組む。
@@ -4620,30 +4586,12 @@ fn check_line_keys(top: &Map<String, Value>, encoding: &Map<String, Value>) -> R
         let config = config
             .as_object()
             .ok_or_else(|| "config must be an object".to_string())?;
-        check_line_object(config, &["view", "axis"], "config")?;
+        check_line_object(config, &["view"], "config")?;
         if let Some(view) = config.get("view").filter(|value| !value.is_null()) {
             let view = view
                 .as_object()
                 .ok_or_else(|| "config.view must be an object".to_string())?;
             check_line_object(view, &["stroke"], "config.view")?;
-        }
-        if let Some(axis) = config.get("axis").filter(|value| !value.is_null()) {
-            let axis = axis
-                .as_object()
-                .ok_or_else(|| "config.axis must be an object".to_string())?;
-            check_line_object(axis, &["grid", "gridOpacity"], "config.axis")?;
-            check_line_optional_bool(axis, "grid", "config.axis.grid")?;
-            if let Some(grid_opacity) = axis.get("gridOpacity").filter(|value| !value.is_null()) {
-                let Some(value) = grid_opacity.as_f64() else {
-                    return Err(format!(
-                        "config.axis.gridOpacity must be a number, got {}",
-                        json_value_type(grid_opacity)
-                    ));
-                };
-                if !value.is_finite() || !(0.0..=1.0).contains(&value) {
-                    return Err("config.axis.gridOpacity must be between 0.0 and 1.0".to_string());
-                }
-            }
         }
     }
 
@@ -5272,7 +5220,6 @@ mod temporal_line_tests {
             r#"{"mark":"line","encoding":{"x":{"field":"x"}}}"#,
             r#"{"mark":"line","encoding":{},"config":{}}"#,
             r#"{"mark":"line","encoding":{},"config":{"view":{}}}"#,
-            r#"{"mark":"line","encoding":{},"config":{"axis":{}}}"#,
         ] {
             assert!(check_unknown_keys(json).is_ok(), "{json}");
         }

@@ -1,0 +1,99 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
+  "title": "Defaults for every axis",
+  "data": {
+    "values": [
+      {
+        "month": "Jan",
+        "sales": 28,
+        "visits": 310
+      },
+      {
+        "month": "Feb",
+        "sales": 55,
+        "visits": 420
+      },
+      {
+        "month": "Mar",
+        "sales": 43,
+        "visits": 380
+      },
+      {
+        "month": "Apr",
+        "sales": 91,
+        "visits": 560
+      },
+      {
+        "month": "May",
+        "sales": 81,
+        "visits": 610
+      },
+      {
+        "month": "Jun",
+        "sales": 53,
+        "visits": 450
+      }
+    ]
+  },
+  "hconcat": [
+    {
+      "width": 180,
+      "height": 180,
+      "mark": "bar",
+      "encoding": {
+        "x": {
+          "field": "month",
+          "type": "nominal",
+          "sort": null
+        },
+        "y": {
+          "field": "sales",
+          "type": "quantitative"
+        }
+      }
+    },
+    {
+      "width": 180,
+      "height": 180,
+      "mark": "point",
+      "encoding": {
+        "x": {
+          "field": "visits",
+          "type": "quantitative",
+          "scale": {
+            "zero": false
+          }
+        },
+        "y": {
+          "field": "sales",
+          "type": "quantitative"
+        }
+      }
+    }
+  ],
+  "config": {
+    "axis": {
+      "labelColor": "#475569",
+      "titleColor": "#0f172a",
+      "titleFontWeight": "normal",
+      "domainColor": "#94a3b8",
+      "tickColor": "#94a3b8"
+    },
+    "axisBand": {
+      "labelAngle": 0,
+      "ticks": false,
+      "labelPadding": 6
+    },
+    "axisQuantitative": {
+      "gridDash": [
+        2,
+        3
+      ],
+      "tickCount": 4
+    },
+    "axisY": {
+      "domain": false,
+      "ticks": false
+    }
+  }
+}

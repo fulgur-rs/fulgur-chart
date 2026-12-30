@@ -1518,6 +1518,7 @@ fn parse_resolved_composition(
     super::vegalite::composed_legends::apply(&mut parsed, legends);
     finalize_position_domains(&mut parsed, &scales.shared_orders, limits)?;
     check_category_domains(&parsed)?;
+    check_log_domains(&parsed)?;
     Ok(parsed)
 }
 
@@ -3132,6 +3133,22 @@ fn finalize_position_domains(
     }
 }
 
+/// Check that the merged log scales have a place for the data of all their views.
+fn check_log_domains(node: &crate::ir::VegaCompositionNode) -> Result<(), String> {
+    let crate::ir::VegaCompositionNode::Unit(leaf) = node else {
+        return ir_children(node).iter().try_for_each(check_log_domains);
+    };
+    // An explicit domain takes the place of the data in `leaf.scales`.
+    let data = parsed_leaf_domains(&leaf.spec);
+    for channel in ["x", "y"] {
+        for domains in [&leaf.scales, &data] {
+            super::vegalite::scale::check_log_domain(&leaf.spec, domains, channel)
+                .map_err(|error| prefix_path(&leaf.path, error))?;
+        }
+    }
+    Ok(())
+}
+
 /// Check that explicit domains, once merged, hold all categories of their views.
 fn check_category_domains(node: &crate::ir::VegaCompositionNode) -> Result<(), String> {
     let crate::ir::VegaCompositionNode::Unit(leaf) = node else {
@@ -3267,8 +3284,6 @@ fn apply_shared_position_domains(
             if !matches!(domain, crate::ir::VegaScaleDomain::Categories(_))
                 && let Some(scale) = shared_numeric_scale(children, channel)
             {
-                super::vegalite::scale::check_shared_log_domain(&domain, &scale.set)
-                    .map_err(|error| format!("{}.{channel}.{error}", path_or_root(path)))?;
                 if let Some(explicit) = &scale.set.domain {
                     domain = match domain {
                         crate::ir::VegaScaleDomain::Temporal { .. } => {
@@ -3400,8 +3415,6 @@ fn set_numeric_scale(
                         leaf.path
                     ));
                 }
-                super::vegalite::scale::check_log_domain(&leaf.spec, channel)
-                    .map_err(|error| format!("{}.{error}", leaf.path))?;
                 super::vegalite::path::follow_axis(&mut leaf.spec);
             }
             return Ok(());
@@ -3783,8 +3796,8 @@ fn expand_node(
         super::vegalite::stroke_dash::reject_composed_line_stroke(&effective)?;
         super::vegalite::shape::reject_composed_shape(&effective)?;
         super::vegalite::mark::drop_overridden_color(&mut effective);
-        let position_axes =
-            PositionAxes::take(&mut effective, strict).map_err(|error| prefix_path(path, error))?;
+        let position_axes = PositionAxes::take(&mut effective, &color_time_keys.axes, strict)
+            .map_err(|error| prefix_path(path, error))?;
         let position_scales =
             PositionScales::take(&mut effective).map_err(|error| prefix_path(path, error))?;
         let color_legend = super::vegalite::legend::take_color_legend(&mut effective)

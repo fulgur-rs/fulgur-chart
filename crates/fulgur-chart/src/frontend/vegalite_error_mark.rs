@@ -635,7 +635,7 @@ fn parse_error_mark(
 
     let (categories, x_positions, y_positions) =
         domain.chart_positions(measure_axis, independent_kind);
-    let configured_grid = super::temporal_axis_grid(top, theme.grid_color, theme.text_color)?;
+    let configured_grid = super::temporal_axis_grid(theme.text_color);
     let grid = AxisGrid {
         display: configured_grid.display,
         color: configured_grid.color.or(Some(theme.grid_color)),
