@@ -283,18 +283,21 @@ value is drawn in place of the field.
 ```
 
 See the [aggregate example](examples/specs/vegalite-aggregate.json). `rect` keeps its own
-`color.aggregate` (`mean` / `sum` / `min` / `max`); `transform.aggregate` is not supported yet.
+`color.aggregate` (`mean` / `sum` / `min` / `max`).
 
-### Filter and calculate transforms
+### Transforms
 
-The `transform` array of a view, a layer or a concat supports `filter` and `calculate`:
+The `transform` array of a view, a layer or a concat supports `filter`, `calculate`, `aggregate`,
+`joinaggregate`, `window`, `bin`, `timeUnit`, `stack`, `fold`, `flatten`, `pivot` and `impute`:
 
 ```json
 {
   "transform": [
     {"filter": {"field": "date", "timeUnit": "year", "range": [2010, 2012]}},
     {"calculate": "datum.price * datum.quantity", "as": "sales"},
-    {"filter": "datum.sales > 100 && isValid(datum.region)"}
+    {"filter": "datum.sales > 100 && isValid(datum.region)"},
+    {"aggregate": [{"op": "sum", "field": "sales", "as": "total"}], "groupby": ["region"]},
+    {"window": [{"op": "rank", "as": "rank"}], "sort": [{"field": "total", "order": "descending"}]}
   ]
 }
 ```
@@ -307,10 +310,12 @@ and most math, date, string, array, type and formatting functions. Regular expre
 parameters, scale, color and data functions, `now()`, `random()` and text that `Date.parse`
 cannot read are errors, and so is every function that is not implemented. So are NaN,
 infinite and invalid date results in categories, text marks and most aggregates. The transforms of
-one chart may allocate 512 MiB in total. The other transforms (`aggregate`, `fold`, `window`, ...)
-are errors too. `data.format.parse: null` turns off the implicit field conversions in all views
+one chart may allocate 512 MiB in total. The other transforms (`lookup`, `density`, `quantile`,
+`regression`, `loess`, `sample`, `extent`) are errors too, and so is a `timeUnit` with a `step`,
+with weeks or with a `binned` unit. `data.format.parse: null` turns off the implicit field conversions in all views
 below the data, while Vega-Lite 6.5.0 resumes them two levels down. See the
-[transform example](examples/specs/vegalite-transform.json).
+[filter and calculate example](examples/specs/vegalite-transform.json) and the
+[table example](examples/specs/vegalite-transform-table.json).
 
 ### Layer and concat composition
 
@@ -322,8 +327,9 @@ nodes inherit data but cannot declare a shared encoding.
 Layers share positional and non-positional scales and guides by default. Concat views use
 independent `x` and `y` scales and axes by default, with shared color/size scales and legends.
 `resolve` can select supported shared or independent scale, axis, and legend behavior; incompatible
-shared domains and unsupported resolution combinations return path-qualified errors. URL data,
-`facet`, `repeat`, and general `concat` are rejected. `arc` and `geoshape` can be used
+shared domains and unsupported resolution combinations return path-qualified errors. As in
+Vega-Lite, nested compositions do not inherit a `resolve`, and a concatenation has no `width` or
+`height` to pass on. `facet` is rejected. `arc` and `geoshape` can be used
 in concat views, but cannot share a Cartesian layer frame. Composition uses the same Scene renderer
 in native and WASM builds. SVG keeps image references; PNG and WebP report the existing image-mark
 unsupported error if any composed view contains an image.
@@ -333,8 +339,17 @@ areas and puts `spacing` (20) between everything drawn for one view and the next
 `--height` the views are scaled until the whole image has that size; a size that leaves a concatenation
 no room for its views is an error.
 
-Examples: [bar and line layer](examples/specs/vegalite-layer.json) and
-[nested concat with an inner layer](examples/specs/vegalite-nested-concat.json).
+`concat` places its views in a grid of `columns` (all views in one row when left out), and `repeat`
+draws one view for each field of a list: `["a", "b"]` in such a grid, `{"row": [...], "column": [...]}`
+in rows and columns, or `{"layer": [...]}` on top of each other. `{"repeat": "repeat"}` (or `"row"`,
+`"column"`, `"layer"`) stands for the field name in the `field` and `sort.field` of the repeated
+view; a name that is not repeated is an error. `align`, `center`, `bounds` and `spacing` work as in
+Vega-Lite, with `row` and `column` values too, and `config.concat` sets the default `spacing` and
+`columns`.
+
+Examples: [bar and line layer](examples/specs/vegalite-layer.json),
+[nested concat with an inner layer](examples/specs/vegalite-nested-concat.json), and
+[repeated histograms](examples/specs/vegalite-repeat.json).
 
 ### Text marks
 
@@ -608,7 +623,7 @@ ticks. `color.sort: "descending"` turns the scale around. Views that share such 
 and outline their marks with it (a `point` and a `circle`) get symbols instead, as in Vega.
 A `scale.scheme` of `"tableau10"` keeps its colors.
 
-The views of a `layer`, `hconcat`, or `vconcat` that share a scale also share its legend, which is
+The views of a `layer`, `concat`, `hconcat`, or `vconcat` that share a scale also share its legend, which is
 drawn once around the whole layer or concatenation. An explicit `title`, `orient`, or
 `legend: null` of one view wins over the defaults of the others, and different titles are joined
 with a comma. `resolve.legend` (or `resolve.scale`) `"independent"` gives each view its own.
@@ -782,8 +797,8 @@ The following are not yet implemented (candidates for future support):
 
 - Data labels on scatter / radar
 - Mixing scatter / bubble datasets into bar / line charts
-- Vega-Lite URL data and transforms other than `filter` and `calculate` (encoding-level
-  `aggregate`, `bin`, and `timeUnit` are supported)
+- Vega-Lite URL data and the transforms `lookup`, `density`, `quantile`, `regression`, `loess`,
+  `sample` and `extent`
 - Font subsetting (binary size reduction)
 
 ## License

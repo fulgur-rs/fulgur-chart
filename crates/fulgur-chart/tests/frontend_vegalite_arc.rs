@@ -968,7 +968,7 @@ fn time_unit_dates_follow_each_view() {
     let ChartKind::VegaComposition(composition) = &spec.kind else {
         panic!("expected a composition");
     };
-    let fulgur_chart::ir::VegaCompositionNode::HConcat(concat) = composition.as_ref() else {
+    let fulgur_chart::ir::VegaCompositionNode::Concat(concat) = composition.as_ref() else {
         panic!("expected an hconcat");
     };
     let fulgur_chart::ir::VegaCompositionNode::Unit(second) = &concat.children[1] else {

@@ -266,7 +266,7 @@ struct Reference {
 impl Plan {
     fn new(spec: &Value, limits: &DataLimits) -> Result<Self, DataError> {
         let mut plan = Self::default();
-        plan.visit(spec, "", "", None, 0, limits)?;
+        plan.visit(spec, "", "", None, 1, 0, limits)?;
         if let Some(path) = plan.unsupported.take()
             && !plan.references.is_empty()
         {
@@ -279,19 +279,22 @@ impl Plan {
             // Data that every child overrides is still loaded and stored once.
             reference.views = reference.views.max(1);
             let source = &mut plan.sources[reference.source];
-            source.views += reference.views;
+            source.views = source.views.saturating_add(reference.views);
             source.last_reference = index;
         }
         Ok(plan)
     }
 
-    /// `inherited` is the reference whose data `node` uses unless it has its own.
+    /// `inherited` is the reference whose data `node` uses unless it has its own. An outer
+    /// `repeat` draws `node` `copies` times.
+    #[allow(clippy::too_many_arguments)]
     fn visit(
         &mut self,
         node: &Value,
         pointer: &str,
         path: &str,
         inherited: Option<usize>,
+        copies: usize,
         depth: usize,
         limits: &DataLimits,
     ) -> Result<(), DataError> {
@@ -305,20 +308,18 @@ impl Plan {
             });
         }
         if self.unsupported.is_none() {
-            self.unsupported = ["concat", "facet", "repeat"]
-                .into_iter()
-                .find(|operator| node.contains_key(*operator))
-                .map(|operator| format!("{path}{operator}"));
+            self.unsupported = node.contains_key("facet").then(|| format!("{path}facet"));
         }
         let effective = match node.get("data") {
-            None => inherited,
+            // A repeated view with `null` still gets the outer data.
+            None | Some(Value::Null) => inherited,
             Some(Value::Object(data)) if data.contains_key("url") => {
                 Some(self.add_reference(data, pointer, path, limits)?)
             }
             Some(_) => None,
         };
         let mut is_unit = true;
-        for operator in ["layer", "hconcat", "vconcat"] {
+        for operator in ["layer", "hconcat", "vconcat", "concat"] {
             let Some(children) = node.get(operator).and_then(Value::as_array) else {
                 continue;
             };
@@ -329,13 +330,32 @@ impl Plan {
                     &format!("{pointer}/{operator}/{index}"),
                     &format!("{path}{operator}[{index}]."),
                     effective,
+                    copies,
                     depth + 1,
                     limits,
                 )?;
             }
         }
+        if let (Some(repeat), Some(spec)) = (node.get("repeat"), node.get("spec")) {
+            is_unit = false;
+            let fields = |list: &Value| list.as_array().map_or(1, Vec::len);
+            let views = match repeat.as_object() {
+                Some(lists) => lists.values().map(fields).fold(1, usize::saturating_mul),
+                None => fields(repeat),
+            };
+            self.visit(
+                spec,
+                &format!("{pointer}/spec"),
+                &format!("{path}spec."),
+                effective,
+                copies.saturating_mul(views),
+                depth + 1,
+                limits,
+            )?;
+        }
         if is_unit && let Some(reference) = effective {
-            self.references[reference].views += 1;
+            let views = &mut self.references[reference].views;
+            *views = views.saturating_add(copies);
         }
         Ok(())
     }

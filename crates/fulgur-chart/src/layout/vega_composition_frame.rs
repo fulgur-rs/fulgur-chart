@@ -3,9 +3,7 @@
 //!
 //! Every node is measured with everything drawn around it (axes, legends, the title), in
 //! coordinates whose origin is the top-left corner of its view. A concatenation places the
-//! views the way Vega's grid layout does: they share their edge across the direction of the
-//! concatenation, and each starts `spacing` after everything drawn for the one before, plus
-//! what is drawn before its own view. The view of a concatenation itself has no size.
+//! views on Vega's grid layout (`vega_grid`). The view of a concatenation itself has no size.
 //!
 //! When the size of the whole image is given instead (`SizeMode::Canvas`), the views are
 //! scaled until the framed result has that size. `ViewSide` asks for the same along one side
@@ -16,7 +14,7 @@ use super::vega_composition::{self, PlotRect};
 use super::vega_frame::{
     Bounds, CornerRoom, MIN_TITLED_SHARE, Strokes, side, title_items, titles_run_upright,
 };
-use super::{ChartSize, vega_axes, vega_frame, vega_legend, vega_view};
+use super::{ChartSize, vega_axes, vega_frame, vega_grid, vega_legend, vega_view};
 use crate::guard::InputLimits;
 use crate::ir::{
     AxisSpec, ChartJsTitle, ChartKind, ChartSpec, SizeMode, VegaCompositionNode, VegaConcatNode,
@@ -53,6 +51,8 @@ struct Cell {
     view: (f64, f64),
     /// How far the axes of the view reach from it.
     axes: vega_axes::AxisReach,
+    /// How many pieces dash patterns cut the lines of all axes in the cell into.
+    axis_dashes: f64,
     /// The size of the first view, which gradient legends are as long as.
     first_view: (f64, f64),
     /// The size of the view with the corners that legends stand in: that of `view`, or the
@@ -77,6 +77,7 @@ impl Cell {
             items,
             view,
             axes: Default::default(),
+            axis_dashes: 0.0,
             first_view: view,
             corner_view: view,
             bounds,
@@ -297,9 +298,7 @@ fn has_corner_legends(node: &VegaCompositionNode) -> bool {
         .any(|legend| legend.orient.is_corner())
         || match node {
             VegaCompositionNode::Unit(_) | VegaCompositionNode::Layer(_) => false,
-            VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
-                concat.children.iter().any(has_corner_legends)
-            }
+            VegaCompositionNode::Concat(concat) => concat.children.iter().any(has_corner_legends),
         }
 }
 
@@ -508,10 +507,7 @@ impl ScaleSearch {
 }
 
 fn is_concat(node: &VegaCompositionNode) -> bool {
-    matches!(
-        node,
-        VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_)
-    )
+    matches!(node, VegaCompositionNode::Concat(_))
 }
 
 /// The length of the views across and down a node, without anything around them.
@@ -525,16 +521,10 @@ fn view_span(node: &VegaCompositionNode) -> (f64, f64) {
             layer.width.max(MIN_VIEW_SIDE),
             layer.height.max(MIN_VIEW_SIDE),
         ),
-        VegaCompositionNode::HConcat(concat) => concat
-            .children
-            .iter()
-            .map(view_span)
-            .fold((0.0, 0.0), |(w, h), (cw, ch)| (w + cw, h.max(ch))),
-        VegaCompositionNode::VConcat(concat) => concat
-            .children
-            .iter()
-            .map(view_span)
-            .fold((0.0, 0.0), |(w, h), (cw, ch)| (w.max(cw), h + ch)),
+        VegaCompositionNode::Concat(concat) => {
+            let spans: Vec<_> = concat.children.iter().map(view_span).collect();
+            concat.layout.span(&spans)
+        }
     }
 }
 
@@ -553,7 +543,7 @@ fn scale_views(node: &mut VegaCompositionNode, (sx, sy): (f64, f64)) {
                 scale_views(child, (sx, sy));
             }
         }
-        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
+        VegaCompositionNode::Concat(concat) => {
             for child in &mut concat.children {
                 scale_views(child, (sx, sy));
             }
@@ -670,12 +660,7 @@ fn measure(
     limits: &InputLimits,
 ) -> Result<Cell, String> {
     let mut cell = match node {
-        VegaCompositionNode::HConcat(concat) => {
-            concat_cell(concat, true, corners, cut_titles, m, limits)?
-        }
-        VegaCompositionNode::VConcat(concat) => {
-            concat_cell(concat, false, corners, cut_titles, m, limits)?
-        }
+        VegaCompositionNode::Concat(concat) => concat_cell(concat, corners, cut_titles, m, limits)?,
         VegaCompositionNode::Unit(_) | VegaCompositionNode::Layer(_) => {
             view_cell(node, cut_titles, m, limits)?
         }
@@ -779,6 +764,8 @@ fn view_cell(
     let mut cell = Cell::new(vec![group(origin, layout.items)], view, bounds);
     cell.inner_titles_stick_out = sticks_out;
     cell.axes = layout.axes;
+    cell.axis_dashes = layout.axis_dashes;
+    crate::guard::validate_axis_dashes(cell.axis_dashes)?;
     Ok(cell)
 }
 
@@ -803,7 +790,7 @@ impl<'a> AxisTitleNames<'a> {
                         visit(child, names);
                     }
                 }
-                VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_) => {}
+                VegaCompositionNode::Concat(_) => {}
             }
         }
         let mut names = Self {
@@ -929,7 +916,7 @@ fn has_positions(node: &VegaCompositionNode) -> bool {
             ChartKind::Pie { .. } | ChartKind::GeoShape { .. }
         ),
         VegaCompositionNode::Layer(layer) => layer.children.iter().any(has_positions),
-        VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_) => false,
+        VegaCompositionNode::Concat(_) => false,
     }
 }
 
@@ -941,16 +928,15 @@ fn strokes(node: &VegaCompositionNode) -> Strokes {
                 Some(Strokes::of(&leaf.spec.kind)).filter(|strokes| strokes.boxes_are_bars)
             }
             VegaCompositionNode::Layer(layer) => layer.children.iter().find_map(first_bars),
-            VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_) => None,
+            VegaCompositionNode::Concat(_) => None,
         }
     }
     first_bars(node).unwrap_or(Strokes::of(&ChartKind::Scatter))
 }
 
-/// Place the children of a concatenation. Its origin is that of its first view.
+/// The views of a concatenation, placed on their grid.
 fn concat_cell(
     concat: &VegaConcatNode,
-    horizontal: bool,
     corners: CornerLegends,
     cut_titles: (bool, bool),
     m: &TextMeasurer,
@@ -960,53 +946,59 @@ fn concat_cell(
         CornerLegends::Fitted => CornerLegends::Fitted,
         CornerLegends::Shown | CornerLegends::Cut => CornerLegends::Shown,
     };
-    let mut items = Vec::with_capacity(concat.children.len());
+    let mut cells = Vec::with_capacity(concat.children.len());
+    for child in &concat.children {
+        cells.push(measure(child, true, corners, cut_titles, m, limits)?);
+    }
+    let layout = &concat.layout;
+    let boxes: Vec<Bounds> = cells
+        .iter()
+        .map(|cell| match layout.flush {
+            true => Bounds {
+                left: 0.0,
+                top: 0.0,
+                right: cell.view.0,
+                bottom: cell.view.1,
+            },
+            false => cell.bounds,
+        })
+        .collect();
     let mut bounds = Bounds::EMPTY;
     let mut fitted = Bounds::EMPTY;
-    let mut next: Option<f64> = None;
     let mut inner_titles_stick_out = (false, false);
-    let mut first_view = None;
-    let mut corner_view = None;
-    for child in &concat.children {
-        let cell = measure(child, true, corners, cut_titles, m, limits)?;
-        first_view.get_or_insert(cell.first_view);
-        corner_view.get_or_insert(cell.corner_view);
+    let mut items = Vec::with_capacity(cells.len());
+    let mut axis_dashes = 0.0;
+    let first = cells
+        .first()
+        .map(|cell| (cell.first_view, cell.corner_view));
+    for (cell, origin) in cells.into_iter().zip(vega_grid::origins(&boxes, layout)) {
         inner_titles_stick_out.0 |= cell.inner_titles_stick_out.0;
         inner_titles_stick_out.1 |= cell.inner_titles_stick_out.1;
-        let (before, after) = if horizontal {
-            (cell.bounds.left, cell.bounds.right)
-        } else {
-            (cell.bounds.top, cell.bounds.bottom)
-        };
-        let along = next.map_or(0.0, |start| start + side(-before));
-        next = Some(along + after + concat.spacing);
-        let origin = if horizontal {
-            (along, 0.0)
-        } else {
-            (0.0, along)
-        };
-        // A legend longer than its view is cut off across the row or column, like the one
-        // of a single view, but never runs into the next view.
+        // A legend longer than its view is cut off across a single row or column, like the
+        // one of a single view, but never runs into the next view.
         let mut kept = cell.bounds;
         if !cell.title_sticks_out {
-            if horizontal {
+            if layout.is_row() {
                 (kept.top, kept.bottom) = (cell.fitted.top, cell.fitted.bottom);
-            } else {
+            } else if layout.is_column() {
                 (kept.left, kept.right) = (cell.fitted.left, cell.fitted.right);
             }
         }
         fitted.union(kept.translated(origin.0, origin.1));
         bounds.union(cell.bounds.translated(origin.0, origin.1));
+        axis_dashes += cell.axis_dashes;
         items.push(group(origin, cell.items));
     }
+    crate::guard::validate_axis_dashes(axis_dashes)?;
     let mut cell = Cell::new(items, (0.0, 0.0), bounds);
-    cell.first_view = first_view.unwrap_or_default();
-    if let Some(view) = corner_view.filter(|_| concat.has_common_side) {
-        cell.corner_view = if horizontal {
-            (0.0, view.1)
-        } else {
-            (view.0, 0.0)
-        };
+    cell.axis_dashes = axis_dashes;
+    if let Some((first_view, corner_view)) = first {
+        cell.first_view = first_view;
+        if concat.has_common_side && layout.is_row() {
+            cell.corner_view = (0.0, corner_view.1);
+        } else if concat.has_common_side {
+            cell.corner_view = (corner_view.0, 0.0);
+        }
     }
     cell.fitted = fitted;
     cell.inner_titles_stick_out = inner_titles_stick_out;

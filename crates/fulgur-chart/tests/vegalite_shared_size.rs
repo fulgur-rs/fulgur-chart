@@ -43,7 +43,7 @@ fn widths(composition: Value) -> Vec<f64> {
                     .iter()
                     .for_each(|child| collect(child, widths));
             }
-            VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
+            VegaCompositionNode::Concat(concat) => {
                 concat
                     .children
                     .iter()

@@ -193,12 +193,12 @@ fn errors_name_the_step() {
     };
     for (transform, expected) in [
         (
-            json!([{"filter": "true"}, {"fold": ["a"]}]),
-            "hconcat[0].transform[1].fold is not supported yet",
+            json!([{"filter": "true"}, {"lookup": "a"}]),
+            "hconcat[0].transform[1].lookup is not supported yet",
         ),
         (
-            json!([{"aggregate": [], "groupby": []}]),
-            "hconcat[0].transform[0].aggregate is not supported yet",
+            json!([{"density": "v"}]),
+            "hconcat[0].transform[0].density is not supported yet",
         ),
         (
             json!({"filter": "true"}),
@@ -274,6 +274,221 @@ fn the_example_renders_in_strict_mode() {
     let svg = svg(&spec, true);
     // West sold less than 100, and 2023 is left out.
     assert!(svg.contains("South") && !svg.contains("West"));
+}
+
+#[test]
+fn the_table_example_renders_in_strict_mode() {
+    let mut spec: Value = serde_json::from_str(include_str!(
+        "../../../examples/specs/vegalite-transform-table.json"
+    ))
+    .unwrap();
+    let transformed = spec.clone();
+    spec.as_object_mut().unwrap().remove("transform");
+    let share = |first: f64, second: f64| (100.0 * first / 141.0 + 100.0 * second / 161.0) / 2.0;
+    spec["data"]["values"] = json!([
+        {"product": "Tea", "share": share(30.0, 42.0)},
+        {"product": "Coffee", "share": share(55.0, 61.0)},
+        {"product": "Juice", "share": share(28.0, 31.0)}
+    ]);
+    assert_same(transformed, spec);
+}
+
+/// A step of each kind over `c` and `v`.
+fn table_steps() -> Vec<Value> {
+    vec![
+        json!({"aggregate": [{"op": "median", "field": "v", "as": "r"}], "groupby": ["c"]}),
+        json!({"aggregate": [{"op": {"exponential": 0.5}, "field": "v", "as": "r"}]}),
+        json!({"joinaggregate": [{"op": "distinct", "field": "v", "as": "r"}], "groupby": ["c"]}),
+        json!({
+            "window": [{"op": "sum", "field": "v", "as": "r"}, {"op": "ntile", "param": 4, "as": "q"}],
+            "sort": [{"field": "v", "order": "descending"}], "groupby": ["c"], "frame": [null, 0], "ignorePeers": true
+        }),
+        json!({"bin": {"maxbins": 5, "anchor": 1}, "field": "v", "as": ["r", "q"]}),
+        json!({"timeUnit": {"unit": "yearmonth", "utc": true}, "field": "v", "as": "r"}),
+        json!({"stack": "v", "groupby": ["c"], "sort": [{"field": "v"}], "offset": "center", "as": ["r", "q"]}),
+        json!({"fold": ["c", "v"], "as": ["r", "q"]}),
+        json!({"flatten": ["a", "b"], "as": ["r", "q"]}),
+        json!({"pivot": "c", "value": "v", "groupby": ["a"], "op": "mean", "limit": 3}),
+        json!({"impute": "v", "key": "k", "keyvals": {"start": 0, "stop": 3}, "groupby": ["c"], "value": null}),
+        json!({"impute": "v", "key": "k", "keyvals": [1, 2], "method": "mean", "frame": [-1, 1]}),
+    ]
+}
+
+/// Whether two values are the same but for `1` and `1.0`.
+fn same_json(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_json(a, b))
+        }
+        (Value::Object(a), Value::Object(b)) => {
+            a.len() == b.len()
+                && a.iter()
+                    .all(|(key, a)| b.get(key).is_some_and(|b| same_json(a, b)))
+        }
+        _ => a == b,
+    }
+}
+
+#[test]
+fn the_typed_spec_knows_every_step() {
+    use fulgur_chart::schema::vegalite::VlTransform;
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/vegalite_transforms.json")).unwrap();
+    let cases = fixture["cases"].as_array().unwrap().iter();
+    let steps = cases
+        .filter(|case| case["tables"].is_array())
+        .filter_map(|case| case["spec"]["transform"].as_array())
+        .flatten()
+        .cloned()
+        .chain(table_steps());
+    for step in steps {
+        let typed: VlTransform =
+            serde_json::from_value(step.clone()).unwrap_or_else(|error| panic!("{error}: {step}"));
+        let typed = serde_json::to_value(typed).unwrap();
+        assert!(same_json(&typed, &step), "{typed} is not {step}");
+    }
+}
+
+#[test]
+fn unknown_keys_of_steps_are_reported_in_strict_mode() {
+    for mut step in table_steps() {
+        let spec = |step: &Value| {
+            json!({
+                "data": {"values": [
+                    {"c": "a", "v": 3, "k": 1, "a": [1, 2], "b": ["x"]}, {"c": "b", "v": 1, "k": 0, "a": [], "b": []}
+                ]},
+                "transform": [step, {"calculate": "'x'", "as": "r"}], "mark": "point",
+                "encoding": {"x": {"field": "r", "type": "nominal"}, "y": {"field": "r", "type": "nominal"}}
+            })
+        };
+        let parse = |step: &Value, strict| vegalite::parse_value(spec(step), strict).map(|_| ());
+        assert_eq!(parse(&step, true), Ok(()), "{step}");
+        step["surprise"] = json!(1);
+        assert_eq!(parse(&step, false), Ok(()), "{step}");
+        let error = parse(&step, true).unwrap_err();
+        assert!(error.contains("surprise"), "{error}");
+        assert!(
+            serde_json::from_value::<fulgur_chart::schema::vegalite::VlTransform>(step).is_err()
+        );
+    }
+}
+
+#[test]
+fn errors_name_the_part_of_a_step() {
+    for (step, expected) in [
+        (
+            json!({"aggregate": [{"op": "sum", "as": "r"}]}),
+            "transform[0].aggregate[0].field must be a string",
+        ),
+        (
+            json!({"aggregate": [{"op": "mode", "field": "v"}]}),
+            "transform[0].aggregate[0].op \"mode\" is not a known",
+        ),
+        (
+            json!({"joinaggregate": 1}),
+            "transform[0].joinaggregate must be an array",
+        ),
+        (
+            json!({"joinaggregate": null}),
+            "transform[0].joinaggregate must not be null",
+        ),
+        (
+            json!({"aggregate": [{"op": "count"}]}),
+            "transform[0].aggregate[0].as must be a string",
+        ),
+        (
+            json!({"window": [{"op": "rank"}]}),
+            "transform[0].window[0].as must be a string",
+        ),
+        (
+            json!({"window": [{"op": "rank", "field": 1, "as": "r"}]}),
+            "transform[0].window[0].field must be a string",
+        ),
+        (
+            json!({"window": [], "frame": [null, null], "sort": 1}),
+            "transform[0].sort must be an array",
+        ),
+        (
+            json!({"window": [{"op": "rank", "as": "v"}], "sort": [{"field": "v"}]}),
+            "transform[0].sort of the field \"v\" that the window writes is not supported yet",
+        ),
+        (
+            json!({"stack": "v", "as": ["r"]}),
+            "transform[0].as must be a name or two",
+        ),
+        (
+            json!({"window": [{"op": "ntile", "param": 0}]}),
+            "transform[0].window[0].param must be greater",
+        ),
+        (
+            json!({"window": [], "frame": [1]}),
+            "transform[0].frame must be two",
+        ),
+        (
+            json!({"window": [], "frame": [2, 1]}),
+            "transform[0].frame must not end",
+        ),
+        (
+            json!({"window": [], "sort": [{"field": "v", "order": "up"}]}),
+            "transform[0].sort[0].order \"up\"",
+        ),
+        (
+            json!({"bin": false, "field": "v", "as": "r"}),
+            "transform[0].bin must be true",
+        ),
+        (
+            json!({"bin": true, "field": "v"}),
+            "transform[0].as must be a name",
+        ),
+        (
+            json!({"timeUnit": "decade", "field": "v", "as": "r"}),
+            "decade",
+        ),
+        (
+            json!({"timeUnit": {"unit": "year", "step": 5}, "field": "v", "as": "r"}),
+            "transform[0].timeUnit.step is not supported",
+        ),
+        (
+            json!({"stack": "v", "offset": "top"}),
+            "transform[0].offset \"top\"",
+        ),
+        (json!({"fold": "v"}), "transform[0].fold must be an array"),
+        (
+            json!({"flatten": ["v"], "as": [1]}),
+            "transform[0].as must be an array of strings",
+        ),
+        (json!({"pivot": "c"}), "transform[0].value must be a string"),
+        (
+            json!({"impute": "v", "key": "c", "method": "mode"}),
+            "transform[0].method \"mode\"",
+        ),
+        (
+            json!({"impute": "v", "key": "c", "keyvals": {"start": 1}}),
+            "transform[0].keyvals.stop must be a number",
+        ),
+    ] {
+        let error = error(&bars("v", json!([step])));
+        assert!(error.contains(expected), "{error}\nnot {expected}");
+    }
+}
+
+#[test]
+fn steps_that_make_too_many_records_are_errors() {
+    let numbers: Vec<u32> = (0..3_000).collect();
+    for steps in [
+        // Each fold doubles the records.
+        json!(vec![json!({"fold": ["c", "v"], "as": ["c", "v"]}); 40]),
+        json!(vec![json!({"flatten": ["a"], "as": ["q"]}); 5]),
+        json!([{"impute": "v", "key": "c", "keyvals": {"start": 0, "stop": 1e300}}]),
+        json!([{"impute": "v", "key": "c", "keyvals": {"start": 0, "stop": 1e9, "step": 1}}]),
+        json!([{"flatten": ["a"]}, {"window": [{"op": "distinct", "field": "a", "as": "r"}], "frame": [-3000, 3000]}, {"flatten": ["b"]}, {"flatten": ["b"]}]),
+    ] {
+        let mut spec = bars("v", steps);
+        spec["data"]["values"] = json!([{"c": "a", "v": 1, "a": numbers, "b": numbers}]);
+        let error = vegalite::parse_value(spec, false).unwrap_err();
+        assert!(error.contains("than allowed"), "{error}");
+    }
 }
 
 fn bars(field: &str, transform: Value) -> Value {
@@ -375,29 +590,18 @@ fn strict_mode_reports_unknown_keys_of_predicates() {
 }
 
 #[test]
-fn a_nested_field_of_a_calculated_object_is_an_error() {
-    let mut spec = bars("n.x", json!([{"calculate": "{x: datum.v}", "as": "n"}]));
-    assert!(error(&spec).contains("field \"n.x\" of a calculated object is not supported yet"));
+fn a_nested_field_of_a_calculated_object_is_found() {
+    let calculated = json!({"calculate": "{x: datum.v}", "as": "n"});
     for filter in [
         json!({"field": "n.x", "gt": 1}),
         json!({"not": {"field": "n.x", "equal": 1}}),
-        json!({"and": [{"field": "n.x", "valid": true}]}),
-        json!({"field": "n.x", "timeUnit": "binnedyear", "gte": 2020}),
-        json!({"field": "n.x", "timeUnit": {"unit": "year", "binned": true}, "gte": 2020}),
+        json!({"and": [{"field": "n.x", "oneOf": [5]}]}),
+        json!("datum.n.x > 1"),
     ] {
-        let calculated = json!({"calculate": "{x: datum.v}", "as": "n"});
-        assert!(
-            error(&bars("v", json!([calculated, {"filter": filter}])))
-                .contains("of a calculated object is not supported yet")
-        );
-        // Before the object is calculated, or as an expression, it is fine.
-        let expression = json!({"filter": "datum.n.x > 1"});
-        let spec = bars("v", json!([{"filter": filter}, calculated, expression]));
-        assert!(vegalite::parse_value(spec, true).is_ok());
+        let mut prepared = bars("v", json!([]));
+        prepared["data"]["values"].as_array_mut().unwrap().pop();
+        assert_same(bars("v", json!([calculated, {"filter": filter}])), prepared);
     }
-    spec["transform"] = json!([{"calculate": "1", "as": "other"}]);
-    spec["data"]["values"] = json!([{"c": "a", "n": {"x": 3}}]);
-    assert!(vegalite::parse_value(spec, false).is_ok());
 }
 
 #[test]

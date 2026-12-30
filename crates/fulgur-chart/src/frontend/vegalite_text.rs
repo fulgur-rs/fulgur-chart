@@ -447,6 +447,7 @@ pub(super) fn parse_text_spec(
         layout_padding: None,
         chartjs_auto_padding: None,
         chartjs_canvas_fit: None,
+        index_axes: None,
         chartjs_annotations: Vec::new(),
     })
 }
@@ -1095,6 +1096,7 @@ fn check_text_spec_keys(top: &Map<String, Value>, _strict: bool) -> Result<(), S
         "layer",
         "hconcat",
         "vconcat",
+        "concat",
     ] {
         if top.contains_key(key) {
             return Err(format!("text mark does not support {key}"));

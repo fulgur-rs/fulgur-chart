@@ -182,9 +182,7 @@ pub(in crate::frontend) fn write_aggregate_types(top: &mut Map<String, Value>) {
     };
     for channel in ["x", "y"] {
         if let Some(definition) = encoding.get_mut(channel).and_then(Value::as_object_mut)
-            && definition
-                .get("aggregate")
-                .is_some_and(|aggregate| !aggregate.is_null())
+            && definition.get("aggregate").is_some_and(Value::is_string)
             && definition.get("type").is_none_or(Value::is_null)
         {
             definition.insert("type".into(), "quantitative".into());

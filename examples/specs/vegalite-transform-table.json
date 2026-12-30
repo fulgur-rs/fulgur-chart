@@ -1,0 +1,26 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
+  "title": "Share of the three best-selling products",
+  "data": {
+    "values": [
+      {"product": "Tea", "h1": 30, "h2": 42},
+      {"product": "Coffee", "h1": 55, "h2": 61},
+      {"product": "Cocoa", "h1": 12, "h2": 9},
+      {"product": "Juice", "h1": 28, "h2": 31},
+      {"product": "Water", "h1": 16, "h2": 18}
+    ]
+  },
+  "transform": [
+    {"fold": ["h1", "h2"], "as": ["half", "sold"]},
+    {"joinaggregate": [{"op": "sum", "field": "sold", "as": "all"}], "groupby": ["half"]},
+    {"window": [{"op": "rank", "as": "rank"}], "sort": [{"field": "sold", "order": "descending"}], "groupby": ["half"]},
+    {"filter": "datum.rank <= 3"},
+    {"calculate": "100 * datum.sold / datum.all", "as": "share"},
+    {"aggregate": [{"op": "mean", "field": "share", "as": "share"}], "groupby": ["product"]}
+  ],
+  "mark": "bar",
+  "encoding": {
+    "x": {"field": "product", "type": "nominal"},
+    "y": {"field": "share", "type": "quantitative"}
+  }
+}

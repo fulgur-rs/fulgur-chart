@@ -200,9 +200,7 @@ fn legends(spec: &fulgur_chart::ir::ChartSpec) -> Vec<(String, Vec<String>)> {
         let children = match node {
             VegaCompositionNode::Unit(_) => return,
             VegaCompositionNode::Layer(layer) => &layer.children,
-            VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
-                &concat.children
-            }
+            VegaCompositionNode::Concat(concat) => &concat.children,
         };
         children.iter().for_each(|child| visit(child, output));
     }
@@ -591,17 +589,18 @@ fn layer_shared_domains_align_child_marks_on_the_same_frame() {
 fn concat_nodes_report_derived_dimensions_and_order() {
     let spec = parsed(
         r#"{
-          "width":160,"height":100,"spacing":12,
+          "width":999,"height":999,"spacing":12,
           "hconcat":[
-            {"mark":"bar","data":{"values":[{"x":"A","y":1}]},"encoding":{"x":{"field":"x"},"y":{"field":"y"}}},
-            {"mark":"line","data":{"values":[{"x":"B","y":2}]},"encoding":{"x":{"field":"x"},"y":{"field":"y"}}}
+            {"width":160,"height":100,"mark":"bar","data":{"values":[{"x":"A","y":1}]},"encoding":{"x":{"field":"x"},"y":{"field":"y"}}},
+            {"width":160,"height":100,"mark":"line","data":{"values":[{"x":"B","y":2}]},"encoding":{"x":{"field":"x"},"y":{"field":"y"}}}
           ]
         }"#,
     );
+    // Vega-Lite gives a concatenation no size of its own.
     let ChartKind::VegaComposition(root) = &spec.kind else {
         panic!("composition root expected")
     };
-    let VegaCompositionNode::HConcat(concat) = root.as_ref() else {
+    let VegaCompositionNode::Concat(concat) = root.as_ref() else {
         panic!("hconcat expected")
     };
     let cells: Vec<(f64, f64)> = concat
@@ -613,7 +612,7 @@ fn concat_nodes_report_derived_dimensions_and_order() {
         })
         .collect();
     assert_eq!(cells, [(160.0, 100.0), (160.0, 100.0)]);
-    assert_eq!(concat.spacing, 12.0);
+    assert_eq!(concat.layout.spacing.row, 12.0);
     assert_eq!((concat.width, concat.height), (332.0, 100.0));
     let scene = fulgur_chart::layout::build_scene_checked(
         &spec,
@@ -1112,13 +1111,14 @@ fn nested_concat_contains_layer_and_vconcat_groups() {
     let ChartKind::VegaComposition(root) = &spec.kind else {
         panic!("composition root expected")
     };
-    let VegaCompositionNode::VConcat(vconcat) = root.as_ref() else {
+    let VegaCompositionNode::Concat(vconcat) = root.as_ref() else {
         panic!("vconcat expected")
     };
+    assert!(vconcat.layout.is_column());
     assert!(matches!(vconcat.children[0], VegaCompositionNode::Layer(_)));
     assert!(matches!(
-        vconcat.children[1],
-        VegaCompositionNode::HConcat(_)
+        &vconcat.children[1],
+        VegaCompositionNode::Concat(row) if row.layout.is_row()
     ));
     let scene = fulgur_chart::layout::build_scene_checked(
         &spec,
@@ -1269,7 +1269,7 @@ fn bar_band_padding_does_not_cross_independent_x_scales() {
     let ChartKind::VegaComposition(root) = &spec.kind else {
         panic!("composition root expected");
     };
-    let VegaCompositionNode::HConcat(concat) = root.as_ref() else {
+    let VegaCompositionNode::Concat(concat) = root.as_ref() else {
         panic!("hconcat expected");
     };
     let VegaCompositionNode::Layer(independent) = &concat.children[1] else {

@@ -39,6 +39,7 @@ pub(crate) mod vega_boxplot;
 pub(crate) mod vega_composition;
 pub(crate) mod vega_composition_frame;
 pub(crate) mod vega_frame;
+mod vega_grid;
 pub(crate) mod vega_legend;
 pub mod vega_rect;
 pub(crate) mod vega_rule;
@@ -114,14 +115,6 @@ pub(crate) fn checked_chart_size(
 /// Whether the image of a chart is fitted to what is drawn around its Vega-Lite views.
 pub(crate) fn is_framed(spec: &ChartSpec) -> bool {
     matches!(spec.kind, ChartKind::VegaComposition(_)) || vega_frame::view_frame(spec).is_some()
-}
-
-/// Whether the chart has axes whose lines take a dash pattern from a Vega-Lite spec.
-fn draws_vega_axes(spec: &ChartSpec) -> bool {
-    matches!(spec.kind, ChartKind::VegaComposition(_))
-        || [&spec.x_axis, &spec.y_axis]
-            .iter()
-            .any(|axis| axis.ticks.vega_look.is_some())
 }
 
 /// The scene of a chart whose image is fitted to its Vega-Lite views, or `None` for charts
@@ -443,10 +436,6 @@ pub fn build_scene_checked_with_limits(
         }
     };
 
-    if draws_vega_axes(spec) {
-        crate::guard::validate_line_dashes(&scene)?;
-    }
-
     // テーマ背景色: 指定時のみ最背面(index 0)へ全面矩形を挿入する。
     if let Some(fill) = spec.theme.background {
         scene.items.insert(
@@ -487,7 +476,9 @@ fn build_chart_scene(
         return Ok(frame.placement.wrap(scene));
     }
     let mut scene = build_marks_scene(spec, m, limits)?;
-    scene.items = vega_axes::unit_axes(spec, m).around(scene.items);
+    let axes = vega_axes::unit_axes(spec, m);
+    crate::guard::validate_axis_dashes(axes.dashes)?;
+    scene.items = axes.around(scene.items);
     Ok(scene)
 }
 

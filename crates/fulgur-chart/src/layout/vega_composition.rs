@@ -121,15 +121,15 @@ pub(super) struct VegaNodeLayout {
     pub(super) plot_rect: Option<PlotRect>,
     /// How far the axes reach from the view.
     pub(super) axes: vega_axes::AxisReach,
+    /// How many pieces dash patterns cut the lines of the axes into.
+    pub(super) axis_dashes: f64,
 }
 
 pub(super) fn background(node: &VegaCompositionNode) -> Option<Color> {
     match node {
         VegaCompositionNode::Unit(leaf) => leaf.spec.theme.background,
         VegaCompositionNode::Layer(layer) => layer.background,
-        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
-            concat.background
-        }
+        VegaCompositionNode::Concat(concat) => concat.background,
     }
 }
 
@@ -157,12 +157,14 @@ pub(super) fn build_view(
             let spec = leaf_canvas(leaf);
             let scene = crate::layout::build_scene_checked_with_limits(&spec, measurer, limits)
                 .map_err(|error| format!("{}: {error}", leaf.path))?;
+            let axes = vega_axes::unit_axes(&spec, measurer);
             Ok(VegaNodeLayout {
                 width: scene.width,
                 height: scene.height,
                 items: scene.items,
                 plot_rect: plot_rect_for_spec(&spec, measurer),
-                axes: vega_axes::unit_reach(&spec, measurer),
+                axes: axes.reach,
+                axis_dashes: axes.dashes,
             })
         }
         VegaCompositionNode::Layer(layer) => {
@@ -170,6 +172,7 @@ pub(super) fn build_view(
             if let Some(plot) = layout.plot_rect {
                 let axes = vega_axes::layer_axes(layer, plot, measurer, &leaf_canvas);
                 layout.axes = axes.reach;
+                layout.axis_dashes = axes.dashes;
                 layout.items = axes.around(layout.items);
             }
             // A layer child's background fills the view, under the axes.
@@ -181,9 +184,10 @@ pub(super) fn build_view(
             }
             Ok(layout)
         }
-        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => Err(
-            format!("{}a concatenation is not a view", path_prefix(&concat.path)),
-        ),
+        VegaCompositionNode::Concat(concat) => Err(format!(
+            "{}a concatenation is not a view",
+            path_prefix(&concat.path)
+        )),
     }
 }
 
@@ -214,10 +218,11 @@ fn build_marks(
                 items: scene.items,
                 plot_rect: plot_rect_for_spec(&spec, measurer),
                 axes: Default::default(),
+                axis_dashes: 0.0,
             });
         }
         VegaCompositionNode::Layer(layer) => layer,
-        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
+        VegaCompositionNode::Concat(concat) => {
             return Err(format!(
                 "{}a concatenation is not a view",
                 path_prefix(&concat.path)
@@ -281,6 +286,7 @@ fn build_marks(
         items,
         plot_rect: Some(common),
         axes: Default::default(),
+        axis_dashes: 0.0,
     })
 }
 

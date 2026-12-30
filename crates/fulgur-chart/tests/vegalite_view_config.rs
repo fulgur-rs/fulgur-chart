@@ -132,7 +132,7 @@ fn composed_views_take_the_configured_sizes() {
     let ChartKind::VegaComposition(node) = &spec.kind else {
         panic!("expected a composition");
     };
-    let VegaCompositionNode::HConcat(concat) = node.as_ref() else {
+    let VegaCompositionNode::Concat(concat) = node.as_ref() else {
         panic!("expected hconcat");
     };
     let sizes: Vec<_> = concat
@@ -321,6 +321,8 @@ fn published_schema_does_not_take_a_null_config() {
         ("VlLayerSpec", "config", "VlCompositionConfig"),
         ("VlHConcatSpec", "config", "VlCompositionConfig"),
         ("VlVConcatSpec", "config", "VlCompositionConfig"),
+        ("VlConcatSpec", "config", "VlCompositionConfig"),
+        ("VlRepeatSpec", "config", "VlCompositionConfig"),
         ("VlBarSpec", "config", "VlUnitConfig"),
         ("VlPointSpec", "config", "VlUnitConfig"),
         ("VlCompositionConfig", "view", "VlUnitViewConfig"),

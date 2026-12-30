@@ -3645,8 +3645,301 @@ impl ValueScales {
 
 /// Resolves `options.scales` and the datasets' `yAxisID` / `xAxisID` as Chart.js does.
 ///
-/// Several value scales are drawn for vertical bar, line and mixed charts. Elsewhere, and for
-/// index (x) scales other than `x`, strict mode rejects what would be ignored.
+/// Several value scales are drawn for vertical bar, line and mixed charts. Elsewhere strict
+/// mode rejects what would be ignored, index (x) scales other than `x` included; on those
+/// charts [`resolve_index_scales`] checks the index scales.
+/// The index (x) scales of a vertical bar, line or mixed chart (Chart.js `scales` entries
+/// on the `x` axis) and the one each dataset is drawn on.
+#[derive(Debug, Default)]
+struct IndexScales {
+    /// The scale `ChartSpec::x_axis` is made from: `x` when declared, else the first
+    /// declared x scale (`x` when there is none).
+    primary: String,
+    /// The declared x scale ids, in declaration order (`x` among them when declared).
+    declared: Vec<String>,
+    /// Each dataset's scale id: its `xAxisID`, else the first declared x scale (Chart.js
+    /// `getFirstScaleId`), else `x`.
+    dataset_ids: Vec<String>,
+    /// The scale each dataset's controller defaults go to (Chart.js `mergeScaleConfig`):
+    /// its `xAxisID`, else `x`.
+    default_ids: Vec<String>,
+    /// Each dataset's bar slot group (Chart.js `_getAxis`): the position of its scale id
+    /// among the ids the datasets name, in dataset order.
+    dataset_slots: Vec<usize>,
+    /// How many scale ids the datasets name.
+    slot_count: usize,
+    /// The `stacked` option of each slot group's scale.
+    slot_stacked: Vec<Option<bool>>,
+}
+
+/// What [`extra_index_axes`] reads from the rest of the chart.
+struct ExtraIndexContext<'a> {
+    /// Whether `x_axis` is a time scale.
+    primary_temporal: bool,
+    primary_offset: bool,
+    /// Whether `x_axis` shows only a window of its labels (`min` / `max`).
+    primary_windowed: bool,
+    /// How many categories `x_axis` shows.
+    category_count: usize,
+    /// `data.xLabels`, else `data.labels`.
+    data_labels: &'a [RawChartValue],
+    /// The categories `x_axis` shows.
+    categories: &'a [String],
+    /// The index scales a bar dataset is drawn on.
+    bar_scales: &'a HashSet<String>,
+    /// The index scales a dataset with object data is drawn on.
+    object_scales: &'a HashSet<String>,
+    theme: &'a Theme,
+}
+
+/// The declared x scales besides the one `x_axis` is made from, as axis boxes: category
+/// scales at the top or the bottom. Datasets on one must find their categories where
+/// `x_axis` puts them (the same label count and `offset`); strict mode rejects the rest,
+/// which lenient mode draws on `x_axis`.
+fn extra_index_axes(
+    raw_scales: Option<&RawScales>,
+    chart_type: &str,
+    scales: &IndexScales,
+    context: &ExtraIndexContext,
+    strict: bool,
+) -> Result<Option<Box<IndexAxes>>, String> {
+    let primary_at = scales
+        .declared
+        .iter()
+        .position(|id| *id == scales.primary)
+        .unwrap_or(0);
+    let mut extra = Vec::new();
+    let mut primary_rank = 0;
+    for (declared_at, id) in scales.declared.iter().enumerate() {
+        if *id == scales.primary {
+            continue;
+        }
+        // An implicit `x` (see `resolve_index_scales`) has no options of its own.
+        let value = raw_scales
+            .and_then(|scales| scales.others.get(id))
+            .filter(|value| value.is_object());
+        let opts = value
+            .map(AxisOptions::deserialize)
+            .transpose()
+            .map_err(|error| format!("options.scales.{id}: {error}"))?;
+        let opts = opts.as_ref();
+        let category = opts
+            .and_then(|axis| axis.r#type.as_deref())
+            .is_none_or(|scale_type| scale_type == "category");
+        if !category || context.primary_temporal {
+            if strict {
+                return Err(format!(
+                    "options.scales.{id}: an x scale besides `x` must be a category scale beside a category `x`"
+                ));
+            }
+            continue;
+        }
+        let top = match opts.and_then(|axis| axis.position.as_deref()) {
+            None | Some("bottom") => false,
+            Some("top") => true,
+            Some(other) => {
+                if strict {
+                    return Err(format!(
+                        "options.scales.{id}.position `{other}` is not supported for an x scale"
+                    ));
+                }
+                false
+            }
+        };
+        if strict && opts.and_then(|axis| axis.reverse) == Some(true) {
+            return Err(format!(
+                "options.scales.{id}.reverse is not supported for a category x scale"
+            ));
+        }
+        if strict && opts.is_some_and(|axis| axis.stacked.is_some()) {
+            return Err(format!(
+                "options.scales.{id}: `stacked` is only supported on the scale `x`"
+            ));
+        }
+        if strict && opts.is_some_and(|axis| axis.min.is_some() || axis.max.is_some()) {
+            return Err(format!(
+                "options.scales.{id}: `min` / `max` are only supported on the scale `x`"
+            ));
+        }
+        // Chart.js `mergeScaleConfig`: a `bar` base type, or a bar dataset drawn on the
+        // scale, brings the bar index defaults.
+        let offset_default = chart_type == "bar" || context.bar_scales.contains(id);
+        let axis = AxisSpec {
+            title: axis_title_from(opts.and_then(|a| a.title.as_ref()), context.theme),
+            min: None,
+            max: None,
+            suggested_min: None,
+            suggested_max: None,
+            begin_at_zero: false,
+            offset: opts.and_then(|a| a.offset).unwrap_or(offset_default),
+            band_padding: crate::ir::BandPadding::default(),
+            grid: axis_grid_from(opts.and_then(|a| a.grid.as_ref()), offset_default),
+            border: axis_border_from(opts.and_then(|a| a.border.as_ref())),
+            scale_kind: ScaleKind::Linear,
+            time: None,
+            ticks: axis_ticks_from(opts.and_then(|a| a.ticks.as_ref())),
+            top,
+        }
+        .hidden_unless_displayed(opts)
+        .reversed_if(opts, false);
+        let labels = match opts.and_then(|axis| axis.labels.clone()) {
+            Some(labels) => labels,
+            None => labels_to_categories(context.data_labels.to_vec(), false)?,
+        };
+        let same_positions = labels.len() == context.category_count
+            && axis.offset == context.primary_offset
+            && !context.primary_windowed;
+        if strict && !same_positions && scales.dataset_ids.iter().any(|named| named == id) {
+            return Err(format!(
+                "data.datasets xAxisID `{id}`: a dataset on an x scale besides `x` needs the scale to have as many labels and the same `offset` as `x`"
+            ));
+        }
+        if strict && context.object_scales.contains(id) && labels != context.categories {
+            return Err(format!(
+                "data.datasets xAxisID `{id}`: a dataset with object data, or a scatter or bubble dataset, on an x scale besides `x` needs the scale to have the same labels as `x`"
+            ));
+        }
+        if declared_at < primary_at {
+            primary_rank += 1;
+        }
+        extra.push(ExtraIndexAxis {
+            id: id.clone(),
+            axis,
+            labels,
+        });
+    }
+    // A primary scale not named `x` keeps its own `stacked` for the bar slots.
+    Ok(
+        (!extra.is_empty() || scales.slot_count > 1 || scales.primary != "x").then(|| {
+            Box::new(IndexAxes {
+                extra,
+                primary_rank,
+                dataset_scale_count: scales.slot_count,
+                slot_stacked: scales.slot_stacked.clone(),
+            })
+        }),
+    )
+}
+
+/// Chart.js index scales of a vertical bar, line or mixed chart: which scales are declared
+/// on the `x` axis and which one each dataset reads. Other charts get one scale `x`.
+fn resolve_index_scales(
+    raw_scales: Option<&RawScales>,
+    datasets: &[RawDataset],
+    kind: &ChartKind,
+    strict: bool,
+) -> Result<IndexScales, String> {
+    let multi_axis_kind = matches!(
+        kind,
+        ChartKind::Bar {
+            horizontal: false,
+            ..
+        } | ChartKind::Line { .. }
+            | ChartKind::Mixed {
+                horizontal: false,
+                ..
+            }
+    );
+    let mut declared = Vec::new();
+    if let Some(scales) = raw_scales.filter(|_| multi_axis_kind) {
+        let mut dataset_axis_of: HashMap<&str, char> = HashMap::new();
+        for dataset in datasets {
+            for (id, axis) in [(&dataset.y_axis_id, 'y'), (&dataset.x_axis_id, 'x')] {
+                if let Some(id) = id {
+                    dataset_axis_of.entry(id).or_insert(axis);
+                }
+            }
+        }
+        for id in &scales.order {
+            let value = if id == "x" {
+                None
+            } else {
+                scales.others.get(id)
+            };
+            // Chart.js `mergeScaleConfig` skips a scale whose options are not an object.
+            if value.is_some_and(|value| !value.is_object()) {
+                if strict {
+                    return Err(format!(
+                        "options.scales.{id}: a scale's options must be an object"
+                    ));
+                }
+                continue;
+            }
+            let dataset_axis = dataset_axis_of.get(id.as_str()).copied();
+            if chartjs_scale_axis(id, value, dataset_axis) == Some('x') {
+                declared.push(id.clone());
+            }
+        }
+    }
+    let first = declared.first().cloned().unwrap_or_else(|| "x".to_owned());
+    let mut dataset_ids = Vec::with_capacity(datasets.len());
+    let mut named: Vec<String> = Vec::new();
+    let mut dataset_slots = Vec::with_capacity(datasets.len());
+    let mut default_ids = Vec::with_capacity(datasets.len());
+    for dataset in datasets {
+        let id = match dataset.x_axis_id.as_deref() {
+            Some(id) if multi_axis_kind => id.to_owned(),
+            _ => first.clone(),
+        };
+        if strict && id != first && !declared.contains(&id) {
+            return Err(format!(
+                "data.datasets xAxisID `{id}`: declare the scale in options.scales"
+            ));
+        }
+        let slot = named
+            .iter()
+            .position(|known| *known == id)
+            .unwrap_or_else(|| {
+                named.push(id.clone());
+                named.len() - 1
+            });
+        dataset_slots.push(slot);
+        dataset_ids.push(id);
+        default_ids.push(
+            dataset
+                .x_axis_id
+                .clone()
+                .filter(|_| multi_axis_kind)
+                .unwrap_or_else(|| "x".to_owned()),
+        );
+    }
+    // `ChartSpec::x_axis` takes the scale `x`, else the first declared one.
+    let primary = if declared.iter().any(|id| id == "x") {
+        "x".to_owned()
+    } else {
+        first
+    };
+    // Chart.js `mergeScaleConfig` makes a scale `dataset.xAxisID || 'x'` for every dataset,
+    // so a dataset without an id adds a scale `x` after the declared ones even though it
+    // is drawn on the first of them.
+    if multi_axis_kind
+        && primary != "x"
+        && datasets.iter().any(|dataset| dataset.x_axis_id.is_none())
+    {
+        declared.push("x".to_owned());
+    }
+    let slot_stacked = named
+        .iter()
+        .map(|id| {
+            let scales = raw_scales?;
+            if id == "x" {
+                scales.x.as_ref()?.stacked
+            } else {
+                scales.others.get(id)?.get("stacked")?.as_bool()
+            }
+        })
+        .collect();
+    Ok(IndexScales {
+        primary,
+        slot_stacked,
+        declared,
+        dataset_ids,
+        default_ids,
+        dataset_slots,
+        slot_count: named.len().max(1),
+    })
+}
+
 fn resolve_value_scales(
     raw_scales: Option<&RawScales>,
     datasets: &[RawDataset],
@@ -3697,7 +3990,7 @@ fn resolve_value_scales(
                         "options.scales.{id}: a radial scale needs a radar or polarArea chart"
                     ));
                 }
-                Some('x') if id != "x" && strict => {
+                Some('x') if id != "x" && strict && !multi_axis_kind => {
                     return Err(format!(
                         "options.scales.{id}: only the x scale `x` is supported"
                     ));
@@ -3723,6 +4016,7 @@ fn resolve_value_scales(
             ids.push(id.to_owned());
         }
         if strict
+            && !multi_axis_kind
             && let Some(x_id) = dataset.x_axis_id.as_deref()
             && x_id != "x"
         {
@@ -4559,6 +4853,43 @@ fn parse_chart(
 
     // typed `AxisOptions` 経由で読むことで、`beginAtZero` 等の camelCase タイポは
     // schema deserialize 時に拒否される(silent 素通り防止)。
+    let index_scales = resolve_index_scales(
+        raw.options.scales.as_ref(),
+        &raw.data.datasets,
+        &kind,
+        strict,
+    )?;
+    // Without a scale `x`, the first declared x scale is the one `x_axis` is made from.
+    if index_scales.primary != "x"
+        && let Some(scales) = raw.options.scales.as_mut()
+        && let Some(value) = scales
+            .others
+            .get(&index_scales.primary)
+            .filter(|value| value.is_object())
+    {
+        let parsed = AxisOptions::deserialize(value)
+            .map_err(|error| format!("options.scales.{}: {error}", index_scales.primary))?;
+        scales.x = Some(parsed);
+    }
+    // The index scales a bar dataset is drawn on take the bar index defaults (`offset`).
+    let bar_index_scales: HashSet<String> = index_scales
+        .default_ids
+        .iter()
+        .zip(&series_types)
+        .filter(|(_, series_type)| matches!(series_type, SeriesType::Bar))
+        .map(|(id, _)| id.clone())
+        .collect();
+    // The index scales a dataset with object data is drawn on: Chart.js looks its labels
+    // up in that scale's own labels.
+    let object_index_scales: HashSet<String> = index_scales
+        .dataset_ids
+        .iter()
+        .zip(object_datasets.iter().zip(&series_types))
+        .filter(|(_, (objects, series_type))| {
+            objects.is_some() || matches!(series_type, SeriesType::Scatter | SeriesType::Bubble)
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
     let x_opts = raw.options.scales.as_ref().and_then(|s| s.x.as_ref());
     let value_scales = resolve_value_scales(
         raw.options.scales.as_ref(),
@@ -4710,6 +5041,12 @@ fn parse_chart(
         "x" => !x_is_temporal,
         _ => !y_is_temporal,
     });
+    // Extra x scales without labels of their own show the data's.
+    let data_index_labels = raw
+        .data
+        .x_labels
+        .clone()
+        .unwrap_or_else(|| raw.data.labels.clone());
     if let Some(axis) = category_index_axis {
         let scale_labels = index_scale_options(raw.options.scales.as_ref(), axis)
             .and_then(|options| options.labels.clone());
@@ -5258,6 +5595,7 @@ fn parse_chart(
                     tree: vec![],
                     links: vec![],
                     value_axis: value_scales.dataset_axes.get(i).copied().unwrap_or(0),
+                    index_scale: index_scales.dataset_slots.get(i).copied().unwrap_or(0),
                     color_index_offset,
                     data_label,
                     bar_starts: bar_starts
@@ -5484,7 +5822,8 @@ fn parse_chart(
             horizontal: false,
             ..
         }
-    ) && (has_bar || line_only_bar_defaults(x_opts.is_some()));
+    ) && (bar_index_scales.contains(&index_scales.primary)
+        || line_only_bar_defaults(x_opts.is_some()));
     let default_x_offset = (matches!(
         &kind,
         ChartKind::Bar {
@@ -5521,6 +5860,24 @@ fn parse_chart(
             &kind,
             ChartKind::BoxPlot | ChartKind::Violin { horizontal: false }
         );
+
+    let index_axes = extra_index_axes(
+        raw.options.scales.as_ref(),
+        &raw.chart_type,
+        &index_scales,
+        &ExtraIndexContext {
+            primary_temporal: x_is_temporal,
+            primary_offset: x_offset,
+            primary_windowed: x_opts.is_some_and(|axis| axis.min.is_some() || axis.max.is_some()),
+            category_count: categories.len(),
+            categories: &categories,
+            data_labels: &data_index_labels,
+            bar_scales: &bar_index_scales,
+            object_scales: &object_index_scales,
+            theme: &theme,
+        },
+        strict,
+    )?;
 
     // scales.r: radar / polarArea かつ scales.r にドメインキーが明示されているときのみ populate。
     // 他 kind、`scales.r` 未指定、`scales.r: null` の場合は None を保ち後方互換を維持する。
@@ -5611,7 +5968,16 @@ fn parse_chart(
             .collect();
         let scales = annotation::Scales {
             horizontal,
-            index_id: if horizontal { "y" } else { "x" },
+            // Without a scale `x`, the first declared x scale is the index scale.
+            index_id: if horizontal {
+                "y"
+            } else {
+                index_scales.primary.as_str()
+            },
+            index_alias: (!horizontal
+                && index_scales.primary != "x"
+                && index_scales.declared.iter().any(|id| id == "x"))
+            .then_some("x"),
             index,
             value_ids,
             values,
@@ -5730,6 +6096,7 @@ fn parse_chart(
         radial_axis,
         radial_scale,
         value_axes,
+        index_axes,
         layout_padding: layout_padding(raw.options.layout.as_ref()),
         chartjs_auto_padding: auto_padding(raw.options.layout.as_ref(), hidden_overflow),
         chartjs_canvas_fit: None,
@@ -5738,13 +6105,33 @@ fn parse_chart(
     // Chart.js routes `scale.border.color` to the global `borderColor` (the theme grid
     // color here), never to the scale's own `grid.color`.
     let grid_color = spec.theme.grid_color;
-    let axes = [&mut spec.x_axis, &mut spec.y_axis].into_iter().chain(
-        spec.value_axes
-            .iter_mut()
-            .flat_map(|axes| axes.extra.iter_mut().map(|extra| &mut extra.axis)),
-    );
+    let axes = [&mut spec.x_axis, &mut spec.y_axis]
+        .into_iter()
+        .chain(
+            spec.value_axes
+                .iter_mut()
+                .flat_map(|axes| axes.extra.iter_mut().map(|extra| &mut extra.axis)),
+        )
+        .chain(
+            spec.index_axes
+                .iter_mut()
+                .flat_map(|axes| axes.extra.iter_mut().map(|extra| &mut extra.axis)),
+        );
     for axis in axes {
         axis.border.color = axis.border.color.or(Some(grid_color));
+    }
+    // Chart.js stacks per index scale too (`getStackKey`), which the layouts do not.
+    if strict
+        && spec
+            .index_axes
+            .as_ref()
+            .is_some_and(|axes| axes.dataset_scale_count > 1)
+        && spec
+            .series
+            .iter()
+            .any(|series| spec.series_value_stacked(series))
+    {
+        return Err("stacked datasets on several x scales are not supported yet".to_owned());
     }
     if let Some(parsed) = annotations {
         annotation::adjust_scale_ranges(&mut spec, &parsed, index_axis_name == Some("y"));
@@ -7499,6 +7886,7 @@ fn parse_treemap(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         tree: forest,
         links: vec![],
         value_axis: 0,
+        index_scale: 0,
         color_index_offset: 0,
         data_label: None,
         bar_starts: None,
@@ -7536,6 +7924,7 @@ fn parse_treemap(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         layout_padding: None,
         chartjs_auto_padding: None,
         chartjs_canvas_fit: None,
+        index_axes: None,
         chartjs_annotations: Vec::new(),
     })
 }
@@ -7998,6 +8387,7 @@ fn parse_matrix(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
             tree: vec![],
             links: vec![],
             value_axis: 0,
+            index_scale: 0,
             color_index_offset: 0,
             data_label: None,
             bar_starts: None,
@@ -8072,6 +8462,7 @@ fn parse_matrix(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         layout_padding: layout_padding(raw.options.layout.as_ref()),
         chartjs_auto_padding: None,
         chartjs_canvas_fit: None,
+        index_axes: None,
         chartjs_annotations: Vec::new(),
     })
 }
@@ -8399,6 +8790,7 @@ fn parse_sankey(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         tree: vec![],
         links,
         value_axis: 0,
+        index_scale: 0,
         color_index_offset: 0,
         data_label: None,
         bar_starts: None,
@@ -8451,6 +8843,7 @@ fn parse_sankey(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         layout_padding: None,
         chartjs_auto_padding: None,
         chartjs_canvas_fit: None,
+        index_axes: None,
         chartjs_annotations: Vec::new(),
     })
 }
@@ -8661,6 +9054,7 @@ fn parse_gauge(input: ChartJsInput<'_>, radial: bool) -> Result<ChartSpec, Strin
         tree: vec![],
         links: vec![],
         value_axis: 0,
+        index_scale: 0,
         color_index_offset: 0,
         data_label: None,
         bar_starts: None,
@@ -8694,6 +9088,7 @@ fn parse_gauge(input: ChartJsInput<'_>, radial: bool) -> Result<ChartSpec, Strin
         layout_padding: None,
         chartjs_auto_padding: None,
         chartjs_canvas_fit: None,
+        index_axes: None,
         chartjs_annotations: Vec::new(),
     })
 }
@@ -8948,6 +9343,7 @@ fn parse_wordcloud(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
             tree: vec![],
             links: vec![],
             value_axis: 0,
+            index_scale: 0,
             color_index_offset: 0,
             data_label: None,
             bar_starts: None,
@@ -8983,6 +9379,7 @@ fn parse_wordcloud(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         layout_padding: None,
         chartjs_auto_padding: None,
         chartjs_canvas_fit: None,
+        index_axes: None,
         chartjs_annotations: Vec::new(),
     })
 }
@@ -11040,6 +11437,196 @@ mod tests {
         for case in cases {
             assert!(parse(case, true).is_err(), "strict accepted {case}");
         }
+    }
+
+    #[test]
+    fn extra_x_scales_are_axis_boxes_with_their_own_labels() {
+        let spec = parse(
+            r#"{"type":"bar","data":{"labels":["Jan","Feb"],"datasets":[
+                {"data":[3,5]},{"data":[2,3],"xAxisID":"x2"}]},
+              "options":{"scales":{"x":{},"x2":{"position":"top","labels":["Q1","Q2"],
+                "title":{"display":true,"text":"Quarter"}}}}}"#,
+            true,
+        )
+        .expect("extra x scale");
+        let axes = spec.index_axes.as_ref().expect("index axes");
+        assert_eq!(axes.extra.len(), 1);
+        assert_eq!(axes.extra[0].id, "x2");
+        assert_eq!(axes.extra[0].labels, ["Q1", "Q2"]);
+        assert!(axes.extra[0].axis.top);
+        // A `bar` base type gives every index scale the bar defaults.
+        assert!(axes.extra[0].axis.offset);
+        assert_eq!(axes.primary_rank, 0);
+        assert_eq!(axes.dataset_scale_count, 2);
+        let slots: Vec<usize> = spec
+            .series
+            .iter()
+            .map(|series| series.index_scale)
+            .collect();
+        assert_eq!(slots, [0, 1]);
+    }
+
+    #[test]
+    fn extra_x_scales_keep_their_declaration_order_and_the_data_labels() {
+        // Without labels of its own an extra scale shows the data's; declared before `x`,
+        // it sits nearer the plot.
+        let spec = parse(
+            r#"{"type":"line","data":{"labels":["a","b"],"datasets":[{"data":[1,2]}]},
+              "options":{"scales":{"x2":{"axis":"x"},"x":{"labels":["c","d"]}}}}"#,
+            true,
+        )
+        .expect("extra x scale");
+        assert_eq!(spec.categories, ["c", "d"]);
+        let axes = spec.index_axes.as_ref().expect("index axes");
+        assert_eq!(axes.extra[0].labels, ["a", "b"]);
+        assert!(!axes.extra[0].axis.offset);
+        assert_eq!(axes.primary_rank, 1);
+        assert_eq!(axes.dataset_scale_count, 1);
+    }
+
+    #[test]
+    fn the_first_declared_x_scale_stands_in_for_a_missing_x() {
+        // Datasets without `xAxisID` are drawn on the first declared x scale, and still make
+        // Chart.js add a scale `x` (with the data labels) after the declared ones.
+        let spec = parse(
+            r#"{"type":"line","data":{"labels":["a","b"],"datasets":[{"data":[1,2]}]},
+              "options":{"scales":{"bottom":{"position":"bottom","title":{"display":true,"text":"T"}}}}}"#,
+            true,
+        )
+        .expect("only x scale");
+        assert_eq!(
+            spec.x_axis.title.as_ref().map(|title| title.text.as_str()),
+            Some("T")
+        );
+        let axes = spec.index_axes.as_ref().expect("implicit x");
+        assert_eq!(axes.extra.len(), 1);
+        assert_eq!(axes.extra[0].id, "x");
+        assert_eq!(axes.extra[0].labels, ["a", "b"]);
+        assert!(axes.extra[0].axis.title.is_none());
+        assert_eq!(axes.primary_rank, 0);
+        // A dataset naming the declared scale adds nothing.
+        let spec = parse(
+            r#"{"type":"line","data":{"labels":["a","b"],"datasets":[{"data":[1,2],"xAxisID":"bottom"}]},
+              "options":{"scales":{"bottom":{"position":"bottom"}}}}"#,
+            true,
+        )
+        .expect("named scale");
+        assert!(
+            spec.index_axes
+                .as_ref()
+                .is_some_and(|axes| axes.extra.is_empty()
+                    && axes.dataset_scale_count == 1
+                    && axes.slot_stacked == [None])
+        );
+    }
+
+    #[test]
+    fn annotations_find_a_first_declared_x_scale_by_its_id() {
+        let spec = parse(
+            r#"{"type":"line","data":{"labels":["A","B"],"datasets":[{"data":[1,2],"xAxisID":"x2"}]},
+              "options":{"scales":{"x2":{"axis":"x"}},
+                "plugins":{"annotation":{"annotations":{"l":{"type":"line","scaleID":"x2","value":"B"}}}}}}"#,
+            true,
+        )
+        .expect("annotation on x2");
+        let annotation = &spec.chartjs_annotations[0];
+        assert!(matches!(
+            annotation.shape,
+            crate::ir::AnnotationShape::Line {
+                scale: Some(crate::ir::AnnotationAxis::Index),
+                value: Some(value),
+                ..
+            } if value == 1.0
+        ));
+        // The scale `x` Chart.js adds for a dataset without an id shows the same labels.
+        let spec = parse(
+            r#"{"type":"line","data":{"labels":["A","B"],"datasets":[{"data":[1,2]}]},
+              "options":{"scales":{"x2":{"axis":"x"}},
+                "plugins":{"annotation":{"annotations":{"l":{"type":"line","scaleID":"x","value":"B"}}}}}}"#,
+            true,
+        )
+        .expect("annotation on the implicit x");
+        let annotation = &spec.chartjs_annotations[0];
+        assert!(matches!(
+            annotation.shape,
+            crate::ir::AnnotationShape::Line {
+                scale: Some(crate::ir::AnnotationAxis::Index),
+                value: Some(value),
+                ..
+            } if value == 1.0
+        ));
+    }
+
+    #[test]
+    fn bar_defaults_offset_only_the_scales_bar_datasets_are_on() {
+        // Chart.js 4.6.2: a line chart with a bar dataset on `x2` offsets `x2` only.
+        let spec = parse(
+            r#"{"type":"line","data":{"labels":["a","b","c"],"datasets":[
+                {"type":"line","data":[1,2,3]},{"type":"bar","data":[3,2,1],"xAxisID":"x2"}]},
+              "options":{"scales":{"x":{},"x2":{"position":"top"}}}}"#,
+            false,
+        )
+        .expect("mixed");
+        assert!(!spec.x_axis.offset);
+        assert!(spec.index_axes.as_ref().unwrap().extra[0].axis.offset);
+    }
+
+    #[test]
+    fn scale_options_that_are_not_objects_are_skipped() {
+        // Chart.js `mergeScaleConfig` drops them (v2 `xAxes: [...]`); strict mode rejects them.
+        let case = r#"{"type":"line","data":{"labels":["a"],"datasets":[{"data":[1]}]},
+              "options":{"scales":{"xAxes":[{"display":true}]}}}"#;
+        let spec = parse(case, false).expect("lenient");
+        assert!(spec.index_axes.is_none());
+        assert!(parse(case, true).is_err());
+    }
+
+    #[test]
+    fn strict_rejects_extra_x_scales_it_cannot_place() {
+        let cases = [
+            // A dataset on a scale with other positions than `x`.
+            r#"{"type":"bar","data":{"labels":["A","B"],"datasets":[{"data":[1,2],"xAxisID":"x2"}]},
+              "options":{"scales":{"x":{},"x2":{"labels":["only"]}}}}"#,
+            r#"{"type":"line","data":{"labels":["A","B"],"datasets":[{"data":[1,2],"xAxisID":"x2"}]},
+              "options":{"scales":{"x":{},"x2":{"offset":true}}}}"#,
+            // A time scale, a window, or a side an x scale has not.
+            r#"{"type":"line","data":{"labels":["A"],"datasets":[{"data":[1]}]},
+              "options":{"scales":{"x":{},"x2":{"axis":"x","type":"time"}}}}"#,
+            r#"{"type":"line","data":{"labels":["A"],"datasets":[{"data":[1]}]},
+              "options":{"scales":{"x":{},"x2":{"axis":"x","min":0}}}}"#,
+            r#"{"type":"line","data":{"labels":["A"],"datasets":[{"data":[1]}]},
+              "options":{"scales":{"x":{},"x2":{"axis":"x","position":"center"}}}}"#,
+            // `reverse` on an extra scale.
+            r#"{"type":"line","data":{"labels":["A"],"datasets":[{"data":[1]}]},
+              "options":{"scales":{"x":{},"x2":{"axis":"x","reverse":true}}}}"#,
+            // `stacked` on an extra scale.
+            r#"{"type":"bar","data":{"labels":["A"],"datasets":[{"data":[1],"xAxisID":"x2"}]},
+              "options":{"scales":{"x":{},"x2":{"stacked":true}}}}"#,
+            // Stacks on several index scales.
+            r#"{"type":"bar","data":{"labels":["A"],"datasets":[{"data":[1]},{"data":[2],"xAxisID":"x2"}]},
+              "options":{"scales":{"x":{},"x2":{},"y":{"stacked":true}}}}"#,
+            // Object data looked up in other labels than those of `x`.
+            r#"{"type":"line","data":{"labels":["A","B"],"datasets":[{"xAxisID":"x2",
+              "data":[{"x":"A","y":3},{"x":"B","y":5}]}]},
+              "options":{"scales":{"x":{},"x2":{"labels":["B","A"]}}}}"#,
+        ];
+        for case in cases {
+            assert!(parse(case, true).is_err(), "strict accepted {case}");
+        }
+        // Object data on a scale with the labels of `x` finds the same categories.
+        parse(
+            r#"{"type":"line","data":{"labels":["A","B"],"datasets":[{"xAxisID":"x2",
+              "data":[{"x":"A","y":3},{"x":"B","y":5}]}]},
+              "options":{"scales":{"x":{},"x2":{"labels":["A","B"]}}}}"#,
+            true,
+        )
+        .expect("same labels");
+        // Lenient mode draws the dataset on `x`.
+        let spec = parse(cases[0], false).expect("lenient");
+        assert_eq!(
+            spec.index_axes.as_ref().map(|axes| axes.extra.len()),
+            Some(1)
+        );
     }
 
     #[test]

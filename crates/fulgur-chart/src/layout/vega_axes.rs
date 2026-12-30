@@ -287,6 +287,8 @@ pub(crate) struct ViewAxis<'a> {
 #[derive(Default)]
 pub(crate) struct DrawnAxes {
     pub(crate) reach: AxisReach,
+    /// How many pieces the dash patterns cut the lines into.
+    pub(crate) dashes: f64,
     pub(crate) below: Vec<Prim>,
     pub(crate) above: Vec<Prim>,
 }
@@ -450,7 +452,7 @@ fn collect_leaves<'a>(
         match child {
             VegaCompositionNode::Unit(leaf) => leaves.push(leaf),
             VegaCompositionNode::Layer(layer) => collect_leaves(layer, leaves),
-            VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_) => {}
+            VegaCompositionNode::Concat(_) => {}
         }
     }
 }
@@ -476,7 +478,7 @@ fn axis_owners(layer: &VegaLayerNode, horizontal: bool) -> Vec<&crate::ir::VegaC
                 if drawn { vec![&**leaf] } else { Vec::new() }
             }
             VegaCompositionNode::Layer(nested) => axis_owners(nested, horizontal),
-            VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_) => Vec::new(),
+            VegaCompositionNode::Concat(_) => Vec::new(),
         })
         .collect();
     let mode = if horizontal {
@@ -546,6 +548,7 @@ fn draw(axes: &[ViewAxis<'_>], plot: PlotRect, m: &TextMeasurer) -> DrawnAxes {
         parts.push((axis.look().above_marks, body.items));
     }
     for (above, items) in parts {
+        drawn.dashes += dash_pieces(&items);
         if above {
             drawn.above.extend(items);
         } else {
@@ -553,6 +556,27 @@ fn draw(axes: &[ViewAxis<'_>], plot: PlotRect, m: &TextMeasurer) -> DrawnAxes {
         }
     }
     drawn
+}
+
+fn dash_pieces(items: &[Prim]) -> f64 {
+    let mut pieces = 0.0;
+    crate::scene::visit_prims(items, 0.0, 0.0, &mut |prim, _, _| {
+        if let Prim::Line {
+            x1,
+            y1,
+            x2,
+            y2,
+            dash,
+            ..
+        } = prim
+        {
+            let period: f64 = dash.iter().sum();
+            if period > 0.0 {
+                pieces += (x2 - x1).hypot(y2 - y1) / period * dash.len() as f64;
+            }
+        }
+    });
+    pieces
 }
 
 /// How many of its `values` an axis draws at most.
@@ -743,7 +767,7 @@ impl ViewAxis<'_> {
             let count = value_count(self.axis(), &look, domain);
             ticks = crate::scale::vega_thinned_ticks(ticks, count);
             // Vega joins the ticks by their value, so that equal ones are drawn once.
-            ticks.dedup_by(|a, b| a.at == b.at);
+            ticks.dedup_by(|a, b| a.at == b.at && a.label == b.label);
         }
         // Tick marks stand on whole pixels, which the shift then puts lines of 1 px on.
         let round = |at: f64| start + (at - start + 0.5).floor();

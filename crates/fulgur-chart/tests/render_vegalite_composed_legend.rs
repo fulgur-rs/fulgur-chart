@@ -201,7 +201,7 @@ fn independent_concat_legends_stay_with_their_views() {
         r#","resolve":{"legend":{"color":"independent"},"scale":{"color":"independent"}}"#;
     let spec = compose("hconcat", &views, resolve);
     assert!(legends(&spec).is_empty());
-    let VegaCompositionNode::HConcat(concat) = root(&spec) else {
+    let VegaCompositionNode::Concat(concat) = root(&spec) else {
         panic!("hconcat expected")
     };
     let owned: Vec<_> = concat
@@ -336,7 +336,7 @@ fn independent_legends_of_a_shared_scale_show_its_whole_domain() {
         let children = |resolve: &str| -> Vec<Vec<(String, Option<Color>)>> {
             let views = [of(mark, "N"), of(mark, "S")];
             let spec = compose("hconcat", &views, &format!(r#","resolve":{resolve}"#));
-            let VegaCompositionNode::HConcat(concat) = root(&spec) else {
+            let VegaCompositionNode::Concat(concat) = root(&spec) else {
                 panic!("hconcat expected")
             };
             let own = |child: &VegaCompositionNode| {
@@ -400,7 +400,7 @@ fn views_of_a_fixed_size_make_room_for_their_legends() {
     let ChartKind::VegaComposition(root) = &mut spec.kind else {
         panic!("composition root expected")
     };
-    let VegaCompositionNode::HConcat(concat) = &mut **root else {
+    let VegaCompositionNode::Concat(concat) = &mut **root else {
         panic!("hconcat expected")
     };
     for child in &mut concat.children {
@@ -425,7 +425,7 @@ fn deeply_nested_legends_are_placed_once_per_level() {
         panic!("composition root expected")
     };
     let template = (**root).clone();
-    let VegaCompositionNode::HConcat(concat) = &template else {
+    let VegaCompositionNode::Concat(concat) = &template else {
         panic!("hconcat expected")
     };
     let own = concat.children[0].legends().legends.clone();
@@ -434,7 +434,7 @@ fn deeply_nested_legends_are_placed_once_per_level() {
         let mut outer = concat.clone();
         outer.children = vec![node];
         outer.legends.legends = own.clone();
-        node = VegaCompositionNode::HConcat(outer);
+        node = VegaCompositionNode::Concat(outer);
     }
     **root = node;
     // Neither the natural size nor a requested one grows with two to the depth.

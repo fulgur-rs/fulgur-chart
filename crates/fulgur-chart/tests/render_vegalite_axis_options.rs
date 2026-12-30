@@ -278,6 +278,31 @@ fn fine_dashes_are_limited() {
         assert!(build(&format!(r#"{{"{key}":[2,2]}}"#)).is_ok(), "{key}");
         assert!(build(&format!(r#"{{"{key}":[0,0]}}"#)).is_ok(), "{key}");
     }
+    // Every view of a composition stays under the limit, all of them together do not.
+    let views = |count: usize| {
+        let view = r#"{"mark":"point","width":1000,"height":1000,"encoding":{
+            "x":{"field":"b","type":"quantitative","axis":{"domainDash":[0.005,0.005]}},
+            "y":{"field":"b","type":"quantitative"}}}"#;
+        let spec = format!(r#"{{{DATA},"hconcat":[{}]}}"#, vec![view; count].join(","));
+        let spec = vegalite::parse(&spec, true).unwrap();
+        build_scene_checked(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+    };
+    assert!(views(2).is_ok());
+    assert!(views(6).unwrap_err().contains("dash patterns"));
+}
+
+#[test]
+fn the_dashes_of_marks_do_not_count_as_axis_dashes() {
+    let rows: Vec<String> = (0..2600)
+        .map(|x| format!(r#"{{"x":{x},"lo":0,"hi":300}}"#))
+        .collect();
+    scene(&format!(
+        r#""data":{{"values":[{}]}},"width":800,"height":800,
+        "mark":{{"type":"rule","strokeDash":[2,2]}},"encoding":{{
+        "x":{{"field":"x","type":"quantitative"}},"y":{{"field":"lo","type":"quantitative"}},
+        "y2":{{"field":"hi"}}}}"#,
+        rows.join(",")
+    ));
 }
 
 #[test]

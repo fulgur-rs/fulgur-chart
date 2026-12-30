@@ -759,6 +759,10 @@ pub struct Series {
     /// The value (y) axis this series is drawn against: 0 is `ChartSpec::y_axis`, `k > 0` is
     /// `ChartSpec::value_axes.extra[k - 1]` (Chart.js `yAxisID`).
     pub value_axis: usize,
+    /// The bar slot group of this series' index scale (Chart.js `_getAxis`): the position of
+    /// its `xAxisID` among the index scale ids the datasets name, in dataset order. 0 when
+    /// every dataset uses one index scale.
+    pub index_scale: usize,
     /// Data index of the first value. Chart.js keeps a point's color at its data index
     /// when an index scale's `min` drops the values before it; [`Series::point_fill_at`]
     /// and [`Series::point_stroke_at`] add this to the value index. Dataset-level colors
@@ -2752,7 +2756,7 @@ pub enum ChartKind {
     VegaTick(Box<VegaTickData>),
     /// Vega-Lite `boxplot` composite mark with dedicated statistics and layout.
     VegaBoxPlot(Box<VegaBoxPlotData>),
-    /// Recursive Vega-Lite `layer` / `hconcat` / `vconcat` composition root.
+    /// Recursive Vega-Lite `layer` / `concat` composition root.
     VegaComposition(Box<VegaCompositionNode>),
     /// QuickChart 互換の progress バー。軸なし水平バー。
     /// series[0].values=各バーの値、series.get(1).values=per-bar max(省略時100)。
@@ -2961,16 +2965,102 @@ pub struct VegaLayerNode {
     pub legends: VegaNodeLegends,
 }
 
+/// A setting for the rows and one for the columns of a grid of views.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VegaRowCol<T> {
+    pub row: T,
+    pub column: T,
+}
+
+/// How the views of a grid line up along one direction.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VegaGridAlign {
+    /// Like `Each`, but the room for what is drawn before a view is its own.
+    None,
+    /// Every row or column is as large as its largest view.
+    #[default]
+    Each,
+    /// All rows or columns are as large as the largest view.
+    All,
+}
+
+/// How a concatenation places its views: the `layout` of a Vega group.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VegaGridLayout {
+    /// The views in a row before the next one starts. `None` is a single row.
+    pub columns: Option<std::num::NonZeroUsize>,
+    pub align: VegaRowCol<VegaGridAlign>,
+    pub spacing: VegaRowCol<f64>,
+    pub center: VegaRowCol<bool>,
+    /// Whether the views are placed by their own size, without what is drawn around them.
+    pub flush: bool,
+}
+
+impl VegaGridLayout {
+    /// The views per row when there are `views` in all: at most `views`, however many
+    /// columns the spec asks for.
+    pub fn columns_of(&self, views: usize) -> usize {
+        self.columns
+            .map_or(views, |columns| columns.get().min(views))
+            .max(1)
+    }
+
+    pub fn is_row(&self) -> bool {
+        self.columns.is_none()
+    }
+
+    pub fn is_column(&self) -> bool {
+        self.columns.is_some_and(|columns| columns.get() == 1)
+    }
+
+    /// The width and height of views of the given sizes side by side, without the spacing.
+    /// The last row and column end where their views do.
+    pub fn span(&self, sizes: &[(f64, f64)]) -> (f64, f64) {
+        let columns = self.columns_of(sizes.len());
+        let mut widths = vec![0.0_f64; columns.min(sizes.len())];
+        let mut heights = vec![0.0_f64; sizes.len().div_ceil(columns)];
+        for (view, &(width, height)) in sizes.iter().enumerate() {
+            let (row, column) = (view / columns, view % columns);
+            widths[column] = widths[column].max(width);
+            heights[row] = heights[row].max(height);
+        }
+        let total = |align, center, lengths: &[f64]| match align {
+            VegaGridAlign::All => {
+                let largest = lengths.iter().copied().fold(0.0, f64::max);
+                let last = lengths.last().copied().unwrap_or(0.0);
+                let before = if center { (largest - last) / 2.0 } else { 0.0 };
+                lengths.len().saturating_sub(1) as f64 * largest + before + last
+            }
+            VegaGridAlign::None | VegaGridAlign::Each => lengths.iter().sum(),
+        };
+        (
+            total(self.align.column, self.center.column, &widths),
+            total(self.align.row, self.center.row, &heights),
+        )
+    }
+
+    /// The spacing between all columns and between all rows of `views` views.
+    pub fn gaps(&self, views: usize) -> (f64, f64) {
+        let columns = self.columns_of(views);
+        let gaps = |count: usize| count.saturating_sub(1) as f64;
+        (
+            self.spacing.column * gaps(columns.min(views)),
+            self.spacing.row * gaps(views.div_ceil(columns)),
+        )
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct VegaConcatNode {
     pub path: String,
     pub children: Vec<VegaCompositionNode>,
     pub width: f64,
     pub height: f64,
-    /// Whether the views have one common length across the row or column, which Vega-Lite
-    /// gives the concatenation too. Legends in a corner stand in a view of that length.
+    /// Whether the views of a single row or column have one common length across it, which
+    /// Vega-Lite gives the concatenation too. Legends in a corner stand in a view of that
+    /// length.
     pub has_common_side: bool,
-    pub spacing: f64,
+    pub layout: VegaGridLayout,
     pub title: Option<Box<VegaTitle>>,
     pub background: Option<Color>,
     pub resolve: VegaCompositionResolve,
@@ -2982,8 +3072,7 @@ pub struct VegaConcatNode {
 pub enum VegaCompositionNode {
     Unit(Box<VegaCompositionLeaf>),
     Layer(Box<VegaLayerNode>),
-    HConcat(Box<VegaConcatNode>),
-    VConcat(Box<VegaConcatNode>),
+    Concat(Box<VegaConcatNode>),
 }
 
 impl VegaCompositionNode {
@@ -2995,7 +3084,7 @@ impl VegaCompositionNode {
                 .title
                 .as_deref()
                 .or_else(|| layer.children.iter().find_map(Self::title)),
-            Self::HConcat(concat) | Self::VConcat(concat) => concat.title.as_deref(),
+            Self::Concat(concat) => concat.title.as_deref(),
         }
     }
 
@@ -3004,7 +3093,7 @@ impl VegaCompositionNode {
         match self {
             Self::Unit(leaf) => &leaf.legends,
             Self::Layer(layer) => &layer.legends,
-            Self::HConcat(concat) | Self::VConcat(concat) => &concat.legends,
+            Self::Concat(concat) => &concat.legends,
         }
     }
 
@@ -3012,7 +3101,7 @@ impl VegaCompositionNode {
         match self {
             Self::Unit(leaf) => &mut leaf.legends,
             Self::Layer(layer) => &mut layer.legends,
-            Self::HConcat(concat) | Self::VConcat(concat) => &mut concat.legends,
+            Self::Concat(concat) => &mut concat.legends,
         }
     }
 }
@@ -3054,6 +3143,8 @@ pub struct ChartSpec {
     /// Chart.js value (y) scales beyond `y_axis`, and the side each is drawn on. `None` is a
     /// single value axis on the left.
     pub value_axes: Option<Box<ValueAxes>>,
+    /// Chart.js index (x) scales beyond `x_axis`. `None` is a single index scale.
+    pub index_axes: Option<Box<IndexAxes>>,
     /// Chart.js `options.layout.padding`: space kept free around everything the chart
     /// draws, titles and legend included. `None` keeps no space.
     pub layout_padding: Option<LayoutPadding>,
@@ -3255,6 +3346,34 @@ pub struct ExtraValueAxis {
     pub side: AxisSide,
 }
 
+/// An index (x) scale beyond `ChartSpec::x_axis`, such as Chart.js `scales.x2` on a vertical
+/// bar, line or mixed chart. It is drawn as an axis box of its own over the same plot
+/// width; its categories sit where `x_axis` puts the same index.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExtraIndexAxis {
+    /// The scale id, as datasets name it in `xAxisID`.
+    pub id: String,
+    pub axis: AxisSpec,
+    /// The scale's category labels (its own `labels`, else the data's).
+    pub labels: Vec<String>,
+}
+
+/// Every index scale of a chart with more than one.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct IndexAxes {
+    /// The other index scales, in declaration order.
+    pub extra: Vec<ExtraIndexAxis>,
+    /// How many of `extra` are declared before `x_axis`. Chart.js stacks the axis boxes of
+    /// one side in declaration order, from the plot outwards.
+    pub primary_rank: usize,
+    /// How many index scale ids the datasets name (Chart.js `_getAxisCount`): every bar
+    /// category is split into that many times its stack count.
+    pub dataset_scale_count: usize,
+    /// The `stacked` option of the scale of each bar slot group ([`Series::index_scale`]):
+    /// Chart.js `_getStacks` groups a bar by the option of its own index scale.
+    pub slot_stacked: Vec<Option<bool>>,
+}
+
 /// Every value scale of a chart with more than one, or with its only one on the right.
 ///
 /// Chart.js places the axes of one side in declaration order, from the plot outwards.
@@ -3362,6 +3481,7 @@ mod tests {
             tree: vec![],
             links: vec![],
             value_axis: 0,
+            index_scale: 0,
             color_index_offset: 0,
             data_label: None,
             bar_starts: None,
@@ -3398,6 +3518,7 @@ mod tests {
             tree: vec![],
             links: vec![],
             value_axis: 0,
+            index_scale: 0,
             color_index_offset: 0,
             data_label: None,
             bar_starts: None,
@@ -3449,6 +3570,7 @@ mod tests {
             tree: vec![],
             links: vec![],
             value_axis: 0,
+            index_scale: 0,
             color_index_offset: 0,
             data_label: None,
             bar_starts: None,
@@ -3639,6 +3761,7 @@ mod radial_axis_tests {
             layout_padding: None,
             chartjs_auto_padding: None,
             chartjs_canvas_fit: None,
+            index_axes: None,
             chartjs_annotations: Vec::new(),
         }
     }
