@@ -32,6 +32,7 @@ pub(crate) fn default_radial_axis(kind: &ChartKind) -> RadialAxis {
         suggested_min: None,
         suggested_max: None,
         begin_at_zero: matches!(kind, ChartKind::PolarArea),
+        grace: None,
     }
 }
 
@@ -152,7 +153,16 @@ impl RadialScale {
         let mut drawing_area = (w.min(h) / 2.0).floor();
 
         // Ticks: the limit comes from the drawing area before the point labels take room.
-        let (lo, hi) = common::resolve_radial_domain(axis, data_min, data_max);
+        let (data_lo, data_hi) = common::resolve_radial_domain(axis, data_min, data_max);
+        // Chart.js `Scale.update` applies `grace` to every scale's resolved range before
+        // `buildTicks`, the radial linear scale included.
+        let (lo, hi) = common::add_grace(
+            axis.grace,
+            axis.begin_at_zero,
+            (axis.min, axis.max),
+            data_lo,
+            data_hi,
+        );
         let mut tick_options = style.ticks.clone();
         if tick_options.step_size.is_none() {
             let computed = (drawing_area / backdrop_height).ceil();
@@ -184,10 +194,30 @@ impl RadialScale {
         if ticks.len() < 2 && axis.min.is_some() && axis.max.is_some() && lo < hi {
             ticks = vec![lo, hi];
         }
+        // A single tick leaves the range resolved before `grace` (Chart.js generates one
+        // NaN tick, which `_setMinAndMaxByKey` skips).
         let (min, max) = if ticks.len() >= 2 {
             (ticks[0], ticks[ticks.len() - 1])
         } else {
-            (lo, hi)
+            (data_lo, data_hi)
+        };
+        // `_setMinAndMaxByKey` only widens the scale to its ticks: a negative grace that
+        // leaves the ticks inside the data keeps the scale over the data.
+        let (min, max) = if axis.grace.is_some() {
+            (
+                if data_lo.is_finite() {
+                    min.min(data_lo)
+                } else {
+                    min
+                },
+                if data_hi.is_finite() {
+                    max.max(data_hi)
+                } else {
+                    max
+                },
+            )
+        } else {
+            (min, max)
         };
         if style.reverse {
             ticks.reverse();

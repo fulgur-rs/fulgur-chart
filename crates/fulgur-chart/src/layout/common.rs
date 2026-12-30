@@ -2417,12 +2417,30 @@ pub(crate) fn span_ungraced_range(
 /// `min` / `max` does not fix. The lower end always moves down by the grace's size, the
 /// upper end moves by its signed value, and a zero end stays put under `beginAtZero`.
 fn add_axis_grace(axis: &AxisSpec, lo: f64, hi: f64) -> (f64, f64) {
-    let Some(grace) = axis.ticks.grace else {
-        return (lo, hi);
-    };
     if axis.scale_kind != ScaleKind::Linear {
         return (lo, hi);
     }
+    add_grace(
+        axis.ticks.grace,
+        axis.begin_at_zero,
+        (axis.min, axis.max),
+        lo,
+        hi,
+    )
+}
+
+/// Chart.js `_addGrace` on the range `lo..=hi` of a linear or radial linear scale whose
+/// user bounds are `bounds` (see [`add_axis_grace`]).
+pub(crate) fn add_grace(
+    grace: Option<crate::ir::AxisGrace>,
+    begin_at_zero: bool,
+    bounds: (Option<f64>, Option<f64>),
+    lo: f64,
+    hi: f64,
+) -> (f64, f64) {
+    let Some(grace) = grace else {
+        return (lo, hi);
+    };
     let change = match grace {
         crate::ir::AxisGrace::Value(value) => value,
         crate::ir::AxisGrace::Percent(percent) => percent / 100.0 * ((hi - lo) / 2.0),
@@ -2431,20 +2449,20 @@ fn add_axis_grace(axis: &AxisSpec, lo: f64, hi: f64) -> (f64, f64) {
         return (lo, hi);
     }
     let keep_zero = |value: f64, add: f64| {
-        if axis.begin_at_zero && value == 0.0 {
+        if begin_at_zero && value == 0.0 {
             0.0
         } else {
             value + add
         }
     };
-    let new_lo = if axis.min.is_some_and(f64::is_finite) {
+    let new_lo = if bounds.0.is_some_and(f64::is_finite) {
         lo
     } else {
         keep_zero(lo, -change.abs())
     };
     // A negative grace can bring the top below the data: ticks are built over that range,
     // and `span_ungraced_range` widens the scale back over the data afterwards.
-    let new_hi = if axis.max.is_some_and(f64::is_finite) {
+    let new_hi = if bounds.1.is_some_and(f64::is_finite) {
         hi
     } else {
         keep_zero(hi, change)
@@ -9109,6 +9127,7 @@ mod radial_domain_tests {
             suggested_min,
             suggested_max,
             begin_at_zero,
+            grace: None,
         }
     }
 

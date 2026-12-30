@@ -992,7 +992,9 @@ pub enum AxisGraceOption {
 
 /// Reads `grace` leniently: a value of another type is dropped here (strict mode reports it
 /// from the raw JSON), so it never fails the whole spec.
-fn deserialize_lenient_grace<'de, D>(deserializer: D) -> Result<Option<AxisGraceOption>, D::Error>
+pub(crate) fn deserialize_lenient_grace<'de, D>(
+    deserializer: D,
+) -> Result<Option<AxisGraceOption>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {

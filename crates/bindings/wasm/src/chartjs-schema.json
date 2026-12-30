@@ -6665,6 +6665,17 @@
             "null"
           ]
         },
+        "grace": {
+          "description": "Room added past the data range: a value in data units, or a percentage of half the\nrange such as `\"5%\"`. An explicit `min` / `max` is kept.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AxisGraceOption"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "display": {
           "description": "Draw the scale (default `true`). `false` keeps the domain but draws no grid,\nangle lines, point labels or tick labels.",
           "type": [
