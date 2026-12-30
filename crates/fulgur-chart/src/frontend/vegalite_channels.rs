@@ -207,11 +207,11 @@ fn drawn_mark(top: &Map<String, Value>) -> Option<&str> {
     super::read_mark_name(top)
 }
 
-/// Whether `paint` colors the side of a ranged mark or a rule that `color` paints as well.
+/// Whether `paint` colors the side of a bar, a ranged mark or a rule that `color` paints as well.
 fn is_own_side(mark: Option<&str>, paint: Paint) -> bool {
     matches!(
         (mark, paint),
-        (Some(RANGED), Paint::Fill) | (Some("rule"), Paint::Stroke)
+        (Some(RANGED | "bar"), Paint::Fill) | (Some("rule"), Paint::Stroke)
     )
 }
 
