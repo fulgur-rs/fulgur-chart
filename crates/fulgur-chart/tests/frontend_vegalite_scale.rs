@@ -943,12 +943,12 @@ fn null_ranges_leave_bars_stacked() {
     assert!(from_zero(&json) && from_zero(&null));
 }
 
+/// The bounds of an axis, and whether it is reversed.
+type Domain = (Option<f64>, Option<f64>, bool);
+
 /// The first domain of x that a chart with `params` and the views `body` starts with.
-fn first_domain(body: &str) -> Result<Vec<(Option<f64>, Option<f64>, bool)>, String> {
-    fn collect(
-        node: &fulgur_chart::ir::VegaCompositionNode,
-        out: &mut Vec<(Option<f64>, Option<f64>, bool)>,
-    ) {
+fn first_domain(body: &str) -> Result<Vec<Domain>, String> {
+    fn collect(node: &fulgur_chart::ir::VegaCompositionNode, out: &mut Vec<Domain>) {
         use fulgur_chart::ir::VegaCompositionNode::{Concat, Layer, Unit};
         match node {
             Unit(leaf) => {

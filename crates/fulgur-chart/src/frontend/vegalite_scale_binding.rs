@@ -64,6 +64,9 @@ struct Bindings<'a> {
     names: Vec<&'a str>,
 }
 
+/// The view that defines a channel, the channel and its first domain.
+type FirstDomain = (Path, &'static str, [Value; 2]);
+
 /// The view that defines each position channel of a view, and the definition.
 type Inherited<'a> = [Option<(Path, &'a Map<String, Value>)>; 2];
 
@@ -415,10 +418,8 @@ fn starts_with_value(path: &[Step], object: &Map<String, Value>) -> bool {
 }
 
 impl<'a> Bindings<'a> {
-    /// The marks to clip, and the first domains: the view that defines a channel, the channel
-    /// and its domain.
-    #[allow(clippy::type_complexity)]
-    fn resolve(self) -> (Vec<Path>, Vec<(Path, &'static str, [Value; 2])>) {
+    /// The marks to clip, and the first domains of the scales.
+    fn resolve(self) -> (Vec<Path>, Vec<FirstDomain>) {
         let mut clipped = vec![false; self.units.len()];
         let mut domains = Vec::new();
         for (axis, channel) in CHANNELS.into_iter().enumerate() {

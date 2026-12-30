@@ -2164,6 +2164,14 @@ pub enum VlAnyPositionScale {
     Categorical(VlCategoryScale),
 }
 
+/// The scale of a channel with numbers or dates.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlContinuousScale {
+    Quantitative(VlPositionScale),
+    Temporal(Box<VlTimeScale>),
+}
+
 /// `encoding.<x|y>.scale` on a temporal position channel.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -5762,10 +5770,10 @@ pub enum VlStackMode {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 /// The continuous x of a line, area or trail: dates or numbers.
-// Time scales take no `scale` and no bins yet, and numbers no `timeUnit`.
+// Dates take no bins yet, and numbers no `timeUnit`.
 #[schemars(extend(
     "if" = {"properties": {"type": {"const": "temporal"}}},
-    "then" = {"properties": {"scale": {"type": "null"}, "bin": {"enum": [null, false]}}},
+    "then" = {"properties": {"bin": {"enum": [null, false]}}},
     "else" = {"properties": {"timeUnit": {"type": "null"}}}
 ))]
 pub struct VlTemporalXChannel {
@@ -5780,9 +5788,9 @@ pub struct VlTemporalXChannel {
     pub bin: Option<VlBin>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    /// Quantitative position scale (see [`VlPositionScale`]).
+    /// Position scale (see [`VlContinuousScale`]).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub scale: Option<VlPositionScale>,
+    pub scale: Option<VlContinuousScale>,
     /// The axis: `null` for none (see [`VlPositionAxis`]).
     #[serde(
         default,
@@ -5790,9 +5798,6 @@ pub struct VlTemporalXChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub axis: Option<Option<Box<VlPositionAxis>>>,
-    /// Position scale (see [`VlTimeScale`]).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub scale: Option<VlTimeScale>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]

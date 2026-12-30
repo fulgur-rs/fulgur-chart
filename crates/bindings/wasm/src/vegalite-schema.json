@@ -7872,10 +7872,10 @@
           ]
         },
         "scale": {
-          "description": "Quantitative position scale (see [`VlPositionScale`]).",
+          "description": "Position scale (see [`VlContinuousScale`]).",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlPositionScale"
+              "$ref": "#/$defs/VlContinuousScale"
             },
             {
               "type": "null"
@@ -7887,17 +7887,6 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlPositionAxis"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "scale": {
-          "description": "Position scale (see [`VlTimeScale`]).",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlTimeScale"
             },
             {
               "type": "null"
@@ -7919,9 +7908,6 @@
       },
       "then": {
         "properties": {
-          "scale": {
-            "type": "null"
-          },
           "bin": {
             "enum": [
               null,
@@ -7943,6 +7929,17 @@
       "enum": [
         "temporal",
         "quantitative"
+      ]
+    },
+    "VlContinuousScale": {
+      "description": "The scale of a channel with numbers or dates.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlPositionScale"
+        },
+        {
+          "$ref": "#/$defs/VlTimeScale"
+        }
       ]
     },
     "VlMeasure2": {
