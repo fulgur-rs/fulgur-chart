@@ -1394,9 +1394,13 @@ fn drawn_records(view: &Value, own: &[&str], records: &[&Map<String, Value>]) ->
             {
                 return None;
             }
-            let is_date = match channel.get("type").and_then(Value::as_str)? {
-                "quantitative" => false,
-                "temporal" => true,
+            // Without a type, Vega-Lite takes a summary for a number and a time unit for a date.
+            // Any other field is nominal and keeps its records.
+            let is_date = match channel.get("type").and_then(Value::as_str) {
+                Some("quantitative") => false,
+                Some("temporal") => true,
+                None if channel.get("timeUnit").is_some_and(|unit| !unit.is_null()) => true,
+                None if counts.is_some() => false,
                 _ => return None,
             };
             Some((channel.get("field")?.as_str()?, is_date))

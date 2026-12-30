@@ -244,6 +244,67 @@ fn parts_without_a_drawn_record_do_not_exist() {
 }
 
 #[test]
+fn the_default_type_decides_which_parts_exist() {
+    let labels = |x: Value| {
+        let spec = json!({
+            "data": {"values": [
+                {"g": "a", "v": 1, "w": 2}, {"g": "a", "v": 3, "w": 4}, {"g": "b", "v": null, "w": 5},
+            ]},
+            "mark": "point",
+            "encoding": {
+                "x": x,
+                "y": {"field": "w", "type": "ordinal"},
+                "column": nominal("g"),
+            },
+        });
+        facet(&spec).column.unwrap().label.texts
+    };
+    // A summary is a number, and a plain field without a type is nominal.
+    assert_eq!(labels(json!({"field": "v", "aggregate": "mean"})), ["a"]);
+    assert_eq!(labels(json!({"field": "v", "type": "quantitative"})), ["a"]);
+    assert_eq!(labels(json!({"field": "v"})), ["a", "b"]);
+}
+
+#[test]
+fn header_texts_and_fonts_stay_within_the_limits() {
+    let parse = |header: Value, limits: InputLimits| {
+        let mut column = nominal("g");
+        column["header"] = header;
+        let spec = facets(json!({"column": column}));
+        vegalite::parse_value_with_limits(spec, true, &limits).map(drop)
+    };
+    let short = || InputLimits {
+        max_label_bytes: 16,
+        ..InputLimits::default()
+    };
+    assert_eq!(parse(json!({"title": "sixteen letters."}), short()), Ok(()));
+    let long = "a title of 20 bytes.";
+    for (header, name) in [
+        (json!({"title": long}), "text"),
+        (json!({"labelExpr": format!("'{long}'")}), "text"),
+        (json!({"labelFont": long}), "font"),
+        (json!({"titleFont": long}), "font"),
+    ] {
+        let error = parse(header, short()).unwrap_err();
+        let expected = format!("facet header {name} length 20 bytes exceeds limit 16");
+        assert!(error.contains(&expected), "{error}");
+    }
+
+    // The font is written on every label, and labels at the side on every view.
+    let few = |bytes| InputLimits {
+        max_total_text_bytes: bytes,
+        ..InputLimits::default()
+    };
+    let font = json!({"title": null, "labelFont": "f".repeat(100)});
+    assert_eq!(parse(font.clone(), few(1_000)), Ok(()));
+    let error = parse(font, few(150)).unwrap_err();
+    assert!(
+        error.contains("exceed max_total_text_bytes (150)"),
+        "{error}"
+    );
+}
+
+#[test]
 fn a_filter_of_invalid_values_removes_parts() {
     let rows = json!({"values": [
         {"g": "a", "m": 1, "v": 3}, {"g": "a", "m": 2, "v": null}, {"g": "b", "m": 1, "v": null},

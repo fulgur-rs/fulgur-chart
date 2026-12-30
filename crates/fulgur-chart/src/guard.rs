@@ -618,6 +618,30 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                         limits.max_vega_composition_depth, concat.path
                     ));
                 }
+                if let Some(facet) = &concat.facet {
+                    let budget = validate_vega_facet(facet, limits)
+                        .map_err(|error| format!("{error} at {}", concat.path))?;
+                    counts.primitives = counts.primitives.saturating_add(budget.lines);
+                    counts.text_bytes = counts.text_bytes.saturating_add(budget.text_bytes);
+                    counts.font_attribute_bytes = counts
+                        .font_attribute_bytes
+                        .saturating_add(budget.font_attribute_bytes);
+                    let expanded = counts
+                        .text_bytes
+                        .saturating_add(counts.font_attribute_bytes);
+                    if expanded > limits.max_total_text_bytes {
+                        return Err(format!(
+                            "Vega-Lite composition text and font SVG attribute bytes {expanded} exceed max_total_text_bytes ({}) at {}",
+                            limits.max_total_text_bytes, concat.path
+                        ));
+                    }
+                    if counts.primitives > limits.max_categorical_primitives {
+                        return Err(format!(
+                            "Vega-Lite composition primitive count {} exceeds max_categorical_primitives ({}) at {}",
+                            counts.primitives, limits.max_categorical_primitives, concat.path
+                        ));
+                    }
+                }
                 for child in &concat.children {
                     visit(child, node_depth, limits, counts)?;
                 }
@@ -627,6 +651,70 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
     }
 
     visit(root, 0, limits, &mut Counts::default())
+}
+
+/// Check the texts and fonts of facet headers, and sum up what they expand to once drawn.
+fn validate_vega_facet(
+    facet: &crate::ir::VegaFacet,
+    limits: &InputLimits,
+) -> Result<VegaTextMarkBudget, String> {
+    let mut budget = VegaTextMarkBudget {
+        lines: 0,
+        text_bytes: 0,
+        font_attribute_bytes: 0,
+    };
+    let cells = facet.cells.len();
+    let headers = [&facet.row, &facet.column, &facet.facet];
+    for header in headers.into_iter().flatten() {
+        // A label turned to the side of the other channel stands beside every view of its row
+        // or column, so each one is counted as often as that.
+        let label_draws = cells.div_ceil(header.label.texts.len().max(1)).max(1);
+        let texts = header.title.iter().map(|title| (title, 1));
+        for (text, draws) in texts.chain([(&header.label, label_draws)]) {
+            let fonts = [
+                ("font", text.font_family.as_deref()),
+                ("font weight", text.font_weight.as_deref()),
+                ("font style", text.font_style.as_deref()),
+            ];
+            // The default font is written on every text too.
+            let mut attribute_bytes = match text.font_family {
+                Some(_) => 0,
+                None => crate::svg::xml_escape_attr_len(crate::font::DEFAULT_SVG_FONT_FAMILY),
+            };
+            for (name, value) in fonts {
+                let Some(value) = value else {
+                    continue;
+                };
+                if value.len() > limits.max_label_bytes {
+                    return Err(format!(
+                        "facet header {name} length {} bytes exceeds limit {}",
+                        value.len(),
+                        limits.max_label_bytes
+                    ));
+                }
+                attribute_bytes =
+                    attribute_bytes.saturating_add(crate::svg::xml_escape_attr_len(value));
+            }
+            for content in &text.texts {
+                if content.len() > limits.max_label_bytes {
+                    return Err(format!(
+                        "facet header text length {} bytes exceeds limit {}",
+                        content.len(),
+                        limits.max_label_bytes
+                    ));
+                }
+                budget.text_bytes = budget
+                    .text_bytes
+                    .saturating_add(content.len().saturating_mul(draws));
+            }
+            let lines = text.texts.len().saturating_mul(draws);
+            budget.lines = budget.lines.saturating_add(lines);
+            budget.font_attribute_bytes = budget
+                .font_attribute_bytes
+                .saturating_add(attribute_bytes.saturating_mul(lines));
+        }
+    }
+    Ok(budget)
 }
 
 /// Check the text and fonts of a title and its subtitle.
