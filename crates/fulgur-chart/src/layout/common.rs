@@ -5077,6 +5077,53 @@ pub fn chartjs_point_marker(
     }
 }
 
+/// Turn the primitives of a point marker by `degrees` around its center.
+///
+/// Markers are circles, lines and paths of absolute `M`, `L`, `C` and `Z` commands.
+pub(super) fn rotate_marker(items: &mut [Prim], cx: f64, cy: f64, degrees: f64) {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let turn = |x: f64, y: f64| {
+        let (dx, dy) = (x - cx, y - cy);
+        (cx + dx * cos - dy * sin, cy + dx * sin + dy * cos)
+    };
+    for item in items {
+        match item {
+            Prim::Line { x1, y1, x2, y2, .. } => {
+                (*x1, *y1) = turn(*x1, *y1);
+                (*x2, *y2) = turn(*x2, *y2);
+            }
+            Prim::Path { d, .. } => {
+                let mut turned = String::with_capacity(d.len());
+                let mut x = None;
+                for token in d.split(' ') {
+                    let number = token.parse::<f64>().ok();
+                    match (number, x.take()) {
+                        (Some(number), None) => {
+                            x = Some(number);
+                            continue;
+                        }
+                        (Some(y), Some(known_x)) => {
+                            let (x, y) = turn(known_x, y);
+                            push_token(&mut turned, &fmt_num(x));
+                            push_token(&mut turned, &fmt_num(y));
+                        }
+                        (None, _) => push_token(&mut turned, token),
+                    }
+                }
+                *d = turned;
+            }
+            _ => {}
+        }
+    }
+}
+
+fn push_token(path: &mut String, token: &str) {
+    if !path.is_empty() {
+        path.push(' ');
+    }
+    path.push_str(token);
+}
+
 /// Add one Chart.js dataset marker centered at `(cx, cy)` with radius `r`.
 #[allow(clippy::too_many_arguments)]
 pub fn dataset_point_marker(

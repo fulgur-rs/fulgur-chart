@@ -3,7 +3,8 @@
 //! The scatter layout draws numeric positions. A nominal or ordinal `x` / `y` becomes a
 //! point scale: each record's value is replaced by its category index, and the axis
 //! labels those indexes (padding 0.5, as Vega-Lite's point scale). A temporal `x` / `y`
-//! becomes a time axis over the records' Unix milliseconds.
+//! becomes a time axis over the records' Unix milliseconds. A binned `x` / `y` draws each
+//! record in the middle of its bin, on an axis from the first bin to the last.
 
 use std::collections::HashMap;
 
@@ -23,7 +24,86 @@ pub(super) struct PointAxes {
 enum PointAxis {
     Discrete(Vec<String>),
     Temporal,
+    Binned {
+        bins: Bins,
+        /// `bin` cut them here, rather than the data itself.
+        derived: bool,
+    },
 }
+
+/// The bins of a channel, as far as records are in them.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Bins {
+    pub(super) extent: (f64, f64),
+    /// The smallest bin.
+    pub(super) step: Option<f64>,
+}
+
+impl Bins {
+    pub(super) fn of<'a>(
+        records: impl Iterator<Item = &'a Map<String, Value>>,
+        start: &str,
+        end: &str,
+    ) -> Option<Self> {
+        let mut bins: Option<Self> = None;
+        for record in records {
+            let [Some(start), Some(end)] =
+                [start, end].map(|field| record.get(field).and_then(Value::as_f64))
+            else {
+                continue;
+            };
+            let (low, high) = (start.min(end), start.max(end));
+            let width = Some(high - low).filter(|width| *width > 0.0);
+            let known = bins.get_or_insert(Self {
+                extent: (low, high),
+                step: width,
+            });
+            known.extent = (known.extent.0.min(low), known.extent.1.max(high));
+            known.step = match (known.step, width) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+        }
+        bins
+    }
+}
+
+/// The ends of a channel with `bin: "binned"`: its field and that of the second channel.
+fn bin_ends<'a>(encoding: &'a Map<String, Value>, channel: &str) -> Option<(&'a str, &'a str)> {
+    let start = encoding.get(channel)?.as_object()?;
+    let end = encoding.get(&format!("{channel}2"))?.as_object()?;
+    (start.get("bin")?.as_str()? == "binned")
+        .then_some((start.get("field")?.as_str()?, end.get("field")?.as_str()?))
+}
+
+/// Forget the bins of a point-like unit, for the strict check of composed views.
+pub(in crate::frontend) fn strip_bins(value: &mut Value) {
+    let is_point = value
+        .as_object()
+        .and_then(super::read_mark_name)
+        .is_some_and(|mark| BINNED_MARKS.contains(&mark));
+    let Some(encoding) = value
+        .get_mut("encoding")
+        .and_then(Value::as_object_mut)
+        .filter(|_| is_point)
+    else {
+        return;
+    };
+    for channel in ["x", "y"] {
+        if bin_ends(encoding, channel).is_some() {
+            forget_bin(encoding, channel);
+        }
+    }
+}
+
+fn forget_bin(encoding: &mut Map<String, Value>, channel: &str) {
+    encoding.remove(&format!("{channel}2"));
+    if let Some(definition) = encoding.get_mut(channel).and_then(Value::as_object_mut) {
+        definition.remove("bin");
+    }
+}
+
+const BINNED_MARKS: [&str; 3] = ["point", "circle", "square"];
 
 /// Rewrite the discrete and temporal `x` / `y` channels of a point-like unit into the
 /// numeric positions the scatter layout draws.
@@ -42,7 +122,18 @@ pub(super) fn take_point_axes(
     };
     let orders = sort::CategoryOrders::from_encoding(encoding, None)?;
     let mut plans = Vec::new();
+    let mut binned = Vec::new();
     for channel in ["x", "y"] {
+        if super::read_mark_name(top).is_some_and(|mark| BINNED_MARKS.contains(&mark))
+            && let Some((start, end)) = bin_ends(encoding, channel)
+        {
+            let derived = encoding[channel]
+                .as_object()
+                .zip(encoding[&format!("{channel}2")].as_object())
+                .is_some_and(|(start, end)| super::bin::is_derived_end(start, end));
+            binned.push((channel, start.to_owned(), end.to_owned(), derived));
+            continue;
+        }
         let Some(definition) = encoding.get(channel).and_then(Value::as_object) else {
             continue;
         };
@@ -58,7 +149,7 @@ pub(super) fn take_point_axes(
             _ => {}
         }
     }
-    if plans.is_empty() {
+    if plans.is_empty() && binned.is_empty() {
         return Ok(PointAxes::default());
     }
 
@@ -72,6 +163,17 @@ pub(super) fn take_point_axes(
     };
     let mut axes = PointAxes::default();
     let mut rewrites: Vec<(&str, String, String, Rewrite)> = Vec::new();
+    for (channel, start, end, derived) in binned {
+        let target = synthetic_field(&records, channel);
+        if let Some(bins) = Bins::of(records.iter(), &start, &end) {
+            let axis = PointAxis::Binned { bins, derived };
+            match channel {
+                "x" => axes.x = Some(axis),
+                _ => axes.y = Some(axis),
+            }
+        }
+        rewrites.push((channel, start, target, Rewrite::Middle(end)));
+    }
     for (channel, field, discrete) in plans {
         // Write positions to a field of their own: `color`, `text` or the other position
         // channel may read the same field and must still see the original values.
@@ -119,6 +221,10 @@ pub(super) fn take_point_axes(
                         let label = super::field_category(row, Some(field.as_str()));
                         indexes.get(label.as_str()).map(|index| *index as f64)
                     }
+                    Rewrite::Middle(end) => value
+                        .as_f64()
+                        .zip(row.get(end.as_str()).and_then(Value::as_f64))
+                        .map(|(start, end)| start / 2.0 + end / 2.0),
                     Rewrite::Millis => Some(temporal_millis(&value, field, row_index)?),
                 };
                 if let Some(number) = number.and_then(serde_json::Number::from_f64) {
@@ -128,7 +234,10 @@ pub(super) fn take_point_axes(
         }
     }
     if let Some(Value::Object(encoding)) = top.get_mut("encoding") {
-        for (channel, _, target, _) in &rewrites {
+        for (channel, _, target, rewrite) in &rewrites {
+            if matches!(rewrite, Rewrite::Middle(_)) {
+                forget_bin(encoding, channel);
+            }
             if let Some(Value::Object(definition)) = encoding.get_mut(*channel) {
                 definition.insert("field".into(), Value::from(target.as_str()));
                 definition.insert("type".into(), Value::from("quantitative"));
@@ -152,6 +261,8 @@ fn synthetic_field(records: &[Map<String, Value>], channel: &str) -> String {
 enum Rewrite {
     /// Category label to its index on the point scale.
     Index(HashMap<String, usize>),
+    /// The middle between this value and that of the named field.
+    Middle(String),
     Millis,
 }
 
@@ -163,11 +274,21 @@ fn temporal_millis(value: &Value, field: &str, row: usize) -> Result<f64, String
 
 impl PointAxes {
     /// Label the rewritten axes of the parsed chart.
-    pub(super) fn apply(self, spec: &mut ChartSpec) {
-        for (axis, plan) in [(&mut spec.x_axis, self.x), (&mut spec.y_axis, self.y)] {
+    pub(super) fn apply(&mut self, spec: &mut ChartSpec) {
+        for (axis, plan) in [
+            (&mut spec.x_axis, &mut self.x),
+            (&mut spec.y_axis, &mut self.y),
+        ] {
             match plan {
+                Some(PointAxis::Binned { bins, .. }) => {
+                    axis.begin_at_zero = false;
+                    axis.min = Some(bins.extent.0);
+                    axis.max = Some(bins.extent.1);
+                    // Like Vega-Lite's axis.tickMinStep.
+                    axis.ticks.step_size = bins.step;
+                }
                 Some(PointAxis::Discrete(labels)) => {
-                    axis.ticks.point_labels = labels;
+                    axis.ticks.point_labels = std::mem::take(labels);
                     axis.begin_at_zero = false;
                     axis.min = None;
                     axis.max = None;
@@ -180,6 +301,19 @@ impl PointAxes {
                     axis.begin_at_zero = false;
                 }
                 None => {}
+            }
+        }
+    }
+
+    /// Finish binned axes after the look of the axes: they have no grid, and their labels
+    /// are as precise as bins need.
+    pub(super) fn finish(&self, spec: &mut ChartSpec) {
+        for (axis, plan) in [(&mut spec.x_axis, &self.x), (&mut spec.y_axis, &self.y)] {
+            if let Some(PointAxis::Binned { derived, .. }) = plan {
+                axis.grid.display = false;
+                if let Some(vega) = axis.ticks.vega.as_mut() {
+                    vega.binned = *derived;
+                }
             }
         }
     }

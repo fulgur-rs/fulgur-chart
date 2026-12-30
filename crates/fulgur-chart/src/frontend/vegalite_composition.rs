@@ -81,6 +81,8 @@ pub(super) struct VegaUnitScaleOverrides {
     pub(super) opacity_numeric_domain: Option<(f64, f64)>,
     /// The default colors of the unit's color field.
     pub(super) color_range: ColorRange,
+    /// The steps between categories on x and y.
+    pub(super) steps: Option<(f64, f64)>,
 }
 
 impl VegaUnitScaleOverrides {
@@ -1751,6 +1753,7 @@ fn parse_resolved_node(
                     .get(&unit.path)
                     .copied()
                     .unwrap_or_else(|| unit.legends.color_range()),
+                steps: Some(view.steps),
                 ..VegaUnitScaleOverrides::from_domains(&leaf_scales)
             };
             let mark_style = super::vegalite::mark::take_mark_style(&mut effective)
@@ -1762,7 +1765,7 @@ fn parse_resolved_node(
                 &unit.path,
             )
             .map_err(|error| prefix_path(&unit.path, error))?;
-            let mut spec = super::vegalite::parse_unit_value_with_overrides(
+            let (mut spec, records) = super::vegalite::parse_unit_value_with_overrides(
                 &mut effective,
                 strict,
                 limits,
@@ -1780,7 +1783,7 @@ fn parse_resolved_node(
                 &unit.legends,
             )
             .map_err(|error| prefix_path(&unit.path, error))?;
-            super::vegalite::mark::apply_mark_style(&mut spec, mark_style);
+            super::vegalite::mark::apply_mark_style(&mut spec, mark_style, &records);
             super::vegalite::stack_order::apply_stack_order(&mut spec, order);
             let color_domain = match &leaf_scales.color {
                 Some(crate::ir::VegaScaleDomain::Categories(categories)) => {
@@ -2696,13 +2699,18 @@ fn parsed_leaf_domains(spec: &crate::ir::ChartSpec) -> crate::ir::VegaLeafScaleD
                 &spec.x_axis,
                 spec.series
                     .iter()
-                    .flat_map(|series| series.points.iter().map(|point| point.x)),
+                    .flat_map(|series| series.points.iter().map(|point| point.x))
+                    // The bins of a binned axis reach past the points in their middles.
+                    .chain(spec.x_axis.min)
+                    .chain(spec.x_axis.max),
             );
             domains.y = point_position_domain(
                 &spec.y_axis,
                 spec.series
                     .iter()
-                    .flat_map(|series| series.points.iter().map(|point| point.y)),
+                    .flat_map(|series| series.points.iter().map(|point| point.y))
+                    .chain(spec.y_axis.min)
+                    .chain(spec.y_axis.max),
             );
         }
         ChartKind::VegaText(data) => {
@@ -3590,6 +3598,9 @@ fn expand_node(
                 path,
             )
             .map_err(|error| prefix_path(path, error))?;
+            super::vegalite::channels::strip_channels(&mut checked)
+                .map_err(|error| prefix_path(path, error))?;
+            super::vegalite::point_scale::strip_bins(&mut checked);
             super::vegalite::check_unknown_value(&checked)
                 .map_err(|error| prefix_path(path, error))?;
         }
@@ -4365,6 +4376,7 @@ mod tests {
             size_numeric_domain: Some((0.0, 10.0)),
             opacity_numeric_domain: None,
             color_range: Default::default(),
+            steps: None,
         };
         let parsed = crate::frontend::vegalite::parse_unit_value_with_overrides(
             &mut value,
@@ -4377,12 +4389,12 @@ mod tests {
         .expect("unit parser accepts resolved scale domains");
         let expected_red = crate::palette::VEGALITE_PALETTE[0];
         let expected_blue = crate::palette::VEGALITE_PALETTE[1];
-        assert_eq!(parsed.series[0].name, "blue");
-        assert_eq!(parsed.series[0].fill[0], expected_blue);
-        assert_eq!(parsed.series[1].name, "red");
-        assert_eq!(parsed.series[1].fill[0], expected_red);
+        assert_eq!(parsed.0.series[0].name, "blue");
+        assert_eq!(parsed.0.series[0].fill[0], expected_blue);
+        assert_eq!(parsed.0.series[1].name, "red");
+        assert_eq!(parsed.0.series[1].fill[0], expected_red);
         let expected_radius = 361f64.sqrt() / 2.0;
-        assert!((parsed.series[0].points[0].r.unwrap() - expected_radius).abs() < 1e-12);
+        assert!((parsed.0.series[0].points[0].r.unwrap() - expected_radius).abs() < 1e-12);
     }
 
     #[test]
@@ -4414,7 +4426,7 @@ mod tests {
             "",
         )
         .expect("tick leaf accepts resolved shared scale domains");
-        let crate::ir::ChartKind::VegaTick(data) = parsed.kind else {
+        let crate::ir::ChartKind::VegaTick(data) = parsed.0.kind else {
             panic!("tick leaf did not normalize to VegaTick")
         };
 
@@ -4447,6 +4459,7 @@ mod tests {
             size_numeric_domain: None,
             opacity_numeric_domain: None,
             color_range: Default::default(),
+            steps: None,
         };
         let parsed = crate::frontend::vegalite::parse_unit_value_with_overrides(
             &mut value,
@@ -4457,7 +4470,7 @@ mod tests {
             "",
         )
         .expect("resolved rect scale is accepted");
-        let crate::ir::ChartKind::VegaRect { cells, .. } = parsed.kind else {
+        let crate::ir::ChartKind::VegaRect { cells, .. } = parsed.0.kind else {
             panic!("rect mark should parse as VegaRect")
         };
         assert_eq!(

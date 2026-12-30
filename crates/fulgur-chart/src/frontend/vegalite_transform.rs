@@ -129,6 +129,56 @@ struct Context {
     meter: Meter,
 }
 
+/// The tests of `condition`s, which are the predicates of `filter`.
+pub(super) struct Tests {
+    context: Context,
+    compiled: Vec<Predicate>,
+}
+
+impl Tests {
+    pub(super) fn new(strict: bool) -> Self {
+        Self {
+            context: Context {
+                strict,
+                meter: Meter::new(),
+            },
+            compiled: Vec::new(),
+        }
+    }
+
+    /// Add a test, and return the index to run it by.
+    pub(super) fn add(&mut self, test: &Value, path: &str) -> Result<usize, String> {
+        self.compiled
+            .push(self.context.compile_predicate(test, path, 0)?);
+        Ok(self.compiled.len() - 1)
+    }
+
+    /// The results of every test on `record`, whose `dates` are fields that Vega-Lite reads
+    /// as dates.
+    pub(super) fn run(
+        &self,
+        record: &Map<String, Value>,
+        dates: &[Rc<str>],
+    ) -> Result<Vec<bool>, String> {
+        let meter = &self.context.meter;
+        meter.charge(record.len())?;
+        meter.allocate(object_bytes(record))?;
+        let mut datum = Record {
+            base: Rc::new(record.clone()),
+            changes: Vec::new(),
+        };
+        for field in dates {
+            let value = datum.get(field, meter)?;
+            let date = Parse::Date { encoded: true }.convert(&value, meter)?;
+            datum.set(field, date, true, meter)?;
+        }
+        self.compiled
+            .iter()
+            .map(|test| test.test(&datum, meter))
+            .collect()
+    }
+}
+
 type Encodings = Vec<Map<String, Value>>;
 
 /// Whether `node` or a view in it has a transform step to apply.

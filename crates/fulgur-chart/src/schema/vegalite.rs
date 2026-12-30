@@ -901,6 +901,9 @@ pub struct VlPointMeasureChannel {
     /// Must be "quantitative" when `aggregate` or `scale` is set.
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<String>,
+    /// Draws the records in the middle of their bin.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bin: Option<VlBin>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub aggregate: Option<VlAggregate>,
     /// Quantitative position scale (see [`VlPositionScale`]).
@@ -1883,6 +1886,13 @@ pub struct MarkPointObject {
     /// Interactive tooltip; accepted and ignored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tooltip: Option<serde_json::Value>,
+    /// Area of the symbol in square pixels, 30 by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 100000000.0))]
+    pub size: Option<f64>,
+    /// Turn of the symbol in degrees, clockwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub angle: Option<f64>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -1954,6 +1964,13 @@ pub struct MarkCircleObject {
     /// Interactive tooltip; accepted and ignored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tooltip: Option<serde_json::Value>,
+    /// Area of the symbol in square pixels, 30 by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 100000000.0))]
+    pub size: Option<f64>,
+    /// Turn of the symbol in degrees, clockwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub angle: Option<f64>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2025,6 +2042,13 @@ pub struct MarkSquareObject {
     /// Interactive tooltip; accepted and ignored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tooltip: Option<serde_json::Value>,
+    /// Area of the symbol in square pixels, 30 by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 100000000.0))]
+    pub size: Option<f64>,
+    /// Turn of the symbol in degrees, clockwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub angle: Option<f64>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -3735,7 +3759,7 @@ pub struct VlBarEncoding {
     pub x: VlMeasure<VlBarMeasureChannel, VlBarCountChannel>,
     pub y: VlMeasure<VlBarMeasureChannel, VlBarCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlFieldOrValue<VlLegendColorChannel, VlColorValueDef>>,
+    pub color: Option<VlMarkColor>,
     /// Grouped bars: splits each x band by this field (vertical bars).
     #[serde(rename = "xOffset", skip_serializing_if = "Option::is_none")]
     pub x_offset: Option<VlChannel>,
@@ -3743,11 +3767,11 @@ pub struct VlBarEncoding {
     #[serde(rename = "yOffset", skip_serializing_if = "Option::is_none")]
     pub y_offset: Option<VlChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub fill: Option<VlColorValueDef>,
+    pub fill: Option<VlMarkColor>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub opacity: Option<VlUnitValueDef>,
+    pub opacity: Option<VlConditionalNumber>,
     #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
-    pub fill_opacity: Option<VlUnitValueDef>,
+    pub fill_opacity: Option<VlConditionalNumber>,
     /// Stack order: must name the `color` field (see [`VlOrderChannel`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub order: Option<VlOrderChannel>,
@@ -4923,6 +4947,9 @@ pub struct VlTextColorChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub legend: Option<Option<Box<VlLegend>>>,
+    /// Constants for the records that pass a test.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub condition: Option<VlConditions>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -4937,6 +4964,9 @@ pub struct VlTextValueChannel {
     pub value: Option<serde_json::Value>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<String>,
+    /// Constants for the records that pass a test.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub condition: Option<VlConditions>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -4944,26 +4974,35 @@ pub struct VlTextValueChannel {
 pub struct VlPointEncoding {
     pub x: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
     pub y: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
+    /// The ends of the bins of `x` with `bin: "binned"`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlFieldOrValue<VlLegendColorChannel, VlColorValueDef>>,
+    pub x2: Option<VlErrorAxisChannel>,
+    /// The ends of the bins of `y` with `bin: "binned"`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub size: Option<VlPointSizeChannel>,
+    pub y2: Option<VlErrorAxisChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub fill: Option<VlColorValueDef>,
+    pub color: Option<VlMarkColor>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub stroke: Option<VlColorValueDef>,
+    pub size: Option<VlNumberChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub opacity: Option<VlUnitValueDef>,
+    pub fill: Option<VlMarkColor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<VlMarkColor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<VlNumberChannel>,
     #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
-    pub fill_opacity: Option<VlUnitValueDef>,
+    pub fill_opacity: Option<VlNumberChannel>,
     #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
-    pub stroke_opacity: Option<VlUnitValueDef>,
+    pub stroke_opacity: Option<VlNumberChannel>,
     #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
-    pub stroke_width: Option<VlStrokeWidthValueDef>,
+    pub stroke_width: Option<VlNumberChannel>,
     /// Point symbol: a field gives each series a symbol from the default range, with a
     /// legend; a value sets one symbol for every point.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shape: Option<VlFieldOrValue<VlDiscreteFieldChannel, VlShapeValueDef>>,
+    /// Turn of the symbol in degrees, clockwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub angle: Option<VlNumberChannel>,
 }
 
 /// A constant `encoding.shape`.
@@ -4987,30 +5026,199 @@ pub enum VlSymbol {
     TriangleRight,
 }
 
-/// Quantitative point/square size channel. Omitted `type` is inferred from the data.
+/// The color of a mark: a field, a constant, or constants for the records that pass a test.
+pub type VlMarkColor =
+    VlFieldOrValue<VlFieldOrValue<VlLegendColorChannel, VlColorValueDef>, VlConditionalColor>;
+
+/// A color with a `condition`, over a field, a constant or the color of the mark.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-// A non-null `timeUnit` defaults `type` to temporal, which this channel does not take,
-// so the schema asks for an explicit `type` with it.
 #[schemars(extend(
-    "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
-    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
+    "not" = {"required": ["field", "value"]},
+    "dependentRequired" = {"type": ["field"], "timeUnit": ["field"], "sort": ["field"], "legend": ["field"]}
 ))]
-pub struct VlPointSizeChannel {
-    /// Name of the numeric field mapped to point area.
-    pub field: String,
+pub struct VlConditionalColor {
+    pub condition: VlConditions,
+    /// `null` paints nothing.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub value: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
     /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
     #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
     pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
-    pub field_type: Option<VlQuantitativeType>,
-    /// Size legend: `null` hides it (see [`VlLegend`]).
+    pub field_type: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_sort",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sort: Option<VlSort>,
     #[serde(
         default,
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
     pub legend: Option<Option<Box<VlLegend>>>,
+}
+
+/// An opacity with an optional `condition`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(extend("anyOf" = [{"required": ["value"]}, {"required": ["condition"]}]))]
+pub struct VlConditionalNumber {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub value: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub condition: Option<VlConditions>,
+}
+
+/// `condition`: one or more tests; the first that holds decides.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlConditions {
+    One(Box<VlCondition>),
+    Many(Vec<VlCondition>),
+}
+
+/// What a channel becomes for the records that pass `test`: a constant or a field.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(extend("oneOf" = [
+    {"required": ["value"]}, {"required": ["field"]}, {"required": ["aggregate"]}
+]))]
+pub struct VlCondition {
+    pub test: VlPredicate,
+    #[serde(
+        default,
+        deserialize_with = "super::chartjs::deserialize_optional_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub value: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aggregate: Option<VlAggregate>,
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_sort",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sort: Option<VlSort>,
+    /// The scale of a channel of numbers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale: Option<VlNumberScale>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub legend: Option<Option<Box<VlLegend>>>,
+}
+
+/// A channel of numbers on point, circle and square marks: `size` (square pixels),
+/// `opacity`, `fillOpacity`, `strokeOpacity`, `strokeWidth` (pixels) or `angle` (degrees).
+/// It holds a quantitative field, an aggregate or a constant, and may have a `condition`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+// A non-null `timeUnit` defaults `type` to temporal, which this channel does not take,
+// so the schema asks for an explicit `type` with it.
+#[schemars(extend(
+    "anyOf" = [
+        {"required": ["field"]}, {"required": ["aggregate"]},
+        {"required": ["value"]}, {"required": ["condition"]}
+    ],
+    "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
+    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
+))]
+pub struct VlNumberChannel {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aggregate: Option<VlAggregate>,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlQuantitativeType>,
+    /// `null` uses the numbers of the field as they are.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scale: Option<Option<VlNumberScale>>,
+    /// Legend of `size`, `opacity` or `strokeWidth`: `null` hides it (see [`VlLegend`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub legend: Option<Option<Box<VlLegend>>>,
+    /// Legend title: a string, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub condition: Option<VlConditions>,
+}
+
+/// The `scale` of a channel of numbers.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VlNumberScale {
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub scale_type: Option<VlNumberScaleType>,
+    /// The exponent of a `pow` scale, 1 by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(max = 100.0), extend("exclusiveMinimum" = 0))]
+    pub exponent: Option<f64>,
+    /// Two or more sorted numbers. The extent of the data (from zero for `size`) by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 2))]
+    pub domain: Option<Vec<f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub domain_min: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub domain_max: Option<f64>,
+    /// Two or more numbers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 2))]
+    pub range: Option<Vec<f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub range_min: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub range_max: Option<f64>,
+    /// Whether the domain includes zero.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zero: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clamp: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reverse: Option<bool>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlNumberScaleType {
+    Linear,
+    Sqrt,
+    Pow,
 }
 
 // ────────────────────────────────────────────────
@@ -5063,20 +5271,31 @@ pub struct VlCircleSpec {
 pub struct VlCircleEncoding {
     pub x: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
     pub y: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
+    /// The ends of the bins of `x` with `bin: "binned"`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlFieldOrValue<VlLegendColorChannel, VlColorValueDef>>,
+    pub x2: Option<VlErrorAxisChannel>,
+    /// The ends of the bins of `y` with `bin: "binned"`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub fill: Option<VlColorValueDef>,
+    pub y2: Option<VlErrorAxisChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub stroke: Option<VlColorValueDef>,
+    pub color: Option<VlMarkColor>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub opacity: Option<VlUnitValueDef>,
+    pub size: Option<VlNumberChannel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<VlMarkColor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<VlMarkColor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<VlNumberChannel>,
     #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
-    pub fill_opacity: Option<VlUnitValueDef>,
+    pub fill_opacity: Option<VlNumberChannel>,
     #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
-    pub stroke_opacity: Option<VlUnitValueDef>,
+    pub stroke_opacity: Option<VlNumberChannel>,
     #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
-    pub stroke_width: Option<VlStrokeWidthValueDef>,
+    pub stroke_width: Option<VlNumberChannel>,
+    /// Turn of the symbol in degrees, clockwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub angle: Option<VlNumberChannel>,
 }
 
 // ────────────────────────────────────────────────
@@ -5125,22 +5344,31 @@ pub struct VlSquareSpec {
 pub struct VlSquareEncoding {
     pub x: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
     pub y: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
+    /// The ends of the bins of `x` with `bin: "binned"`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlFieldOrValue<VlLegendColorChannel, VlColorValueDef>>,
+    pub x2: Option<VlErrorAxisChannel>,
+    /// The ends of the bins of `y` with `bin: "binned"`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub size: Option<VlPointSizeChannel>,
+    pub y2: Option<VlErrorAxisChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub fill: Option<VlColorValueDef>,
+    pub color: Option<VlMarkColor>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub stroke: Option<VlColorValueDef>,
+    pub size: Option<VlNumberChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub opacity: Option<VlUnitValueDef>,
+    pub fill: Option<VlMarkColor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<VlMarkColor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<VlNumberChannel>,
     #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
-    pub fill_opacity: Option<VlUnitValueDef>,
+    pub fill_opacity: Option<VlNumberChannel>,
     #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
-    pub stroke_opacity: Option<VlUnitValueDef>,
+    pub stroke_opacity: Option<VlNumberChannel>,
     #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
-    pub stroke_width: Option<VlStrokeWidthValueDef>,
+    pub stroke_width: Option<VlNumberChannel>,
+    /// Turn of the symbol in degrees, clockwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub angle: Option<VlNumberChannel>,
 }
 
 // ────────────────────────────────────────────────
@@ -5730,6 +5958,9 @@ pub struct VlRectColorQuantitativeChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub legend: Option<Option<Box<VlLegend>>>,
+    /// Constant colors for the records that pass a test.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub condition: Option<VlConditions>,
 }
 
 /// rect の color チャネル (categorical variant)。
@@ -5759,6 +5990,9 @@ pub struct VlRectColorCategoricalChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub legend: Option<Option<Box<VlLegend>>>,
+    /// Constant colors for the records that pass a test.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub condition: Option<VlConditions>,
 }
 
 /// rect の color チャネル。

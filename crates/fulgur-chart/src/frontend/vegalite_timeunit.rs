@@ -214,6 +214,30 @@ impl TimeUnit {
         Some(PrimitiveDateTime::new(date, time))
     }
 
+    /// Turn the names of days or months in a `sort` into the labels of this unit.
+    fn write_labels(&self, order: &mut [Value]) {
+        let title = self.title();
+        for value in order {
+            let Some(name) = value.as_str() else {
+                continue;
+            };
+            let label = match title.as_str() {
+                "day" => WEEKDAYS
+                    .into_iter()
+                    .find(|day| names_label(name, &day.to_string()))
+                    .map(weekday_abbreviation),
+                "month" => (1..=12)
+                    .filter_map(|month| Month::try_from(month).ok())
+                    .find(|month| names_label(name, &month.to_string()))
+                    .map(month_abbreviation),
+                _ => None,
+            };
+            if let Some(label) = label {
+                *value = Value::from(label);
+            }
+        }
+    }
+
     /// Discrete label of a truncated timestamp, following Vega-Lite's default time
     /// unit format (`%b %d, %Y`, `Q%q %Y`, `%a`, `%H:%M` ...).
     fn label(&self, value: PrimitiveDateTime) -> String {
@@ -251,6 +275,12 @@ impl TimeUnit {
         let mut time = String::new();
         if self.has(Part::Hours) {
             time.push_str(&format!("{:02}", value.hour()));
+            // Vega shows an hour on its own as a time of day.
+            if !self.has(Part::Minutes) {
+                time.push_str(":00");
+            }
+        } else if self.has(Part::Minutes) {
+            time.push_str("00");
         }
         if self.has(Part::Minutes) {
             if !time.is_empty() {
@@ -259,15 +289,11 @@ impl TimeUnit {
             time.push_str(&format!("{:02}", value.minute()));
         }
         if self.has(Part::Seconds) {
-            if !time.is_empty() {
-                time.push(':');
-            }
+            time.push(':');
             time.push_str(&format!("{:02}", value.second()));
         }
         if self.has(Part::Milliseconds) {
-            if !time.is_empty() {
-                time.push('.');
-            }
+            time.push('.');
             time.push_str(&format!("{:03}", value.millisecond()));
         }
 
@@ -278,6 +304,24 @@ impl TimeUnit {
         }
     }
 }
+
+/// Whether `name` spells `label` in full or by its first three letters, in any case.
+fn names_label(name: &str, full: &str) -> bool {
+    name.eq_ignore_ascii_case(full)
+        || full
+            .get(..3)
+            .is_some_and(|label| name.eq_ignore_ascii_case(label))
+}
+
+const WEEKDAYS: [Weekday; 7] = [
+    Weekday::Monday,
+    Weekday::Tuesday,
+    Weekday::Wednesday,
+    Weekday::Thursday,
+    Weekday::Friday,
+    Weekday::Saturday,
+    Weekday::Sunday,
+];
 
 fn weekday_abbreviation(weekday: Weekday) -> &'static str {
     match weekday {
@@ -820,6 +864,9 @@ fn collect_time_units(
                 _ => Encoded::Timestamp,
             };
             let discrete = encoded == Encoded::Label;
+            if discrete && let Some(Value::Array(order)) = channel.get_mut("sort") {
+                unit.write_labels(order);
+            }
             // Whether the marks that draw this channel honour `sort` is settled once
             // the whole tree is known (see `sortable_leaves`).
             let sortable = SORTABLE_CHANNELS.contains(&channel_name.as_str());
@@ -1097,10 +1144,13 @@ mod tests {
             ("monthdate", "Aug 09"),
             ("date", "09"),
             ("day", "Mon"),
-            ("hours", "07"),
+            ("hours", "07:00"),
+            ("minutes", "00:05"),
+            ("seconds", ":03"),
+            ("milliseconds", ".004"),
             ("hoursminutes", "07:05"),
-            ("yearmonthdatehours", "Aug 09, 2021 07"),
-            ("minutesseconds", "05:03"),
+            ("yearmonthdatehours", "Aug 09, 2021 07:00"),
+            ("minutesseconds", "00:05:03"),
         ];
         for (raw, expected) in cases {
             let unit = unit(raw);

@@ -170,7 +170,17 @@ impl<'a> Encoding<'_, 'a> {
 
 /// Channels a static image does not show. An aggregate or a bin on them still groups the
 /// drawn records.
-const UNDRAWN_CHANNELS: [&str; 4] = ["tooltip", "href", "description", "key"];
+pub(super) const UNDRAWN_CHANNELS: [&str; 4] = ["tooltip", "href", "description", "key"];
+
+/// Whether `definition` takes `channel` of `mark` from the data in a way that is not drawn.
+fn is_ignored(mark: &str, channel: &str, definition: &Value) -> bool {
+    let Some(object) = definition.as_object() else {
+        return is_data_driven(definition);
+    };
+    (has_field(object) && !super::channels::takes_field(mark, channel))
+        || object.get("datum").is_some_and(|datum| !datum.is_null())
+        || (has_data_condition(object) && !super::channels::takes_condition(mark, channel))
+}
 
 /// Whether `key` of a channel definition spells out its default.
 fn says_nothing(key: &str, value: &Value) -> bool {
@@ -245,7 +255,7 @@ fn check_unit(
         let Some(definition) = encoding.channel(channel) else {
             continue;
         };
-        if is_data_driven(definition)
+        if is_ignored(mark, channel, definition)
             && !(channel == "order" && orders_by_position(encoding, definition))
         {
             return Err((
@@ -263,7 +273,10 @@ fn check_unit(
             continue;
         }
         for (key, dropped) in [
-            ("condition", has_data_condition(definition)),
+            (
+                "condition",
+                has_data_condition(definition) && !super::channels::takes_condition(mark, channel),
+            ),
             (
                 "datum",
                 definition.get("datum").is_some_and(|v| !v.is_null()),
@@ -304,8 +317,7 @@ fn dropped_channels(mark: &str) -> impl Iterator<Item = &'static str> {
         "trail" => &["strokeWidth", "order"],
         "area" | "rect" | "arc" => &["strokeWidth"],
         "point" => &["strokeWidth", "strokeDash", "angle"],
-        "circle" => &["size", "strokeWidth", "strokeDash"],
-        "square" => &["strokeWidth", "strokeDash", "angle"],
+        "circle" | "square" => &["strokeWidth", "strokeDash", "angle"],
         _ => &[],
     };
     ["fill", "stroke", "opacity", "fillOpacity", "strokeOpacity"]

@@ -36,10 +36,14 @@ mod axis_defaults;
 pub(super) mod axis_titles;
 #[path = "vegalite_bin.rs"]
 mod bin;
+#[path = "vegalite_channels.rs"]
+pub(super) mod channels;
 #[path = "vegalite_color_range.rs"]
 pub(super) mod color_range;
 #[path = "vegalite_composed_legends.rs"]
 pub(super) mod composed_legends;
+#[path = "vegalite_condition.rs"]
+mod condition;
 #[path = "vegalite_data.rs"]
 pub mod data;
 #[path = "vegalite_detail.rs"]
@@ -69,7 +73,7 @@ pub(super) mod missing;
 #[path = "vegalite_path.rs"]
 mod path;
 #[path = "vegalite_point_scale.rs"]
-mod point_scale;
+pub(super) mod point_scale;
 #[path = "vegalite_rule.rs"]
 mod rule;
 #[path = "vegalite_scale.rs"]
@@ -151,8 +155,13 @@ pub fn parse_value_with_limits(
     strict: bool,
     limits: &crate::guard::InputLimits,
 ) -> Result<ChartSpec, String> {
+    // Parameters in `condition`s are resolved, and conditional fields become the channel
+    // (vegalite_condition.rs).
+    condition::resolve_conditions(&mut value)?;
     // `filter` and `calculate` are applied to the data first (vegalite_transform.rs).
     transform::apply_transforms(&mut value, strict)?;
+    // A `fill` or `stroke` field that colors the mark is its `color` (vegalite_channels.rs).
+    channels::merge_paint_fields(&mut value);
     if !strict {
         // strict mode names these among the other unknown keys.
         ignored::reject_ignored_data(&value)?;
@@ -220,7 +229,14 @@ pub fn parse_value_with_limits(
     drop(drawn);
     let autosize = autosize::take_unit_autosize(&mut value, view_defaults, strict)?;
     view_size::write_view_size(&mut value, size);
-    let mut spec = parse_preprocessed_unit(value, strict, limits, &color_time_keys, &legends)?;
+    let mut spec = parse_preprocessed_unit(
+        value,
+        strict,
+        limits,
+        &color_time_keys,
+        &legends,
+        size.steps,
+    )?;
     view_size::apply_view_size(&mut spec, size);
     autosize::apply(&mut spec, autosize);
     Ok(spec)
@@ -233,6 +249,7 @@ fn parse_preprocessed_unit(
     limits: &crate::guard::InputLimits,
     color_time_keys: &timeunit::ColorTimeKeys,
     legends: &guides::LegendContext,
+    steps: (f64, f64),
 ) -> Result<ChartSpec, String> {
     // An arc under text layers comes here directly.
     mark::drop_overridden_color(&mut value);
@@ -286,9 +303,10 @@ fn parse_preprocessed_unit(
     let order = stack_order::take_stack_order(&mut value, strict, color_time_keys, "")?;
     let overrides = super::vegalite_composition::VegaUnitScaleOverrides {
         color_range: legends.color_range(),
+        steps: Some(steps),
         ..Default::default()
     };
-    let mut spec = parse_unit_value_with_overrides(
+    let (mut spec, records) = parse_unit_value_with_overrides(
         &mut value,
         strict,
         limits,
@@ -312,7 +330,7 @@ fn parse_preprocessed_unit(
     stroke_dash::apply_line_stroke(&mut spec, line_stroke.as_ref(), &series_names);
     shape::apply_shape(&mut spec, shape, &series_names);
     stack_order::apply_stack_order(&mut spec, order);
-    mark::apply_mark_style(&mut spec, mark_style);
+    mark::apply_mark_style(&mut spec, mark_style, &records);
     stroke_dash::apply_line_stroke_width(&mut spec, line_stroke.as_ref(), &series_names);
     guides::apply_legends(&mut spec, &legends, color_entries, legend_properties);
     view::apply_view_properties(&mut spec, view_properties);
@@ -454,7 +472,7 @@ pub(super) fn parse_unit_value_with_overrides(
     scale_overrides: &super::vegalite_composition::VegaUnitScaleOverrides,
     color_time_keys: &timeunit::ColorTimeKeys,
     leaf: &str,
-) -> Result<ChartSpec, String> {
+) -> Result<(ChartSpec, channels::RecordStyles), String> {
     // innerRadius / outerRadius / padAngle / cornerRadius on arc marks (vegalite_arc.rs).
     let mut arc_geometry = arc::take_arc_geometry(value, strict)?;
     if let Some(geometry) = &mut arc_geometry {
@@ -470,7 +488,8 @@ pub(super) fn parse_unit_value_with_overrides(
         .and_then(Value::as_object)
         .and_then(|encoding| channel_type(encoding, "x"))
         .is_some_and(|x_type| matches!(x_type, "temporal" | "quantitative"));
-    let mut spec = parse_unit_value_without_arc_geometry(value, strict, limits, scale_overrides)?;
+    let (mut spec, records) =
+        parse_unit_value_without_arc_geometry(value, strict, limits, scale_overrides, leaf)?;
     scale_overrides.color_range.recolor(
         &mut spec,
         scale_overrides.color_categories.as_deref(),
@@ -483,7 +502,7 @@ pub(super) fn parse_unit_value_with_overrides(
     }
     arc::apply_arc_geometry(&mut spec, arc_geometry)?;
     interpolate::apply_interpolation(&mut spec, curve);
-    Ok(spec)
+    Ok((spec, records))
 }
 
 fn parse_unit_value_without_arc_geometry(
@@ -491,20 +510,32 @@ fn parse_unit_value_without_arc_geometry(
     strict: bool,
     limits: &crate::guard::InputLimits,
     scale_overrides: &super::vegalite_composition::VegaUnitScaleOverrides,
-) -> Result<ChartSpec, String> {
+    leaf: &str,
+) -> Result<(ChartSpec, channels::RecordStyles), String> {
+    let mut records = channels::RecordStyles::default();
     if let Some(top) = value.as_object_mut() {
         resolve_drawn_records(top, limits.max_total_data_points)?;
+        // Looks that differ from record to record (vegalite_channels.rs).
+        let context = channels::ScaleContext {
+            size_domain: scale_overrides.size_numeric_domain,
+            opacity_domain: scale_overrides.opacity_numeric_domain,
+            steps: scale_overrides.steps.unwrap_or((20.0, 20.0)),
+            composed: !leaf.is_empty(),
+        };
+        records = channels::take_channels(top, strict, &context)?;
     }
     // Discrete / temporal positions on point marks (vegalite_point_scale.rs).
-    let point_axes = match value.as_object_mut() {
+    let mut point_axes = match value.as_object_mut() {
         Some(top) => point_scale::take_point_axes(top, limits)?,
         None => point_scale::PointAxes::default(),
     };
-    let mut spec = parse_unit_after_aggregate(value, strict, limits, scale_overrides)?;
+    let mut spec = parse_unit_after_aggregate(value, strict, limits, scale_overrides, &records)?;
+    records.place(&mut spec)?;
     point_axes.apply(&mut spec);
     axis_defaults::apply_axis_defaults(&mut spec);
     axis_defaults::apply_axis_look(&mut spec, value);
-    Ok(spec)
+    point_axes.finish(&mut spec);
+    Ok((spec, records))
 }
 
 fn parse_unit_after_aggregate(
@@ -512,6 +543,7 @@ fn parse_unit_after_aggregate(
     strict: bool,
     limits: &crate::guard::InputLimits,
     scale_overrides: &super::vegalite_composition::VegaUnitScaleOverrides,
+    records: &channels::RecordStyles,
 ) -> Result<ChartSpec, String> {
     let object = value
         .as_object()
@@ -537,7 +569,7 @@ fn parse_unit_after_aggregate(
     }
     if read_mark_name(object) == Some("text") {
         let top = value.as_object().expect("object checked above");
-        return text::parse_text_spec(top, strict, limits, scale_overrides);
+        return text::parse_text_spec(top, strict, limits, scale_overrides, records);
     }
     if object
         .get("layer")
@@ -649,8 +681,6 @@ fn parse_unit_after_aggregate(
     let offset_without_color = bar_offset_field.is_some() && explicit_color_field.is_none();
     let color_field = explicit_color_field.or_else(|| bar_offset_field.clone());
     let mark_name = read_mark_name(top);
-    let point_size_mark = matches!(mark_name, Some("point" | "square"));
-    let square_mark = mark_name == Some("square");
     let trail_size_field = if mark_name == Some("trail") {
         point_size_field(encoding)?
     } else {
@@ -658,17 +688,6 @@ fn parse_unit_after_aggregate(
     };
     if trail_size_field.is_some() {
         validate_trail_size_type(encoding)?;
-    }
-    let size_field = if point_size_mark {
-        point_size_field(encoding)?
-    } else {
-        None
-    };
-    if size_field.is_some() {
-        validate_point_size_type(encoding)?;
-        if !square_mark {
-            kind = ChartKind::Bubble;
-        }
     }
     // Vega-Lite の実際のデフォルト: mark:"area" は color channel があり、かつ
     // encoding.y.stack が明示的に null でない限り積み上げになる。
@@ -763,9 +782,6 @@ fn parse_unit_after_aggregate(
             validate_numeric(&records, yf)?;
             if let Some(cf) = color_field.as_deref() {
                 validate_category(&records, cf)?;
-            }
-            if let Some(sf) = size_field.as_deref() {
-                validate_point_size_values(&records, sf)?;
             }
         }
         ChartKind::Pie { .. } => {
@@ -988,10 +1004,8 @@ fn parse_unit_after_aggregate(
                     &x_field,
                     &y_field,
                     &color_field,
-                    size_field.as_deref(),
                     &theme,
                     scale_overrides.color_categories.as_deref(),
-                    scale_overrides.size_numeric_domain,
                     limits,
                 )?,
                 vec![],
@@ -1121,14 +1135,12 @@ fn parse_unit_after_aggregate(
         }
         _ => Vec::new(),
     };
-    let vega_size_domain = size_field
-        .as_deref()
-        .and_then(|field| {
-            scale_overrides
-                .size_numeric_domain
-                .or_else(|| numeric_domain(&records, field))
-        })
-        .or(trail_size_domain);
+    let vega_size_scale = trail_size_domain.map(|domain| {
+        crate::ir::VegaNumberScale::linear(
+            size_domain_with_zero(domain),
+            (TRAIL_WIDTH_MIN_PX, TRAIL_WIDTH_MAX_PX),
+        )
+    });
 
     // VL トップレベルの width/height/title を反映する(無ければ既定 800x450・無題)。
     // title は文字列、または `{"text": "..."}` オブジェクトを受ける。
@@ -1225,7 +1237,7 @@ fn parse_unit_after_aggregate(
         legend_options: crate::ir::LegendOptions {
             vega_color_domain,
             vega_color_ramp,
-            vega_size_domain,
+            vega_size_scale,
             ..Default::default()
         },
         legend_title,
@@ -2362,22 +2374,7 @@ fn point_size_field(encoding: &Map<String, Value>) -> Result<Option<String>, Str
     }
 }
 
-fn validate_point_size_type(encoding: &Map<String, Value>) -> Result<(), String> {
-    let Some(channel) = encoding.get("size").and_then(Value::as_object) else {
-        return Ok(());
-    };
-    match channel.get("type") {
-        None | Some(Value::Null) => Ok(()),
-        Some(Value::String(value)) if value == "quantitative" => Ok(()),
-        Some(Value::String(_)) => Err("encoding.size.type must be \"quantitative\"".to_string()),
-        Some(other) => Err(format!(
-            "encoding.size.type must be a string, got {}",
-            json_value_type(other)
-        )),
-    }
-}
-
-/// Like [`validate_point_size_values`], but a trail breaks where its size is missing.
+/// A trail breaks where its size is missing.
 fn validate_trail_size_values(records: &[Map<String, Value>], field: &str) -> Result<(), String> {
     if missing::is_unknown_field(records, field)
         || records.iter().any(|record| {
@@ -2391,18 +2388,6 @@ fn validate_trail_size_values(records: &[Map<String, Value>], field: &str) -> Re
     Ok(())
 }
 
-fn validate_point_size_values(records: &[Map<String, Value>], field: &str) -> Result<(), String> {
-    for record in records {
-        match record.get(field).and_then(Value::as_f64) {
-            Some(value) if value.is_finite() => {}
-            Some(_) => return Err(format!("size field {field} must contain finite numbers")),
-            None => return Err(format!("size field {field} must contain numbers")),
-        }
-    }
-    Ok(())
-}
-
-/// encoding チャネルの `type` 文字列を借用で取り出す。
 fn channel_type<'a>(encoding: &'a Map<String, Value>, name: &str) -> Option<&'a str> {
     encoding
         .get(name)
@@ -3738,14 +3723,10 @@ fn build_scatter(
     x_field: &Option<String>,
     y_field: &Option<String>,
     color_field: &Option<String>,
-    size_field: Option<&str>,
     theme: &Theme,
     color_palette_domain: Option<&[String]>,
-    size_domain_override: Option<(f64, f64)>,
     limits: &crate::guard::InputLimits,
 ) -> Result<Vec<Series>, String> {
-    let size_domain = size_field
-        .and_then(|field| size_domain_override.or_else(|| numeric_domain(records, field)));
     let group_names: Vec<String> = match color_field {
         Some(_) => orders.channel_categories("color", records, color_field.as_deref()),
         None => vec![String::new()],
@@ -3776,10 +3757,8 @@ fn build_scatter(
         group_points[index].push(Point {
             x: field_f64(r, x_field.as_deref()),
             y: field_f64(r, y_field.as_deref()),
-            r: size_domain.map(|(min, max)| {
-                let value = field_f64(r, size_field);
-                point_size_radius(value, min, max)
-            }),
+            // vegalite_channels.rs sets the sizes.
+            r: None,
         });
     }
 
@@ -3826,59 +3805,16 @@ fn build_scatter(
         .collect())
 }
 
-/// Numeric size encoding shares one domain across all color groups.
-fn numeric_domain(records: &[Map<String, Value>], field: &str) -> Option<(f64, f64)> {
-    let mut values = records
-        .iter()
-        .filter_map(|record| record.get(field).and_then(Value::as_f64))
-        .filter(|value| value.is_finite());
-    let first = values.next()?;
-    Some(values.fold((first, first), |(min, max), value| {
-        (min.min(value), max.max(value))
-    }))
+/// The smallest and the largest of `values`.
+fn extent_of(values: impl Iterator<Item = f64>) -> Option<(f64, f64)> {
+    values
+        .map(|value| (value, value))
+        .reduce(|(min, max), (value, _)| (min.min(value), max.max(value)))
 }
-
-// Current Vega-Lite defaults for a point size scale with continuous x/y:
-// minSize=4 and maxSize=(0.95 * default step 20)^2=361 square pixels.
-const VEGA_LITE_POINT_SIZE_MIN_AREA: f64 = 4.0;
-const VEGA_LITE_POINT_SIZE_MAX_AREA: f64 = 361.0;
 
 /// The domain of Vega-Lite's default quantitative size scale, which includes zero.
 fn size_domain_with_zero((min, max): (f64, f64)) -> (f64, f64) {
     (min.min(0.0), max.max(0.0))
-}
-
-/// Map a quantitative size value to Vega-Lite's default 4..361 px² area range.
-fn point_size_area(value: f64, domain_min: f64, domain_max: f64) -> f64 {
-    let (domain_min, domain_max) = size_domain_with_zero((domain_min, domain_max));
-    let fraction = if domain_min == domain_max {
-        0.5
-    } else {
-        // Scaling before subtraction avoids overflow for large finite domains.
-        let scale = domain_min.abs().max(domain_max.abs()).max(1.0);
-        ((value / scale - domain_min / scale) / (domain_max / scale - domain_min / scale))
-            .clamp(0.0, 1.0)
-    };
-    VEGA_LITE_POINT_SIZE_MIN_AREA
-        + fraction * (VEGA_LITE_POINT_SIZE_MAX_AREA - VEGA_LITE_POINT_SIZE_MIN_AREA)
-}
-
-/// Half the box of a symbol whose size is given in pixel area: the circle radius of
-/// ChartKind::Bubble and the half side of ChartKind::Square. Vega draws a circle of size
-/// `area` with radius `sqrt(area) / 2`.
-fn point_size_radius(value: f64, domain_min: f64, domain_max: f64) -> f64 {
-    point_size_area(value, domain_min, domain_max).sqrt() / 2.0
-}
-
-/// The size Vega-Lite's default scale of a mark gives `value`: an area for points and
-/// text, the line width for trails.
-fn scaled_size(mark: &str, value: f64, domain_min: f64, domain_max: f64) -> f64 {
-    match mark {
-        "trail" => trail_width(value, domain_min, domain_max),
-        "text" => text::text_size(value, domain_min, domain_max),
-        "tick" => tick::tick_size(value, domain_min, domain_max),
-        _ => point_size_area(value, domain_min, domain_max),
-    }
 }
 
 /// arc（pie）の単一系列を組む。カテゴリは color.field 優先（なければ x.field）。
@@ -4084,9 +4020,8 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
         // 現状挙動(全キー拒否せずスルー)を保つ = 後段パースに委ねる。
         let allowed: &[&str] = match read_mark_name(top) {
             Some("bar") => &["x", "y", "color", "xOffset", "yOffset"],
-            Some("line" | "circle" | "area") => &["x", "y", "color"],
+            Some("line" | "circle" | "point" | "square" | "area") => &["x", "y", "color"],
             Some("trail") => &["x", "y", "color", "size"],
-            Some("point" | "square") => &["x", "y", "color", "size"],
             Some("arc") => &["theta", "color", "x", "y"],
             Some("rect") => &["x", "y", "color"],
             _ => return Ok(()),

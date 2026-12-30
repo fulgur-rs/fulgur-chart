@@ -92,14 +92,38 @@ fn facet_channels_are_rejected_in_the_default_mode() {
 
 #[test]
 fn data_driven_channels_without_a_reader_are_rejected() {
+    let field = json!({"field": "w", "type": "quantitative"});
+    let test = json!({"condition": {"test": "datum.v > 10", "value": 1}, "value": 0});
     for mark in MARKS {
+        let symbol = matches!(mark, "point" | "circle" | "square");
         for channel in ["fill", "stroke", "opacity", "fillOpacity", "strokeOpacity"] {
-            for definition in [
-                json!({"field": "w", "type": "quantitative"}),
-                json!({"aggregate": "count"}),
-                json!({"datum": 3}),
-                json!({"condition": {"test": "datum.v > 10", "value": 1}, "value": 0}),
+            // The side that `color` paints reads a field, and `fill` alone on a hollow
+            // point does too.
+            let side = if matches!(mark, "line" | "point") {
+                "stroke"
+            } else {
+                "fill"
+            };
+            let paint = matches!(channel, "fill" | "stroke");
+            let reads_field = if paint {
+                channel == side || mark == "point"
+            } else {
+                symbol
+            };
+            let reads_test =
+                symbol || (mark == "bar" && matches!(channel, "opacity" | "fillOpacity"));
+            for (definition, read) in [
+                (field.clone(), reads_field),
+                (json!({"aggregate": "count"}), reads_field),
+                (json!({"datum": 3}), false),
+                (
+                    test.clone(),
+                    reads_test || (mark == "bar" && channel == "fill"),
+                ),
             ] {
+                if read {
+                    continue;
+                }
                 let mut spec = xy(mark);
                 spec["encoding"][channel] = definition;
                 assert_eq!(
@@ -112,44 +136,56 @@ fn data_driven_channels_without_a_reader_are_rejected() {
     for (mark, channel) in [
         ("bar", "size"),
         ("line", "size"),
-        ("circle", "size"),
         ("line", "order"),
         ("trail", "order"),
         ("bar", "strokeWidth"),
         ("point", "strokeDash"),
-        ("point", "angle"),
-        ("square", "angle"),
     ] {
         let mut spec = xy(mark);
-        spec["encoding"][channel] = json!({"field": "w", "type": "quantitative"});
+        spec["encoding"][channel] = field.clone();
         assert_eq!(
             error(spec),
             format!("encoding.{channel} from data is not supported on {mark} marks yet")
         );
+    }
+    for mark in ["point", "circle", "square"] {
+        for channel in [
+            "size",
+            "opacity",
+            "fillOpacity",
+            "strokeOpacity",
+            "strokeWidth",
+            "angle",
+        ] {
+            for definition in [&field, &test] {
+                let mut spec = xy(mark);
+                spec["encoding"][channel] = definition.clone();
+                accept(spec);
+            }
+        }
     }
 }
 
 #[test]
 fn conditions_and_datums_on_read_channels_are_rejected() {
     for mark in ["bar", "line", "area", "trail", "point", "circle", "square"] {
-        for (key, definition) in [
-            (
-                "condition",
-                json!({"condition": {"test": "datum.v > 10", "value": "red"}, "value": "blue"}),
-            ),
-            (
-                "condition",
-                json!({"condition": [{"param": "p", "field": "g"}], "value": "blue"}),
-            ),
-            ("datum", json!({"datum": "p"})),
-        ] {
-            let mut spec = xy(mark);
-            spec["encoding"]["color"] = definition;
+        let mut spec = xy(mark);
+        spec["encoding"]["color"] =
+            json!({"condition": {"test": "datum.v > 10", "value": "red"}, "value": "blue"});
+        if matches!(mark, "line" | "area" | "trail") {
             assert_eq!(
                 error(spec),
-                format!("encoding.color.{key} is not supported on {mark} marks yet")
+                format!("encoding.color.condition is not supported on {mark} marks yet")
             );
+        } else {
+            accept(spec);
         }
+        let mut spec = xy(mark);
+        spec["encoding"]["color"] = json!({"datum": "p"});
+        assert_eq!(
+            error(spec),
+            format!("encoding.color.datum is not supported on {mark} marks yet")
+        );
     }
 }
 
@@ -325,7 +361,7 @@ fn a_tooltip_only_matters_where_it_groups_the_records() {
 #[test]
 fn a_color_that_a_constant_replaces_is_not_checked() {
     let condition = json!({"condition": {"test": "datum.v > 10", "value": "red"}, "value": "blue"});
-    for (mark, channel) in [("bar", "fill"), ("line", "stroke"), ("point", "stroke")] {
+    for (mark, channel) in [("area", "fill"), ("line", "stroke"), ("trail", "fill")] {
         let mut spec = xy(mark);
         spec["encoding"]["color"] = condition.clone();
         assert!(error(spec.clone()).contains("encoding.color.condition"));
@@ -358,8 +394,8 @@ fn a_color_that_a_constant_replaces_is_not_checked() {
             accept(spec);
         }
     }
-    // A stroke does not replace the fill of a bar.
-    let mut spec = xy("bar");
+    // A stroke does not replace the fill of a area.
+    let mut spec = xy("area");
     spec["encoding"]["color"] = condition;
     spec["encoding"]["stroke"] = json!({"value": "green"});
     assert!(error(spec).contains("encoding.color.condition"));
@@ -431,6 +467,7 @@ fn visual_and_interactive_definitions_stay_ignored() {
             ),
         ] {
             let mut spec = xy(mark);
+            spec["params"] = json!([{"name": "p", "select": "interval"}]);
             spec["encoding"][channel] = definition;
             accept(spec);
         }

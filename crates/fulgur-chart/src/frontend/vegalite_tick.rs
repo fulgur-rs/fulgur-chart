@@ -330,7 +330,9 @@ pub(super) fn parse_tick_spec(
             LegendPos::None
         },
         legend_options: LegendOptions {
-            vega_size_domain: size_field.is_some().then_some(size_domain),
+            vega_size_scale: size_field
+                .is_some()
+                .then(|| crate::ir::VegaNumberScale::linear(size_domain, TICK_SIZE_RANGE)),
             ..Default::default()
         },
         legend_title,
@@ -911,10 +913,8 @@ fn parse_color_value(value: &Value, path: &str) -> Result<Color, String> {
         .ok_or_else(|| format!("{path} must be a valid CSS color"))
 }
 
-/// The tick length Vega-Lite's default `size` scale gives `value` at its default step.
-pub(super) fn tick_size(value: f64, domain_min: f64, domain_max: f64) -> f64 {
-    map_domain(value, (domain_min, domain_max), (2.0, 19.0))
-}
+/// The tick lengths of Vega-Lite's default `size` scale at its default step.
+const TICK_SIZE_RANGE: (f64, f64) = (2.0, 19.0);
 
 /// Vega-Lite `config.scale.tickBandPaddingInner`, and half of it outside.
 pub(super) const TICK_BAND_PADDING: crate::ir::BandPadding = crate::ir::BandPadding {

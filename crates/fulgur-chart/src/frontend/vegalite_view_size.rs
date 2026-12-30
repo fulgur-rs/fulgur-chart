@@ -172,6 +172,9 @@ enum Extent {
 pub(in crate::frontend) struct ViewSize {
     pub(in crate::frontend) width: f64,
     pub(in crate::frontend) height: f64,
+    /// The distance between two categories on x and y, which Vega-Lite also uses for the
+    /// largest default size of points when nothing is discrete.
+    pub(in crate::frontend) steps: (f64, f64),
 }
 
 /// Write the quantitative default type of aggregated positions, which their plain field no
@@ -202,6 +205,7 @@ pub(in crate::frontend) fn view_size(
     Ok(ViewSize {
         width: width.size(None),
         height: height.size(None),
+        steps: (width.step(), height.step()),
     })
 }
 
@@ -231,6 +235,17 @@ impl AxisSizing {
             extent,
             self.continuous_without_scale,
         )
+    }
+
+    /// The requested or default step between two categories, whatever the side shows.
+    fn step(self) -> f64 {
+        [self.request, self.defaults.discrete]
+            .into_iter()
+            .find_map(|request| match request {
+                SizeRequest::Step { step, .. } => Some(step),
+                SizeRequest::Default | SizeRequest::Pixels(_) => None,
+            })
+            .unwrap_or(DISCRETE_STEP)
     }
 
     /// Whether the view asks for a size on this side.
@@ -416,6 +431,7 @@ pub(super) fn polar_view_size(
     Ok(ViewSize {
         width: resolve(width, defaults.width, Extent::Missing, true),
         height: resolve(height, defaults.height, Extent::Missing, true),
+        steps: (DISCRETE_STEP, DISCRETE_STEP),
     })
 }
 
@@ -705,6 +721,7 @@ mod tests {
             ViewSize {
                 width: 80.0,
                 height: 120.0,
+                steps: (20.0, 20.0),
             },
         );
         assert_eq!(value, json!({"width":80.0,"height":120}));
