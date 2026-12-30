@@ -870,8 +870,10 @@ pub(crate) fn validate_clipped_dashes(items: &[Prim], view: (f64, f64)) -> Resul
                     .filter_map(|number| number.parse().ok())
                     .collect();
                 let points: Vec<(f64, f64)> = numbers
-                    .chunks_exact(2)
-                    .map(|pair| (pair[0], pair[1]))
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|&[x, y]| (x, y))
                     .collect();
                 (along(&points), dash)
             }

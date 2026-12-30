@@ -669,9 +669,11 @@ fn map_position_with_clip(
                 .ok_or_else(|| format!("error mark {axis:?} axis has no upper domain bound"))?;
             // Keep coordinates finite without moving out-of-domain endpoints onto the plot edge.
             // Segment/path clipping then removes caps and boundaries that lie wholly outside.
+            // The ends stay so far away that the edges of a band keep their slope, but within the
+            // coordinates that the rasterizer takes.
             let span = max - min;
             let pad = if span.is_finite() && span > 0.0 {
-                span
+                span * 500.0
             } else {
                 min.abs().max(max.abs()).max(1.0) / 4.0
             };

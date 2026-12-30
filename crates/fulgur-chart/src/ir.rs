@@ -1515,6 +1515,9 @@ impl AxisTickOptions {
 pub struct VegaScaleSpec {
     /// `domain`; the first number of a reversed one is the larger.
     pub domain: Option<(f64, f64)>,
+    /// Where marks start on the explicit `domain`: what the domains that views share say
+    /// together. `Lower` stands for its first value.
+    pub domain_base: VegaBase,
     pub domain_min: Option<f64>,
     pub domain_max: Option<f64>,
     pub zero: Option<bool>,

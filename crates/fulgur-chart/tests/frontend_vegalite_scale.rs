@@ -538,3 +538,49 @@ fn a_reversed_boxplot_keeps_its_box() {
     assert!((height(straight[0]) - 40.0).abs() < 1e-6);
     assert!((height(reversed[0]) - 40.0).abs() < 1e-6);
 }
+
+#[test]
+fn joined_domains_start_marks_at_zero_only_if_one_of_them_does() {
+    let heights = |bar: &str, point: &str| -> Vec<f64> {
+        let view = |mark: &str, stack: &str, domain: &str| {
+            format!(
+                r#"{{"mark":"{mark}","encoding":{{"x":{{"field":"a","type":"nominal"}},"y":{{"field":"b","type":"quantitative"{stack},"scale":{{"domain":{domain}}}}}}}}}"#
+            )
+        };
+        let json = format!(
+            r#"{{"height":100,"data":{{"values":[{{"a":"p","b":20}}]}},"layer":[{},{}]}}"#,
+            view("bar", r#","stack":null"#, bar),
+            view("point", "", point)
+        );
+        let spans = mark_spans(&json);
+        spans.iter().map(|(top, end)| (end - top).round()).collect()
+    };
+    // The scale runs from -20 to 80 each time.
+    assert_eq!(heights("[-20,-10]", "[10,80]"), [40.0]);
+    assert_eq!(heights("[-20,10]", "[10,80]"), [20.0]);
+}
+
+#[test]
+fn clipped_bands_keep_the_slope_of_their_edges() {
+    let measurer = fulgur_chart::text::TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
+    let json = r#"{"width":200,"height":100,"data":{"values":[{"a":0,"b":44,"c":46},{"a":1,"b":10,"c":80},{"a":2,"b":45,"c":45.5}]},"mark":{"type":"area","clip":true},"encoding":{"x":{"field":"a","type":"ordinal"},"y":{"field":"b","type":"quantitative","scale":{"domain":[40,50]}},"y2":{"field":"c"}}}"#;
+    let mut pending = fulgur_chart::layout::build_scene(&parse_both(json), &measurer).items;
+    let mut heights = Vec::new();
+    while let Some(item) = pending.pop() {
+        match item {
+            fulgur_chart::scene::Prim::Group { children, .. } => pending.extend(children),
+            fulgur_chart::scene::Prim::ClippedPath { d, .. } => {
+                let numbers: Vec<f64> = d
+                    .split([' ', ',', 'M', 'L', 'Z'])
+                    .filter_map(|n| n.parse().ok())
+                    .collect();
+                let ys: Vec<f64> = numbers.iter().skip(1).step_by(2).copied().collect();
+                let low = ys.iter().copied().fold(f64::INFINITY, f64::min);
+                heights.push((ys.iter().copied().fold(low, f64::max) - low).round());
+            }
+            _ => {}
+        }
+    }
+    // 70 of the 10 units that 100 px show.
+    assert_eq!(heights, [700.0]);
+}

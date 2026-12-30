@@ -161,6 +161,11 @@ pub(in crate::frontend) fn merge(first: &VegaScaleSpec, second: &VegaScaleSpec) 
             )),
             (a, b) => a.or(b),
         },
+        domain_base: match (first.domain, second.domain) {
+            (Some(_), Some(_)) if first.domain_base != second.domain_base => VegaBase::ZeroOrLower,
+            (None, _) => second.domain_base,
+            _ => first.domain_base,
+        },
         domain_min: first.domain_min.or(second.domain_min),
         domain_max: first.domain_max.or(second.domain_max),
         zero: first.zero.or(second.zero),
@@ -204,9 +209,8 @@ pub(in crate::frontend) fn set_scale(
         vega.base = match scale.domain {
             _ if zero => VegaBase::Zero,
             None => VegaBase::ZeroOrLower,
-            Some((first, last)) if first <= 0.0 && last >= 0.0 => VegaBase::Zero,
-            Some(_) if flipped => VegaBase::Upper,
-            Some(_) => VegaBase::Lower,
+            Some(_) if flipped && scale.domain_base == VegaBase::Lower => VegaBase::Upper,
+            Some(_) => scale.domain_base,
         };
         (vega.nice, vega.nice_count) = match scale.nice {
             None => (nice, None),
@@ -302,6 +306,11 @@ fn parse_position_scale(raw: &Value, channel: &str) -> Result<VegaScaleSpec, Str
     }
     Ok(VegaScaleSpec {
         domain,
+        domain_base: match domain {
+            Some((first, last)) if first <= 0.0 && last >= 0.0 => VegaBase::Zero,
+            Some(_) => VegaBase::Lower,
+            None => VegaBase::default(),
+        },
         domain_min: number("domainMin")?,
         domain_max: number("domainMax")?,
         zero: boolean("zero")?,
@@ -337,6 +346,7 @@ mod tests {
             parse(json!({"domain": [100, 0], "nice": 5, "padding": 3})).unwrap(),
             VegaScaleSpec {
                 domain: Some((100.0, 0.0)),
+                domain_base: VegaBase::Lower,
                 nice: Some(VegaNice::Count(5.0)),
                 padding: Some(3.0),
                 ..VegaScaleSpec::default()

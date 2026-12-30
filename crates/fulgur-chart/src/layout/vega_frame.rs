@@ -748,6 +748,16 @@ fn prim_bounds(prim: &Prim, strokes: Strokes, m: &TextMeasurer) -> Option<Bounds
         Prim::Group {
             translate_x,
             translate_y,
+            clip: None,
+            children,
+        } if (*translate_x, *translate_y) == (0.0, 0.0)
+            && let Some(bounds) = turned_lines_bounds(children, m) =>
+        {
+            bounds
+        }
+        Prim::Group {
+            translate_x,
+            translate_y,
             clip,
             children,
         } => {
@@ -773,6 +783,42 @@ fn prim_bounds(prim: &Prim, strokes: Strokes, m: &TextMeasurer) -> Option<Bounds
         }
     };
     Some(bounds).filter(Bounds::is_drawn)
+}
+
+/// The bounds of a rotated text with several lines: Vega rotates the box around all of them.
+/// `None` for any other content.
+fn turned_lines_bounds(prims: &[Prim], m: &TextMeasurer) -> Option<Bounds> {
+    let angle = match prims {
+        [Prim::StyledText(first), _, ..] => first.rotate_deg?,
+        _ => return None,
+    };
+    let (sin, cos) = sin_cos(angle);
+    let mut upright = Bounds::EMPTY;
+    for prim in prims {
+        let Prim::StyledText(text) = prim else {
+            return None;
+        };
+        if text.rotate_deg != Some(angle) {
+            return None;
+        }
+        upright.union(text_bounds(
+            (text.x * cos + text.y * sin, text.y * cos - text.x * sin),
+            text.size,
+            text.anchor,
+            text.baseline,
+            styled_width(&text.content, text.size, text.font_weight.as_deref(), m),
+            0.0,
+        ));
+    }
+    let corners = [
+        (upright.left, upright.top),
+        (upright.right, upright.top),
+        (upright.left, upright.bottom),
+        (upright.right, upright.bottom),
+    ];
+    Some(Bounds::of_points(
+        corners.map(|(x, y)| (x * cos - y * sin, x * sin + y * cos)),
+    ))
 }
 
 /// Whether a primitive at an offset is the grid lines of an axis of `view`. Vega does not

@@ -974,9 +974,11 @@ pub(crate) fn axis_body(axis: &ViewAxis<'_>, plot: PlotRect, m: &TextMeasurer) -
         let mut lines = Vec::new();
         let (texts, bounds) = place_title(axis, title, extent, range, m, &point);
         farthest = farthest.max(reach(bounds));
+        let several = texts.len() > 1;
+        let mut block = Vec::with_capacity(texts.len());
         for text in texts {
             let (x, y) = text.baseline_point(size);
-            lines.push(Prim::StyledText(Box::new(StyledText {
+            block.push(Prim::StyledText(Box::new(StyledText {
                 x,
                 y,
                 size,
@@ -989,6 +991,17 @@ pub(crate) fn axis_body(axis: &ViewAxis<'_>, plot: PlotRect, m: &TextMeasurer) -
                 font_weight: title.font_weight.clone(),
                 font_style: title.font_style.clone(),
             })));
+        }
+        // The lines of a title take the room of one box.
+        if several {
+            lines.push(Prim::Group {
+                translate_x: 0.0,
+                translate_y: 0.0,
+                clip: None,
+                children: block,
+            });
+        } else {
+            lines.extend(block);
         }
         items.extend(shifted(lines));
     }
