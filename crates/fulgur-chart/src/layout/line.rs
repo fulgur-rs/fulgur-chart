@@ -756,7 +756,7 @@ pub(crate) fn chartjs_area_fill_primitives(
             .get(target_index)
             .and_then(|target| target.step_mode),
         // The stack line is a plain `LineElement` with no options: straight, unstepped.
-        AreaFillTarget::Stack if transposed_stack => None,
+        AreaFillTarget::Stack => None,
         _ => source.step_mode,
     };
     let target_interpolation = match area_fill.target {
@@ -765,26 +765,16 @@ pub(crate) fn chartjs_area_fill_primitives(
             .get(target_index)
             .map(|target| target.interpolation)
             .unwrap_or(source.interpolation),
-        AreaFillTarget::Stack if transposed_stack => LineInterpolation::Linear,
+        AreaFillTarget::Stack => LineInterpolation::Linear,
         _ => source.interpolation,
     };
-    let mixed = matches!(spec.kind, ChartKind::Mixed { .. });
     let style = AreaFillStyle {
-        // A transposed (horizontal line) chart curves its fills like its strokes.
-        source_interpolation: area_fill_interpolation(source.interpolation, mixed && !transposed),
-        target_interpolation: area_fill_interpolation(target_interpolation, mixed && !transposed),
-        // Vertical mixed charts take no line options; a transposed (horizontal line) chart
-        // steps its fills like its strokes.
-        source_step: if mixed && !transposed {
-            None
-        } else {
-            source.step_mode
-        },
-        target_step: if mixed && !transposed {
-            None
-        } else {
-            target_step_mode
-        },
+        // Fills curve like their strokes.
+        source_interpolation: source.interpolation,
+        target_interpolation,
+        // Fills step like their strokes (Chart.js `_steppedLineTo` in the fill path).
+        source_step: source.step_mode,
+        target_step: target_step_mode,
         step_transposed: transposed,
         source_path: if chartjs_fast_path_enabled(source, source_decimated) {
             AreaLinePath::FastForward
@@ -1240,14 +1230,6 @@ fn emit_transposed_stack_fill(
         }
     }
     Ok(fill_work)
-}
-
-fn area_fill_interpolation(interpolation: LineInterpolation, mixed: bool) -> LineInterpolation {
-    if mixed && !matches!(interpolation, LineInterpolation::CatmullRom { .. }) {
-        LineInterpolation::Linear
-    } else {
-        interpolation
-    }
 }
 
 fn area_target_y(
