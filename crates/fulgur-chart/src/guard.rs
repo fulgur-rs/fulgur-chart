@@ -3301,6 +3301,7 @@ fn validate_axis_styles(spec: &ChartSpec, limits: &InputLimits) -> Result<(), St
         .into_iter()
         .chain(extra_axes)
         .chain(index_axes)
+        .flat_map(|(name, axis)| axis.sides().map(move |axis| (name, axis)))
     {
         let border = &axis.border;
         if border.dash.len() > MAX_BORDER_DASH_ELEMENTS
@@ -3333,7 +3334,10 @@ fn validate_axis_styles(spec: &ChartSpec, limits: &InputLimits) -> Result<(), St
                     .label_layout
                     .map(|layout| layout.auto_skip_padding),
             ),
-        ] {
+        ]
+        .into_iter()
+        .chain(axis.tick_changes().map(|change| change.length()))
+        {
             if let Some(value) = value
                 && (!value.is_finite() || value.abs() > limits.max_dimension_px)
             {
@@ -3602,6 +3606,7 @@ fn tick_font_expansion_bytes(
         .max(spec.categories.len())
         .max(crate::temporal::MAX_TEMPORAL_TICKS + 1);
     let mut expanded = 0usize;
+    let axes = axes.flat_map(|(id, axis, shared)| axis.sides().map(move |axis| (id, axis, shared)));
     for (id, axis, shared) in axes {
         // An axis draws one title, so its font only needs the per-string limit.
         if let Some(title) = &axis.title {
@@ -3636,6 +3641,21 @@ fn tick_font_expansion_bytes(
                 ));
             }
             per_label = per_label.saturating_add(crate::svg::xml_escape_attr_len(value));
+        }
+        // A tick can have one of these instead.
+        let mut longest = [0usize; 3];
+        for (part, name, value) in axis.tick_changes().filter_map(|change| change.font()) {
+            if value.len() > limits.max_label_bytes {
+                return Err(format!(
+                    "scales.{id}.ticks.font.{name} length {} bytes exceeds limit {}",
+                    value.len(),
+                    limits.max_label_bytes
+                ));
+            }
+            longest[part] = longest[part].max(crate::svg::xml_escape_attr_len(value));
+        }
+        for length in longest {
+            per_label = per_label.saturating_add(length);
         }
         // A Vega-Lite point scale labels each of its positions.
         let axis_labels = labels_per_axis.max(ticks.point_labels.len()).max(shared);

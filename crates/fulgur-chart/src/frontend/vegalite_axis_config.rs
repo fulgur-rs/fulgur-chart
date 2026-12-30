@@ -6,7 +6,9 @@
 //! [`AxisConfig::defaults`]. Like in Vega-Lite, only the `config` of the whole spec counts.
 
 use super::axis::ChannelAxis;
+use super::axis_condition::conditions;
 use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// The members of `config` that hold defaults of position axes.
@@ -101,6 +103,12 @@ impl AxisConfig {
         self.members.is_empty()
     }
 
+    /// The members, if properties of theirs depend on the tick.
+    pub(super) fn conditional(&self) -> impl Iterator<Item = &Map<String, Value>> {
+        let members = self.members.values().filter_map(Value::as_object);
+        members.filter(|properties| super::axis_condition::any(properties))
+    }
+
     /// Whether the two sides of the channel can look different.
     pub(super) fn has_sides(&self, channel: &str) -> bool {
         let sides = if channel == "x" {
@@ -112,12 +120,14 @@ impl AxisConfig {
     }
 
     /// What the config says about an axis on the side that `own` or the config choose, or on
-    /// the opposite one if a layer moved it there.
+    /// the opposite one if a layer moved it there. `orients` are those of the layers that
+    /// share the axis, `own` has what they set together.
     pub(super) fn defaults(
         &self,
         channel: &str,
         scale: ScaleClass,
         own: &Map<String, Value>,
+        orients: &[Option<String>],
         moved: bool,
     ) -> Map<String, Value> {
         let axis = if channel == "x" { "axisX" } else { "axisY" };
@@ -126,13 +136,15 @@ impl AxisConfig {
         } else {
             ["left", "right"]
         };
-        let chosen = [Some(own), self.member(axis), self.member("axis")]
-            .into_iter()
-            .flatten()
-            .filter_map(|properties| properties.get("orient")?.as_str())
+        let orient_of = |properties: Option<&Map<String, Value>>| {
+            let orient = properties?.get("orient")?.as_str()?;
             // `config.axis.orient` can only be meant for one of the two axes.
-            .find(|orient| sides.contains(orient))
+            sides.into_iter().find(|side| *side == orient)
+        };
+        let usual = orient_of(self.member(axis))
+            .or_else(|| orient_of(self.member("axis")))
             .unwrap_or(sides[0]);
+        let chosen = orient_of(Some(own)).unwrap_or(usual);
         let member_of = |side: &str| match side {
             "top" => "axisTop",
             "right" => "axisRight",
@@ -183,6 +195,13 @@ impl AxisConfig {
         }
         for name in ["axis", axis, drawn] {
             for (key, value) in self.member(name).into_iter().flatten() {
+                let value = match conditions(key, value) {
+                    None => value,
+                    // Vega-Lite does not hand these on.
+                    Some(_) if name == "axis" => continue,
+                    // Vega does not know conditions.
+                    Some(_) => value.get("value").unwrap_or(&Value::Null),
+                };
                 // Vega's own `axisBand`, which has a `tickOffset`, comes after these.
                 let overruled = key == "tickOffset" && scale == ScaleClass::Band;
                 if overruled || key == "title" || RESOLVED_BY_VEGALITE.contains(&key.as_str()) {
@@ -194,6 +213,23 @@ impl AxisConfig {
                 defaults.insert(key.clone(), value.clone());
             }
         }
+        // Vega-Lite writes conditions into its axes, too, separately for every layer.
+        let mut conditional = Map::new();
+        for orient in orients {
+            let side = member_of(orient.as_deref().unwrap_or(usual));
+            let mut properties = BTreeMap::new();
+            for name in ["axis", side, axis] {
+                for (key, value) in self.member(name).into_iter().flatten() {
+                    properties.insert(key.clone(), value);
+                }
+            }
+            for (key, value) in properties {
+                if conditions(&key, value).is_some() {
+                    conditional.entry(key).or_insert_with(|| value.clone());
+                }
+            }
+        }
+        defaults.extend(conditional);
         for name in &kinds {
             for (key, value) in self.member(name).into_iter().flatten() {
                 defaults.insert(key.clone(), value.clone());

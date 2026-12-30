@@ -2271,40 +2271,49 @@
           ]
         },
         "gridColor": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTickValue"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "gridDash": {
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "number",
-            "format": "double"
-          }
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTickValue2"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "gridOpacity": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "minimum": 0,
-          "maximum": 1
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTickValue3"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "gridWidth": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "minimum": 0
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTickValue4"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "labelAlign": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlAxisTextAlign"
+              "$ref": "#/$defs/VlTickValue5"
             },
             {
               "type": "null"
@@ -2321,7 +2330,7 @@
         "labelBaseline": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlAxisTextBaseline"
+              "$ref": "#/$defs/VlTickValue6"
             },
             {
               "type": "null"
@@ -2339,9 +2348,13 @@
           ]
         },
         "labelColor": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTickValue"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "labelExpr": {
@@ -2368,28 +2381,39 @@
           ]
         },
         "labelFont": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTickValue7"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "labelFontSize": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "exclusiveMinimum": 0.0
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTickValue8"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "labelFontStyle": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTickValue7"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "labelFontWeight": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFontWeight"
+              "$ref": "#/$defs/VlTickValue9"
             },
             {
               "type": "null"
@@ -2404,18 +2428,24 @@
           "minimum": 0
         },
         "labelOffset": {
-          "type": [
-            "number",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTickValue10"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "labelOpacity": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "minimum": 0,
-          "maximum": 1
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTickValue3"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "labelOverlap": {
           "anyOf": [
@@ -2428,9 +2458,13 @@
           ]
         },
         "labelPadding": {
-          "type": [
-            "number",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTickValue10"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "labelSeparation": {
@@ -2491,9 +2525,13 @@
           ]
         },
         "tickColor": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTickValue"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "tickCount": {
@@ -2508,14 +2546,14 @@
           ]
         },
         "tickDash": {
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "number",
-            "format": "double"
-          }
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTickValue2"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "tickMinStep": {
           "type": [
@@ -2531,26 +2569,34 @@
           ]
         },
         "tickOpacity": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "minimum": 0,
-          "maximum": 1
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTickValue3"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "tickSize": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "minimum": 0
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTickValue4"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "tickWidth": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "minimum": 0
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTickValue4"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "ticks": {
           "type": [
@@ -2757,12 +2803,364 @@
         "time"
       ]
     },
+    "VlTickValue": {
+      "description": "A property of an axis: one value, or one that depends on the tick.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlValueOrNone"
+        },
+        {
+          "$ref": "#/$defs/VlConditionalTickValue"
+        }
+      ]
+    },
+    "VlValueOrNone": {
+      "description": "`null` for no color or no dashes.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "VlConditionalTickValue": {
+      "description": "The value for the ticks that pass a test, and the one for the others.",
+      "type": "object",
+      "properties": {
+        "condition": {
+          "$ref": "#/$defs/VlTickConditions"
+        },
+        "value": {
+          "$ref": "#/$defs/VlValueOrNone"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "condition",
+        "value"
+      ]
+    },
+    "VlTickConditions": {
+      "description": "One or more tests; the first that holds decides.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlTickCondition"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VlTickCondition"
+          },
+          "maxItems": 100
+        }
+      ]
+    },
+    "VlTickCondition": {
+      "type": "object",
+      "properties": {
+        "test": {
+          "description": "Tests `datum.value`, `datum.label` and `datum.index` (from 0 to 1) of a tick. The\nfield of a predicate is one of these names.",
+          "$ref": "#/$defs/VlPredicate"
+        },
+        "value": {
+          "$ref": "#/$defs/VlValueOrNone"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "test",
+        "value"
+      ]
+    },
+    "VlTickValue2": {
+      "description": "A property of an axis: one value, or one that depends on the tick.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlValueOrNone2"
+        },
+        {
+          "$ref": "#/$defs/VlConditionalTickValue2"
+        }
+      ]
+    },
+    "VlValueOrNone2": {
+      "description": "`null` for no color or no dashes.",
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "VlConditionalTickValue2": {
+      "description": "The value for the ticks that pass a test, and the one for the others.",
+      "type": "object",
+      "properties": {
+        "condition": {
+          "$ref": "#/$defs/VlTickConditions2"
+        },
+        "value": {
+          "$ref": "#/$defs/VlValueOrNone2"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "condition",
+        "value"
+      ]
+    },
+    "VlTickConditions2": {
+      "description": "One or more tests; the first that holds decides.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlTickCondition2"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VlTickCondition2"
+          },
+          "maxItems": 100
+        }
+      ]
+    },
+    "VlTickCondition2": {
+      "type": "object",
+      "properties": {
+        "test": {
+          "description": "Tests `datum.value`, `datum.label` and `datum.index` (from 0 to 1) of a tick. The\nfield of a predicate is one of these names.",
+          "$ref": "#/$defs/VlPredicate"
+        },
+        "value": {
+          "$ref": "#/$defs/VlValueOrNone2"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "test",
+        "value"
+      ]
+    },
+    "VlTickValue3": {
+      "description": "A property of an axis: one value, or one that depends on the tick.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlTickOpacity"
+        },
+        {
+          "$ref": "#/$defs/VlConditionalTickValue3"
+        }
+      ]
+    },
+    "VlTickOpacity": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0,
+      "maximum": 1
+    },
+    "VlConditionalTickValue3": {
+      "description": "The value for the ticks that pass a test, and the one for the others.",
+      "type": "object",
+      "properties": {
+        "condition": {
+          "$ref": "#/$defs/VlTickConditions3"
+        },
+        "value": {
+          "$ref": "#/$defs/VlTickOpacity"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "condition",
+        "value"
+      ]
+    },
+    "VlTickConditions3": {
+      "description": "One or more tests; the first that holds decides.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlTickCondition3"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VlTickCondition3"
+          },
+          "maxItems": 100
+        }
+      ]
+    },
+    "VlTickCondition3": {
+      "type": "object",
+      "properties": {
+        "test": {
+          "description": "Tests `datum.value`, `datum.label` and `datum.index` (from 0 to 1) of a tick. The\nfield of a predicate is one of these names.",
+          "$ref": "#/$defs/VlPredicate"
+        },
+        "value": {
+          "$ref": "#/$defs/VlTickOpacity"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "test",
+        "value"
+      ]
+    },
+    "VlTickValue4": {
+      "description": "A property of an axis: one value, or one that depends on the tick.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlTickLength"
+        },
+        {
+          "$ref": "#/$defs/VlConditionalTickValue4"
+        }
+      ]
+    },
+    "VlTickLength": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "VlConditionalTickValue4": {
+      "description": "The value for the ticks that pass a test, and the one for the others.",
+      "type": "object",
+      "properties": {
+        "condition": {
+          "$ref": "#/$defs/VlTickConditions4"
+        },
+        "value": {
+          "$ref": "#/$defs/VlTickLength"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "condition",
+        "value"
+      ]
+    },
+    "VlTickConditions4": {
+      "description": "One or more tests; the first that holds decides.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlTickCondition4"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VlTickCondition4"
+          },
+          "maxItems": 100
+        }
+      ]
+    },
+    "VlTickCondition4": {
+      "type": "object",
+      "properties": {
+        "test": {
+          "description": "Tests `datum.value`, `datum.label` and `datum.index` (from 0 to 1) of a tick. The\nfield of a predicate is one of these names.",
+          "$ref": "#/$defs/VlPredicate"
+        },
+        "value": {
+          "$ref": "#/$defs/VlTickLength"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "test",
+        "value"
+      ]
+    },
+    "VlTickValue5": {
+      "description": "A property of an axis: one value, or one that depends on the tick.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlAxisTextAlign"
+        },
+        {
+          "$ref": "#/$defs/VlConditionalTickValue5"
+        }
+      ]
+    },
     "VlAxisTextAlign": {
       "type": "string",
       "enum": [
         "left",
         "center",
         "right"
+      ]
+    },
+    "VlConditionalTickValue5": {
+      "description": "The value for the ticks that pass a test, and the one for the others.",
+      "type": "object",
+      "properties": {
+        "condition": {
+          "$ref": "#/$defs/VlTickConditions5"
+        },
+        "value": {
+          "$ref": "#/$defs/VlAxisTextAlign"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "condition",
+        "value"
+      ]
+    },
+    "VlTickConditions5": {
+      "description": "One or more tests; the first that holds decides.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlTickCondition5"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VlTickCondition5"
+          },
+          "maxItems": 100
+        }
+      ]
+    },
+    "VlTickCondition5": {
+      "type": "object",
+      "properties": {
+        "test": {
+          "description": "Tests `datum.value`, `datum.label` and `datum.index` (from 0 to 1) of a tick. The\nfield of a predicate is one of these names.",
+          "$ref": "#/$defs/VlPredicate"
+        },
+        "value": {
+          "$ref": "#/$defs/VlAxisTextAlign"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "test",
+        "value"
+      ]
+    },
+    "VlTickValue6": {
+      "description": "A property of an axis: one value, or one that depends on the tick.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlAxisTextBaseline"
+        },
+        {
+          "$ref": "#/$defs/VlConditionalTickValue6"
+        }
       ]
     },
     "VlAxisTextBaseline": {
@@ -2774,6 +3172,55 @@
         "bottom"
       ]
     },
+    "VlConditionalTickValue6": {
+      "description": "The value for the ticks that pass a test, and the one for the others.",
+      "type": "object",
+      "properties": {
+        "condition": {
+          "$ref": "#/$defs/VlTickConditions6"
+        },
+        "value": {
+          "$ref": "#/$defs/VlAxisTextBaseline"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "condition",
+        "value"
+      ]
+    },
+    "VlTickConditions6": {
+      "description": "One or more tests; the first that holds decides.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlTickCondition6"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VlTickCondition6"
+          },
+          "maxItems": 100
+        }
+      ]
+    },
+    "VlTickCondition6": {
+      "type": "object",
+      "properties": {
+        "test": {
+          "description": "Tests `datum.value`, `datum.label` and `datum.index` (from 0 to 1) of a tick. The\nfield of a predicate is one of these names.",
+          "$ref": "#/$defs/VlPredicate"
+        },
+        "value": {
+          "$ref": "#/$defs/VlAxisTextBaseline"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "test",
+        "value"
+      ]
+    },
     "VlSwitchOrNumber": {
       "description": "`true` / `false`, or how many pixels are allowed.",
       "anyOf": [
@@ -2782,6 +3229,144 @@
         },
         {
           "type": "number"
+        }
+      ]
+    },
+    "VlTickValue7": {
+      "description": "A property of an axis: one value, or one that depends on the tick.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/VlConditionalTickValue7"
+        }
+      ]
+    },
+    "VlConditionalTickValue7": {
+      "description": "The value for the ticks that pass a test, and the one for the others.",
+      "type": "object",
+      "properties": {
+        "condition": {
+          "$ref": "#/$defs/VlTickConditions7"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "condition",
+        "value"
+      ]
+    },
+    "VlTickConditions7": {
+      "description": "One or more tests; the first that holds decides.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlTickCondition7"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VlTickCondition7"
+          },
+          "maxItems": 100
+        }
+      ]
+    },
+    "VlTickCondition7": {
+      "type": "object",
+      "properties": {
+        "test": {
+          "description": "Tests `datum.value`, `datum.label` and `datum.index` (from 0 to 1) of a tick. The\nfield of a predicate is one of these names.",
+          "$ref": "#/$defs/VlPredicate"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "test",
+        "value"
+      ]
+    },
+    "VlTickValue8": {
+      "description": "A property of an axis: one value, or one that depends on the tick.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlTickFontSize"
+        },
+        {
+          "$ref": "#/$defs/VlConditionalTickValue8"
+        }
+      ]
+    },
+    "VlTickFontSize": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "exclusiveMinimum": 0.0
+    },
+    "VlConditionalTickValue8": {
+      "description": "The value for the ticks that pass a test, and the one for the others.",
+      "type": "object",
+      "properties": {
+        "condition": {
+          "$ref": "#/$defs/VlTickConditions8"
+        },
+        "value": {
+          "$ref": "#/$defs/VlTickFontSize"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "condition",
+        "value"
+      ]
+    },
+    "VlTickConditions8": {
+      "description": "One or more tests; the first that holds decides.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlTickCondition8"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VlTickCondition8"
+          },
+          "maxItems": 100
+        }
+      ]
+    },
+    "VlTickCondition8": {
+      "type": "object",
+      "properties": {
+        "test": {
+          "description": "Tests `datum.value`, `datum.label` and `datum.index` (from 0 to 1) of a tick. The\nfield of a predicate is one of these names.",
+          "$ref": "#/$defs/VlPredicate"
+        },
+        "value": {
+          "$ref": "#/$defs/VlTickFontSize"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "test",
+        "value"
+      ]
+    },
+    "VlTickValue9": {
+      "description": "A property of an axis: one value, or one that depends on the tick.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlFontWeight"
+        },
+        {
+          "$ref": "#/$defs/VlConditionalTickValue9"
         }
       ]
     },
@@ -2813,6 +3398,121 @@
         "bold",
         "lighter",
         "bolder"
+      ]
+    },
+    "VlConditionalTickValue9": {
+      "description": "The value for the ticks that pass a test, and the one for the others.",
+      "type": "object",
+      "properties": {
+        "condition": {
+          "$ref": "#/$defs/VlTickConditions9"
+        },
+        "value": {
+          "$ref": "#/$defs/VlFontWeight"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "condition",
+        "value"
+      ]
+    },
+    "VlTickConditions9": {
+      "description": "One or more tests; the first that holds decides.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlTickCondition9"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VlTickCondition9"
+          },
+          "maxItems": 100
+        }
+      ]
+    },
+    "VlTickCondition9": {
+      "type": "object",
+      "properties": {
+        "test": {
+          "description": "Tests `datum.value`, `datum.label` and `datum.index` (from 0 to 1) of a tick. The\nfield of a predicate is one of these names.",
+          "$ref": "#/$defs/VlPredicate"
+        },
+        "value": {
+          "$ref": "#/$defs/VlFontWeight"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "test",
+        "value"
+      ]
+    },
+    "VlTickValue10": {
+      "description": "A property of an axis: one value, or one that depends on the tick.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlTickNumber"
+        },
+        {
+          "$ref": "#/$defs/VlConditionalTickValue10"
+        }
+      ]
+    },
+    "VlTickNumber": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "VlConditionalTickValue10": {
+      "description": "The value for the ticks that pass a test, and the one for the others.",
+      "type": "object",
+      "properties": {
+        "condition": {
+          "$ref": "#/$defs/VlTickConditions10"
+        },
+        "value": {
+          "$ref": "#/$defs/VlTickNumber"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "condition",
+        "value"
+      ]
+    },
+    "VlTickConditions10": {
+      "description": "One or more tests; the first that holds decides.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlTickCondition10"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VlTickCondition10"
+          },
+          "maxItems": 100
+        }
+      ]
+    },
+    "VlTickCondition10": {
+      "type": "object",
+      "properties": {
+        "test": {
+          "description": "Tests `datum.value`, `datum.label` and `datum.index` (from 0 to 1) of a tick. The\nfield of a predicate is one of these names.",
+          "$ref": "#/$defs/VlPredicate"
+        },
+        "value": {
+          "$ref": "#/$defs/VlTickNumber"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "test",
+        "value"
       ]
     },
     "VlLabelOverlap": {
@@ -4850,40 +5550,49 @@
           ]
         },
         "gridColor": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTickValue"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "gridDash": {
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "number",
-            "format": "double"
-          }
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTickValue2"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "gridOpacity": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "minimum": 0,
-          "maximum": 1
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTickValue3"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "gridWidth": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "minimum": 0
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTickValue4"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "labelAlign": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlAxisTextAlign"
+              "$ref": "#/$defs/VlTickValue5"
             },
             {
               "type": "null"
@@ -4900,7 +5609,7 @@
         "labelBaseline": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlAxisTextBaseline"
+              "$ref": "#/$defs/VlTickValue6"
             },
             {
               "type": "null"
@@ -4918,9 +5627,13 @@
           ]
         },
         "labelColor": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTickValue"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "labelFlush": {
@@ -4940,28 +5653,39 @@
           ]
         },
         "labelFont": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTickValue7"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "labelFontSize": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "exclusiveMinimum": 0.0
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTickValue8"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "labelFontStyle": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTickValue7"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "labelFontWeight": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFontWeight"
+              "$ref": "#/$defs/VlTickValue9"
             },
             {
               "type": "null"
@@ -4976,18 +5700,24 @@
           "minimum": 0
         },
         "labelOffset": {
-          "type": [
-            "number",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTickValue10"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "labelOpacity": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "minimum": 0,
-          "maximum": 1
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTickValue3"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "labelOverlap": {
           "anyOf": [
@@ -5000,9 +5730,13 @@
           ]
         },
         "labelPadding": {
-          "type": [
-            "number",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTickValue10"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "labelSeparation": {
@@ -5063,9 +5797,13 @@
           ]
         },
         "tickColor": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTickValue"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "tickCount": {
@@ -5080,14 +5818,14 @@
           ]
         },
         "tickDash": {
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "number",
-            "format": "double"
-          }
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTickValue2"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "tickMinStep": {
           "type": [
@@ -5103,26 +5841,34 @@
           ]
         },
         "tickOpacity": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "minimum": 0,
-          "maximum": 1
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTickValue3"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "tickSize": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "minimum": 0
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTickValue4"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "tickWidth": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "minimum": 0
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTickValue4"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "ticks": {
           "type": [
