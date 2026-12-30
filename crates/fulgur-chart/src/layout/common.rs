@@ -2609,7 +2609,8 @@ pub(crate) fn clip_base_value(value: f64, ticks: &NiceTicks) -> f64 {
 /// 正の `min`/`max` は hard bound として指定側を固定し、suggested やデータによる
 /// 拡張より優先する。非正の hard bound は対数軸で使えないため無視する。
 ///
-/// `ChartKind::Bar { value_stacked: true, .. }` と `ChartKind::Line { stacked: true }` は
+/// `ChartKind::Bar { value_stacked: true, .. }`、`ChartKind::Line { stacked: true }`、
+/// `ChartKind::Mixed { value_stacked: true, .. }` は
 /// カテゴリ・stack ID ごとに正の値を合算して domain 上限へ含める。対数軸では非正値を
 /// 写像できないため積み上げの合計にも含めない。
 fn log_value_domain(spec: &ChartSpec, axis: &AxisSpec, value_axis: usize) -> (f64, f64) {
@@ -2622,6 +2623,10 @@ fn log_value_domain(spec: &ChartSpec, axis: &AxisSpec, value_axis: usize) -> (f6
             value_stacked: true,
             ..
         } | crate::ir::ChartKind::Line { stacked: true, .. }
+            | crate::ir::ChartKind::Mixed {
+                value_stacked: true,
+                ..
+            }
     );
     let (series_groups, group_count) = stack_group_indices(spec);
     let mut positive_stack_sums = if is_stacked {
@@ -2648,8 +2653,12 @@ fn log_value_domain(spec: &ChartSpec, axis: &AxisSpec, value_axis: usize) -> (f6
                 if v > max_positive {
                     max_positive = v;
                 }
+                // A mixed chart stacks only the datasets its scale stacks (`isStacked`).
+                let stacks = !matches!(spec.kind, crate::ir::ChartKind::Mixed { .. })
+                    || spec.series_value_stacked(s);
                 if let Some(sum) = positive_stack_sums
                     .get_mut(series_groups[series_index])
+                    .filter(|_| stacks)
                     .and_then(|sums| sums.get_mut(s.category_of(index)))
                 {
                     // 正のスタック合計を有限に保つ。極端な IR 入力で加算が overflow

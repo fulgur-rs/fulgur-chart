@@ -110,3 +110,52 @@ fn a_negative_value_breaks_a_horizontal_line_on_a_log_scale() {
         );
     }
 }
+
+/// The `y` of every bar `<rect>` filled with `fill` (the legend box sits above `y` 35).
+fn rect_tops(svg: &str, fill: &str) -> Vec<f64> {
+    let fill = format!(r#"fill="{fill}""#);
+    svg.split("<rect ")
+        .skip(1)
+        .map(|element| &element[..element.find('>').unwrap()])
+        .filter(|element| element.contains(&fill))
+        .map(|element| {
+            let start = element.find(r#" y=""#).unwrap() + 4;
+            element[start..start + element[start..].find('"').unwrap()]
+                .parse::<f64>()
+                .unwrap()
+        })
+        .filter(|&y| y > 35.0)
+        .collect()
+}
+
+#[test]
+fn a_log_scale_fits_the_stacks_of_a_bar_and_line_chart() {
+    // The line stacks on the bar (60 + 60): the automatic maximum is 120, so the line
+    // sits above the bars instead of being clamped onto them.
+    let svg = render(
+        r##"{"type":"bar","data":{"labels":["a","b"],"datasets":[
+            {"label":"B","data":[60,60],"stack":"s","backgroundColor":"#0000ff"},
+            {"label":"L","type":"line","data":[60,60],"stack":"s","borderColor":"#ff0000"}]},
+          "options":{"scales":{"y":{"type":"logarithmic","stacked":true}}}}"##,
+    );
+    let bars = rect_tops(&svg, "#0000ff");
+    let lines = polylines(&svg, "#ff0000");
+    assert_eq!(bars.len(), 2, "{svg}");
+    let [line] = lines.as_slice() else {
+        panic!("one line: {lines:?}")
+    };
+    for &(_, y) in line {
+        assert!(y < bars[0] - 1.0, "line {y} above bar top {}", bars[0]);
+    }
+}
+
+#[test]
+fn a_negative_bar_is_not_drawn_on_a_log_scale_in_a_bar_and_line_chart() {
+    let svg = render(
+        r##"{"type":"bar","data":{"labels":["a","b"],"datasets":[
+            {"label":"B","data":[-5,50],"base":10,"backgroundColor":"#0000ff"},
+            {"label":"L","type":"line","data":[1,100],"borderColor":"#ff0000"}]},
+          "options":{"scales":{"y":{"type":"logarithmic","min":1,"max":100}}}}"##,
+    );
+    assert_eq!(rect_tops(&svg, "#0000ff").len(), 1, "{svg}");
+}

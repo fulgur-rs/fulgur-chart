@@ -618,13 +618,16 @@ fn draw_bar_dataset(
     let n = spec.categories.len().max(1);
     let base_v = common::clip_base_value(0.0, &frame.ticks);
     let baseline_y = frame.ys.map(base_v);
+    // A logarithmic scale parses a zero or negative value as missing (Chart.js
+    // `LogarithmicScale.parse`): no bar, like on a plain bar chart.
+    let is_log = matches!(frame.ys, crate::scale::ValueScale::Log { .. });
 
     for i in 0..spec.categories.len() {
         // 欠損 / 非有限値はスロットを空けて次系列へ(dodge の色・位置整合を保つ)。
         let Some(&v) = ser.values.get(i) else {
             continue;
         };
-        if !v.is_finite() {
+        if !v.is_finite() || (is_log && v <= 0.0) {
             continue;
         }
         let (center, _, band_w) = common::x_index_band(spec, frame, i, n);
