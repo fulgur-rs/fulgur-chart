@@ -91,11 +91,7 @@ fn unsupported_axes_are_rejected_in_both_modes() {
     for (mark, encoding) in [
         (
             "bar",
-            r#"{"x":{"field":"a","type":"nominal","axis":null},"y":{"field":"b","type":"quantitative"}}"#,
-        ),
-        (
-            "bar",
-            r#"{"x":{"field":"a","type":"nominal","axis":{"labelAngle":45}},"y":{"field":"b","type":"quantitative"}}"#,
+            r#"{"x":{"field":"a","type":"nominal","axis":{"labelExpr":"datum.label"}},"y":{"field":"b","type":"quantitative"}}"#,
         ),
         // Formats only apply to quantitative linear axes yet.
         (
@@ -128,10 +124,14 @@ fn unsupported_axes_are_rejected_in_both_modes() {
     let temporal = r#"{"mark":"line","data":{"values":[{"t":"2024-01-01","v":1}]},
         "encoding":{"x":{"field":"t","type":"temporal","axis":{"format":"%b"}},"y":{"field":"v","type":"quantitative"}}}"#;
     assert!(vegalite::parse(temporal, false).is_err());
-    let layered = format!(
-        r#"{{"data":{DATA},"layer":[{{"mark":"bar","encoding":{{"x":{{"field":"a","type":"nominal","axis":{{"title":"A"}}}},"y":{{"field":"b","type":"quantitative"}}}}}}]}}"#
-    );
-    assert!(vegalite::parse(&layered, false).is_err());
+    // The same goes for layers.
+    let layered = |axis: &str| {
+        format!(
+            r#"{{"data":{DATA},"layer":[{{"mark":"bar","encoding":{{"x":{{"field":"a","type":"nominal","axis":{{{axis}}}}},"y":{{"field":"b","type":"quantitative"}}}}}}]}}"#
+        )
+    };
+    vegalite::parse(&layered(r#""title":"A","labelAngle":45"#), true).unwrap();
+    assert!(vegalite::parse(&layered(r#""labelExpr":"datum.label""#), false).is_err());
 }
 
 #[test]
@@ -217,7 +217,7 @@ fn typed_schema_accepts_position_axes() {
         );
     }
     for bad in [
-        r#"{"labelAngle":45}"#,
+        r#"{"labelExpr":"datum.label"}"#,
         r#"{"formatType":"time"}"#,
         r#"{"grid":1}"#,
     ] {
@@ -284,9 +284,9 @@ fn large_x_titles_stay_inside_the_canvas() {
                 .and_then(|rest| rest.split('"').next())
                 .and_then(|value| value.parse().ok())
                 .unwrap_or_else(|| panic!("{element}"));
-            // The baseline plus the descenders of a 60px font fit in the canvas.
+            // The baseline plus the descenders Vega counts for a 60px font fit in the canvas.
             assert!(
-                y + 60.0 * 0.25 <= f64::from(height),
+                y + 60.0 * 0.21 <= f64::from(height),
                 "{mark} {height}: baseline {y}"
             );
         }
@@ -299,14 +299,11 @@ fn review_edge_cases() {
     use fulgur_chart::text::TextMeasurer;
     let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
 
-    // Ranged and binned bars (histograms) have no axis options yet: say so.
+    // Ranged and binned bars (histograms) take axis options like any other mark.
     let histogram = r#"{"mark":"bar","data":{"values":[{"v":1},{"v":2},{"v":7}]},
         "encoding":{"x":{"field":"v","bin":true},"y":{"aggregate":"count","axis":{"format":",d"}}}}"#;
     for strict in [false, true] {
-        assert_eq!(
-            vegalite::parse(histogram, strict).unwrap_err(),
-            "encoding.y.axis is not supported on ranged or binned marks yet"
-        );
+        vegalite::parse(histogram, strict).unwrap();
     }
 
     // A default title can be styled alone.
@@ -467,48 +464,12 @@ fn review_edge_cases() {
 
 #[test]
 fn typed_schema_rejects_what_the_renderer_rejects() {
-    use fulgur_chart::schema::vegalite::VegaLiteSpec;
-    for (mark, encoding) in [
-        // axis: null
-        (
-            "bar",
-            r#"{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative","axis":null}}"#,
-        ),
-        (
-            "line",
-            r#"{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative","axis":null}}"#,
-        ),
-        // Number formats on the discrete x channels of lines (bar and point channels take
-        // any type, so the renderer checks those).
-        (
-            "line",
-            r#"{"x":{"field":"a","type":"nominal","axis":{"format":".2f"}},"y":{"field":"b"}}"#,
-        ),
-        (
-            "line",
-            r#"{"x":{"field":"a","type":"temporal","axis":{"format":".2f"}},"y":{"field":"b","type":"quantitative"}}"#,
-        ),
-    ] {
-        let json = format!(r#"{{"mark":"{mark}","data":{DATA},"encoding":{encoding}}}"#);
-        assert!(
-            serde_json::from_str::<VegaLiteSpec>(&json).is_err(),
-            "{mark} {encoding}"
-        );
-    }
     let schema: serde_json::Value =
         serde_json::from_str(include_str!("../../bindings/wasm/src/vegalite-schema.json")).unwrap();
-    for name in ["VlPositionAxis", "VlDiscreteAxis"] {
-        assert_eq!(
-            schema["$defs"][name]["properties"]["titleFontSize"]["exclusiveMinimum"], 0.0,
-            "{name}"
-        );
-        // `null` reads as unset in the renderer, so the schema takes it too.
-        assert_eq!(
-            schema["$defs"][name]["properties"]["titleFontSize"]["type"],
-            serde_json::json!(["number", "null"]),
-            "{name}"
-        );
-    }
+    let title_size = &schema["$defs"]["VlPositionAxis"]["properties"]["titleFontSize"];
+    assert_eq!(title_size["exclusiveMinimum"], 0.0);
+    // `null` reads as unset in the renderer, so the schema takes it too.
+    assert_eq!(title_size["type"], serde_json::json!(["number", "null"]));
     // Bar and point channels take any type, so the schema turns away an axis number
     // format conditionally on an explicit non-quantitative `type`.
     for name in ["VlBarMeasureChannel", "VlPointMeasureChannel"] {
@@ -521,16 +482,6 @@ fn typed_schema_rejects_what_the_renderer_rejects() {
         assert_eq!(
             def["then"]["properties"]["axis"]["properties"]["format"]["type"], "null",
             "{name}"
-        );
-    }
-    // Binned bars (histograms) take no axis options on either channel.
-    let bar = &schema["$defs"]["VlBarEncoding"];
-    assert_eq!(bar["if"]["anyOf"].as_array().map(Vec::len), Some(2));
-    for channel in ["x", "y"] {
-        assert_eq!(
-            bar["then"]["properties"][channel]["not"]["required"],
-            serde_json::json!(["axis"]),
-            "{channel}"
         );
     }
 }

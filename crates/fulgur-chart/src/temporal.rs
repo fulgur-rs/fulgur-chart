@@ -293,6 +293,12 @@ impl TemporalScale {
         }
     }
 
+    /// Move both ends of the pixel range by `place`.
+    pub(crate) fn move_range(&mut self, place: impl Fn(f64) -> f64) {
+        self.pixel_start = place(self.pixel_start);
+        self.pixel_end = place(self.pixel_end);
+    }
+
     /// The scale's limits (`min`, `max`).
     pub(crate) fn domain(&self) -> (i64, i64) {
         (self.min, self.max)
@@ -773,6 +779,10 @@ pub fn temporal_ticks(min_ms: i64, max_ms: i64, plot_width: f64) -> Vec<Temporal
 /// counts from the Unix epoch, those of a local time scale count from the first of each
 /// month (`timeDay.every(2)`).
 pub(crate) fn vega_time_ticks(min_ms: i64, max_ms: i64, plot_width: f64) -> Vec<TemporalTick> {
+    if plot_width <= 0.0 {
+        // `tickCount: 0`.
+        return Vec::new();
+    }
     d3_ticks(min_ms, max_ms, plot_width, |start, stop, interval| {
         days_of_month(start, stop, interval)
             .unwrap_or_else(|| generate_ticks(start, stop, interval))
@@ -1279,7 +1289,7 @@ fn datetime(unix_millis: i64) -> Option<OffsetDateTime> {
     OffsetDateTime::from_unix_timestamp_nanos(i128::from(unix_millis) * 1_000_000).ok()
 }
 
-fn tick_label(unix_millis: i64) -> String {
+pub(crate) fn tick_label(unix_millis: i64) -> String {
     let Some(datetime) = datetime(unix_millis) else {
         return unix_millis.to_string();
     };

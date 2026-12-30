@@ -2005,6 +2005,17 @@
             "string",
             "null"
           ]
+        },
+        "axis": {
+          "description": "The axis: `null` for none (see [`VlPositionAxis`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -2123,6 +2134,622 @@
       },
       "additionalProperties": false
     },
+    "VlPositionAxis": {
+      "description": "`encoding.<x|y>.axis` on a position channel: the title (`null` for none), the axis line\n(`domain`), the grid, the ticks and their labels, and where the axis stands.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "aria": {
+          "description": "No effect on a static image.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "bandPosition": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "description": {
+          "description": "No effect on a static image.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "domain": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "domainColor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "domainDash": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "domainOpacity": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "domainWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "format": {
+          "description": "d3-format specifier, e.g. `\",.2f\"`, `\".0%\"`, `\"~s\"`, on a quantitative linear axis.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "formatType": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlNumberFormatType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "grid": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "gridColor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gridDash": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "gridOpacity": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "gridWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "labelAlign": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTextAlign"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "labelAngle": {
+          "description": "Degrees; any angle.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "labelBaseline": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTextBaseline"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "labelBound": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlSwitchOrNumber"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "labelColor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "labelFlush": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlSwitchOrNumber"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "labelFlushOffset": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "labelFont": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "labelFontSize": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "exclusiveMinimum": 0.0
+        },
+        "labelFontStyle": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "labelFontWeight": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlFontWeight"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "labelLimit": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "labelOffset": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "labelOpacity": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "labelOverlap": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLabelOverlap"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "labelPadding": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "labelSeparation": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "labels": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "maxExtent": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "minExtent": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "offset": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "orient": {
+          "description": "`bottom` or `top` for x, `left` or `right` for y.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisOrient"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "position": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "tickBand": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTickBand"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tickColor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tickCount": {
+          "description": "About how many ticks a continuous axis has.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1000
+        },
+        "tickDash": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "tickMinStep": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "tickOffset": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "tickOpacity": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "tickSize": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "tickWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "ticks": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "titleAlign": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTextAlign"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "titleAnchor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTitleAnchor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "titleAngle": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "titleBaseline": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTextBaseline"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "titleColor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "titleFont": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "titleFontSize": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "exclusiveMinimum": 0.0
+        },
+        "titleFontStyle": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "titleFontWeight": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlFontWeight"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "titleLimit": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "titleOpacity": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "titlePadding": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "titleX": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "titleY": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "values": {
+          "description": "The ticks to draw: numbers, dates or categories.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": true
+        },
+        "zindex": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "VlAxisTitleText": {
+      "description": "A title: a string, or an array of lines.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "VlNumberFormatType": {
+      "type": "string",
+      "enum": [
+        "number"
+      ]
+    },
+    "VlAxisTextAlign": {
+      "type": "string",
+      "enum": [
+        "left",
+        "center",
+        "right"
+      ]
+    },
+    "VlAxisTextBaseline": {
+      "type": "string",
+      "enum": [
+        "alphabetic",
+        "top",
+        "middle",
+        "bottom"
+      ]
+    },
+    "VlSwitchOrNumber": {
+      "description": "`true` / `false`, or how many pixels are allowed.",
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "number"
+        }
+      ]
+    },
+    "VlFontWeight": {
+      "description": "Font weight: a keyword or a multiple of 100 from 100 to 900.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlFontWeightKeyword"
+        },
+        {
+          "enum": [
+            100,
+            200,
+            300,
+            400,
+            500,
+            600,
+            700,
+            800,
+            900
+          ]
+        }
+      ]
+    },
+    "VlFontWeightKeyword": {
+      "type": "string",
+      "enum": [
+        "normal",
+        "bold",
+        "lighter",
+        "bolder"
+      ]
+    },
+    "VlLabelOverlap": {
+      "description": "How labels that would overlap are thinned out (`true` is `\"parity\"`).",
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/VlLabelOverlapMethod"
+        }
+      ]
+    },
+    "VlLabelOverlapMethod": {
+      "type": "string",
+      "enum": [
+        "parity",
+        "greedy"
+      ]
+    },
+    "VlAxisOrient": {
+      "type": "string",
+      "enum": [
+        "bottom",
+        "top",
+        "left",
+        "right"
+      ]
+    },
+    "VlTickBand": {
+      "description": "Whether the ticks of a band scale mark the middle of the bands or their ends.",
+      "type": "string",
+      "enum": [
+        "center",
+        "extent"
+      ]
+    },
+    "VlTitleAnchor": {
+      "description": "Title anchor along the edge of the view.",
+      "type": "string",
+      "enum": [
+        "start",
+        "middle",
+        "end"
+      ]
+    },
     "VlErrorRangeChannel": {
       "type": "object",
       "properties": {
@@ -2155,6 +2782,17 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "axis": {
+          "description": "The axis: `null` for none (see [`VlPositionAxis`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -2857,15 +3495,6 @@
         }
       ]
     },
-    "VlTitleAnchor": {
-      "description": "Title anchor along the edge of the view.",
-      "type": "string",
-      "enum": [
-        "start",
-        "middle",
-        "end"
-      ]
-    },
     "VlTitleOrient": {
       "description": "Edge of the view a title is drawn on.",
       "type": "string",
@@ -2874,36 +3503,6 @@
         "bottom",
         "left",
         "right"
-      ]
-    },
-    "VlFontWeight": {
-      "description": "Font weight: a keyword or a multiple of 100 from 100 to 900.",
-      "anyOf": [
-        {
-          "$ref": "#/$defs/VlFontWeightKeyword"
-        },
-        {
-          "enum": [
-            100,
-            200,
-            300,
-            400,
-            500,
-            600,
-            700,
-            800,
-            900
-          ]
-        }
-      ]
-    },
-    "VlFontWeightKeyword": {
-      "type": "string",
-      "enum": [
-        "normal",
-        "bold",
-        "lighter",
-        "bolder"
       ]
     },
     "VlPadding": {
@@ -4019,6 +4618,17 @@
               "type": "null"
             }
           ]
+        },
+        "axis": {
+          "description": "The axis: `null` for none (see [`VlPositionAxis`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -4857,6 +5467,17 @@
             "string",
             "null"
           ]
+        },
+        "axis": {
+          "description": "The axis: `null` for none (see [`VlPositionAxis`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -5508,67 +6129,7 @@
       "required": [
         "x",
         "y"
-      ],
-      "if": {
-        "anyOf": [
-          {
-            "properties": {
-              "x": {
-                "properties": {
-                  "bin": {
-                    "not": {
-                      "enum": [
-                        false,
-                        null
-                      ]
-                    }
-                  }
-                },
-                "required": [
-                  "bin"
-                ]
-              }
-            }
-          },
-          {
-            "properties": {
-              "y": {
-                "properties": {
-                  "bin": {
-                    "not": {
-                      "enum": [
-                        false,
-                        null
-                      ]
-                    }
-                  }
-                },
-                "required": [
-                  "bin"
-                ]
-              }
-            }
-          }
-        ]
-      },
-      "then": {
-        "properties": {
-          "x": {
-            "not": {
-              "required": [
-                "axis"
-              ]
-            }
-          },
-          "y": {
-            "not": {
-              "required": [
-                "axis"
-              ]
-            }
-          }
-        }
-      }
+      ]
     },
     "VlMeasure": {
       "description": "A quantitative measure channel: either a field channel (optionally aggregated)\nor a field-less `{\"aggregate\": \"count\"}`.",
@@ -5662,8 +6223,15 @@
           ]
         },
         "axis": {
-          "description": "Axis title, grid, domain line and number format (see [`VlPositionAxis`]).",
-          "$ref": "#/$defs/VlPositionAxis"
+          "description": "The axis: `null` for none (see [`VlPositionAxis`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "title": {
           "description": "Axis title: a string, or `null` for none. The default names the field.",
@@ -5919,68 +6487,6 @@
         "linear"
       ]
     },
-    "VlPositionAxis": {
-      "description": "`encoding.<x|y>.axis` on a position channel: the title (`null` for none) and its\ncolor and size, the grid and the axis (`domain`) line, and a d3-format `format`\nfor a quantitative linear axis.",
-      "type": "object",
-      "properties": {
-        "title": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "titleColor": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "titleFontSize": {
-          "description": "Positive; kept as a JSON number so integers round-trip as integers.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "exclusiveMinimum": 0.0
-        },
-        "grid": {
-          "type": [
-            "boolean",
-            "null"
-          ]
-        },
-        "domain": {
-          "type": [
-            "boolean",
-            "null"
-          ]
-        },
-        "format": {
-          "description": "d3-format specifier, e.g. `\",.2f\"`, `\".0%\"`, `\"~s\"`.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "formatType": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlNumberFormatType"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "additionalProperties": false
-    },
-    "VlNumberFormatType": {
-      "type": "string",
-      "enum": [
-        "number"
-      ]
-    },
     "VlBarCountChannel": {
       "description": "Field-less count on a bar `y`, which also accepts `stack`.",
       "type": "object",
@@ -6021,8 +6527,15 @@
           ]
         },
         "axis": {
-          "description": "Axis title, grid, domain line and number format (see [`VlPositionAxis`]).",
-          "$ref": "#/$defs/VlPositionAxis"
+          "description": "The axis: `null` for none (see [`VlPositionAxis`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "title": {
           "description": "Axis title: a string, or `null` for none. The default names the field.",
@@ -6608,8 +7121,15 @@
           ]
         },
         "axis": {
-          "description": "Axis title, grid and domain line (see [`VlDiscreteAxis`]).",
-          "$ref": "#/$defs/VlDiscreteAxis"
+          "description": "The axis: `null` for none (see [`VlPositionAxis`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -6623,45 +7143,6 @@
       "enum": [
         "temporal"
       ]
-    },
-    "VlDiscreteAxis": {
-      "description": "`encoding.<x|y>.axis` on a nominal, ordinal or temporal position channel: like\n[`VlPositionAxis`] without the number format.",
-      "type": "object",
-      "properties": {
-        "title": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "titleColor": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "titleFontSize": {
-          "description": "Positive; kept as a JSON number so integers round-trip as integers.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "exclusiveMinimum": 0.0
-        },
-        "grid": {
-          "type": [
-            "boolean",
-            "null"
-          ]
-        },
-        "domain": {
-          "type": [
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "additionalProperties": false
     },
     "VlMeasure2": {
       "description": "A quantitative measure channel: either a field channel (optionally aggregated)\nor a field-less `{\"aggregate\": \"count\"}`.",
@@ -6729,8 +7210,15 @@
           ]
         },
         "axis": {
-          "description": "Axis title, grid, domain line and number format (see [`VlPositionAxis`]).",
-          "$ref": "#/$defs/VlPositionAxis"
+          "description": "The axis: `null` for none (see [`VlPositionAxis`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -6797,8 +7285,15 @@
           ]
         },
         "axis": {
-          "description": "Axis title, grid, domain line and number format (see [`VlPositionAxis`]).",
-          "$ref": "#/$defs/VlPositionAxis"
+          "description": "The axis: `null` for none (see [`VlPositionAxis`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -7241,8 +7736,15 @@
           ]
         },
         "axis": {
-          "description": "Axis title, grid and domain line (see [`VlDiscreteAxis`]).",
-          "$ref": "#/$defs/VlDiscreteAxis"
+          "description": "The axis: `null` for none (see [`VlPositionAxis`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "title": {
           "description": "Axis title: a string, or `null` for none. The default names the field.",
@@ -7341,8 +7843,15 @@
           ]
         },
         "axis": {
-          "description": "Axis title, grid, domain line and number format (see [`VlPositionAxis`]).",
-          "$ref": "#/$defs/VlPositionAxis"
+          "description": "The axis: `null` for none (see [`VlPositionAxis`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "title": {
           "description": "Axis title: a string, or `null` for none. The default names the field.",
@@ -7410,8 +7919,15 @@
           ]
         },
         "axis": {
-          "description": "Axis title, grid, domain line and number format (see [`VlPositionAxis`]).",
-          "$ref": "#/$defs/VlPositionAxis"
+          "description": "The axis: `null` for none (see [`VlPositionAxis`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "title": {
           "description": "Axis title: a string, or `null` for none. The default names the field.",
@@ -8649,8 +9165,15 @@
           ]
         },
         "axis": {
-          "description": "Axis title, grid, domain line and number format (see [`VlPositionAxis`]).",
-          "$ref": "#/$defs/VlPositionAxis"
+          "description": "The axis: `null` for none (see [`VlPositionAxis`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -8733,8 +9256,15 @@
           ]
         },
         "axis": {
-          "description": "Axis title, grid, domain line and number format (see [`VlPositionAxis`]).",
-          "$ref": "#/$defs/VlPositionAxis"
+          "description": "The axis: `null` for none (see [`VlPositionAxis`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -8993,8 +9523,15 @@
           ]
         },
         "axis": {
-          "description": "Axis title, grid, domain line and number format (see [`VlPositionAxis`]).",
-          "$ref": "#/$defs/VlPositionAxis"
+          "description": "The axis: `null` for none (see [`VlPositionAxis`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "title": {
           "description": "Axis title: a string, or `null` for none. The default names the field.",
@@ -9072,8 +9609,15 @@
           ]
         },
         "axis": {
-          "description": "Axis title, grid, domain line and number format (see [`VlPositionAxis`]).",
-          "$ref": "#/$defs/VlPositionAxis"
+          "description": "The axis: `null` for none (see [`VlPositionAxis`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "title": {
           "description": "Axis title: a string, or `null` for none. The default names the field.",
@@ -9346,10 +9890,10 @@
       "type": "object",
       "properties": {
         "x": {
-          "$ref": "#/$defs/VlChannel"
+          "$ref": "#/$defs/VlTextPositionChannel"
         },
         "y": {
-          "$ref": "#/$defs/VlChannel"
+          "$ref": "#/$defs/VlTextPositionChannel"
         },
         "text": {
           "anyOf": [
@@ -9396,6 +9940,67 @@
       "required": [
         "x",
         "y"
+      ]
+    },
+    "VlTextPositionChannel": {
+      "description": "Position channel of a text mark: [`VlChannel`] plus an `axis`.",
+      "type": "object",
+      "properties": {
+        "field": {
+          "description": "Name of the field in each record of data.values.",
+          "type": "string"
+        },
+        "timeUnit": {
+          "description": "Time unit that truncates a temporal field (see [`VlTimeUnit`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTimeUnit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "description": "Type hint (e.g. \"quantitative\", \"nominal\"). Rendering infers types from data;\npoint/square size additionally requires \"quantitative\" when this hint is present.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sort": {
+          "description": "Discrete sort: \"ascending\" (default) / \"descending\", null (data order), an\narray of values, \"x\" / \"-y\" (by another channel) or `{field, op, order}`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlSort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "description": "Axis title: a string, or `null` for none. The default names the field.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "axis": {
+          "description": "The axis: `null` for none (see [`VlPositionAxis`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "field"
       ]
     },
     "VlTextTextChannel": {
@@ -9917,8 +10522,15 @@
           ]
         },
         "axis": {
-          "description": "Axis title, grid, domain line and number format (see [`VlPositionAxis`]).",
-          "$ref": "#/$defs/VlPositionAxis"
+          "description": "The axis: `null` for none (see [`VlPositionAxis`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "sort": {
           "description": "Sort of a nominal / ordinal position (a point scale): \"ascending\" (default) /\n\"descending\", null (data order), an array of values, \"x\" / \"-y\" or\n`{field, op, order}`.",
@@ -11375,6 +11987,17 @@
             "string",
             "null"
           ]
+        },
+        "axis": {
+          "description": "The axis: `null` for none (see [`VlPositionAxis`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -11882,6 +12505,17 @@
             "string",
             "null"
           ]
+        },
+        "axis": {
+          "description": "The axis: `null` for none (see [`VlPositionAxis`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -11940,6 +12574,17 @@
             "string",
             "null"
           ]
+        },
+        "axis": {
+          "description": "The axis: `null` for none (see [`VlPositionAxis`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -11981,6 +12626,17 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "axis": {
+          "description": "The axis: `null` for none (see [`VlPositionAxis`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -12193,6 +12849,17 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "axis": {
+          "description": "The axis: `null` for none (see [`VlPositionAxis`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -12623,6 +13290,17 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "axis": {
+          "description": "The axis: `null` for none (see [`VlPositionAxis`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },

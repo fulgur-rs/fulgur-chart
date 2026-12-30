@@ -14,11 +14,11 @@ use super::vega_composition::{self, PlotRect};
 use super::vega_frame::{
     Bounds, CornerRoom, MIN_TITLED_SHARE, Strokes, side, title_items, titles_run_upright,
 };
-use super::{ChartSize, vega_grid, vega_legend, vega_view};
+use super::{ChartSize, vega_axes, vega_frame, vega_grid, vega_legend, vega_view};
 use crate::guard::InputLimits;
 use crate::ir::{
     AxisSpec, ChartJsTitle, ChartKind, ChartSpec, SizeMode, VegaCompositionNode, VegaConcatNode,
-    VegaLegendOrient, VegaResolutionMode, ViewFrame, ViewPadding, ViewSide,
+    VegaLegendOrient, ViewFrame, ViewPadding, ViewSide,
 };
 use crate::scene::{ClipRect, Prim, Scene};
 use crate::text::TextMeasurer;
@@ -49,6 +49,10 @@ struct Cell {
     items: Vec<Prim>,
     /// The width and height of the view: nothing for a concatenation.
     view: (f64, f64),
+    /// How far the axes of the view reach from it.
+    axes: vega_axes::AxisReach,
+    /// How many pieces dash patterns cut the lines of all axes in the cell into.
+    axis_dashes: f64,
     /// The size of the first view, which gradient legends are as long as.
     first_view: (f64, f64),
     /// The size of the view with the corners that legends stand in: that of `view`, or the
@@ -72,6 +76,8 @@ impl Cell {
         Self {
             items,
             view,
+            axes: Default::default(),
+            axis_dashes: 0.0,
             first_view: view,
             corner_view: view,
             bounds,
@@ -512,8 +518,8 @@ fn view_span(node: &VegaCompositionNode) -> (f64, f64) {
             leaf.spec.height.max(MIN_VIEW_SIDE),
         ),
         VegaCompositionNode::Layer(layer) => (
-            layer.view_width.max(MIN_VIEW_SIDE),
-            layer.view_height.max(MIN_VIEW_SIDE),
+            layer.width.max(MIN_VIEW_SIDE),
+            layer.height.max(MIN_VIEW_SIDE),
         ),
         VegaCompositionNode::Concat(concat) => {
             let spans: Vec<_> = concat.children.iter().map(view_span).collect();
@@ -531,14 +537,8 @@ fn scale_views(node: &mut VegaCompositionNode, (sx, sy): (f64, f64)) {
             leaf.spec.height = scaled(leaf.spec.height, sy);
         }
         VegaCompositionNode::Layer(layer) => {
-            let gutters = (
-                layer.width - layer.view_width,
-                layer.height - layer.view_height,
-            );
-            layer.view_width = scaled(layer.view_width, sx);
-            layer.view_height = scaled(layer.view_height, sy);
-            layer.width = layer.view_width + gutters.0;
-            layer.height = layer.view_height + gutters.1;
+            layer.width = scaled(layer.width, sx);
+            layer.height = scaled(layer.height, sy);
             for child in &mut layer.children {
                 scale_views(child, (sx, sy));
             }
@@ -763,6 +763,9 @@ fn view_cell(
     }
     let mut cell = Cell::new(vec![group(origin, layout.items)], view, bounds);
     cell.inner_titles_stick_out = sticks_out;
+    cell.axes = layout.axes;
+    cell.axis_dashes = layout.axis_dashes;
+    crate::guard::validate_axis_dashes(cell.axis_dashes)?;
     Ok(cell)
 }
 
@@ -778,7 +781,7 @@ impl<'a> AxisTitleNames<'a> {
         fn visit<'a>(node: &'a VegaCompositionNode, names: &mut AxisTitleNames<'a>) {
             match node {
                 VegaCompositionNode::Unit(leaf) => {
-                    let title = |axis: &'a AxisSpec| Some(axis.title.as_ref()?.text.as_str());
+                    let title = |axis: &'a AxisSpec| Some(vega_axes::title(axis)?.text.as_str());
                     names.x.extend(title(&leaf.spec.x_axis));
                     names.y.extend(title(&leaf.spec.y_axis));
                 }
@@ -827,7 +830,16 @@ impl<'a> AxisTitleNames<'a> {
         bounds: &mut Bounds,
         titles: &mut Vec<(bool, Bounds)>,
     ) {
+        let view = PlotRect {
+            left: 0.0,
+            top: 0.0,
+            right: self.view.0,
+            bottom: self.view.1,
+        };
         for item in items {
+            if vega_frame::is_grid(item, view, (dx, dy)) {
+                continue;
+            }
             if let Prim::Group {
                 translate_x,
                 translate_y,
@@ -835,7 +847,8 @@ impl<'a> AxisTitleNames<'a> {
                 children,
             } = item
             {
-                let offset = (dx + translate_x, dy + translate_y);
+                let shift = vega_frame::measured_shift((*translate_x, *translate_y));
+                let offset = (dx + shift.0, dy + shift.1);
                 self.split_bounds(children, strokes, offset, m, bounds, titles);
             } else if let Some(upright) = self.upright(item, (dx, dy)) {
                 let mut title = Bounds::EMPTY;
@@ -954,6 +967,7 @@ fn concat_cell(
     let mut fitted = Bounds::EMPTY;
     let mut inner_titles_stick_out = (false, false);
     let mut items = Vec::with_capacity(cells.len());
+    let mut axis_dashes = 0.0;
     let first = cells
         .first()
         .map(|cell| (cell.first_view, cell.corner_view));
@@ -972,9 +986,12 @@ fn concat_cell(
         }
         fitted.union(kept.translated(origin.0, origin.1));
         bounds.union(cell.bounds.translated(origin.0, origin.1));
+        axis_dashes += cell.axis_dashes;
         items.push(group(origin, cell.items));
     }
+    crate::guard::validate_axis_dashes(axis_dashes)?;
     let mut cell = Cell::new(items, (0.0, 0.0), bounds);
+    cell.axis_dashes = axis_dashes;
     if let Some((first_view, corner_view)) = first {
         cell.first_view = first_view;
         if concat.has_common_side && layout.is_row() {
@@ -999,32 +1016,19 @@ fn add_legends(
     if legends.is_empty() {
         return;
     }
-    // Legends on the right and on the top clear the axes there, which only independent
-    // layers and concatenations have. The labels of a y axis that stick out above the view
-    // do not move a legend on the top.
-    let (clears_right, clears_top) = match node {
-        VegaCompositionNode::Layer(layer) => (
-            layer.resolve.y_axis == VegaResolutionMode::Independent,
-            layer.resolve.x_axis == VegaResolutionMode::Independent,
-        ),
-        node => (is_concat(node), is_concat(node)),
-    };
-    let top = if clears_top {
-        side(-cell.bounds.top)
+    // Legends on the right and on the top clear the axes there. The labels of a y axis that
+    // stick out above the view do not move a legend on the top.
+    let (right, top) = if is_concat(node) {
+        (cell.bounds.right, side(-cell.bounds.top))
     } else {
-        0.0
+        (cell.view.0 + cell.axes.right, cell.axes.top.ceil())
     };
     // The legend layout expects a chart on a canvas with the usual margin.
     let shift = (OUTER_PAD + side(-cell.bounds.left), OUTER_PAD + top);
     let plot = PlotRect {
         left: shift.0,
         top: shift.1,
-        right: shift.0
-            + if clears_right {
-                cell.bounds.right
-            } else {
-                cell.view.0
-            },
+        right: shift.0 + right,
         bottom: shift.1 + cell.view.1,
     };
     let size = ChartSize {

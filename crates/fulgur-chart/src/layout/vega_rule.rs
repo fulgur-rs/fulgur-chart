@@ -65,9 +65,9 @@ fn build_with_frame(
     spec: &ChartSpec,
     measurer: &TextMeasurer<'_>,
     frame: &ErrorMarkFrame,
-) -> Result<(Scene, usize), String> {
+) -> Result<Scene, String> {
     let data = rule_data(spec);
-    let mut scene = error_mark::build_axes_scene(spec, measurer, frame);
+    let mut scene = error_mark::build_frame_scene(spec, measurer, frame);
     let mut lines = Vec::with_capacity(data.segments.len());
     for (index, segment) in data.segments.iter().enumerate() {
         if let VegaRuleShape::Rect {
@@ -120,7 +120,6 @@ fn build_with_frame(
             dash: data.stroke_dash.clone(),
         });
     }
-    let mark_count = if data.clip { 1 } else { lines.len() };
     if data.clip {
         scene.items.push(Prim::Group {
             translate_x: 0.0,
@@ -136,7 +135,7 @@ fn build_with_frame(
     } else {
         scene.items.extend(lines);
     }
-    Ok((scene, mark_count))
+    Ok(scene)
 }
 
 /// One axis of a [`VegaRuleShape::Rect`] segment.
@@ -204,22 +203,14 @@ impl RectAxis {
     }
 }
 
-pub(crate) fn build_checked_with_layer_parts(
-    spec: &ChartSpec,
-    measurer: &TextMeasurer<'_>,
-    limits: &InputLimits,
-) -> Result<(Scene, usize), String> {
-    validate_vega_rule(spec, limits)?;
-    let frame = compute_frame(spec, measurer);
-    build_with_frame(spec, measurer, &frame)
-}
-
 pub(crate) fn build_checked(
     spec: &ChartSpec,
     measurer: &TextMeasurer<'_>,
     limits: &InputLimits,
 ) -> Result<Scene, String> {
-    build_checked_with_layer_parts(spec, measurer, limits).map(|(scene, _)| scene)
+    validate_vega_rule(spec, limits)?;
+    let frame = compute_frame(spec, measurer);
+    build_with_frame(spec, measurer, &frame)
 }
 
 #[cfg(test)]

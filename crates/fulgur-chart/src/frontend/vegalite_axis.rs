@@ -1,291 +1,701 @@
-//! Vega-Lite `encoding.<x|y>.axis` on position channels.
+//! Vega-Lite `encoding.<x|y>.axis` on position channels, with the axis titles.
 //!
-//! Supported for unit bar, line, area, trail, point, circle and square marks:
+//! The axes are taken out of the channels before any mark is parsed and applied to the
+//! parsed chart, so every mark and every view of a composition takes the same properties.
+//! Layers that share an axis merge its properties one by one: the first layer that sets one
+//! wins (Vega-Lite's `mergeAxisComponents`).
 //!
-//! - `title` (a string, or `null` for no title), `titleColor`, `titleFontSize`;
-//! - `grid` and `domain` (the axis line) on or off;
-//! - `format` with `formatType: "number"` (the default) on a quantitative linear axis,
-//!   as a d3-format specifier (see [`crate::d3format`]).
-//!
-//! The axis is taken out of the channel before the mark is parsed and applied to the
-//! parsed chart. Other axis properties, `axis: null`, formats on discrete or temporal
-//! axes, and axes in composed views are rejected rather than silently ignored.
+//! Properties that are not supported yet are rejected rather than silently ignored:
+//! `labelExpr`, date formats, conditional values, and the ones that [`SUPPORTED_KEYS`] and
+//! [`WITHOUT_EFFECT`] do not name.
 
-use super::axis_defaults;
+use super::axis_defaults::{self, BLACK, LINE_COLOR};
+use super::axis_titles::AxisTitles;
 use crate::d3format::NumberFormat;
-use crate::ir::{AxisSpec, AxisTickFormat, ChartKind, ChartSpec, Color};
+use crate::ir::{
+    AxisSpec, AxisTickFormat, AxisTitleAlign, ChartSpec, Color, ScaleKind, TextBaseline,
+    VegaAxisValue, VegaLabelFlush, VegaLabelOverlap, VegaTextAlign,
+};
+use crate::temporal::bounded_error_fragment;
 use serde_json::{Map, Value};
 
-/// Marks whose x / y axes this module handles. Other marks parse (or reject) their own
-/// axes.
-const AXIS_MARKS: &[&str] = &["bar", "line", "area", "trail", "point", "circle", "square"];
-
-/// Axis properties accepted on a position channel.
+/// Axis properties accepted on a position channel, besides `title`.
 const SUPPORTED_KEYS: &[&str] = &[
-    "title",
-    "titleColor",
-    "titleFontSize",
-    "grid",
+    "bandPosition",
     "domain",
+    "domainColor",
+    "domainDash",
+    "domainOpacity",
+    "domainWidth",
     "format",
     "formatType",
+    "grid",
+    "gridColor",
+    "gridDash",
+    "gridOpacity",
+    "gridWidth",
+    "labelAlign",
+    "labelAngle",
+    "labelBaseline",
+    "labelBound",
+    "labelColor",
+    "labelFlush",
+    "labelFlushOffset",
+    "labelFont",
+    "labelFontSize",
+    "labelFontStyle",
+    "labelFontWeight",
+    "labelLimit",
+    "labelOffset",
+    "labelOpacity",
+    "labelOverlap",
+    "labelPadding",
+    "labelSeparation",
+    "labels",
+    "maxExtent",
+    "minExtent",
+    "offset",
+    "orient",
+    "position",
+    "tickBand",
+    "tickColor",
+    "tickCount",
+    "tickDash",
+    "tickMinStep",
+    "tickOffset",
+    "tickOpacity",
+    "tickSize",
+    "tickWidth",
+    "ticks",
+    "titleAlign",
+    "titleAnchor",
+    "titleAngle",
+    "titleBaseline",
+    "titleColor",
+    "titleFont",
+    "titleFontSize",
+    "titleFontStyle",
+    "titleFontWeight",
+    "titleLimit",
+    "titleOpacity",
+    "titlePadding",
+    "titleX",
+    "titleY",
+    "values",
+    "zindex",
 ];
 
+/// Properties that change nothing in a static image.
+const WITHOUT_EFFECT: &[&str] = &["aria", "description"];
+
+/// The key under which `axis: null` is kept, like the `disable` of Vega-Lite's axis
+/// component. An `axis` object holds `false` there.
+const DISABLE: &str = "disable";
+
+/// The most ticks a `tickCount` or `values` may ask for.
+const MAX_TICKS: usize = 1_000;
+
+/// The axis of one channel as the spec sets it.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct PositionAxis {
-    /// `Some(None)` removes the title.
-    title: Option<Option<String>>,
-    title_color: Option<Color>,
-    title_font_size: Option<f64>,
-    grid: Option<bool>,
-    domain: Option<bool>,
-    format: Option<NumberFormat>,
+struct ChannelAxis {
+    /// Two layers want this axis on different sides, so each of them keeps its own.
+    apart: bool,
+    /// The view has no such channel, or one without a scale.
+    absent: bool,
+    /// The declared type of the channel.
+    kind: Option<String>,
+    /// The members of `axis` that are set, without its title.
+    properties: Map<String, Value>,
 }
 
-/// The x / y axes of a unit spec, removed from its channels.
-#[derive(Debug, Default)]
-pub(super) struct PositionAxes {
-    x: Option<PositionAxis>,
-    y: Option<PositionAxis>,
+/// The x / y axes of a unit spec, or those that the layers of a view share.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(in crate::frontend) struct PositionAxes {
+    titles: AxisTitles,
+    x: ChannelAxis,
+    y: ChannelAxis,
 }
 
-/// Take `encoding.x.axis` / `encoding.y.axis` out of a unit spec whose mark this module
-/// handles. Specs with other marks, or ranged (x2 / y2) specs, are left alone.
-pub(super) fn take_position_axes(value: &mut Value) -> Result<PositionAxes, String> {
-    let mut axes = PositionAxes::default();
-    let Some(top) = value.as_object_mut() else {
-        return Ok(axes);
-    };
-    if !super::read_mark_name(top).is_some_and(|mark| AXIS_MARKS.contains(&mark)) {
-        return Ok(axes);
-    }
-    let Some(Value::Object(encoding)) = top.get_mut("encoding") else {
-        return Ok(axes);
-    };
-    // A null secondary channel means the same as an omitted one. Ranged and binned bars
-    // (histograms) are drawn by the rule module, which has no axis options yet.
-    if ["x2", "y2"]
-        .iter()
-        .any(|channel| encoding.get(*channel).is_some_and(|value| !value.is_null()))
-    {
-        for name in ["x", "y", "x2", "y2"] {
-            if encoding
-                .get(name)
-                .is_some_and(|channel| channel.get("axis").is_some())
-            {
-                return Err(format!(
-                    "encoding.{name}.axis is not supported on ranged or binned marks yet"
-                ));
-            }
-        }
-        return Ok(axes);
-    }
-    for (name, slot) in [("x", &mut axes.x), ("y", &mut axes.y)] {
-        let Some(channel) = encoding.get_mut(name).and_then(Value::as_object_mut) else {
-            continue;
+impl PositionAxes {
+    /// Take the axes and their titles out of a unit spec whose aggregates are still in
+    /// place, so that no mark has to handle them itself.
+    pub(in crate::frontend) fn take(value: &mut Value, strict: bool) -> Result<Self, String> {
+        let titles = AxisTitles::take(value, strict)?;
+        let mut encoding = value.get_mut("encoding").and_then(Value::as_object_mut);
+        let mut axis = |channel: &str| {
+            let definition = encoding
+                .as_mut()
+                .and_then(|encoding| encoding.get_mut(channel)?.as_object_mut());
+            ChannelAxis::take(definition, channel)
         };
-        if let Some(raw) = channel.remove("axis") {
-            let axis = parse_position_axis(&raw, name)?;
-            // The chart kind cannot tell a point's nominal or temporal channel from a
-            // quantitative one, so check the declared type here.
-            if axis.format.is_some()
-                && let Some(kind) = channel.get("type").filter(|kind| !kind.is_null())
-                && kind.as_str() != Some("quantitative")
-            {
-                return Err(format!(
-                    "encoding.{name}.axis.format is only supported on quantitative linear axes yet"
-                ));
-            }
-            *slot = Some(axis);
+        // A secondary channel shares the axis of its main one.
+        axis("x2")?;
+        axis("y2")?;
+        Ok(Self {
+            titles,
+            x: axis("x")?,
+            y: axis("y")?,
+        })
+    }
+
+    /// The axes that this view and a later layer share.
+    pub(in crate::frontend) fn merge(self, other: Self) -> Self {
+        Self {
+            titles: self.titles.merge(other.titles),
+            x: self.x.merge(other.x),
+            y: self.y.merge(other.y),
         }
     }
-    Ok(axes)
+
+    /// Whether layers want the `(x, y)` axis on different sides. Vega-Lite does not share
+    /// such an axis, whatever `resolve` says.
+    pub(in crate::frontend) fn are_apart(&self) -> (bool, bool) {
+        (self.x.apart, self.y.apart)
+    }
+
+    /// These axes without the ones not asked for.
+    pub(in crate::frontend) fn only(self, x: bool, y: bool) -> Self {
+        let keep = |axis: ChannelAxis, keep: bool| if keep { axis } else { Default::default() };
+        Self {
+            titles: self.titles.only(x, y),
+            x: keep(self.x, x),
+            y: keep(self.y, y),
+        }
+    }
+
+    /// Set the axes of the unit view that they were taken from.
+    pub(in crate::frontend) fn apply(&self, spec: &mut ChartSpec) -> Result<(), String> {
+        for (axis, own) in [(&mut spec.x_axis, &self.x), (&mut spec.y_axis, &self.y)] {
+            if own.absent {
+                axis.ticks.vega_look_mut().absent = true;
+            }
+        }
+        self.apply_shared(spec, true, true)
+    }
+
+    /// Set the axes that a view of a layer shares with the other ones.
+    pub(in crate::frontend) fn apply_shared(
+        &self,
+        spec: &mut ChartSpec,
+        x: bool,
+        y: bool,
+    ) -> Result<(), String> {
+        if !axis_defaults::is_cartesian(&spec.kind) {
+            return Ok(());
+        }
+        let continuous = axis_defaults::continuous_axes(spec);
+        if x {
+            self.titles.apply_x(spec);
+            self.x.apply(&mut spec.x_axis, "x", continuous.0)?;
+        }
+        if y {
+            self.titles.apply_y(spec);
+            self.y.apply(&mut spec.y_axis, "y", continuous.1)?;
+        }
+        Ok(())
+    }
 }
 
-fn parse_position_axis(raw: &Value, channel: &str) -> Result<PositionAxis, String> {
-    let path = format!("encoding.{channel}.axis");
-    let axis = match raw {
-        Value::Null => return Err(format!("{path} null is not supported yet")),
-        Value::Object(axis) => axis,
-        _ => return Err(format!("{path} must be an object")),
-    };
-    for key in axis.keys() {
-        if !SUPPORTED_KEYS.contains(&key.as_str()) {
-            return Err(format!(
-                "{path}.{} is not supported yet",
-                crate::temporal::bounded_error_fragment(key)
-            ));
+/// What a property of an axis is read from.
+struct Reader<'a> {
+    properties: &'a Map<String, Value>,
+    path: String,
+}
+
+impl Reader<'_> {
+    fn error<T>(&self, key: &str, expected: &str) -> Result<T, String> {
+        Err(match self.properties.get(key) {
+            // Vega-Lite's conditional values are objects.
+            Some(Value::Object(_)) => format!(
+                "{}.{key} with a condition or a signal is not supported yet",
+                self.path
+            ),
+            _ => format!("{}.{key} must be {expected}", self.path),
+        })
+    }
+
+    fn read<'v, T>(
+        &'v self,
+        key: &str,
+        expected: &str,
+        parse: impl FnOnce(&'v Value) -> Option<T>,
+    ) -> Result<Option<T>, String> {
+        match self.properties.get(key) {
+            None => Ok(None),
+            Some(value) => match parse(value) {
+                Some(parsed) => Ok(Some(parsed)),
+                None => self.error(key, expected),
+            },
         }
     }
-    let mut parsed = PositionAxis::default();
-    match axis.get("title") {
-        None => {}
-        Some(Value::Null) => parsed.title = Some(None),
-        Some(Value::String(text)) => {
-            parsed.title = Some((!text.is_empty()).then(|| text.clone()));
-        }
-        Some(_) => return Err(format!("{path}.title must be a string or null")),
+
+    fn boolean(&self, key: &str) -> Result<Option<bool>, String> {
+        self.read(key, "a boolean", Value::as_bool)
     }
-    match axis.get("titleColor") {
-        None | Some(Value::Null) => {}
-        Some(Value::String(color)) => {
-            parsed.title_color = Some(crate::color::parse_color(color).ok_or_else(|| {
-                format!(
-                    "{path}.titleColor {} is not a color",
-                    crate::temporal::bounded_error_fragment(color)
-                )
-            })?);
-        }
-        Some(_) => return Err(format!("{path}.titleColor must be a string")),
+
+    fn number(&self, key: &str) -> Result<Option<f64>, String> {
+        self.read(key, "a number", finite)
     }
-    match axis.get("titleFontSize") {
-        None | Some(Value::Null) => {}
-        Some(value) => {
-            parsed.title_font_size = Some(
-                value
-                    .as_f64()
-                    .filter(|size| size.is_finite() && *size > 0.0)
-                    .ok_or_else(|| format!("{path}.titleFontSize must be a positive number"))?,
-            );
-        }
+
+    fn length(&self, key: &str) -> Result<Option<f64>, String> {
+        self.read(key, "a number that is not negative", |value| {
+            finite(value).filter(|length| *length >= 0.0)
+        })
     }
-    for (key, slot) in [("grid", &mut parsed.grid), ("domain", &mut parsed.domain)] {
-        match axis.get(key) {
-            None | Some(Value::Null) => {}
-            Some(Value::Bool(on)) => *slot = Some(*on),
-            Some(_) => return Err(format!("{path}.{key} must be a boolean")),
-        }
+
+    fn color(&self, key: &str) -> Result<Option<Color>, String> {
+        self.read(key, "a color", |value| {
+            crate::color::parse_color(value.as_str()?)
+        })
     }
-    match axis.get("formatType") {
-        None | Some(Value::Null) => {}
-        Some(Value::String(kind)) if kind == "number" => {}
-        Some(Value::String(kind)) => {
+
+    /// The color of a part of the axis with its opacity. `None` if neither is set.
+    fn paint(&self, part: &str, default: Color) -> Result<Option<Color>, String> {
+        let color = self.color(&format!("{part}Color"))?;
+        let opacity = self.read(&format!("{part}Opacity"), "a number from 0 to 1", |value| {
+            finite(value).filter(|opacity| (0.0..=1.0).contains(opacity))
+        })?;
+        if color.is_none() && opacity.is_none() {
+            return Ok(None);
+        }
+        let color = color.unwrap_or(default);
+        Ok(Some(Color {
+            a: (f64::from(color.a) * opacity.unwrap_or(1.0)) as f32,
+            ..color
+        }))
+    }
+
+    fn dash(&self, key: &str) -> Result<Option<Vec<f64>>, String> {
+        let limit = crate::guard::MAX_BORDER_DASH_ELEMENTS;
+        self.read(
+            key,
+            &format!("at most {limit} numbers that are not negative"),
+            |value| {
+                let dash = value.as_array().filter(|dash| dash.len() <= limit)?;
+                dash.iter()
+                    .map(|length| finite(length).filter(|length| *length >= 0.0))
+                    .collect()
+            },
+        )
+    }
+
+    fn text(&self, key: &str) -> Result<Option<String>, String> {
+        self.read(key, "a string", |value| value.as_str().map(str::to_owned))
+    }
+
+    fn weight(&self, key: &str) -> Result<Option<String>, String> {
+        let path = format!("{}.{key}", self.path);
+        super::view::font_weight(self.properties.get(key), &path)
+    }
+
+    fn font_size(&self, key: &str) -> Result<Option<f64>, String> {
+        self.read(key, "a positive number", |value| {
+            finite(value).filter(|size| *size > 0.0)
+        })
+    }
+
+    fn align(&self, key: &str) -> Result<Option<VegaTextAlign>, String> {
+        self.read(key, "left, center or right", |value| {
+            Some(match value.as_str()? {
+                "left" => VegaTextAlign::Left,
+                "center" => VegaTextAlign::Center,
+                "right" => VegaTextAlign::Right,
+                _ => return None,
+            })
+        })
+    }
+
+    fn baseline(&self, key: &str) -> Result<Option<TextBaseline>, String> {
+        self.read(key, "alphabetic, top, middle or bottom", |value| {
+            Some(match value.as_str()? {
+                "alphabetic" => TextBaseline::Alphabetic,
+                "top" => TextBaseline::Top,
+                "middle" => TextBaseline::Middle,
+                "bottom" => TextBaseline::Bottom,
+                _ => return None,
+            })
+        })
+    }
+}
+
+fn finite(value: &Value) -> Option<f64> {
+    value.as_f64().filter(|number| number.is_finite())
+}
+
+/// Set `slot` to a property that the spec has.
+fn set<T>(slot: &mut T, value: Option<T>) {
+    if let Some(value) = value {
+        *slot = value;
+    }
+}
+
+/// [`set`] for a slot whose `None` is the default.
+fn set_some<T>(slot: &mut Option<T>, value: Option<T>) {
+    if value.is_some() {
+        *slot = value;
+    }
+}
+
+impl ChannelAxis {
+    fn take(definition: Option<&mut Map<String, Value>>, channel: &str) -> Result<Self, String> {
+        let Some(definition) = definition else {
+            return Ok(Self {
+                absent: true,
+                ..Self::default()
+            });
+        };
+        let mut properties = Map::new();
+        match definition.remove("axis") {
+            None => {}
+            Some(Value::Null) => {
+                properties.insert(DISABLE.into(), Value::Bool(true));
+            }
+            Some(Value::Object(axis)) => {
+                properties = axis;
+                properties.retain(|key, value| key != "title" && !value.is_null());
+                if let Some(key) = properties.keys().find(|key| {
+                    !SUPPORTED_KEYS.contains(&key.as_str())
+                        && !WITHOUT_EFFECT.contains(&key.as_str())
+                }) {
+                    return Err(format!(
+                        "encoding.{channel}.axis.{} is not supported yet",
+                        bounded_error_fragment(key)
+                    ));
+                }
+                properties.insert(DISABLE.into(), Value::Bool(false));
+            }
+            Some(_) => return Err(format!("encoding.{channel}.axis must be an object or null")),
+        }
+        Ok(Self {
+            // A constant `value` is a position in pixels and has no scale.
+            absent: !["field", "aggregate", "datum"]
+                .iter()
+                .any(|key| definition.get(*key).is_some_and(|value| !value.is_null())),
+            kind: definition
+                .get("type")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            properties,
+            apart: false,
+        })
+    }
+
+    fn merge(mut self, other: Self) -> Self {
+        if self.absent {
+            return other;
+        }
+        if other.absent {
+            return self;
+        }
+        let sides = (
+            self.properties.get("orient"),
+            other.properties.get("orient"),
+        );
+        self.apart |=
+            other.apart || matches!(sides, (Some(first), Some(second)) if first != second);
+        self.kind = self.kind.or(other.kind);
+        for (key, value) in other.properties {
+            self.properties.entry(key).or_insert(value);
+        }
+        self
+    }
+
+    /// Set the axis of a chart. Every property only depends on what the spec says, not on
+    /// what the axis had, so that the merged axis of a layer can follow a view's own.
+    fn apply(&self, axis: &mut AxisSpec, channel: &str, continuous: bool) -> Result<(), String> {
+        if self.properties.is_empty() {
+            return Ok(());
+        }
+        let read = Reader {
+            properties: &self.properties,
+            path: format!("encoding.{channel}.axis"),
+        };
+        axis.ticks.vega_look_mut().disabled = read.boolean(DISABLE)?.unwrap_or(false);
+        self.apply_lines(axis, &read)?;
+        self.apply_ticks(axis, &read, continuous)?;
+        self.apply_labels(axis, &read)?;
+        self.apply_title(axis, &read)?;
+        self.apply_placement(axis, &read, channel)
+    }
+
+    /// The grid lines, the axis line and the look of the tick marks.
+    fn apply_lines(&self, axis: &mut AxisSpec, read: &Reader<'_>) -> Result<(), String> {
+        let grid = read.boolean("grid")?;
+        axis.ticks.vega_look_mut().grid_set |= grid.is_some();
+        set(&mut axis.grid.display, grid);
+        let grid_default = crate::palette::vegalite_theme().grid_color;
+        set_some(&mut axis.grid.color, read.paint("grid", grid_default)?);
+        set(&mut axis.grid.line_width, read.length("gridWidth")?);
+        set(&mut axis.grid.draw_ticks, read.boolean("ticks")?);
+        set_some(&mut axis.grid.tick_color, read.paint("tick", LINE_COLOR)?);
+        set_some(&mut axis.grid.tick_width, read.length("tickWidth")?);
+        set(&mut axis.grid.tick_length, read.length("tickSize")?);
+        // Tick marks do not take the width of the grid lines.
+        axis.grid.tick_width.get_or_insert(1.0);
+        set(&mut axis.border.display, read.boolean("domain")?);
+        set_some(&mut axis.border.color, read.paint("domain", LINE_COLOR)?);
+        set(&mut axis.border.width, read.length("domainWidth")?);
+        set(&mut axis.border.dash, read.dash("domainDash")?);
+        let look = axis.ticks.vega_look_mut();
+        set(&mut look.grid_dash, read.dash("gridDash")?);
+        set(&mut look.tick_dash, read.dash("tickDash")?);
+        Ok(())
+    }
+
+    /// Which ticks there are, where they stand and how their numbers are written.
+    fn apply_ticks(
+        &self,
+        axis: &mut AxisSpec,
+        read: &Reader<'_>,
+        continuous: bool,
+    ) -> Result<(), String> {
+        let path = &read.path;
+        let temporal = axis.time.is_some() || axis.ticks.vega.is_some() && !self.is_quantitative();
+        let linear = continuous && !temporal && axis.scale_kind == ScaleKind::Linear;
+        let kind = read.text("formatType")?;
+        if let Some(kind) = kind.filter(|kind| kind != "number") {
             return Err(format!(
                 "{path}.formatType {} is not supported yet",
-                crate::temporal::bounded_error_fragment(kind)
+                bounded_error_fragment(&kind)
             ));
         }
-        Some(_) => return Err(format!("{path}.formatType must be a string")),
-    }
-    match axis.get("format") {
-        None | Some(Value::Null) => {}
-        Some(Value::String(specifier)) => {
-            parsed.format = Some(
-                NumberFormat::parse(specifier)
-                    .map_err(|error| format!("{path}.format: {error}"))?,
-            );
+        let format = read.text("format")?;
+        if format.is_some() && !(linear && self.is_quantitative()) {
+            return Err(format!(
+                "{path}.format is only supported on quantitative linear axes yet"
+            ));
         }
-        Some(_) => return Err(format!("{path}.format must be a string")),
+        let whole = format.as_deref() == Some("d");
+        if let Some(format) = format {
+            let format =
+                NumberFormat::parse(&format).map_err(|error| format!("{path}.format: {error}"))?;
+            axis.ticks.format = Some(AxisTickFormat {
+                d3: Some(format),
+                ..AxisTickFormat::default()
+            });
+        }
+        let count = read.read("tickCount", "a number", |value| {
+            finite(value).filter(|count| *count >= 0.0)
+        })?;
+        if count.is_some_and(|count| count > MAX_TICKS as f64) {
+            return Err(format!("{path}.tickCount must be at most {MAX_TICKS}"));
+        }
+        let min_step = read
+            .length("tickMinStep")?
+            .or((whole && linear).then_some(1.0));
+        if self.is_drawn_as_categories(continuous) {
+            for (key, set) in [
+                ("tickCount", count.is_some()),
+                ("tickMinStep", min_step.is_some()),
+            ] {
+                if set {
+                    return Err(self.no_scale(&format!("{path}.{key}")));
+                }
+            }
+        }
+        if let Some(vega) = axis.ticks.vega.as_mut() {
+            if count.is_some() && axis.scale_kind == ScaleKind::Logarithmic {
+                return Err(format!(
+                    "{path}.tickCount is not supported on a logarithmic scale yet"
+                ));
+            }
+            if min_step.is_some() && !linear {
+                return Err(format!(
+                    "{path}.tickMinStep is only supported on quantitative linear axes yet"
+                ));
+            }
+            set_some(&mut vega.count, count);
+            set_some(&mut vega.min_step, min_step);
+        }
+        let values = self.values(read, continuous, temporal)?;
+        let look = axis.ticks.vega_look_mut();
+        set_some(&mut look.values, values);
+        set(&mut look.band_position, read.number("bandPosition")?);
+        let band = read.read("tickBand", "center or extent", |value| {
+            Some(match value.as_str()? {
+                "center" => false,
+                "extent" => true,
+                _ => return None,
+            })
+        })?;
+        set_some(&mut look.tick_extent, band);
+        set_some(&mut look.tick_count, count);
+        set_some(&mut look.tick_offset, read.number("tickOffset")?);
+        Ok(())
     }
-    Ok(parsed)
-}
 
-/// Apply the axes taken by [`take_position_axes`] to the parsed chart.
-pub(super) fn apply_position_axes(spec: &mut ChartSpec, axes: PositionAxes) -> Result<(), String> {
-    if axes.x.is_none() && axes.y.is_none() {
-        return Ok(());
+    fn is_quantitative(&self) -> bool {
+        self.kind
+            .as_deref()
+            .is_none_or(|kind| kind == "quantitative")
     }
-    // Which axes are quantitative for each chart kind.
-    let (x_numeric, y_numeric) = match &spec.kind {
-        ChartKind::Bar { horizontal, .. } => (*horizontal, !*horizontal),
-        ChartKind::Line { .. } | ChartKind::Trail => (false, true),
-        ChartKind::Scatter | ChartKind::Bubble | ChartKind::Square => (true, true),
-        _ => (false, false),
-    };
-    for (channel, axis_options, numeric, axis) in [
-        ("x", axes.x, x_numeric, &mut spec.x_axis),
-        ("y", axes.y, y_numeric, &mut spec.y_axis),
-    ] {
-        let Some(options) = axis_options else {
-            continue;
+
+    /// Bars write some continuous channels as categories.
+    fn is_drawn_as_categories(&self, continuous: bool) -> bool {
+        !continuous && matches!(self.kind.as_deref(), Some("quantitative" | "temporal"))
+    }
+
+    fn no_scale(&self, path: &str) -> String {
+        format!(
+            "{path} is not supported yet on a {} channel that is drawn as categories",
+            self.kind.as_deref().unwrap_or_default()
+        )
+    }
+
+    fn values(
+        &self,
+        read: &Reader<'_>,
+        continuous: bool,
+        temporal: bool,
+    ) -> Result<Option<Vec<VegaAxisValue>>, String> {
+        let path = format!("{}.values", read.path);
+        let Some(values) = read.read("values", "an array", Value::as_array)? else {
+            return Ok(None);
         };
-        if options.format.is_some()
-            && (!numeric || axis.time.is_some() || axis.scale_kind != crate::ir::ScaleKind::Linear)
-        {
-            return Err(format!(
-                "encoding.{channel}.axis.format is only supported on quantitative linear axes yet"
-            ));
+        if values.len() > MAX_TICKS {
+            return Err(format!("{path} must have at most {MAX_TICKS} entries"));
         }
-        apply_to_axis(axis, options, channel);
+        if self.is_drawn_as_categories(continuous) {
+            return Err(self.no_scale(&path));
+        }
+        let value = |value: &Value| {
+            Ok(match value {
+                Value::Object(date) if temporal => {
+                    VegaAxisValue::Number(super::transform::date_time(date)?)
+                }
+                Value::Object(_) => {
+                    return Err("dates are only supported on temporal axes yet".to_owned());
+                }
+                value if temporal => {
+                    VegaAxisValue::Number(crate::temporal::vega_millis("values", value)? as f64)
+                }
+                value if continuous => VegaAxisValue::Number(
+                    finite(value).ok_or("the values of a quantitative axis must be numbers")?,
+                ),
+                value => VegaAxisValue::Category(super::category_value(value)),
+            })
+        };
+        values
+            .iter()
+            .map(value)
+            .collect::<Result<_, String>>()
+            .map(Some)
+            .map_err(|error| format!("{path}: {error}"))
     }
-    Ok(())
-}
 
-fn apply_to_axis(axis: &mut AxisSpec, options: PositionAxis, channel: &str) {
-    match options.title {
-        Some(None) => axis.title = None,
-        Some(Some(text)) => match axis.title.as_mut() {
-            Some(title) => title.text = text,
-            None => {
-                axis.title = Some(axis_defaults::axis_title(text, channel, &axis.ticks));
-            }
-        },
-        None => {}
-    }
-    if let Some(title) = axis.title.as_mut() {
-        if options.title_color.is_some() {
-            title.color = options.title_color;
+    fn apply_labels(&self, axis: &mut AxisSpec, read: &Reader<'_>) -> Result<(), String> {
+        let ticks = &mut axis.ticks;
+        if let Some(labels) = read.boolean("labels")? {
+            ticks.hide_labels = !labels;
         }
-        if options.title_font_size.is_some() {
-            title.font_size = options.title_font_size;
-            title.chartjs = options
-                .title_font_size
-                .map(|size| axis_defaults::title_metrics(size, channel, &axis.ticks));
-        }
+        set_some(&mut ticks.label_color, read.paint("label", BLACK)?);
+        set_some(&mut ticks.label_font_size, read.font_size("labelFontSize")?);
+        set_some(&mut ticks.label_font_family, read.text("labelFont")?);
+        set_some(
+            &mut ticks.label_font_weight,
+            read.weight("labelFontWeight")?,
+        );
+        set_some(&mut ticks.label_font_style, read.text("labelFontStyle")?);
+        set_some(&mut ticks.label_padding, read.number("labelPadding")?);
+        let labels = &mut ticks.vega_look_mut().labels;
+        let angle = read.number("labelAngle")?;
+        set_some(
+            &mut labels.angle,
+            angle.map(|angle| angle.rem_euclid(360.0)),
+        );
+        set_some(&mut labels.align, read.align("labelAlign")?);
+        set_some(&mut labels.baseline, read.baseline("labelBaseline")?);
+        set(&mut labels.offset, read.number("labelOffset")?);
+        set(&mut labels.limit, read.length("labelLimit")?);
+        let flush = read.read("labelFlush", "a boolean or a number", |value| match value {
+            Value::Bool(false) => Some(VegaLabelFlush::Off),
+            Value::Bool(true) => Some(VegaLabelFlush::Within(1.0)),
+            value => finite(value).map(VegaLabelFlush::Within),
+        })?;
+        set_some(&mut labels.flush, flush);
+        set(&mut labels.flush_offset, read.number("labelFlushOffset")?);
+        let overlap = read.read(
+            "labelOverlap",
+            "a boolean, parity or greedy",
+            |value| match value {
+                Value::Bool(false) => Some(VegaLabelOverlap::Off),
+                Value::Bool(true) => Some(VegaLabelOverlap::Parity),
+                Value::String(method) if method == "parity" => Some(VegaLabelOverlap::Parity),
+                Value::String(method) if method == "greedy" => Some(VegaLabelOverlap::Greedy),
+                _ => None,
+            },
+        )?;
+        set_some(&mut labels.overlap, overlap);
+        set(&mut labels.separation, read.number("labelSeparation")?);
+        let bound = read.read("labelBound", "a boolean or a number", |value| match value {
+            Value::Bool(bound) => Some(bound.then_some(1.0)),
+            value => finite(value).map(Some),
+        })?;
+        set(&mut labels.bound, bound);
+        Ok(())
     }
-    if let Some(grid) = options.grid {
-        axis.grid.display = grid;
-    }
-    if let Some(domain) = options.domain {
-        axis.border.display = domain;
-    }
-    if let Some(format) = options.format {
-        axis.ticks.format = Some(AxisTickFormat {
-            d3: Some(format),
-            ..AxisTickFormat::default()
-        });
-    }
-}
 
-/// Composed views do not apply position axes yet: reject them instead of drawing the
-/// default axis. Only marks this module handles (and layer-level encodings, which those
-/// marks inherit) are checked; other marks keep their own handling.
-pub(super) fn reject_composed_position_axes(value: &Value) -> Result<(), String> {
-    let Some(object) = value.as_object() else {
-        return Ok(());
-    };
-    let handled = match super::read_mark_name(object) {
-        Some(mark) => AXIS_MARKS.contains(&mark),
-        None => true,
-    };
-    if handled && let Some(Value::Object(encoding)) = object.get("encoding") {
-        reject_axes_in(encoding)?;
-    }
-    for key in ["layer", "hconcat", "vconcat", "concat"] {
-        if let Some(Value::Array(children)) = object.get(key) {
-            for child in children {
-                reject_composed_position_axes(child)?;
-            }
+    fn apply_title(&self, axis: &mut AxisSpec, read: &Reader<'_>) -> Result<(), String> {
+        // Every property is checked, whether there is a title or not.
+        let color = read.paint("title", BLACK)?;
+        let size = read.font_size("titleFontSize")?;
+        let font = read.text("titleFont")?;
+        let weight = read.weight("titleFontWeight")?;
+        let style = read.text("titleFontStyle")?;
+        let anchor = read.read("titleAnchor", "start, middle or end", |value| {
+            Some(match value.as_str()? {
+                "start" => AxisTitleAlign::Start,
+                "middle" => AxisTitleAlign::Center,
+                "end" => AxisTitleAlign::End,
+                _ => return None,
+            })
+        })?;
+        if let Some(title) = axis.title.as_mut() {
+            set_some(&mut title.color, color);
+            set_some(&mut title.font_size, size);
+            set_some(&mut title.font_family, font);
+            set_some(&mut title.font_weight, weight);
+            set_some(&mut title.font_style, style);
+            set(&mut title.align, anchor);
         }
+        let look = &mut axis.ticks.vega_look_mut().title;
+        set(&mut look.padding, read.number("titlePadding")?);
+        let angle = read.number("titleAngle")?;
+        set_some(&mut look.angle, angle.map(|angle| angle.rem_euclid(360.0)));
+        set_some(&mut look.align, read.align("titleAlign")?);
+        set_some(&mut look.baseline, read.baseline("titleBaseline")?);
+        set_some(&mut look.x, read.number("titleX")?);
+        set_some(&mut look.y, read.number("titleY")?);
+        set_some(&mut look.limit, read.length("titleLimit")?);
+        Ok(())
     }
-    if let Some(child) = object.get("spec") {
-        reject_composed_position_axes(child)?;
-    }
-    Ok(())
-}
 
-fn reject_axes_in(encoding: &Map<String, Value>) -> Result<(), String> {
-    for channel in ["x", "y"] {
-        if encoding
-            .get(channel)
-            .is_some_and(|channel| channel.get("axis").is_some())
-        {
-            return Err(format!(
-                "encoding.{channel}.axis is not supported in layered or concatenated views yet"
-            ));
-        }
+    fn apply_placement(
+        &self,
+        axis: &mut AxisSpec,
+        read: &Reader<'_>,
+        channel: &str,
+    ) -> Result<(), String> {
+        let sides = if channel == "x" {
+            ["bottom", "top"]
+        } else {
+            ["left", "right"]
+        };
+        let expected = format!("{} or {}", sides[0], sides[1]);
+        let opposite = read.read("orient", &expected, |value| {
+            let side = value.as_str()?;
+            Some(sides.iter().position(|name| *name == side)? == 1)
+        })?;
+        let look = axis.ticks.vega_look_mut();
+        set_some(&mut look.opposite, opposite);
+        set(&mut look.offset, read.number("offset")?);
+        set(&mut look.position, read.number("position")?);
+        set(&mut look.min_extent, read.number("minExtent")?);
+        set(&mut look.max_extent, read.number("maxExtent")?);
+        let zindex = read.number("zindex")?;
+        set(&mut look.above_marks, zindex.map(|zindex| zindex > 0.0));
+        Ok(())
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -293,34 +703,64 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn parse(axis: Value) -> Result<PositionAxis, String> {
-        parse_position_axis(&axis, "y")
+    fn channel(definition: Value) -> Result<ChannelAxis, String> {
+        let Value::Object(mut definition) = definition else {
+            panic!("object")
+        };
+        ChannelAxis::take(Some(&mut definition), "y")
+    }
+
+    fn chart(encoding: Value) -> Result<ChartSpec, String> {
+        let spec = json!({
+            "mark": "point",
+            "data": {"values": [{"a": 1, "b": 2, "c": "k", "t": "2020-01-01"}]},
+            "encoding": encoding
+        });
+        crate::frontend::vegalite::parse(&spec.to_string(), false)
+    }
+
+    fn y_axis(axis: Value) -> Result<AxisSpec, String> {
+        chart(json!({
+            "x": {"field": "a", "type": "quantitative"},
+            "y": {"field": "b", "type": "quantitative", "axis": axis}
+        }))
+        .map(|spec| spec.y_axis)
     }
 
     #[test]
-    fn parses_supported_properties() {
-        let axis = parse(json!({
+    fn sets_the_look_of_an_axis() {
+        let axis = y_axis(json!({
             "title": "Price", "titleColor": "#336699", "titleFontSize": 14,
-            "grid": false, "domain": false, "format": "$,.2f", "formatType": "number"
+            "grid": false, "domain": false, "format": "$,.2f", "formatType": "number",
+            "ticks": false, "tickCount": 3, "labelAngle": -45, "orient": "right",
+            "gridColor": "#ff0000", "gridOpacity": 0.5, "labelFlush": 4, "zindex": 1
         }))
         .unwrap();
-        assert_eq!(axis.title, Some(Some("Price".to_owned())));
-        assert_eq!(axis.title_font_size, Some(14.0));
-        assert_eq!(axis.grid, Some(false));
-        assert_eq!(axis.domain, Some(false));
-        assert_eq!(axis.format.unwrap().format(1234.5), "$1,234.50");
-        assert_eq!(parse(json!({"title": null})).unwrap().title, Some(None));
-        assert_eq!(parse(json!({"title": ""})).unwrap().title, Some(None));
+        let title = axis.title.as_ref().unwrap();
+        assert_eq!(title.text, "Price");
+        assert_eq!(title.font_size, Some(14.0));
+        assert!(!axis.grid.display && !axis.border.display && !axis.grid.draw_ticks);
+        assert_eq!(axis.grid.color.unwrap().a, 0.5);
+        assert_eq!(axis.ticks.vega.unwrap().count, Some(3.0));
+        let format = axis.ticks.format.as_ref().unwrap();
+        assert_eq!(format.d3.as_ref().unwrap().format(1234.5), "$1,234.50");
+        let look = axis.ticks.vega_look.as_ref().unwrap();
+        assert_eq!(look.labels.angle, Some(315.0));
+        assert_eq!(look.labels.flush, Some(VegaLabelFlush::Within(4.0)));
+        assert_eq!(look.opposite, Some(true));
+        assert!(look.above_marks && !look.disabled);
+        assert!(y_axis(json!({"title": null})).unwrap().title.is_none());
+        let hidden = y_axis(Value::Null).unwrap();
+        assert!(hidden.ticks.vega_look.unwrap().disabled);
     }
 
     #[test]
     fn rejects_unsupported_or_invalid_axes() {
         for axis in [
-            Value::Null,
             json!(true),
-            json!({"labelAngle": 45}),
-            json!({"orient": "right"}),
-            json!({"title": 3}),
+            json!({"labelExpr": "datum.label"}),
+            json!({"labelColor": {"condition": {"test": "true", "value": "red"}, "value": "blue"}}),
+            json!({"orient": "top"}),
             json!({"titleColor": "not a color"}),
             json!({"titleFontSize": -1}),
             json!({"titleFontSize": 0}),
@@ -328,8 +768,72 @@ mod tests {
             json!({"format": ".2.f"}),
             json!({"format": 2}),
             json!({"formatType": "time"}),
+            json!({"tickCount": 1e9}),
+            json!({"tickCount": "month"}),
+            json!({"values": ["a"]}),
+            json!({"values": vec![1; MAX_TICKS + 1]}),
+            json!({"gridDash": [-1]}),
+            json!({"tickOpacity": 2}),
         ] {
-            assert!(parse(axis.clone()).is_err(), "{axis}");
+            assert!(y_axis(axis.clone()).is_err(), "{axis}");
         }
+    }
+
+    #[test]
+    fn values_follow_the_scale() {
+        let values = |definition: Value, values: Value| {
+            let mut definition = definition;
+            definition["axis"] = json!({ "values": values });
+            let spec = chart(json!({
+                "x": definition, "y": {"field": "b", "type": "quantitative"}
+            }))?;
+            Ok::<_, String>(spec.x_axis.ticks.vega_look.unwrap().values.unwrap())
+        };
+        let number = VegaAxisValue::Number;
+        assert_eq!(
+            values(
+                json!({"field": "a", "type": "quantitative"}),
+                json!([1, 2.5])
+            ),
+            Ok(vec![number(1.0), number(2.5)])
+        );
+        assert_eq!(
+            values(
+                json!({"field": "t", "type": "temporal"}),
+                json!([{"year": 1970}, "1970-01-02", 5])
+            ),
+            Ok(vec![number(0.0), number(86_400_000.0), number(5.0)])
+        );
+        assert_eq!(
+            values(json!({"field": "c", "type": "nominal"}), json!(["k", 1.0])),
+            Ok(vec![
+                VegaAxisValue::Category("k".into()),
+                VegaAxisValue::Category("1".into())
+            ])
+        );
+    }
+
+    #[test]
+    fn layers_keep_the_first_value_of_each_property() {
+        let field = |axis: Value| channel(json!({"field": "a", "axis": axis})).unwrap();
+        let merged = field(json!({"grid": false, "ticks": null}))
+            .merge(field(json!({"grid": true, "ticks": false})));
+        assert_eq!(merged.properties["grid"], json!(false));
+        assert_eq!(merged.properties["ticks"], json!(false));
+        // `axis: null` hides an axis that no layer before it describes.
+        let plain = || channel(json!({"field": "a"})).unwrap();
+        let disabled = |axis: ChannelAxis| axis.properties.get(DISABLE).cloned();
+        assert_eq!(
+            disabled(plain().merge(field(Value::Null))),
+            Some(json!(true))
+        );
+        assert_eq!(
+            disabled(field(json!({})).merge(field(Value::Null))),
+            Some(json!(false))
+        );
+        // Channels without a scale have no say.
+        let constant = channel(json!({"value": 3, "axis": null})).unwrap();
+        assert!(constant.absent);
+        assert_eq!(disabled(constant.merge(plain())), None);
     }
 }
