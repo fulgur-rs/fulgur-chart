@@ -642,7 +642,7 @@
         "aggregate": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/VlTransformSummary"
+            "$ref": "#/$defs/VlAggregateSummary"
           }
         },
         "groupby": {
@@ -660,12 +660,12 @@
         "aggregate"
       ]
     },
-    "VlTransformSummary": {
-      "description": "One summary of `aggregate` or `joinaggregate`.",
+    "VlAggregateSummary": {
+      "description": "One summary of `aggregate`.",
       "type": "object",
       "properties": {
         "op": {
-          "$ref": "#/$defs/VlTransformOp"
+          "$ref": "#/$defs/VlAggregateTransformOp"
         },
         "field": {
           "description": "Not needed by `count`.",
@@ -675,15 +675,26 @@
           ]
         },
         "as": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         }
       },
       "additionalProperties": false,
       "required": [
-        "op"
+        "op",
+        "as"
+      ]
+    },
+    "VlAggregateTransformOp": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlTransformOp"
+        },
+        {
+          "$ref": "#/$defs/VlTransformExponential"
+        },
+        {
+          "$ref": "#/$defs/VlTransformExponentialB"
+        }
       ]
     },
     "VlTransformOp": {
@@ -694,12 +705,6 @@
         },
         {
           "$ref": "#/$defs/VlTransformRecordOp"
-        },
-        {
-          "$ref": "#/$defs/VlTransformExponential"
-        },
-        {
-          "$ref": "#/$defs/VlTransformExponentialB"
         }
       ]
     },
@@ -803,6 +808,30 @@
         "joinaggregate"
       ]
     },
+    "VlTransformSummary": {
+      "description": "One summary of `joinaggregate`.",
+      "type": "object",
+      "properties": {
+        "op": {
+          "$ref": "#/$defs/VlTransformOp"
+        },
+        "field": {
+          "description": "Not needed by `count`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "as": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "as"
+      ]
+    },
     "VlWindowTransform": {
       "description": "Adds ranks, neighbouring values and moving summaries to each record.",
       "type": "object",
@@ -839,10 +868,10 @@
           ],
           "items": {
             "type": [
-              "number",
+              "integer",
               "null"
             ],
-            "format": "double"
+            "format": "int64"
           },
           "minItems": 2,
           "maxItems": 2
@@ -977,7 +1006,8 @@
       "description": "`true` or the parameters.",
       "anyOf": [
         {
-          "type": "boolean"
+          "type": "boolean",
+          "const": true
         },
         {
           "$ref": "#/$defs/VlTransformBinParams"
@@ -1274,10 +1304,11 @@
         "limit": {
           "description": "Largest number of fields; 0 is no limit.",
           "type": [
-            "number",
+            "integer",
             "null"
           ],
-          "format": "double"
+          "format": "uint64",
+          "minimum": 0
         }
       },
       "additionalProperties": false,
@@ -1334,10 +1365,10 @@
           ],
           "items": {
             "type": [
-              "number",
+              "integer",
               "null"
             ],
-            "format": "double"
+            "format": "int64"
           },
           "minItems": 2,
           "maxItems": 2

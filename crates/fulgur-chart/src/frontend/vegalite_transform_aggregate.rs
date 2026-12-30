@@ -2,7 +2,7 @@
 
 use super::aggregate::bootstrap_ci;
 use super::expr::{BLOCK_BYTES, Meter, Record, V, VALUE_BYTES, compare, strict_equal};
-use super::transform::bounded;
+use super::transform::{bounded, shown};
 use super::transform_table::{
     Definition, Field, Keys, NewRecords, Operation, Order, ascending, group, is_missing, merge_sort,
 };
@@ -464,14 +464,13 @@ impl Measure {
         rates: bool,
     ) -> Result<Self, String> {
         definition.allow(&["op", "field", "as"])?;
-        let (op, op_name) = Aggregate::parse(definition, rates)?;
-        Self::with(definition, op, &op_name, field)
+        let (op, _) = Aggregate::parse(definition, rates)?;
+        Self::with(definition, op, field)
     }
 
     fn with(
         definition: &Definition<'_>,
         op: Aggregate,
-        op_name: &str,
         field: fn(&str) -> Result<Field, String>,
     ) -> Result<Self, String> {
         let field = if op == Aggregate::Count {
@@ -479,7 +478,7 @@ impl Measure {
         } else {
             Some(field(definition.required_text("field")?)?)
         };
-        let name = output_name(definition, op_name, field.as_ref())?;
+        let name = definition.required_text("as")?.into();
         Ok(Self { op, field, name })
     }
 
@@ -491,19 +490,6 @@ impl Measure {
         };
         evaluate(self.op, &column, records, rows, meter)
     }
-}
-
-/// `as`, or Vega-Lite's name for the operation.
-fn output_name(
-    definition: &Definition<'_>,
-    op: &str,
-    field: Option<&Field>,
-) -> Result<Rc<str>, String> {
-    Ok(match (definition.text("as")?, field) {
-        (Some(name), _) => name.into(),
-        (None, Some(field)) => format!("{op}_{}", field.name).into(),
-        (None, None) => format!("__{op}").into(),
-    })
 }
 
 /// The result of `op` for a whole column, one value for each of `rows`.
@@ -548,17 +534,15 @@ pub(super) fn aggregate(definition: &Definition<'_>) -> Result<Box<dyn Operation
     // It keeps one name for the count.
     let last = measures.iter().rposition(|m| m.op == Aggregate::Count);
     // `exponentialb` only has the rate of an `exponential` average of the field.
-    let rates: Vec<_> = measures
-        .iter()
-        .filter_map(|measure| match (measure.op, &measure.field) {
-            (Aggregate::Exponential(rate), Some(field)) => Some((field.name.clone(), rate)),
-            _ => None,
-        })
-        .collect();
+    let mut rates = HashMap::new();
+    for measure in &measures {
+        if let (Aggregate::Exponential(rate), Some(field)) = (measure.op, &measure.field) {
+            rates.entry(field.name.clone()).or_insert(rate);
+        }
+    }
     for measure in &mut measures {
         if let (Aggregate::ExponentialB(rate), Some(field)) = (&mut measure.op, &measure.field) {
-            let given = rates.iter().find(|(name, _)| *name == field.name);
-            *rate = given.map_or(f64::NAN, |(_, rate)| *rate);
+            *rate = rates.get(&field.name).copied().unwrap_or(f64::NAN);
         }
     }
     let mut index = 0..;
@@ -700,15 +684,25 @@ pub(super) fn window(definition: &Definition<'_>) -> Result<Box<dyn Operation>, 
         if let Some(name) = item.get("op").and_then(Value::as_str)
             && let Some((ranked, needs_field)) = ranked(name, &item)?
         {
+            // Not every operation uses them.
+            item.text("field")?;
+            item.number("param")?;
             let field = needs_field.then(|| item.field("field")).transpose()?;
-            let name = output_name(&item, name, field.as_ref())?;
+            let name = item.required_text("as")?.into();
             return Ok((WindowOperation::Ranked(ranked), field, name));
         }
-        let (op, op_name) = Aggregate::parse(&item, false)?;
-        let measure = Measure::with(&item, op, &op_name, Field::nested)?;
+        let (op, _) = Aggregate::parse(&item, false)?;
+        item.number("param")?;
+        let measure = Measure::with(&item, op, Field::nested)?;
         Ok((WindowOperation::Aggregate(op), measure.field, measure.name))
     })?;
     let groupby = definition.fields("groupby")?;
+    let order = definition.order("sort")?;
+    let ignore_peers = match definition.get("ignorePeers") {
+        None => false,
+        Some(Value::Bool(ignore)) => *ignore,
+        Some(_) => return definition.error("ignorePeers", "must be a boolean"),
+    };
     let whole = frame == [None, None];
     if whole
         && measures
@@ -727,15 +721,19 @@ pub(super) fn window(definition: &Definition<'_>) -> Result<Box<dyn Operation>, 
             groupby,
         }));
     }
-    let ignore_peers = match definition.get("ignorePeers") {
-        None => false,
-        Some(Value::Bool(ignore)) => *ignore,
-        Some(_) => return definition.error("ignorePeers", "must be a boolean"),
-    };
+    // Vega would compare the new values of some records with the old ones of others.
+    let roots = order.roots();
+    if let Some((.., name)) = measures.iter().find(|(.., name)| roots.contains(&**name)) {
+        let what = format!(
+            "of the field {} that the window writes is not supported yet",
+            shown(name)
+        );
+        return definition.error("sort", &what);
+    }
     Ok(Box::new(Window::new(
         measures,
         groupby,
-        definition.order("sort")?,
+        order,
         frame,
         ignore_peers,
     )))

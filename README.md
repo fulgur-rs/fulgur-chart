@@ -311,8 +311,8 @@ parameters, scale, color and data functions, `now()`, `random()` and text that `
 cannot read are errors, and so is every function that is not implemented. So are NaN,
 infinite and invalid date results in categories, text marks and most aggregates. The transforms of
 one chart may allocate 512 MiB in total. The other transforms (`lookup`, `density`, `quantile`,
-`regression`, `loess`, `sample`, `extent`) are errors too, and so is a `timeUnit` with a `step` or
-with weeks. `data.format.parse: null` turns off the implicit field conversions in all views
+`regression`, `loess`, `sample`, `extent`) are errors too, and so is a `timeUnit` with a `step`,
+with weeks or with a `binned` unit. `data.format.parse: null` turns off the implicit field conversions in all views
 below the data, while Vega-Lite 6.5.0 resumes them two levels down. See the
 [filter and calculate example](examples/specs/vegalite-transform.json) and the
 [table example](examples/specs/vegalite-transform-table.json).

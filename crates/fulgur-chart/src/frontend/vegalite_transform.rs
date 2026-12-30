@@ -509,6 +509,9 @@ impl Context {
             path,
             strict: self.strict,
         };
+        if object[kind].is_null() && kind != "filter" {
+            return definition.error(kind, "must not be null");
+        }
         match kind {
             "filter" => {
                 definition.allow(&["filter"])?;

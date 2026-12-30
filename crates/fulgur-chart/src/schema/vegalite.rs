@@ -439,7 +439,7 @@ pub struct VlCalculateTransform {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlAggregateTransform {
-    pub aggregate: Vec<VlTransformSummary>,
+    pub aggregate: Vec<VlAggregateSummary>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub groupby: Option<Vec<String>>,
 }
@@ -453,7 +453,27 @@ pub struct VlJoinAggregateTransform {
     pub groupby: Option<Vec<String>>,
 }
 
-/// One summary of `aggregate` or `joinaggregate`.
+/// One summary of `aggregate`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlAggregateSummary {
+    pub op: VlAggregateTransformOp,
+    /// Not needed by `count`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    #[serde(rename = "as")]
+    pub field_as: String,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlAggregateTransformOp {
+    Op(VlTransformOp),
+    Exponential(VlTransformExponential),
+    ExponentialB(VlTransformExponentialB),
+}
+
+/// One summary of `joinaggregate`.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlTransformSummary {
@@ -461,8 +481,8 @@ pub struct VlTransformSummary {
     /// Not needed by `count`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
-    #[serde(rename = "as", skip_serializing_if = "Option::is_none")]
-    pub field_as: Option<String>,
+    #[serde(rename = "as")]
+    pub field_as: String,
 }
 
 /// A summary of a group of records.
@@ -471,8 +491,6 @@ pub struct VlTransformSummary {
 pub enum VlTransformOp {
     Aggregate(VlAggregateOp),
     Record(VlTransformRecordOp),
-    Exponential(VlTransformExponential),
-    ExponentialB(VlTransformExponentialB),
 }
 
 /// The record with the smallest or the largest value, or all records.
@@ -525,7 +543,7 @@ pub struct VlWindowTransform {
     pub sort: Option<Vec<VlTransformSort>>,
     /// Records before and after the current one; null is no limit.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub frame: Option<[Option<f64>; 2]>,
+    pub frame: Option<[Option<i64>; 2]>,
     /// Whether the frame ignores records with the same order (default false).
     #[serde(rename = "ignorePeers", skip_serializing_if = "Option::is_none")]
     pub ignore_peers: Option<bool>,
@@ -585,6 +603,7 @@ pub struct VlBinTransform {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum VlTransformBin {
+    #[schemars(extend("const" = true))]
     Enabled(bool),
     Params(VlTransformBinParams),
 }
@@ -688,7 +707,7 @@ pub struct VlPivotTransform {
     pub op: Option<VlTransformOp>,
     /// Largest number of fields; 0 is no limit.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub limit: Option<f64>,
+    pub limit: Option<u64>,
 }
 
 /// Fills in missing values and records.
@@ -711,7 +730,7 @@ pub struct VlImputeTransform {
     pub value: Option<serde_json::Value>,
     /// Records before and after the current one; null is no limit.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub frame: Option<[Option<f64>; 2]>,
+    pub frame: Option<[Option<i64>; 2]>,
 }
 
 /// Keys every group needs a record of.

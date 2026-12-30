@@ -4,7 +4,7 @@ use super::expr::{BLOCK_BYTES, Change, Meter, Record, V, VALUE_BYTES, compare, j
 use super::transform::{access_path, bounded, check_keys, shown, split_access_path};
 use serde_json::{Map, Value};
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 /// A transform other than `filter` and `calculate`.
@@ -282,6 +282,12 @@ pub(super) struct SortKeys<'a> {
 impl Order {
     pub(super) fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// The keys of the records that the fields are in.
+    pub(super) fn roots(&self) -> HashSet<&str> {
+        let roots = self.0.iter().filter_map(|(field, _)| field.access.first());
+        roots.map(String::as_str).collect()
     }
 
     pub(super) fn keys(

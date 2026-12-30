@@ -19,7 +19,7 @@ pub(super) fn pair(value: Option<&Value>) -> Option<[String; 2]> {
     match value? {
         Value::String(name) => Some([name.clone(), format!("{name}_end")]),
         Value::Array(names) => match names.as_slice() {
-            [first, second, ..] => Some([first.as_str()?.into(), second.as_str()?.into()]),
+            [first, second] => Some([first.as_str()?.into(), second.as_str()?.into()]),
             _ => None,
         },
         _ => None,
@@ -134,14 +134,15 @@ pub(super) fn time_unit(definition: &Definition<'_>) -> Result<Box<dyn Operation
         Some(Value::String(unit)) => unit.as_str(),
         Some(Value::Object(params)) => {
             // Every time is UTC.
-            let other = params.iter().find(|(key, value)| match key.as_str() {
-                "unit" | "utc" => false,
-                "step" => value.as_f64() != Some(1.0),
-                _ => **value != Value::Bool(false),
-            });
-            if let Some((key, _)) = other {
+            let other = params
+                .keys()
+                .find(|key| !matches!(key.as_str(), "unit" | "utc"));
+            if let Some(key) = other {
                 let key = format!("timeUnit.{}", bounded(key));
                 return definition.error(&key, "is not supported yet");
+            }
+            if params.get("utc").is_some_and(|utc| !utc.is_boolean()) {
+                return definition.error("timeUnit.utc", "must be a boolean");
             }
             match params.get("unit").and_then(Value::as_str) {
                 Some(unit) => unit,
@@ -214,6 +215,9 @@ pub(super) fn stack_names(step: &Map<String, Value>) -> [String; 2] {
 
 pub(super) fn stack(definition: &Definition<'_>) -> Result<Box<dyn Operation>, String> {
     definition.allow(&["stack", "groupby", "offset", "sort", "as"])?;
+    if definition.get("as").is_some() && pair(definition.get("as")).is_none() {
+        return definition.error("as", "must be a name or two names");
+    }
     let offset = match definition.text("offset")? {
         None | Some("zero") => Offset::Zero,
         Some("center") => Offset::Center,

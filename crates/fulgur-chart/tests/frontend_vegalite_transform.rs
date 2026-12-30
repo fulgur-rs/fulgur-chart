@@ -390,6 +390,34 @@ fn errors_name_the_part_of_a_step() {
             "transform[0].joinaggregate must be an array",
         ),
         (
+            json!({"joinaggregate": null}),
+            "transform[0].joinaggregate must not be null",
+        ),
+        (
+            json!({"aggregate": [{"op": "count"}]}),
+            "transform[0].aggregate[0].as must be a string",
+        ),
+        (
+            json!({"window": [{"op": "rank"}]}),
+            "transform[0].window[0].as must be a string",
+        ),
+        (
+            json!({"window": [{"op": "rank", "field": 1, "as": "r"}]}),
+            "transform[0].window[0].field must be a string",
+        ),
+        (
+            json!({"window": [], "frame": [null, null], "sort": 1}),
+            "transform[0].sort must be an array",
+        ),
+        (
+            json!({"window": [{"op": "rank", "as": "v"}], "sort": [{"field": "v"}]}),
+            "transform[0].sort of the field \"v\" that the window writes is not supported yet",
+        ),
+        (
+            json!({"stack": "v", "as": ["r"]}),
+            "transform[0].as must be a name or two",
+        ),
+        (
             json!({"window": [{"op": "ntile", "param": 0}]}),
             "transform[0].window[0].param must be greater",
         ),
