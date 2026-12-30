@@ -16,7 +16,8 @@ fn bar(x_sort: &str, color_sort: &str) -> ChartSpec {
     );
     let lenient = vegalite::parse(&json, false).unwrap_or_else(|error| panic!("{json}: {error}"));
     let strict = vegalite::parse(&json, true).unwrap_or_else(|error| panic!("{json}: {error}"));
-    assert_eq!(lenient, strict);
+    // As text: a bar that is absent is NaN, which never equals itself.
+    assert_eq!(format!("{lenient:?}"), format!("{strict:?}"));
     strict
 }
 
@@ -42,10 +43,12 @@ fn discrete_axes_and_colors_sort_ascending_by_default() {
     let spec = bar("", "");
     assert_eq!(spec.categories, ["a", "b", "c"]);
     assert_eq!(series_names(&spec), ["x", "y"]);
-    // Values follow their categories: x=[a:0, b:4, c:3], y=[a:2, b:1, c:0]. The
+    // Values follow their categories: x=[-, b:4, c:3], y=[a:2, b:1, -]. The
     // stack runs bottom to top in descending color order, so y comes first.
-    assert_eq!(spec.series[0].values, [2.0, 1.0, 0.0]);
-    assert_eq!(spec.series[1].values, [0.0, 4.0, 3.0]);
+    assert_eq!(spec.series[0].values[..2], [2.0, 1.0]);
+    assert!(spec.series[0].values[2].is_nan());
+    assert!(spec.series[1].values[0].is_nan());
+    assert_eq!(spec.series[1].values[1..], [4.0, 3.0]);
 }
 
 #[test]
@@ -1098,7 +1101,7 @@ fn a_composition_wrapper_keeps_a_boxplots_unsorted_colors() {
         let ChartKind::VegaComposition(root) = &spec.kind else {
             panic!("expected a composition");
         };
-        let fulgur_chart::ir::VegaCompositionNode::HConcat(concat) = root.as_ref() else {
+        let fulgur_chart::ir::VegaCompositionNode::Concat(concat) = root.as_ref() else {
             panic!("expected an hconcat");
         };
         let fulgur_chart::ir::VegaCompositionNode::Unit(leaf) = &concat.children[0] else {
@@ -1136,7 +1139,7 @@ fn composed_error_marks_rank_colors_under_the_callers_limits() {
     let ChartKind::VegaComposition(root) = &spec.kind else {
         panic!("expected a composition");
     };
-    let fulgur_chart::ir::VegaCompositionNode::HConcat(concat) = root.as_ref() else {
+    let fulgur_chart::ir::VegaCompositionNode::Concat(concat) = root.as_ref() else {
         panic!("expected an hconcat");
     };
     let fulgur_chart::ir::VegaCompositionNode::Unit(leaf) = &concat.children[0] else {
@@ -1488,7 +1491,7 @@ fn leaves(json: &str) -> Vec<fulgur_chart::ir::VegaCompositionLeaf> {
                     .iter()
                     .for_each(|child| collect(child, output));
             }
-            VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
+            VegaCompositionNode::Concat(concat) => {
                 concat
                     .children
                     .iter()

@@ -106,6 +106,7 @@ fn vegalite_composition_generated_schema_is_recursive_and_requires_children() {
         ("VlLayerSpec", "layer"),
         ("VlHConcatSpec", "hconcat"),
         ("VlVConcatSpec", "vconcat"),
+        ("VlConcatSpec", "concat"),
     ] {
         let children = &definitions[definition]["properties"][operator];
         assert_eq!(
@@ -745,9 +746,7 @@ fn concat_views_count_the_categories_of_a_shared_domain() {
         let fulgur_chart::ir::ChartKind::VegaComposition(root) = &spec.kind else {
             panic!("composition expected")
         };
-        let (fulgur_chart::ir::VegaCompositionNode::HConcat(concat)
-        | fulgur_chart::ir::VegaCompositionNode::VConcat(concat)) = root.as_ref()
-        else {
+        let fulgur_chart::ir::VegaCompositionNode::Concat(concat) = root.as_ref() else {
             panic!("concat expected")
         };
         let fulgur_chart::ir::VegaCompositionNode::Unit(leaf) = &concat.children[0] else {
@@ -785,7 +784,7 @@ fn concat_sharing_reaches_nested_concats_and_respects_nested_resolution() {
         *root
     };
     let children = |node: &Node| match node {
-        Node::HConcat(concat) | Node::VConcat(concat) => concat.children.clone(),
+        Node::Concat(concat) => concat.children.clone(),
         _ => panic!("concat expected"),
     };
     let unit_width = |node: &Node| match node {
@@ -797,24 +796,31 @@ fn concat_sharing_reaches_nested_concats_and_respects_nested_resolution() {
         _ => panic!("layer expected"),
     };
 
-    // A nested vconcat inherits the shared x scale: all six categories size every view.
-    let root = parse(format!(
-        r#"{{"resolve":{{"scale":{{"x":"shared"}}}},"vconcat":[{{"vconcat":[{},{}]}},{}]}}"#,
-        bars("A", "B"),
-        bars("C", "D"),
-        bars("E", "F")
-    ));
-    let outer = children(&root);
-    let inner = children(&outer[0]);
-    assert_eq!(
+    // A nested vconcat that shares x too takes part in the shared scale: all six categories
+    // size every view. Without a `resolve` of its own its views keep their own scales, as in
+    // Vega-Lite.
+    let nested = |resolve: &str| {
+        parse(format!(
+            r#"{{"resolve":{{"scale":{{"x":"shared"}}}},"vconcat":[{{{resolve}"vconcat":[{},{}]}},{}]}}"#,
+            bars("A", "B"),
+            bars("C", "D"),
+            bars("E", "F")
+        ))
+    };
+    let widths = |root: &Node| {
+        let outer = children(root);
+        let inner = children(&outer[0]);
         [
             unit_width(&inner[0]),
             unit_width(&inner[1]),
-            unit_width(&outer[1])
-        ],
-        [120.0; 3]
-    );
-    let (Node::VConcat(inner_concat) | Node::HConcat(inner_concat)) = &outer[0] else {
+            unit_width(&outer[1]),
+        ]
+    };
+    assert_eq!(widths(&nested("")), [40.0; 3]);
+    let root = nested(r#""resolve":{"scale":{"x":"shared"}},"#);
+    assert_eq!(widths(&root), [120.0; 3]);
+    let outer = children(&root);
+    let Node::Concat(inner_concat) = &outer[0] else {
         unreachable!()
     };
     assert!(inner_concat.width >= 120.0, "{}", inner_concat.width);
@@ -897,7 +903,7 @@ fn concat_views_accept_step_sizes() {
         let fulgur_chart::ir::ChartKind::VegaComposition(root) = &spec.kind else {
             panic!("composition expected")
         };
-        let fulgur_chart::ir::VegaCompositionNode::HConcat(concat) = root.as_ref() else {
+        let fulgur_chart::ir::VegaCompositionNode::Concat(concat) = root.as_ref() else {
             panic!("hconcat expected")
         };
         let fulgur_chart::ir::VegaCompositionNode::Unit(leaf) = &concat.children[0] else {

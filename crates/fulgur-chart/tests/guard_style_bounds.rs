@@ -154,7 +154,7 @@ fn inflate_square_half_sides(spec: &mut ChartSpec, half_side: f64) {
                     visit(child, half_side);
                 }
             }
-            VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_) => {}
+            VegaCompositionNode::Concat(_) => {}
         }
     }
     if let ChartKind::VegaComposition(root) = &mut spec.kind {

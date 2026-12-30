@@ -34,6 +34,8 @@ pub enum VegaLiteSpec {
     Layer(Box<VlLayerSpec>),
     HConcat(Box<VlHConcatSpec>),
     VConcat(Box<VlVConcatSpec>),
+    Concat(Box<VlConcatSpec>),
+    Repeat(Box<VlRepeatSpec>),
 }
 
 /// View (plot area) width or height: pixels, or a step per discrete band.
@@ -79,6 +81,8 @@ pub enum VlCompositionChildSpec {
     Layer(Box<VlLayerSpec>),
     HConcat(Box<VlHConcatSpec>),
     VConcat(Box<VlVConcatSpec>),
+    Concat(Box<VlConcatSpec>),
+    Repeat(Box<VlRepeatSpec>),
     Unit(Box<VlCompositionUnitSpec>),
 }
 
@@ -256,7 +260,16 @@ pub struct VlHConcatSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolve: Option<VlCompositionResolve>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub spacing: Option<f64>,
+    pub spacing: Option<VlRowCol<f64>>,
+    /// How the views line up.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub align: Option<VlRowCol<VlGridAlign>>,
+    /// Whether the views are centered next to each other.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub center: Option<VlRowCol<bool>>,
+    /// Whether the views are placed with or without what is drawn around them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bounds: Option<VlGridBounds>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub width: Option<VlViewSize>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -297,7 +310,16 @@ pub struct VlVConcatSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolve: Option<VlCompositionResolve>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub spacing: Option<f64>,
+    pub spacing: Option<VlRowCol<f64>>,
+    /// How the views line up.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub align: Option<VlRowCol<VlGridAlign>>,
+    /// Whether the views are centered next to each other.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub center: Option<VlRowCol<bool>>,
+    /// Whether the views are placed with or without what is drawn around them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bounds: Option<VlGridBounds>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub width: Option<VlViewSize>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -322,6 +344,188 @@ pub struct VlVConcatSpec {
     pub config: Option<VlCompositionConfig>,
     #[serde(rename = "$schema", skip_serializing_if = "Option::is_none")]
     pub schema: Option<String>,
+}
+
+/// Views in a grid.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlConcatSpec {
+    #[serde(deserialize_with = "deserialize_nonempty_composition_children")]
+    #[schemars(length(min = 1))]
+    pub concat: Vec<VlCompositionChildSpec>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<VlCompositionData>,
+    /// Applied to the data before everything else.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transform: Option<Vec<VlTransform>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolve: Option<VlCompositionResolve>,
+    /// The views in one row. All of them when left out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub columns: Option<u64>,
+    /// The pixels between the views.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spacing: Option<VlRowCol<f64>>,
+    /// How the views line up in rows and columns.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub align: Option<VlRowCol<VlGridAlign>>,
+    /// Whether the views are centered in their rows and columns.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub center: Option<VlRowCol<bool>>,
+    /// Whether the views are placed with or without what is drawn around them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bounds: Option<VlGridBounds>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<VlViewSize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<VlViewSize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<VlUnitTitle>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background: Option<String>,
+    /// Only at the top level.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<VlPadding>,
+    /// Only at the top level. A concatenation always grows around its views.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub autosize: Option<VlAutosize>,
+    /// Only at the top level.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "VlCompositionConfig")]
+    pub config: Option<VlCompositionConfig>,
+    #[serde(rename = "$schema", skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+}
+
+/// One view for each field of a list.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlRepeatSpec {
+    pub repeat: VlRepeat,
+    /// The view to repeat. `{"repeat": ...}` stands for a field name in it.
+    pub spec: VlCompositionChildSpec,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<VlCompositionData>,
+    /// Applied to the data before everything else.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transform: Option<Vec<VlTransform>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolve: Option<VlCompositionResolve>,
+    /// The views in one row. All of them when left out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub columns: Option<u64>,
+    /// The pixels between the views.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spacing: Option<VlRowCol<f64>>,
+    /// How the views line up in rows and columns.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub align: Option<VlRowCol<VlGridAlign>>,
+    /// Whether the views are centered in their rows and columns.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub center: Option<VlRowCol<bool>>,
+    /// Whether the views are placed with or without what is drawn around them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bounds: Option<VlGridBounds>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<VlViewSize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<VlViewSize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<VlUnitTitle>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background: Option<String>,
+    /// Only at the top level.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<VlPadding>,
+    /// Only at the top level. A grid of views always grows around them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub autosize: Option<VlAutosize>,
+    /// Only at the top level.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "VlCompositionConfig")]
+    pub config: Option<VlCompositionConfig>,
+    #[serde(rename = "$schema", skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+}
+
+/// The fields that `repeat` lists.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlRepeat {
+    /// One view after the other: `{"repeat": "repeat"}`.
+    Fields(#[schemars(length(min = 1))] Vec<String>),
+    Mapping(VlRepeatMapping),
+}
+
+/// A grid of views, or their layers.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(extend("minProperties" = 1))]
+pub struct VlRepeatMapping {
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Vec<String>", length(min = 1))]
+    pub row: Option<Vec<String>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Vec<String>", length(min = 1))]
+    pub column: Option<Vec<String>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Vec<String>", length(min = 1))]
+    pub layer: Option<Vec<String>>,
+}
+
+/// One value for the rows and columns of a grid, or one each.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlRowCol<T> {
+    Both(T),
+    Each(VlRowColSides<T>),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlRowColSides<T> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub row: Option<T>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub column: Option<T>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlGridAlign {
+    /// The views follow each other without lining up.
+    None,
+    /// Every row and column is as large as its largest view.
+    Each,
+    /// All rows, and all columns, are as large as the largest view.
+    All,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlGridBounds {
+    Full,
+    Flush,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -1899,6 +2103,19 @@ pub struct VlCompositionConfig {
     pub view: Option<VlUnitViewConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub legend: Option<Box<VlLegendConfig>>,
+    /// The defaults of the grids of views.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub concat: Option<VlConcatConfig>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlConcatConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spacing: Option<f64>,
+    /// The views in one row of `concat` and `repeat`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub columns: Option<u64>,
 }
 
 /// Vega-Lite `padding`: one number for every side, or one per side (0 when left out).

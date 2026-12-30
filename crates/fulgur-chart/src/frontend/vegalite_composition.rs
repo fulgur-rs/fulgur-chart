@@ -8,6 +8,10 @@ use crate::ir::{ChartJsTitleAlign, VegaTitle};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+/// The keys that make a node a composition of views.
+const COMPOSITION_OPERATORS: [&str; 4] = ["layer", "hconcat", "vconcat", "concat"];
+/// Pixels between concatenated views by default.
+const DEFAULT_SPACING: f64 = 20.0;
 /// First guess of the room an independent axis of a layer takes beside the view.
 const INDEPENDENT_AXIS_GUTTER: f64 = 36.0;
 
@@ -15,8 +19,7 @@ const INDEPENDENT_AXIS_GUTTER: f64 = 36.0;
 enum ExpandedCompositionNode {
     Unit(Box<ExpandedUnitSpec>),
     Layer(ExpandedCompositionContainer),
-    HConcat(ExpandedCompositionContainer),
-    VConcat(ExpandedCompositionContainer),
+    Concat(ExpandedCompositionContainer),
 }
 
 #[derive(Debug, PartialEq)]
@@ -26,7 +29,6 @@ struct ExpandedCompositionContainer {
     children: Vec<ExpandedCompositionNode>,
     effective_width: Option<Value>,
     effective_height: Option<Value>,
-    effective_resolve: Option<Value>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -39,7 +41,6 @@ struct ExpandedUnitSpec {
     /// Read before aggregates rename the fields.
     axis_titles: AxisTitles,
     path: String,
-    inherited_resolve: Option<Value>,
     /// What the unit says about its legends, read before its channels are rewritten.
     legends: LegendContext,
     color_legend: ColorLegend,
@@ -59,7 +60,6 @@ struct VegaInheritedSpec {
     encoding: Option<Value>,
     width: Option<Value>,
     height: Option<Value>,
-    resolve: Option<Value>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -81,6 +81,8 @@ pub(super) struct VegaUnitScaleOverrides {
     pub(super) opacity_numeric_domain: Option<(f64, f64)>,
     /// The default colors of the unit's color field.
     pub(super) color_range: ColorRange,
+    /// Whether a bar without a record is a zero, which its value scale then covers.
+    pub(super) absent_bars_are_zero: bool,
 }
 
 impl VegaUnitScaleOverrides {
@@ -157,12 +159,7 @@ enum ResolvedRawNode {
         resolve: crate::ir::VegaCompositionResolve,
         children: Vec<ResolvedRawNode>,
     },
-    HConcat {
-        path: String,
-        resolve: crate::ir::VegaCompositionResolve,
-        children: Vec<ResolvedRawNode>,
-    },
-    VConcat {
+    Concat {
         path: String,
         resolve: crate::ir::VegaCompositionResolve,
         children: Vec<ResolvedRawNode>,
@@ -186,7 +183,7 @@ fn resolve_raw_color_size_scales_with_limits(
     time_keys: &super::vegalite::timeunit::ColorTimeKeys,
 ) -> Result<ResolvedScaleInput, String> {
     let mut output = ResolvedScaleInput::default();
-    let tree = resolve_raw_node(node, ResolveOverrides::default(), &mut output, limits)?;
+    let tree = resolve_raw_node(node, &mut output, limits)?;
     validate_shared_channel_types(&tree, limits)?;
     collect_shared_orders(
         node,
@@ -215,7 +212,6 @@ fn resolve_raw_color_size_scales_with_limits(
 
 fn resolve_raw_node(
     node: &ExpandedCompositionNode,
-    inherited: ResolveOverrides,
     output: &mut ResolvedScaleInput,
     limits: &crate::guard::InputLimits,
 ) -> Result<ResolvedRawNode, String> {
@@ -232,30 +228,12 @@ fn resolve_raw_node(
                 scales: Box::new(scales),
             })
         }
-        ExpandedCompositionNode::Layer(container) => resolve_raw_container(
-            container,
-            &container.children,
-            "layer",
-            inherited,
-            output,
-            limits,
-        ),
-        ExpandedCompositionNode::HConcat(container) => resolve_raw_container(
-            container,
-            &container.children,
-            "hconcat",
-            inherited,
-            output,
-            limits,
-        ),
-        ExpandedCompositionNode::VConcat(container) => resolve_raw_container(
-            container,
-            &container.children,
-            "vconcat",
-            inherited,
-            output,
-            limits,
-        ),
+        ExpandedCompositionNode::Layer(container) => {
+            resolve_raw_container(container, &container.children, "layer", output, limits)
+        }
+        ExpandedCompositionNode::Concat(container) => {
+            resolve_raw_container(container, &container.children, "concat", output, limits)
+        }
     }
 }
 
@@ -263,19 +241,15 @@ fn resolve_raw_container(
     container: &ExpandedCompositionContainer,
     children: &[ExpandedCompositionNode],
     operator: &str,
-    inherited: ResolveOverrides,
     output: &mut ResolvedScaleInput,
     limits: &crate::guard::InputLimits,
 ) -> Result<ResolvedRawNode, String> {
-    let own = parse_resolve_overrides(
-        inherited,
-        container.raw_spec.get("resolve"),
-        &container.path,
-    )?;
+    // Vega-Lite does not hand a `resolve` down to nested compositions.
+    let own = parse_resolve_overrides(container.raw_spec.get("resolve"), &container.path)?;
     let mut resolve = resolved_modes(operator, own, &container.path)?;
     let mut resolved_children = Vec::with_capacity(children.len());
     for child in children {
-        resolved_children.push(resolve_raw_node(child, own, output, limits)?);
+        resolved_children.push(resolve_raw_node(child, output, limits)?);
     }
     if resolve.color_scale == crate::ir::VegaResolutionMode::Shared {
         let mut ranges = Vec::new();
@@ -299,12 +273,7 @@ fn resolve_raw_container(
             resolve,
             children: resolved_children,
         },
-        "hconcat" => ResolvedRawNode::HConcat {
-            path,
-            resolve,
-            children: resolved_children,
-        },
-        "vconcat" => ResolvedRawNode::VConcat {
+        "concat" => ResolvedRawNode::Concat {
             path,
             resolve,
             children: resolved_children,
@@ -313,13 +282,9 @@ fn resolve_raw_container(
     })
 }
 
-fn parse_resolve_overrides(
-    inherited: ResolveOverrides,
-    value: Option<&Value>,
-    path: &str,
-) -> Result<ResolveOverrides, String> {
+fn parse_resolve_overrides(value: Option<&Value>, path: &str) -> Result<ResolveOverrides, String> {
     let Some(value) = value.filter(|value| !value.is_null()) else {
-        return Ok(inherited);
+        return Ok(ResolveOverrides::default());
     };
     let resolve_path = format!("{}.resolve", path_or_root(path));
     let object = value
@@ -330,7 +295,7 @@ fn parse_resolve_overrides(
             return Err(format!("{resolve_path}.{key} is not supported"));
         }
     }
-    let mut result = inherited;
+    let mut result = ResolveOverrides::default();
     if let Some(scale) = object.get("scale").filter(|value| !value.is_null()) {
         let scale = scale
             .as_object()
@@ -643,9 +608,9 @@ fn collect_shared_orders(
 fn expanded_children(node: &ExpandedCompositionNode) -> Option<&[ExpandedCompositionNode]> {
     match node {
         ExpandedCompositionNode::Unit(_) => None,
-        ExpandedCompositionNode::Layer(container)
-        | ExpandedCompositionNode::HConcat(container)
-        | ExpandedCompositionNode::VConcat(container) => Some(&container.children),
+        ExpandedCompositionNode::Layer(container) | ExpandedCompositionNode::Concat(container) => {
+            Some(&container.children)
+        }
     }
 }
 
@@ -1047,9 +1012,7 @@ fn validate_shared_channel_types(
     }
     match node {
         ResolvedRawNode::Unit { .. } => Ok(()),
-        ResolvedRawNode::Layer { children, .. }
-        | ResolvedRawNode::HConcat { children, .. }
-        | ResolvedRawNode::VConcat { children, .. } => {
+        ResolvedRawNode::Layer { children, .. } | ResolvedRawNode::Concat { children, .. } => {
             for child in children {
                 validate_shared_channel_types(child, limits)?;
             }
@@ -1135,10 +1098,7 @@ fn collect_shared_category_values<'a>(
         ResolvedRawNode::Layer {
             resolve, children, ..
         }
-        | ResolvedRawNode::HConcat {
-            resolve, children, ..
-        }
-        | ResolvedRawNode::VConcat {
+        | ResolvedRawNode::Concat {
             resolve, children, ..
         } => {
             if scale_mode(resolve, channel) == crate::ir::VegaResolutionMode::Shared {
@@ -1165,10 +1125,7 @@ fn collect_shared_channel_types<'a>(
         ResolvedRawNode::Layer {
             resolve, children, ..
         }
-        | ResolvedRawNode::HConcat {
-            resolve, children, ..
-        }
-        | ResolvedRawNode::VConcat {
+        | ResolvedRawNode::Concat {
             resolve, children, ..
         } => {
             if scale_mode(resolve, channel) == crate::ir::VegaResolutionMode::Shared {
@@ -1183,9 +1140,9 @@ fn collect_shared_channel_types<'a>(
 fn raw_node_resolve(node: &ResolvedRawNode) -> Option<&crate::ir::VegaCompositionResolve> {
     match node {
         ResolvedRawNode::Unit { .. } => None,
-        ResolvedRawNode::Layer { resolve, .. }
-        | ResolvedRawNode::HConcat { resolve, .. }
-        | ResolvedRawNode::VConcat { resolve, .. } => Some(resolve),
+        ResolvedRawNode::Layer { resolve, .. } | ResolvedRawNode::Concat { resolve, .. } => {
+            Some(resolve)
+        }
     }
 }
 
@@ -1193,8 +1150,7 @@ fn raw_node_path(node: &ResolvedRawNode) -> &str {
     match node {
         ResolvedRawNode::Unit { path, .. }
         | ResolvedRawNode::Layer { path, .. }
-        | ResolvedRawNode::HConcat { path, .. }
-        | ResolvedRawNode::VConcat { path, .. } => path,
+        | ResolvedRawNode::Concat { path, .. } => path,
     }
 }
 
@@ -1253,9 +1209,9 @@ fn raw_node_domains(
 fn raw_node_children(node: &ResolvedRawNode) -> Option<&[ResolvedRawNode]> {
     match node {
         ResolvedRawNode::Unit { .. } => None,
-        ResolvedRawNode::Layer { children, .. }
-        | ResolvedRawNode::HConcat { children, .. }
-        | ResolvedRawNode::VConcat { children, .. } => Some(children),
+        ResolvedRawNode::Layer { children, .. } | ResolvedRawNode::Concat { children, .. } => {
+            Some(children)
+        }
     }
 }
 
@@ -1361,10 +1317,7 @@ fn assign_leaf_domains(
         ResolvedRawNode::Layer {
             resolve, children, ..
         }
-        | ResolvedRawNode::HConcat {
-            resolve, children, ..
-        }
-        | ResolvedRawNode::VConcat {
+        | ResolvedRawNode::Concat {
             resolve, children, ..
         } => {
             let old_color = inherited_color.clone();
@@ -1544,8 +1497,7 @@ pub(super) fn parse_composition_value(
     let background = match &node {
         crate::ir::VegaCompositionNode::Unit(leaf) => leaf.spec.theme.background,
         crate::ir::VegaCompositionNode::Layer(layer) => layer.background,
-        crate::ir::VegaCompositionNode::HConcat(concat)
-        | crate::ir::VegaCompositionNode::VConcat(concat) => concat.background,
+        crate::ir::VegaCompositionNode::Concat(concat) => concat.background,
     };
     root.theme.background = background.or(crate::palette::vegalite_theme().background);
     crate::guard::validate_vega_composition(&root, limits)?;
@@ -1682,8 +1634,7 @@ fn preflight_composition_allocation_limits(
                 Ok(())
             }
             ExpandedCompositionNode::Layer(container)
-            | ExpandedCompositionNode::HConcat(container)
-            | ExpandedCompositionNode::VConcat(container) => {
+            | ExpandedCompositionNode::Concat(container) => {
                 for child in &container.children {
                     visit(child, limits, bar_expansion_points)?;
                 }
@@ -1704,8 +1655,7 @@ fn first_unit_leaf(
         crate::ir::VegaCompositionNode::Layer(layer) => {
             layer.children.iter().find_map(first_unit_leaf)
         }
-        crate::ir::VegaCompositionNode::HConcat(concat)
-        | crate::ir::VegaCompositionNode::VConcat(concat) => {
+        crate::ir::VegaCompositionNode::Concat(concat) => {
             concat.children.iter().find_map(first_unit_leaf)
         }
     }
@@ -1927,7 +1877,7 @@ fn parse_resolved_node(
                 legends: Default::default(),
             })))
         }
-        ExpandedCompositionNode::HConcat(container) => {
+        ExpandedCompositionNode::Concat(container) => {
             validate_explicit_dimension(
                 container.effective_width.as_ref(),
                 &container.path,
@@ -1952,87 +1902,26 @@ fn parse_resolved_node(
             )?;
             let resolve = node_resolution(scales, &container.path)?;
             share_concat_views(&mut children, &sizings, &resolve, &container.path, limits)?;
-            let has_common_side =
-                common_side(&children, &sizings, &resolve, Side::Height).is_some();
-            let spacing = composition_spacing(&container.raw_spec, &container.path, limits)?;
-            let width = children
-                .iter()
-                .map(composition_node_dimensions)
-                .map(|(width, _)| width)
-                .sum::<f64>()
-                + spacing * children.len().saturating_sub(1) as f64;
-            let height = children
-                .iter()
-                .map(composition_node_dimensions)
-                .map(|(_, height)| height)
-                .fold(0.0, f64::max);
+            let layout = grid_layout(&container.raw_spec, &container.path, limits)?;
+            // Vega-Lite merges the lengths across a single row or column.
+            let has_common_side = [
+                (layout.is_row(), Side::Height),
+                (layout.is_column(), Side::Width),
+            ]
+            .into_iter()
+            .any(|(single, side)| {
+                single && common_side(&children, &sizings, &resolve, side).is_some()
+            });
+            let (width, height) = concat_dimensions(&children, &layout);
             check_composition_dimension(width, &container.path, "derived width", limits)?;
             check_composition_dimension(height, &container.path, "derived height", limits)?;
-            Ok(VegaCompositionNode::HConcat(Box::new(VegaConcatNode {
+            Ok(VegaCompositionNode::Concat(Box::new(VegaConcatNode {
                 path: container.path.clone(),
                 children,
                 width,
                 height,
                 has_common_side,
-                spacing,
-                title: node_title(
-                    &container.raw_spec,
-                    ChartJsTitleAlign::Start,
-                    &container.path,
-                    limits,
-                )?,
-                background: composition_background(&container.raw_spec, &container.path)?,
-                resolve,
-                legends: Default::default(),
-            })))
-        }
-        ExpandedCompositionNode::VConcat(container) => {
-            validate_explicit_dimension(
-                container.effective_width.as_ref(),
-                &container.path,
-                "width",
-                limits,
-            )?;
-            validate_explicit_dimension(
-                container.effective_height.as_ref(),
-                &container.path,
-                "height",
-                limits,
-            )?;
-            let sizings = child_sizings(&container.children, view_defaults, strict)?;
-            let mut children = parse_resolved_children(
-                container.children,
-                scales,
-                view_defaults,
-                strict,
-                limits,
-                color_time_keys,
-                legends,
-            )?;
-            let resolve = node_resolution(scales, &container.path)?;
-            share_concat_views(&mut children, &sizings, &resolve, &container.path, limits)?;
-            let has_common_side = common_side(&children, &sizings, &resolve, Side::Width).is_some();
-            let spacing = composition_spacing(&container.raw_spec, &container.path, limits)?;
-            let width = children
-                .iter()
-                .map(composition_node_dimensions)
-                .map(|(width, _)| width)
-                .fold(0.0, f64::max);
-            let height = children
-                .iter()
-                .map(composition_node_dimensions)
-                .map(|(_, height)| height)
-                .sum::<f64>()
-                + spacing * children.len().saturating_sub(1) as f64;
-            check_composition_dimension(width, &container.path, "derived width", limits)?;
-            check_composition_dimension(height, &container.path, "derived height", limits)?;
-            Ok(VegaCompositionNode::VConcat(Box::new(VegaConcatNode {
-                path: container.path.clone(),
-                children,
-                width,
-                height,
-                has_common_side,
-                spacing,
+                layout,
                 title: node_title(
                     &container.raw_spec,
                     ChartJsTitleAlign::Start,
@@ -2062,8 +1951,7 @@ fn child_sizings(
                     .map_err(|error| prefix_path(&unit.path, error))
             }
             ExpandedCompositionNode::Layer(container)
-            | ExpandedCompositionNode::HConcat(container)
-            | ExpandedCompositionNode::VConcat(container) => {
+            | ExpandedCompositionNode::Concat(container) => {
                 child_sizings(&container.children, view_defaults, strict)
                     .map(ChildSizing::Container)
             }
@@ -2119,9 +2007,7 @@ fn shares_scale(node: &crate::ir::VegaCompositionNode, channel: &str) -> bool {
     let resolve = match node {
         VegaCompositionNode::Unit(_) => return true,
         VegaCompositionNode::Layer(layer) => &layer.resolve,
-        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
-            &concat.resolve
-        }
+        VegaCompositionNode::Concat(concat) => &concat.resolve,
     };
     scale_mode(resolve, channel) == crate::ir::VegaResolutionMode::Shared
 }
@@ -2131,9 +2017,7 @@ fn ir_children(node: &crate::ir::VegaCompositionNode) -> &[crate::ir::VegaCompos
     match node {
         VegaCompositionNode::Unit(_) => &[],
         VegaCompositionNode::Layer(layer) => &layer.children,
-        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
-            &concat.children
-        }
+        VegaCompositionNode::Concat(concat) => &concat.children,
     }
 }
 
@@ -2184,14 +2068,11 @@ fn common_side(
                     is_sized_by_step(&layer.children, sizings, &layer.resolve, side, length);
                 (length, stepped() && by_step)
             }
-            (VegaCompositionNode::HConcat(concat), ChildSizing::Container(sizings))
-                if matches!(side, Side::Height) =>
-            {
-                let length = common_side(&concat.children, sizings, &concat.resolve, side)?;
-                (length, false)
-            }
-            (VegaCompositionNode::VConcat(concat), ChildSizing::Container(sizings))
-                if matches!(side, Side::Width) =>
+            (VegaCompositionNode::Concat(concat), ChildSizing::Container(sizings))
+                if match side {
+                    Side::Height => concat.layout.is_row(),
+                    Side::Width => concat.layout.is_column(),
+                } =>
             {
                 let length = common_side(&concat.children, sizings, &concat.resolve, side)?;
                 (length, false)
@@ -2252,17 +2133,11 @@ fn resize_view(
             check_composition_dimension(outer_height, &layer.path, "height", limits)?;
             set_layer_view(node, outer_width, outer_height);
         }
-        VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_) => {
-            let horizontal = matches!(node, VegaCompositionNode::HConcat(_));
-            let (VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat)) =
-                node
-            else {
-                unreachable!("matched a concat")
-            };
+        VegaCompositionNode::Concat(concat) => {
             for child in &mut concat.children {
                 resize_view(child, width, height, limits)?;
             }
-            let (width, height) = concat_dimensions(&concat.children, concat.spacing, horizontal);
+            let (width, height) = concat_dimensions(&concat.children, &concat.layout);
             check_composition_dimension(width, &concat.path, "derived width", limits)?;
             check_composition_dimension(height, &concat.path, "derived height", limits)?;
             concat.width = width;
@@ -2275,16 +2150,12 @@ fn resize_view(
 /// The size of the views of a concat with its spacing.
 fn concat_dimensions(
     children: &[crate::ir::VegaCompositionNode],
-    spacing: f64,
-    horizontal: bool,
+    layout: &crate::ir::VegaGridLayout,
 ) -> (f64, f64) {
-    let sizes = children.iter().map(composition_node_dimensions);
-    let gaps = spacing * children.len().saturating_sub(1) as f64;
-    if horizontal {
-        sizes.fold((gaps, 0.0_f64), |(w, h), (cw, ch)| (w + cw, h.max(ch)))
-    } else {
-        sizes.fold((0.0_f64, gaps), |(w, h), (cw, ch)| (w.max(cw), h + ch))
-    }
+    let sizes: Vec<_> = children.iter().map(composition_node_dimensions).collect();
+    let (width, height) = layout.span(&sizes);
+    let gaps = layout.gaps(sizes.len());
+    (width + gaps.0, height + gaps.1)
 }
 
 fn validate_layer_children(
@@ -2320,8 +2191,7 @@ fn validate_layer_children(
             crate::ir::VegaCompositionNode::Layer(layer) => {
                 validate_layer_children(&layer.children, &layer.path)
             }
-            crate::ir::VegaCompositionNode::HConcat(_)
-            | crate::ir::VegaCompositionNode::VConcat(_) => Err(format!(
+            crate::ir::VegaCompositionNode::Concat(_) => Err(format!(
                 "{path} concat node cannot be nested inside a layer"
             )),
         }
@@ -2394,8 +2264,7 @@ fn node_text_bytes(node: &crate::ir::VegaCompositionNode) -> usize {
                 total.saturating_add(node_text_bytes(child))
             })
         }
-        crate::ir::VegaCompositionNode::HConcat(concat)
-        | crate::ir::VegaCompositionNode::VConcat(concat) => {
+        crate::ir::VegaCompositionNode::Concat(concat) => {
             concat.children.iter().fold(0usize, |total, child| {
                 total.saturating_add(node_text_bytes(child))
             })
@@ -2456,7 +2325,7 @@ fn first_explicit_size(children: &[ExpandedCompositionNode], key: &str) -> Optio
                 own.as_ref().is_some_and(|size| !size.is_null())
                     || layer.children.iter().any(|child| sets(child, key))
             }
-            ExpandedCompositionNode::HConcat(_) | ExpandedCompositionNode::VConcat(_) => false,
+            ExpandedCompositionNode::Concat(_) => false,
         }
     }
     children.iter().position(|child| sets(child, key))
@@ -2478,9 +2347,7 @@ fn layer_axis_titles(
                 Ok(layer_axis_titles(&container.children, scales)?
                     .only(resolve.x_axis == Shared, resolve.y_axis == Shared))
             }
-            ExpandedCompositionNode::HConcat(_) | ExpandedCompositionNode::VConcat(_) => {
-                Ok(AxisTitles::default())
-            }
+            ExpandedCompositionNode::Concat(_) => Ok(AxisTitles::default()),
         })
         .try_fold(AxisTitles::default(), |titles, child: Result<_, String>| {
             Ok(titles.merge(child?))
@@ -2514,7 +2381,7 @@ fn set_axis_titles(
                 set_axis_titles(child, titles, resolve);
             }
         }
-        VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_) => {}
+        VegaCompositionNode::Concat(_) => {}
     }
 }
 
@@ -2539,8 +2406,7 @@ fn set_layer_view(node: &mut crate::ir::VegaCompositionNode, width: f64, height:
                 set_layer_view(child, view_width, view_height);
             }
         }
-        crate::ir::VegaCompositionNode::HConcat(_) | crate::ir::VegaCompositionNode::VConcat(_) => {
-        }
+        crate::ir::VegaCompositionNode::Concat(_) => {}
     }
 }
 
@@ -2548,8 +2414,7 @@ fn composition_node_dimensions(node: &crate::ir::VegaCompositionNode) -> (f64, f
     match node {
         crate::ir::VegaCompositionNode::Unit(leaf) => (leaf.spec.width, leaf.spec.height),
         crate::ir::VegaCompositionNode::Layer(layer) => (layer.width, layer.height),
-        crate::ir::VegaCompositionNode::HConcat(concat)
-        | crate::ir::VegaCompositionNode::VConcat(concat) => (concat.width, concat.height),
+        crate::ir::VegaCompositionNode::Concat(concat) => (concat.width, concat.height),
     }
 }
 
@@ -2602,26 +2467,109 @@ fn composition_background(spec: &Value, path: &str) -> Result<Option<crate::ir::
     }
 }
 
-fn composition_spacing(
+/// Read `columns`, `align`, `spacing`, `center` and `bounds` of a concatenation.
+fn grid_layout(
     spec: &Value,
     path: &str,
     limits: &crate::guard::InputLimits,
-) -> Result<f64, String> {
-    let spacing = match spec.get("spacing") {
-        None | Some(Value::Null) => 20.0,
-        Some(Value::Number(number)) => number
-            .as_f64()
-            .ok_or_else(|| format!("{}.spacing must be finite", path_or_root(path)))?,
-        Some(_) => return Err(format!("{}.spacing must be a number", path_or_root(path))),
+) -> Result<crate::ir::VegaGridLayout, String> {
+    use crate::ir::{VegaGridAlign, VegaGridLayout, VegaRowCol};
+    let place = path_or_root(path);
+    let member = |key: &str| spec.get(key).filter(|value| !value.is_null());
+    // Rows and columns take one value, or one each under `row` and `column`.
+    let sides = |key: &str| -> Result<VegaRowCol<Option<(&Value, String)>>, String> {
+        let value = member(key);
+        let Some(object) = value.and_then(Value::as_object) else {
+            let one = value.map(|value| (value, format!("{place}.{key}")));
+            return Ok(VegaRowCol {
+                row: one.clone(),
+                column: one,
+            });
+        };
+        if let Some(other) = object
+            .keys()
+            .find(|other| !matches!(other.as_str(), "row" | "column"))
+        {
+            return Err(format!("unknown key: {place}.{key}.{other}"));
+        }
+        let side = |side: &str| {
+            let value = object.get(side).filter(|value| !value.is_null())?;
+            Some((value, format!("{place}.{key}.{side}")))
+        };
+        Ok(VegaRowCol {
+            row: side("row"),
+            column: side("column"),
+        })
     };
-    if !spacing.is_finite() || spacing < 0.0 || spacing > limits.max_dimension_px {
-        return Err(format!(
-            "{}.spacing must be finite, non-negative, and at most {} px",
-            path_or_root(path),
-            limits.max_dimension_px
-        ));
-    }
-    Ok(spacing)
+    let spacing = |value: Option<(&Value, String)>| {
+        let Some((value, place)) = value else {
+            return Ok(DEFAULT_SPACING);
+        };
+        let spacing = value
+            .as_f64()
+            .ok_or_else(|| format!("{place} must be a number"))?;
+        if !spacing.is_finite() || spacing < 0.0 || spacing > limits.max_dimension_px {
+            return Err(format!(
+                "{place} must be finite, non-negative, and at most {} px",
+                limits.max_dimension_px
+            ));
+        }
+        Ok(spacing)
+    };
+    let align = |value: Option<(&Value, String)>| match value {
+        // Naming one side only leaves the other without an alignment.
+        None if member("align").is_some() => Ok(VegaGridAlign::None),
+        None => Ok(VegaGridAlign::Each),
+        Some((value, place)) => match value.as_str() {
+            Some("all") => Ok(VegaGridAlign::All),
+            Some("each") => Ok(VegaGridAlign::Each),
+            Some("none") => Ok(VegaGridAlign::None),
+            _ => Err(format!("{place} must be \"all\", \"each\" or \"none\"")),
+        },
+    };
+    let center = |value: Option<(&Value, String)>| match value {
+        None => Ok(false),
+        Some((value, place)) => value
+            .as_bool()
+            .ok_or_else(|| format!("{place} must be a boolean")),
+    };
+    let columns = if spec.get("vconcat").is_some() {
+        std::num::NonZeroUsize::new(1)
+    } else {
+        match member("columns").filter(|_| spec.get("concat").is_some()) {
+            // Vega takes 0 for no columns given.
+            None => None,
+            Some(columns) => std::num::NonZeroUsize::new(
+                columns
+                    .as_f64()
+                    .filter(|columns| columns.fract() == 0.0 && *columns >= 0.0)
+                    .ok_or_else(|| format!("{place}.columns must be a whole number"))?
+                    as usize,
+            ),
+        }
+    };
+    let flush = match member("bounds").map(Value::as_str) {
+        None | Some(Some("full")) => false,
+        Some(Some("flush")) => true,
+        Some(_) => return Err(format!("{place}.bounds must be \"full\" or \"flush\"")),
+    };
+    let (spacings, aligns, centers) = (sides("spacing")?, sides("align")?, sides("center")?);
+    Ok(VegaGridLayout {
+        columns,
+        align: VegaRowCol {
+            row: align(aligns.row)?,
+            column: align(aligns.column)?,
+        },
+        spacing: VegaRowCol {
+            row: spacing(spacings.row)?,
+            column: spacing(spacings.column)?,
+        },
+        center: VegaRowCol {
+            row: center(centers.row)?,
+            column: center(centers.column)?,
+        },
+        flush,
+    })
 }
 
 fn validate_parsed_dimensions(
@@ -3004,8 +2952,7 @@ fn finalize_position_domains(
                 limits,
             )
         }
-        crate::ir::VegaCompositionNode::HConcat(concat)
-        | crate::ir::VegaCompositionNode::VConcat(concat) => {
+        crate::ir::VegaCompositionNode::Concat(concat) => {
             for child in &mut concat.children {
                 finalize_position_domains(child, shared_orders, limits)?;
             }
@@ -3168,8 +3115,7 @@ fn shared_numeric_scale(
                 == crate::ir::VegaResolutionMode::Shared)
                 .then(|| shared_numeric_scale(&layer.children, channel))
                 .flatten(),
-            crate::ir::VegaCompositionNode::HConcat(concat)
-            | crate::ir::VegaCompositionNode::VConcat(concat) => {
+            crate::ir::VegaCompositionNode::Concat(concat) => {
                 (scale_mode(&concat.resolve, channel) == crate::ir::VegaResolutionMode::Shared)
                     .then(|| shared_numeric_scale(&concat.children, channel))
                     .flatten()
@@ -3231,8 +3177,7 @@ fn set_numeric_scale(
         {
             &mut layer.children
         }
-        crate::ir::VegaCompositionNode::HConcat(concat)
-        | crate::ir::VegaCompositionNode::VConcat(concat)
+        crate::ir::VegaCompositionNode::Concat(concat)
             if scale_mode(&concat.resolve, channel) == crate::ir::VegaResolutionMode::Shared =>
         {
             &mut concat.children
@@ -3325,8 +3270,7 @@ fn sharing_children<'a>(
     let (children, resolve) = match node {
         crate::ir::VegaCompositionNode::Unit(_) => return &[],
         crate::ir::VegaCompositionNode::Layer(layer) => (&layer.children, &layer.resolve),
-        crate::ir::VegaCompositionNode::HConcat(concat)
-        | crate::ir::VegaCompositionNode::VConcat(concat) => (&concat.children, &concat.resolve),
+        crate::ir::VegaCompositionNode::Concat(concat) => (&concat.children, &concat.resolve),
     };
     if scale_mode(resolve, channel) == crate::ir::VegaResolutionMode::Shared {
         children
@@ -3344,10 +3288,7 @@ fn for_each_sharing_leaf(
     let (children, resolve) = match node {
         crate::ir::VegaCompositionNode::Unit(leaf) => return apply(&mut leaf.spec),
         crate::ir::VegaCompositionNode::Layer(layer) => (&mut layer.children, &layer.resolve),
-        crate::ir::VegaCompositionNode::HConcat(concat)
-        | crate::ir::VegaCompositionNode::VConcat(concat) => {
-            (&mut concat.children, &concat.resolve)
-        }
+        crate::ir::VegaCompositionNode::Concat(concat) => (&mut concat.children, &concat.resolve),
     };
     if scale_mode(resolve, channel) == crate::ir::VegaResolutionMode::Shared {
         for child in children {
@@ -3374,8 +3315,7 @@ fn ir_node_domain(
             channel,
             max_categories,
         ),
-        crate::ir::VegaCompositionNode::HConcat(concat)
-        | crate::ir::VegaCompositionNode::VConcat(concat) => ir_composition_domain(
+        crate::ir::VegaCompositionNode::Concat(concat) => ir_composition_domain(
             &concat.children,
             &concat.resolve,
             &concat.path,
@@ -3427,8 +3367,7 @@ fn apply_ir_domain(
                 }
             }
         }
-        crate::ir::VegaCompositionNode::HConcat(concat)
-        | crate::ir::VegaCompositionNode::VConcat(concat) => {
+        crate::ir::VegaCompositionNode::Concat(concat) => {
             if scale_mode(&concat.resolve, channel) == crate::ir::VegaResolutionMode::Shared {
                 for child in &mut concat.children {
                     apply_ir_domain(child, channel, domain);
@@ -3502,7 +3441,7 @@ fn expand_node(
         .ok_or_else(|| format!("{} must be an object", node_path(path)))?;
     reject_unsupported_fields(object, path)?;
 
-    let operators = ["layer", "hconcat", "vconcat"]
+    let operators = COMPOSITION_OPERATORS
         .into_iter()
         .filter(|name| object.contains_key(*name))
         .collect::<Vec<_>>();
@@ -3549,6 +3488,7 @@ fn expand_node(
         .then(|| effective.clone());
         let effective_object = effective.as_object_mut().expect("object checked above");
         super::vegalite::mark::write_aggregate_opacity(effective_object);
+        super::vegalite::view_size::write_aggregate_types(effective_object);
         super::vegalite::apply_encoding_aggregate(effective_object)
             .map_err(|error| prefix_path(path, error))?;
         for (key, inherited_value) in [("width", &inherited.width), ("height", &inherited.height)] {
@@ -3598,7 +3538,6 @@ fn expand_node(
             raw_spec,
             axis_titles,
             path: path.to_string(),
-            inherited_resolve: inherited.resolve.clone(),
             legends,
             color_legend,
         })));
@@ -3647,15 +3586,10 @@ fn expand_node(
             .get("height")
             .cloned()
             .or_else(|| inherited.height.clone()),
-        effective_resolve: object
-            .get("resolve")
-            .cloned()
-            .or_else(|| inherited.resolve.clone()),
     };
     match operator {
         "layer" => Ok(ExpandedCompositionNode::Layer(container)),
-        "hconcat" => Ok(ExpandedCompositionNode::HConcat(container)),
-        "vconcat" => Ok(ExpandedCompositionNode::VConcat(container)),
+        "hconcat" | "vconcat" | "concat" => Ok(ExpandedCompositionNode::Concat(container)),
         _ => unreachable!("operator comes from fixed list"),
     }
 }
@@ -3682,13 +3616,16 @@ fn validate_composition_object(
             "title",
             "background",
         ];
-        let concat = ["spacing"];
+        let concat = ["spacing", "align", "center", "bounds"];
         let mut allowed = common.to_vec();
         allowed.push(operator);
         if operator == "layer" {
             allowed.push("encoding");
         } else {
             allowed.extend(concat);
+            if operator == "concat" {
+                allowed.push("columns");
+            }
         }
         if let Some(key) = object.keys().find(|key| !allowed.contains(&key.as_str())) {
             return Err(format!("{}.{} is not supported", node_path(path), key));
@@ -3734,23 +3671,17 @@ fn inherited_at_node(
     } else {
         inherited.encoding.clone()
     };
-    // Sizes are view sizes, so a composition title does not take room from them.
-    let height = object
-        .get("height")
-        .cloned()
-        .or_else(|| inherited.height.clone());
+    // Sizes are view sizes, so a composition title does not take room from them. Vega-Lite
+    // gives the views of a concatenation no size.
+    let size = |key: &str, inherited: &Option<Value>| {
+        let own = object.get(key).cloned().or_else(|| inherited.clone());
+        own.filter(|_| operator == "layer")
+    };
     Ok(VegaInheritedSpec {
         data,
         encoding,
-        width: object
-            .get("width")
-            .cloned()
-            .or_else(|| inherited.width.clone()),
-        height,
-        resolve: object
-            .get("resolve")
-            .cloned()
-            .or_else(|| inherited.resolve.clone()),
+        width: size("width", &inherited.width),
+        height: size("height", &inherited.height),
     })
 }
 
@@ -3791,7 +3722,7 @@ fn reject_unsupported_fields(
     object: &serde_json::Map<String, Value>,
     path: &str,
 ) -> Result<(), String> {
-    for unsupported in ["transform", "facet", "repeat", "concat"] {
+    for unsupported in ["transform", "facet", "repeat"] {
         if object.contains_key(unsupported) {
             return Err(format!(
                 "{}.{} is not supported",
@@ -3829,7 +3760,7 @@ fn preflight_node(
         .as_object()
         .ok_or_else(|| format!("{} must be an object", node_path(path)))?;
     reject_unsupported_fields(object, path)?;
-    let operators = ["layer", "hconcat", "vconcat"]
+    let operators = COMPOSITION_OPERATORS
         .into_iter()
         .filter(|name| object.contains_key(*name))
         .collect::<Vec<_>>();
@@ -4010,8 +3941,7 @@ mod tests {
             match node {
                 ExpandedCompositionNode::Unit(unit) => out.push(unit),
                 ExpandedCompositionNode::Layer(container)
-                | ExpandedCompositionNode::HConcat(container)
-                | ExpandedCompositionNode::VConcat(container) => {
+                | ExpandedCompositionNode::Concat(container) => {
                     for child in &container.children {
                         visit(child, out);
                     }
@@ -4086,7 +4016,10 @@ mod tests {
             ),
             (json!({"layer": [{"mark": "bar"}], "facet": {}}), "facet"),
             (json!({"layer": [{"mark": "bar"}], "repeat": {}}), "repeat"),
-            (json!({"layer": [{"mark": "bar"}], "concat": []}), "concat"),
+            (
+                json!({"layer": [{"mark": "bar"}], "concat": []}),
+                "composition operators",
+            ),
             (
                 json!({"layer": [{"mark": "bar", "data": {"url": "https://example.test/data.json"}}]}),
                 "layer[0].data.url",
@@ -4279,7 +4212,7 @@ mod tests {
     }
 
     #[test]
-    fn composition_resolve_inherits_per_channel() {
+    fn composition_resolve_stays_with_its_own_node() {
         let value = json!({
             "resolve": {"scale": {"color": "independent"}},
             "layer": [
@@ -4288,15 +4221,12 @@ mod tests {
             ]
         });
         let expanded = expand(value, false).expect("valid nested layer");
-        let scales =
-            resolve_raw_color_size_scales(&expanded).expect("resolution inheritance resolves");
+        let scales = resolve_raw_color_size_scales(&expanded).expect("nested resolution resolves");
         let root = scales.node_resolve[""];
         let nested = scales.node_resolve["layer[0]"];
         assert_eq!(root.color_scale, crate::ir::VegaResolutionMode::Independent);
-        assert_eq!(
-            nested.color_scale,
-            crate::ir::VegaResolutionMode::Independent
-        );
+        // Vega-Lite does not hand the parent's `resolve` down.
+        assert_eq!(nested.color_scale, crate::ir::VegaResolutionMode::Shared);
         assert_eq!(
             nested.size_scale,
             crate::ir::VegaResolutionMode::Independent
@@ -4360,6 +4290,7 @@ mod tests {
             }
         });
         let overrides = VegaUnitScaleOverrides {
+            absent_bars_are_zero: false,
             color_categories: Some(vec!["red".into(), "blue".into()]),
             color_numeric_domain: None,
             size_numeric_domain: Some((0.0, 10.0)),
@@ -4442,6 +4373,7 @@ mod tests {
             }
         });
         let overrides = VegaUnitScaleOverrides {
+            absent_bars_are_zero: false,
             color_categories: None,
             color_numeric_domain: Some((0.0, 20.0)),
             size_numeric_domain: None,
@@ -4570,13 +4502,13 @@ mod tests {
             ]
         });
         let parsed = parse_test_composition(value);
-        let crate::ir::VegaCompositionNode::HConcat(concat) = parsed else {
+        let crate::ir::VegaCompositionNode::Concat(concat) = parsed else {
             panic!("hconcat root is preserved in composition IR")
         };
         // Two 20x20 views (Vega-Lite reads both untyped fields as nominal: one step
         // each) and the spacing. Layout grows each cell around its view later.
         assert_eq!(
-            (concat.width, concat.height, concat.spacing),
+            (concat.width, concat.height, concat.layout.spacing.column),
             (70.0, 20.0, 30.0)
         );
     }
@@ -4606,7 +4538,7 @@ mod tests {
             ]
         });
         let parsed = parse_test_composition(value);
-        let crate::ir::VegaCompositionNode::HConcat(concat) = parsed else {
+        let crate::ir::VegaCompositionNode::Concat(concat) = parsed else {
             panic!("hconcat root is preserved in composition IR")
         };
         for (index, child) in concat.children.iter().enumerate() {
@@ -4655,7 +4587,7 @@ mod tests {
             ]
         });
         let parsed = parse_test_composition(value);
-        let crate::ir::VegaCompositionNode::HConcat(concat) = parsed else {
+        let crate::ir::VegaCompositionNode::Concat(concat) = parsed else {
             panic!("hconcat root is preserved in composition IR")
         };
         for (index, child) in concat.children.iter().enumerate() {

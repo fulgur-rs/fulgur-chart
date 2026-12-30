@@ -610,8 +610,7 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                 }
                 Ok(())
             }
-            crate::ir::VegaCompositionNode::HConcat(concat)
-            | crate::ir::VegaCompositionNode::VConcat(concat) => {
+            crate::ir::VegaCompositionNode::Concat(concat) => {
                 let node_depth = depth.saturating_add(1);
                 if node_depth > limits.max_vega_composition_depth {
                     return Err(format!(
@@ -2819,8 +2818,7 @@ pub(crate) fn validate_vega_image(spec: &ChartSpec, limits: &InputLimits) -> Res
                     }
                     Ok(())
                 }
-                crate::ir::VegaCompositionNode::HConcat(concat)
-                | crate::ir::VegaCompositionNode::VConcat(concat) => {
+                crate::ir::VegaCompositionNode::Concat(concat) => {
                     for child in &concat.children {
                         visit(child, limits)?;
                     }
