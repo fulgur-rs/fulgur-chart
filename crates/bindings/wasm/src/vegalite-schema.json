@@ -1939,7 +1939,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlErrorColorChannel"
+              "$ref": "#/$defs/VlFieldOrValue"
             },
             {
               "type": "null"
@@ -4029,6 +4029,17 @@
         "quantitative"
       ]
     },
+    "VlFieldOrValue": {
+      "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlErrorColorChannel"
+        },
+        {
+          "$ref": "#/$defs/VlDatumColor"
+        }
+      ]
+    },
     "VlErrorColorChannel": {
       "anyOf": [
         {
@@ -4622,6 +4633,68 @@
       "additionalProperties": false,
       "required": [
         "value"
+      ]
+    },
+    "VlDatumColor": {
+      "description": "The color that the scale gives to a constant: `{\"datum\": \"Average\"}` names a series.",
+      "type": "object",
+      "properties": {
+        "datum": {
+          "$ref": "#/$defs/VlDatum"
+        },
+        "type": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "description": "Legend title, or `null` for none. A constant has none by default.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "legend": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLegend"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scale": {
+          "description": "The colors and the domain (see [`VlColorScale`]). `null` paints the value itself.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlColorScale"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "datum"
+      ]
+    },
+    "VlDatum": {
+      "description": "A constant on the scale of the channel, the same for every record.",
+      "anyOf": [
+        {
+          "type": "number",
+          "format": "double"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "boolean"
+        }
       ]
     },
     "VlErrorDetailChannel": {
@@ -6807,7 +6880,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlTickColorChannel"
+              "$ref": "#/$defs/VlFieldOrValue2"
             },
             {
               "type": "null"
@@ -6916,6 +6989,17 @@
         "nominal",
         "ordinal",
         "temporal"
+      ]
+    },
+    "VlFieldOrValue2": {
+      "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlTickColorChannel"
+        },
+        {
+          "$ref": "#/$defs/VlDatumColor"
+        }
       ]
     },
     "VlTickColorChannel": {
@@ -7338,7 +7422,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue"
+              "$ref": "#/$defs/VlFieldOrValue3"
             },
             {
               "type": "null"
@@ -7348,7 +7432,7 @@
         "stroke": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue"
+              "$ref": "#/$defs/VlFieldOrValue3"
             },
             {
               "type": "null"
@@ -7583,21 +7667,6 @@
         "datum"
       ]
     },
-    "VlDatum": {
-      "description": "A constant on the scale of the channel, the same for every record.",
-      "anyOf": [
-        {
-          "type": "number",
-          "format": "double"
-        },
-        {
-          "type": "string"
-        },
-        {
-          "type": "boolean"
-        }
-      ]
-    },
     "VlRuleEnd": {
       "description": "Where a rule ends.",
       "anyOf": [
@@ -7688,18 +7757,18 @@
         "datum"
       ]
     },
-    "VlFieldOrValue": {
+    "VlFieldOrValue3": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
-          "$ref": "#/$defs/VlFieldOrValue2"
+          "$ref": "#/$defs/VlFieldOrValue4"
         },
         {
-          "$ref": "#/$defs/VlFieldOrValue3"
+          "$ref": "#/$defs/VlFieldOrValue5"
         }
       ]
     },
-    "VlFieldOrValue2": {
+    "VlFieldOrValue4": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
@@ -7793,7 +7862,7 @@
         "value"
       ]
     },
-    "VlFieldOrValue3": {
+    "VlFieldOrValue5": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
@@ -8133,53 +8202,6 @@
         "linear",
         "sqrt",
         "pow"
-      ]
-    },
-    "VlDatumColor": {
-      "description": "The color that the scale gives to a constant: `{\"datum\": \"Average\"}` names a series.",
-      "type": "object",
-      "properties": {
-        "datum": {
-          "$ref": "#/$defs/VlDatum"
-        },
-        "type": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "title": {
-          "description": "Legend title, or `null` for none. A constant has none by default.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "legend": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlLegend"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "scale": {
-          "description": "The colors and the domain (see [`VlColorScale`]). `null` paints the value itself.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlColorScale"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "datum"
       ]
     },
     "VlPixelsValueDef": {
@@ -8659,7 +8681,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlBoxPlotColorChannel"
+              "$ref": "#/$defs/VlFieldOrValue6"
             },
             {
               "type": "null"
@@ -8805,6 +8827,17 @@
         "quantitative",
         "nominal",
         "ordinal"
+      ]
+    },
+    "VlFieldOrValue6": {
+      "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlBoxPlotColorChannel"
+        },
+        {
+          "$ref": "#/$defs/VlDatumColor"
+        }
       ]
     },
     "VlBoxPlotColorChannel": {
@@ -9556,7 +9589,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue"
+              "$ref": "#/$defs/VlFieldOrValue3"
             },
             {
               "type": "null"
@@ -9567,7 +9600,7 @@
           "description": "Grouped bars: splits each x band by this field (vertical bars).",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue4"
+              "$ref": "#/$defs/VlFieldOrValue7"
             },
             {
               "type": "null"
@@ -9578,7 +9611,7 @@
           "description": "Grouped bars: splits each y band by this field (horizontal bars).",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue4"
+              "$ref": "#/$defs/VlFieldOrValue7"
             },
             {
               "type": "null"
@@ -9588,7 +9621,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue"
+              "$ref": "#/$defs/VlFieldOrValue3"
             },
             {
               "type": "null"
@@ -10012,7 +10045,7 @@
         "descending"
       ]
     },
-    "VlFieldOrValue4": {
+    "VlFieldOrValue7": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
@@ -10698,7 +10731,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue5"
+              "$ref": "#/$defs/VlFieldOrValue8"
             },
             {
               "type": "null"
@@ -11073,14 +11106,14 @@
         "aggregate"
       ]
     },
-    "VlFieldOrValue5": {
+    "VlFieldOrValue8": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
           "$ref": "#/$defs/VlTemporalColorChannel"
         },
         {
-          "$ref": "#/$defs/VlColorValueDef"
+          "$ref": "#/$defs/VlFieldOrValue9"
         }
       ]
     },
@@ -11179,6 +11212,17 @@
           "type"
         ]
       }
+    },
+    "VlFieldOrValue9": {
+      "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlColorValueDef"
+        },
+        {
+          "$ref": "#/$defs/VlDatumColor"
+        }
+      ]
     },
     "VlTrailSizeChannel": {
       "description": "Quantitative trail size channel. Unlike point/square size, this maps to path width.",
@@ -11453,7 +11497,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue6"
+              "$ref": "#/$defs/VlFieldOrValue10"
             },
             {
               "type": "null"
@@ -11819,14 +11863,14 @@
         "aggregate"
       ]
     },
-    "VlFieldOrValue6": {
+    "VlFieldOrValue10": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
           "$ref": "#/$defs/VlCategoricalColorChannel"
         },
         {
-          "$ref": "#/$defs/VlColorValueDef"
+          "$ref": "#/$defs/VlFieldOrValue9"
         }
       ]
     },
@@ -12200,7 +12244,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue5"
+              "$ref": "#/$defs/VlFieldOrValue8"
             },
             {
               "type": "null"
@@ -12263,7 +12307,7 @@
           "description": "Stroke width: a discrete field spreads the lines over 1 to 4 px, with a legend.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue7"
+              "$ref": "#/$defs/VlFieldOrValue11"
             },
             {
               "type": "null"
@@ -12285,7 +12329,7 @@
           "description": "Dash pattern: a field gives each line a dash from the default range, with a\nlegend; a value dashes every line.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue8"
+              "$ref": "#/$defs/VlFieldOrValue12"
             },
             {
               "type": "null"
@@ -12310,7 +12354,7 @@
         "y"
       ]
     },
-    "VlFieldOrValue7": {
+    "VlFieldOrValue11": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
@@ -12377,7 +12421,7 @@
         "value"
       ]
     },
-    "VlFieldOrValue8": {
+    "VlFieldOrValue12": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
@@ -12636,7 +12680,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue6"
+              "$ref": "#/$defs/VlFieldOrValue10"
             },
             {
               "type": "null"
@@ -12699,7 +12743,7 @@
           "description": "Stroke width: a discrete field spreads the lines over 1 to 4 px, with a legend.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue7"
+              "$ref": "#/$defs/VlFieldOrValue11"
             },
             {
               "type": "null"
@@ -12721,7 +12765,7 @@
           "description": "Dash pattern: a field gives each line a dash from the default range, with a\nlegend; a value dashes every line.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue8"
+              "$ref": "#/$defs/VlFieldOrValue12"
             },
             {
               "type": "null"
@@ -12983,7 +13027,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue5"
+              "$ref": "#/$defs/VlFieldOrValue8"
             },
             {
               "type": "null"
@@ -13365,7 +13409,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue6"
+              "$ref": "#/$defs/VlFieldOrValue10"
             },
             {
               "type": "null"
@@ -14021,7 +14065,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlTextColorChannel"
+              "$ref": "#/$defs/VlFieldOrValue13"
             },
             {
               "type": "null"
@@ -14397,6 +14441,17 @@
         }
       },
       "additionalProperties": false
+    },
+    "VlFieldOrValue13": {
+      "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlTextColorChannel"
+        },
+        {
+          "$ref": "#/$defs/VlDatumColor"
+        }
+      ]
     },
     "VlTextColorChannel": {
       "description": "Color of a text mark: a field with an optional `sort` and `legend`, or a value.",
@@ -14898,7 +14953,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue9"
+              "$ref": "#/$defs/VlFieldOrValue14"
             },
             {
               "type": "null"
@@ -14918,7 +14973,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue9"
+              "$ref": "#/$defs/VlFieldOrValue14"
             },
             {
               "type": "null"
@@ -14928,7 +14983,7 @@
         "stroke": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue9"
+              "$ref": "#/$defs/VlFieldOrValue14"
             },
             {
               "type": "null"
@@ -14979,7 +15034,7 @@
           "description": "Point symbol: a field gives each series a symbol from the default range, with a\nlegend; a value sets one symbol for every point.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue10"
+              "$ref": "#/$defs/VlFieldOrValue15"
             },
             {
               "type": "null"
@@ -15246,11 +15301,11 @@
         }
       ]
     },
-    "VlFieldOrValue9": {
+    "VlFieldOrValue14": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
-          "$ref": "#/$defs/VlFieldOrValue"
+          "$ref": "#/$defs/VlFieldOrValue3"
         },
         {
           "$ref": "#/$defs/VlAggregateColor"
@@ -15979,7 +16034,7 @@
       "minimum": 0,
       "maximum": 100
     },
-    "VlFieldOrValue10": {
+    "VlFieldOrValue15": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
@@ -16314,7 +16369,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue9"
+              "$ref": "#/$defs/VlFieldOrValue14"
             },
             {
               "type": "null"
@@ -16334,7 +16389,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue9"
+              "$ref": "#/$defs/VlFieldOrValue14"
             },
             {
               "type": "null"
@@ -16344,7 +16399,7 @@
         "stroke": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue9"
+              "$ref": "#/$defs/VlFieldOrValue14"
             },
             {
               "type": "null"
@@ -16810,7 +16865,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue9"
+              "$ref": "#/$defs/VlFieldOrValue14"
             },
             {
               "type": "null"
@@ -16830,7 +16885,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue9"
+              "$ref": "#/$defs/VlFieldOrValue14"
             },
             {
               "type": "null"
@@ -16840,7 +16895,7 @@
         "stroke": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue9"
+              "$ref": "#/$defs/VlFieldOrValue14"
             },
             {
               "type": "null"
@@ -17246,7 +17301,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlLegendColorChannel"
+              "$ref": "#/$defs/VlFieldOrValue16"
             },
             {
               "type": "null"
@@ -17522,6 +17577,17 @@
         "field"
       ]
     },
+    "VlFieldOrValue16": {
+      "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlLegendColorChannel"
+        },
+        {
+          "$ref": "#/$defs/VlDatumColor"
+        }
+      ]
+    },
     "VlRectSpec": {
       "type": "object",
       "properties": {
@@ -17665,7 +17731,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlRectColorChannel"
+              "$ref": "#/$defs/VlFieldOrValue17"
             },
             {
               "type": "null"
@@ -17810,6 +17876,17 @@
       "enum": [
         "nominal",
         "ordinal"
+      ]
+    },
+    "VlFieldOrValue17": {
+      "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlRectColorChannel"
+        },
+        {
+          "$ref": "#/$defs/VlDatumColor"
+        }
       ]
     },
     "VlRectColorChannel": {
@@ -18228,7 +18305,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue"
+              "$ref": "#/$defs/VlFieldOrValue3"
             },
             {
               "type": "null"
@@ -18758,7 +18835,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue"
+              "$ref": "#/$defs/VlFieldOrValue3"
             },
             {
               "type": "null"
@@ -18865,7 +18942,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue"
+              "$ref": "#/$defs/VlFieldOrValue3"
             },
             {
               "type": "null"
@@ -19042,7 +19119,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue"
+              "$ref": "#/$defs/VlFieldOrValue3"
             },
             {
               "type": "null"
@@ -19495,7 +19572,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue"
+              "$ref": "#/$defs/VlFieldOrValue3"
             },
             {
               "type": "null"
@@ -19706,7 +19783,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue"
+              "$ref": "#/$defs/VlFieldOrValue3"
             },
             {
               "type": "null"
@@ -19813,7 +19890,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue"
+              "$ref": "#/$defs/VlFieldOrValue3"
             },
             {
               "type": "null"
@@ -19919,7 +19996,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue"
+              "$ref": "#/$defs/VlFieldOrValue3"
             },
             {
               "type": "null"
@@ -20185,7 +20262,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlErrorColorChannel"
+              "$ref": "#/$defs/VlFieldOrValue"
             },
             {
               "type": "null"
@@ -21227,7 +21304,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlLegendColorChannel"
+              "$ref": "#/$defs/VlFieldOrValue16"
             },
             {
               "type": "null"

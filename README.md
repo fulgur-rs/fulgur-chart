@@ -606,13 +606,34 @@ Mark definitions take Vega-Lite's style properties, including inside layers and 
 views. `bar`, `area`, and `trail` take `color`, `fill`, `opacity`, and `fillOpacity`. `line` takes
 `color`, `stroke`, `opacity`, `strokeOpacity`, and `strokeWidth`. `point`, `circle`, and `square`
 take all of these, `size` (square pixels), `angle` (degrees) and `filled` (`filled: false` moves `color` to the outline; an explicit `fill` still draws). `fill` and `stroke` win over `color`, opacities multiply, and a
-`color` encoding field wins over a constant mark color. The same channels also take a constant
+`color` encoding field wins over `mark.color` but not over `mark.fill` (or `mark.stroke` on lines, hollow symbols and rules). The same channels also take a constant
 `{"value": ...}` in `encoding`, which wins over the mark property as in Vega-Lite (an encoding
 `color` value replaces the mark's `fill`, or the `stroke` of lines, and an encoding `fill` (filled
 marks) or `stroke` (lines and hollow symbols) value drops a `color` field, as Vega-Lite does). `tooltip` is accepted and
 ignored. Other
-mark properties (`cornerRadius`, `shape`, `strokeDash`, bar `stroke`, ...) are rejected in strict mode for
+mark properties (`shape`, `strokeDash` on bars, ...) are rejected in strict mode for
 now.
+
+Bars, ranged or not, and ranged rects also take:
+
+- `size` (bars, in pixels), and `width` (of vertical marks) or `height` (of horizontal ones): pixels, or
+  `{"band": 0.7}` as a share of the band. `binSpacing` is the gap between the bars of bins.
+- `cornerRadius`, `cornerRadiusTopLeft`, `cornerRadiusTopRight`, `cornerRadiusBottomRight`,
+  `cornerRadiusBottomLeft`, and on bars `cornerRadiusEnd` for the end that shows the value. A stack
+  is rounded as a whole.
+- `stroke`, `strokeWidth` and `strokeOpacity` for an outline. Bars that add up several records reject it.
+- `xOffset`, `yOffset`, `x2Offset` and `y2Offset`, which move the ends of the mark in pixels.
+
+`encoding` takes constants (`{"value": ...}`) for `size`, `stroke`, `strokeWidth` and `strokeOpacity`
+of these marks, too.
+
+### Constants and nested fields
+
+`{"datum": 300}` puts a `rule`, `text`, `tick`, `point`, `circle` or `square` at a value of the scale, and
+`"color": {"datum": "Average"}` (or a `fill`, `stroke`, `xOffset` or `yOffset`) gives a view a place on
+the scale it shares with others. Numbers are quantitative and other constants nominal unless `type` says
+otherwise. A field such as `"record.low"` or `"values[0]"` reads into nested records, unless a column
+has that very name.
 
 ### Looks from the data
 
@@ -632,7 +653,8 @@ middle of their bins.
 `condition` switches a channel to a constant for the records that pass a `test` (the predicates and
 expressions of `filter`), or draws a field only for them. It works on `color`, `fill`, `stroke` and
 the channels above for points, on `color`, `fill`, `opacity` and `fillOpacity` for bars (the records
-of one bar must agree), on `color`, `size` and `opacity` for texts and on `color` for heatmaps. In
+of one bar must agree), on `color`, `fill` and the opacities for ranged bars and rects, on `color`,
+`stroke`, `opacity` and `strokeOpacity` for rules, on `color`, `size` and `opacity` for texts and on `color` for heatmaps. In
 the default mode a condition on a parameter is read once with the parameter's start value: a
 selection without one holds for every record unless `empty` is `false`.
 
@@ -803,10 +825,12 @@ format error for image marks. See the [image fixture](examples/specs/vegalite-im
 `rule` accepts inline `data.values`. A lone `encoding.x` or `encoding.y`, without its matching
 secondary channel, draws a plot-spanning vertical or horizontal line. A ranged rule can use `x` / `x2`
 without `y`, or `y` / `y2` without `x`; its missing orthogonal position is placed at the plot center.
-When both `x` and `y` are supplied, omitted `x2` or `y2` endpoints collapse to their primary
-position. Positions can be categorical, quantitative, or temporal.
-`mark.color`, `mark.opacity`, `mark.strokeWidth`, `mark.strokeDash`, and `mark.clip`, plus a
-categorical `encoding.color`, are supported. Aggregation is rejected. Rule
+When both `x` and `y` are supplied without an end, the rule runs along `mark.orient` from the baseline.
+Positions can be categorical, quantitative, or temporal, a `{"datum": ...}`, or an `aggregate`:
+`"y": {"aggregate": "mean", "field": "price"}` draws a line at the mean, one for each group of the
+other fields (`detail` included). Rules are black and 1 px wide by default.
+`mark.color`, `mark.stroke`, `mark.opacity`, `mark.strokeOpacity`, `mark.strokeWidth`, `mark.size`,
+`mark.strokeDash`, `mark.clip` and the offsets, plus a categorical `encoding.color`, are supported. Rule
 marks reject category values of different JSON types that stringify to the same label (for example,
 numeric `1` and string `"1"`), including shared composition scales where a rule participates. They
 can appear in Cartesian layers and share the layer's scales. See the
@@ -819,7 +843,7 @@ the primary to the secondary position, as in a gantt chart or floating bars. Pos
 categorical, quantitative, or temporal. A categorical position fills its band (bars leave Vega-Lite's
 10% band padding, rects none), a channel that is left out spans the whole axis, and a quantitative or
 temporal position without its secondary channel is 5 px thick. Quantitative axes include zero and
-band axes have no grid. `mark.color`, `mark.opacity`, `mark.clip`, and a categorical
+band axes have no grid. `mark.clip`, the options of [mark styles](#mark-styles), and a categorical
 `encoding.color` are supported. An `area` with `encoding.y2` fills the band between `y` and `y2`
 (range area); it accepts `mark.color`, `mark.opacity`, `mark.interpolate`, and `mark.clip`.
 Examples: [gantt chart](examples/specs/vegalite-bar-ranged.json),

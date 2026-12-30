@@ -879,7 +879,13 @@ fn check_unknown_keys(top: &Map<String, Value>) -> Result<(), String> {
         .get("encoding")
         .and_then(Value::as_object)
         .ok_or_else(|| "rule mark requires an encoding object".to_string())?;
-    super::check_object(encoding, &["x", "y", "x2", "y2", "color"], "encoding")?;
+    let mut channels = vec!["x", "y", "x2", "y2", "color"];
+    if mark_name == Some("rule") {
+        // It splits the groups of an aggregate, which is resolved by now. Every record has a
+        // rule of its own.
+        channels.push("detail");
+    }
+    super::check_object(encoding, &channels, "encoding")?;
     for key in ["x", "y", "x2", "y2"] {
         if let Some(channel) = encoding.get(key).and_then(Value::as_object) {
             // A ranged bar / rect may be pre-binned (`bin: "binned"`).
