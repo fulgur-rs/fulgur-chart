@@ -3661,7 +3661,7 @@ pub enum VlBarOrient {
 #[serde(untagged)]
 pub enum MarkBar {
     String(MarkBarName),
-    Object(MarkBarObject),
+    Object(Box<MarkBarObject>),
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -4640,7 +4640,7 @@ pub struct MarkRuleObject {
 #[serde(untagged)]
 pub enum MarkRule {
     String(MarkRuleName),
-    Object(MarkRuleObject),
+    Object(Box<MarkRuleObject>),
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -4933,7 +4933,7 @@ pub struct MarkRangedRectObject {
 #[serde(untagged)]
 pub enum MarkRangedRect {
     String(MarkRectName),
-    Object(MarkRangedRectObject),
+    Object(Box<MarkRangedRectObject>),
 }
 
 /// A bar or rect between two positions. `M` is the mark and `C` its color.
