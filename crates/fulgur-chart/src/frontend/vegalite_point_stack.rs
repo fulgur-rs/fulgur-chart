@@ -7,16 +7,14 @@
 use super::stack_order::compare_values;
 use serde_json::{Map, Value};
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The key that hands the range of all stacks on to the axis.
 const RANGE_KEY: &str = "__fulgur_stack_range";
 
-fn takes_stack(top: &Map<String, Value>) -> bool {
-    matches!(
-        super::read_mark_name(top),
-        Some("point" | "circle" | "square" | "text")
-    )
+/// Whether the mark is drawn at a place, and stacks only when asked to.
+pub(in crate::frontend) fn is_placed_mark(mark: &str) -> bool {
+    matches!(mark, "point" | "circle" | "square" | "text")
 }
 
 fn given<'a>(channel: &'a Value, key: &str) -> Option<&'a Value> {
@@ -26,6 +24,27 @@ fn given<'a>(channel: &'a Value, key: &str) -> Option<&'a Value> {
 /// Whether `channel` asks for a stack.
 fn asks_for_stack(channel: &Value) -> bool {
     given(channel, "stack").is_some_and(|stack| *stack != Value::Bool(false))
+}
+
+/// Whether the channel that asks for a stack has numbers to stack.
+fn holds_numbers(encoding: &Map<String, Value>, channel: &str) -> Result<bool, String> {
+    let definition = &encoding[channel];
+    if given(definition, "bin").is_some_and(|bin| *bin != Value::Bool(false)) {
+        return Ok(false);
+    }
+    let is_aggregated = given(definition, "aggregate").is_some();
+    if !is_aggregated && given(definition, "field").is_none() {
+        return Ok(false);
+    }
+    match super::channel_type(encoding, channel) {
+        Some(kind) => Ok(kind == "quantitative"),
+        None if is_aggregated => Ok(true),
+        None if given(definition, "timeUnit").is_some() => Ok(false),
+        // Vega-Lite would take the numbers as categories.
+        None => Err(format!(
+            "encoding.{channel}.stack needs \"type\": \"quantitative\""
+        )),
+    }
 }
 
 /// The stacks that a point-like mark asks for.
@@ -43,19 +62,23 @@ pub(super) struct PointStack {
 /// Take `stack` and its `bandPosition` out of a point-like mark, before its aggregates are
 /// resolved: those do not divide a stack.
 pub(super) fn take_stack(top: &mut Map<String, Value>) -> Result<Option<PointStack>, String> {
-    if !takes_stack(top) {
+    if !super::read_mark_name(top).is_some_and(is_placed_mark) {
         return Ok(None);
     }
     let Some(encoding) = top.get_mut("encoding").and_then(Value::as_object_mut) else {
         return Ok(None);
     };
-    let stacked = ["x", "y"]
-        .into_iter()
-        .find(|channel| encoding.get(*channel).is_some_and(asks_for_stack));
-    let stack = match stacked {
-        Some(channel) => PointStack::parse(encoding, channel)?,
-        None => None,
-    };
+    let stack = find_stack(encoding)?;
+    if stack.is_some()
+        && ["field", "aggregate"].iter().any(|key| {
+            encoding
+                .get("order")
+                .is_some_and(|order| given(order, key).is_some())
+        })
+    {
+        return Err("encoding.order is not supported on stacks of this mark yet".into());
+    }
+    rank_by_records(encoding, stack.as_ref());
     for channel in ["x", "y"] {
         // Numbers are at one place: only the parts of a stack leave a choice.
         let is_number = super::channel_type(encoding, channel) == Some("quantitative")
@@ -105,17 +128,6 @@ impl PointStack {
                 .filter(|position| (0.0..=1.0).contains(position))
                 .ok_or_else(|| format!("{path}.bandPosition must be a number from 0 to 1"))?,
         };
-        // Only numbers stack.
-        let kind = super::channel_type(encoding, channel);
-        let is_aggregated = given(definition, "aggregate").is_some();
-        if kind.is_some_and(|kind| kind != "quantitative")
-            || given(definition, "bin").is_some_and(|bin| *bin != Value::Bool(false))
-        {
-            return Ok(None);
-        }
-        if !is_aggregated && given(definition, "field").is_none() {
-            return Ok(None);
-        }
         let parts: Vec<String> = super::stack_by_fields(encoding, channel)
             .map(str::to_owned)
             .collect();
@@ -157,6 +169,14 @@ impl PointStack {
         }))
     }
 
+    /// Whether a sort by `field` ranks by its sum: it neither places nor divides the stacks.
+    fn sums(&self, encoding: &Map<String, Value>, field: &str) -> bool {
+        let places = |(channel, _): &(&'static str, bool)| {
+            super::channel_field(encoding, channel).is_some_and(|place| place == field)
+        };
+        !self.parts.iter().any(|part| part == field) && !self.places.iter().any(places)
+    }
+
     /// Move the records that the mark draws to their places in the stacks.
     pub(super) fn apply(self, top: &mut Map<String, Value>) -> Result<(), String> {
         let Some(encoding) = top.get("encoding").and_then(Value::as_object) else {
@@ -177,6 +197,13 @@ impl PointStack {
         else {
             return Ok(());
         };
+        // Null counts as nothing in a stack.
+        if rows.iter().any(|row| {
+            row.get(&field)
+                .is_some_and(|value| !value.is_null() && !value.is_number())
+        }) {
+            return Err(format!("フィールド {field} は数値である必要があります"));
+        }
         let mut stacks: HashMap<Vec<String>, Vec<usize>> = HashMap::new();
         for (index, row) in rows.iter().enumerate() {
             if let Some(row) = row.as_object() {
@@ -247,7 +274,12 @@ impl PointStack {
             range = (0.0, 1.0);
         }
         let mut name = format!("__fulgur_{}_stack", self.channel);
-        while rows.iter().any(|row| row.get(&name).is_some()) {
+        let taken: HashSet<String> = rows
+            .iter()
+            .filter_map(Value::as_object)
+            .flat_map(|row| row.keys().filter(|key| key.starts_with(&name)).cloned())
+            .collect();
+        while taken.contains(&name) {
             name.push('_');
         }
         for (row, place) in rows.iter_mut().zip(placed) {
@@ -255,10 +287,10 @@ impl PointStack {
                 row.insert(name.clone(), Value::from(place));
             }
         }
-        if let Some(Value::Object(definition)) = top
-            .get_mut("encoding")
-            .and_then(|encoding| encoding.get_mut(self.channel))
-        {
+        let Some(encoding) = top.get_mut("encoding").and_then(Value::as_object_mut) else {
+            return Ok(());
+        };
+        if let Some(Value::Object(definition)) = encoding.get_mut(self.channel) {
             definition.insert("field".into(), Value::from(name));
             definition.insert(RANGE_KEY.into(), Value::from(vec![range.0, range.1]));
         }
@@ -282,6 +314,102 @@ impl PointStack {
             .find(|order| order.is_ne())
             .unwrap_or(Ordering::Equal)
     }
+}
+
+/// Write the sorts by another channel as sorts by its field, which rank by the records:
+/// neither the places of the marks in stacks nor the groups of an aggregate count. A stacked
+/// field ranks by its sum.
+fn rank_by_records(encoding: &mut Map<String, Value>, stack: Option<&PointStack>) {
+    let total = |field: &str| {
+        let sums = stack.is_some_and(|stack| stack.sums(encoding, field));
+        sums.then_some("sum")
+    };
+    let mut sorts = Vec::new();
+    for (name, definition) in encoding.iter() {
+        let Some(sort) = given(definition, "sort") else {
+            continue;
+        };
+        let (by, descending) = match sort {
+            Value::String(by) => (
+                by.strip_prefix('-').unwrap_or(by).to_owned(),
+                by.starts_with('-'),
+            ),
+            Value::Object(by) => {
+                if let Some(field) = by.get("field").and_then(Value::as_str) {
+                    if let Some(op) = total(field).filter(|_| given(sort, "op").is_none()) {
+                        let mut sort = by.clone();
+                        sort.insert("op".into(), op.into());
+                        sorts.push((name.clone(), Value::Object(sort)));
+                    }
+                    continue;
+                }
+                let Some(channel) = by.get("encoding").and_then(Value::as_str) else {
+                    continue;
+                };
+                let order = by.get("order").and_then(Value::as_str);
+                (channel.to_owned(), order == Some("descending"))
+            }
+            _ => continue,
+        };
+        let is_stacked = stack.is_some_and(|stack| stack.channel == by);
+        let Some(by) = encoding.get(&by).filter(|_| by == "x" || by == "y") else {
+            continue;
+        };
+        let field = given(by, "field").and_then(Value::as_str);
+        let op = match given(by, "aggregate") {
+            Some(aggregate) => match aggregate.as_str() {
+                Some(op) if super::sort::ranks_by(op) => op,
+                _ => continue,
+            },
+            None => match field.and_then(total) {
+                Some(op) => op,
+                None if is_stacked => "min",
+                None => continue,
+            },
+        };
+        let mut sort = Map::new();
+        if let Some(field) = field.filter(|_| op != "count") {
+            sort.insert("field".into(), field.into());
+        }
+        sort.insert("op".into(), op.into());
+        let order = if descending {
+            "descending"
+        } else {
+            "ascending"
+        };
+        sort.insert("order".into(), order.into());
+        sorts.push((name.clone(), Value::Object(sort)));
+    }
+    for (name, sort) in sorts {
+        encoding[&name]["sort"] = sort;
+    }
+}
+
+/// The channel that a point-like mark with this encoding stacks, if sorts rank by its sum.
+pub(in crate::frontend) fn stacked_channel(encoding: &Map<String, Value>) -> Option<&'static str> {
+    let stack = find_stack(encoding).ok()??;
+    let field = super::channel_field(encoding, stack.channel)?;
+    stack.sums(encoding, &field).then_some(stack.channel)
+}
+
+/// Whether the unit is a point-like mark with a stack to apply.
+pub(in crate::frontend) fn has_stack(top: &Map<String, Value>) -> bool {
+    super::read_mark_name(top).is_some_and(is_placed_mark)
+        && top
+            .get("encoding")
+            .and_then(Value::as_object)
+            .is_some_and(|encoding| matches!(find_stack(encoding), Ok(Some(_))))
+}
+
+/// The stack that a point-like mark with this encoding asks for. Only numbers stack: `stack`
+/// on another channel has no effect.
+fn find_stack(encoding: &Map<String, Value>) -> Result<Option<PointStack>, String> {
+    for channel in ["x", "y"] {
+        if encoding.get(channel).is_some_and(asks_for_stack) && holds_numbers(encoding, channel)? {
+            return PointStack::parse(encoding, channel);
+        }
+    }
+    Ok(None)
 }
 
 /// What the record of a mark has in the fields that tell the stacks apart.

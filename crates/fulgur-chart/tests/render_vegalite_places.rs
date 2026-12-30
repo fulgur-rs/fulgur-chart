@@ -77,8 +77,11 @@ fn collect(items: &[Prim], origin: (f64, f64), found: &mut Vec<(String, f64, f64
 }
 
 fn assert_places(mark: Value, encoding: Value, expected: &[(&str, f64, f64)]) {
+    assert_spec_places(over_corner(mark, encoding), expected);
+}
+
+fn assert_spec_places(spec: Value, expected: &[(&str, f64, f64)]) {
     let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
-    let spec = over_corner(mark, encoding);
     let scene = layout::build_scene_checked(&parse(spec.clone()), &measurer).unwrap();
     let mut found = Vec::new();
     collect(&scene.items, (0.0, 0.0), &mut found);
@@ -315,6 +318,34 @@ fn places_and_stacks_that_mean_nothing_are_errors() {
             "encoding.longitude is not supported on circle marks",
         ),
         (
+            json!("point"),
+            json!({"y": {"field": "v", "stack": "zero"}}),
+            "encoding.y.stack needs \"type\": \"quantitative\"",
+        ),
+        (
+            json!("point"),
+            json!({"y": {"field": "s", "type": "quantitative", "stack": "zero"}}),
+            "フィールド s は数値である必要があります",
+        ),
+        (
+            json!("point"),
+            json!({
+                "y": {"field": "v", "type": "quantitative", "stack": "zero"},
+                "color": {"field": "s", "type": "nominal"},
+                "order": {"field": "s"}
+            }),
+            "encoding.order is not supported on stacks",
+        ),
+        (
+            json!("text"),
+            json!({
+                "x": {"field": "n", "type": "quantitative", "bin": "binned"},
+                "x2": {"field": "v"},
+                "text": {"field": "s"}
+            }),
+            "text mark does not support encoding.x2",
+        ),
+        (
             json!("text"),
             json!({"text": {"field": "s"}, "color": {"field": "v", "aggregate": "sum"}}),
             "encoding.color.aggregate \"sum\" is not supported on text marks",
@@ -370,4 +401,104 @@ fn shares_with_an_aggregate_of_the_same_field() {
             ("2", 50.0, 75.0),
         ],
     );
+}
+
+#[test]
+fn only_numbers_stack() {
+    assert_places(
+        json!({"type": "text", "color": "#ff0000"}),
+        json!({"x": {"field": "k", "type": "nominal", "stack": "zero"}, "y": {"field": "v", "type": "quantitative", "stack": "zero"}, "text": {"field": "s", "type": "nominal"}}),
+        &[
+            ("a", 25.0, 0.0),
+            ("b", 25.0, 18.2),
+            ("c", 25.0, 45.5),
+            ("a", 75.0, 63.6),
+            ("b", 75.0, 100.0),
+            ("c", 75.0, 72.7),
+        ],
+    );
+}
+
+#[test]
+fn sorts_by_the_sum_of_a_stack() {
+    assert_places(
+        json!({"type": "text", "color": "#ff0000"}),
+        json!({"x": {"field": "k", "type": "nominal", "sort": "y"}, "y": {"field": "v", "type": "quantitative", "stack": "zero"}, "text": {"field": "s", "type": "nominal"}}),
+        &[
+            ("a", 75.0, 0.0),
+            ("b", 75.0, 18.2),
+            ("c", 75.0, 45.5),
+            ("a", 25.0, 63.6),
+            ("b", 25.0, 100.0),
+            ("c", 25.0, 72.7),
+        ],
+    );
+}
+
+#[test]
+fn sorts_by_the_aggregate_of_all_records() {
+    assert_places(
+        json!({"type": "text", "color": "#ff0000"}),
+        json!({"x": {"field": "k", "type": "nominal", "sort": "y"}, "y": {"field": "v", "type": "quantitative", "aggregate": "min"}, "text": {"aggregate": "count"}, "detail": {"field": "s", "type": "nominal"}}),
+        &[
+            ("1", 75.0, 50.0),
+            ("1", 75.0, 33.3),
+            ("1", 75.0, 0.0),
+            ("1", 25.0, 66.7),
+            ("1", 25.0, 100.0),
+            ("1", 25.0, 50.0),
+        ],
+    );
+}
+
+#[test]
+fn labels_keep_the_order_of_their_bars() {
+    let place = json!({
+        "x": {"field": "k", "type": "nominal", "sort": "y"},
+        "y": {"field": "v", "type": "quantitative", "stack": "zero"}
+    });
+    let mut labels = place.clone();
+    labels["text"] = json!({"field": "s", "type": "nominal"});
+    let mut bars = place;
+    bars["color"] = json!({"field": "s", "type": "nominal", "legend": null});
+    let mut spec = over_corner(json!({"type": "text", "color": "#ff0000"}), labels);
+    let layers = spec["layer"].as_array_mut().unwrap();
+    layers.insert(0, json!({"mark": "bar", "encoding": bars}));
+    assert_spec_places(
+        spec,
+        &[
+            ("a", 75.0, 0.0),
+            ("b", 75.0, 18.2),
+            ("c", 75.0, 45.5),
+            ("a", 25.0, 63.6),
+            ("b", 25.0, 100.0),
+            ("c", 25.0, 72.7),
+        ],
+    );
+}
+
+/// Like the points they label, which have always read such fields as numbers.
+#[test]
+fn labels_without_types_share_the_scales_of_points() {
+    parse(json!({
+        "data": {"values": rows()},
+        "encoding": {"x": {"field": "n"}, "y": {"field": "v"}},
+        "layer": [
+            {"mark": "circle"},
+            {"mark": "text", "encoding": {"text": {"field": "s"}}}
+        ]
+    }));
+}
+
+#[test]
+fn a_text_alone_takes_bins() {
+    parse(json!({
+        "data": {"values": rows()},
+        "mark": "text",
+        "encoding": {
+            "x": {"field": "n", "type": "quantitative", "bin": true},
+            "y": {"field": "v", "type": "quantitative"},
+            "text": {"field": "s"}
+        }
+    }));
 }

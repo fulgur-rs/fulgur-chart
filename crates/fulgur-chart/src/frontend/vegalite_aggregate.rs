@@ -159,14 +159,17 @@ fn is_horizontal_aggregate(encoding: &Map<String, Value>) -> bool {
 }
 
 /// Write the default types of x and y where the values alone tell another story: of a bar
-/// that aggregates one of them, and of a text. A field without a type names categories even
-/// if they are numbers, and an aggregate is a number.
+/// or a text that aggregates. A field without a type names categories even if they are
+/// numbers, and an aggregate is a number.
 pub(in crate::frontend) fn write_position_types(value: &mut Value) {
     let Some(top) = value.as_object_mut() else {
         return;
     };
     if super::read_mark_name(top) == Some("text") {
-        write_text_types(top);
+        // Other texts read numbers without a type as numbers, like the points they label.
+        if has_aggregate(top) {
+            write_text_types(top);
+        }
         return;
     }
     if super::read_mark_name(top) != Some("bar") || super::is_ranged_bar_or_rect(top) {

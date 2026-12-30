@@ -1131,6 +1131,24 @@ fn parse_chart_dimension(
     }
 }
 
+/// Vega-Lite drops the `x2` and `y2` of a text, which then stands at the start. Only the
+/// ends that its own bins derived put it in the middle.
+pub(super) fn reject_ends(top: &Map<String, Value>) -> Result<(), String> {
+    if super::read_mark_name(top) != Some("text") {
+        return Ok(());
+    }
+    let channel = |name: &str| top.get("encoding")?.get(name)?.as_object();
+    for (start, end) in [("x", "x2"), ("y", "y2")] {
+        let Some(given) = channel(end) else {
+            continue;
+        };
+        if !channel(start).is_some_and(|start| super::bin::is_derived_end(start, given)) {
+            return Err(format!("text mark does not support encoding.{end}"));
+        }
+    }
+    Ok(())
+}
+
 fn check_text_spec_keys(top: &Map<String, Value>, _strict: bool) -> Result<(), String> {
     for key in [
         "transform",

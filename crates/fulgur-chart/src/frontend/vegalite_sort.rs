@@ -15,6 +15,11 @@ use std::collections::{HashMap, HashSet};
 #[path = "vegalite_shared_sort.rs"]
 pub(in crate::frontend) mod shared;
 
+/// Whether categories can rank by the aggregate `op`.
+pub(in crate::frontend) fn ranks_by(op: &str) -> bool {
+    SortOp::parse(op).is_ok()
+}
+
 /// Aggregate used to rank categories in a sort by field or by encoding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SortOp {

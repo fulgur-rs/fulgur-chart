@@ -12304,6 +12304,17 @@
             "null"
           ]
         },
+        "bin": {
+          "description": "Draws the labels in the middle of their bin.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBin"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "aggregate": {
           "anyOf": [
             {

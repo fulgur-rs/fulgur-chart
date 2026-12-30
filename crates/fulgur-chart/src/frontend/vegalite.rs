@@ -81,7 +81,7 @@ pub(in crate::frontend) mod path;
 #[path = "vegalite_point_scale.rs"]
 pub(super) mod point_scale;
 #[path = "vegalite_point_stack.rs"]
-mod point_stack;
+pub(in crate::frontend) mod point_stack;
 #[path = "vegalite_repeat.rs"]
 mod repeat;
 #[path = "vegalite_rule.rs"]
@@ -440,6 +440,7 @@ fn resolve_drawn_records(
     if is_ranged_bar_or_rect(top) {
         rule::drop_unbinned_records(top, max_records)?;
     }
+    text::reject_ends(top)?;
     let stack = point_stack::take_stack(top)?;
     aggregate::apply_encoding_aggregate(top, max_records)?;
     channels::evaluate_conditions(top, strict, color_time_keys)?;
@@ -2941,6 +2942,9 @@ pub(super) fn stacked_measure(
     mark: &str,
     horizontal: bool,
 ) -> Option<&'static str> {
+    if point_stack::is_placed_mark(mark) {
+        return point_stack::stacked_channel(encoding);
+    }
     // Mirrors the unit parser, which reads only the value channel's `stack`.
     let value_channel = if horizontal { "x" } else { "y" };
     let stacked = match mark {

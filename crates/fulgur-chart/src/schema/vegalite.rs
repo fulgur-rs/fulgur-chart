@@ -1764,6 +1764,9 @@ pub struct VlTextPositionChannel {
     /// point/square size additionally requires "quantitative" when this hint is present.
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<String>,
+    /// Draws the labels in the middle of their bin.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bin: Option<VlBin>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub aggregate: Option<VlAggregate>,
     /// Puts the marks at the ends of their parts of a stack: "zero" / true or "normalize".

@@ -800,8 +800,12 @@ fn shared_domain<'a>(
     let (mut records, measure, layers) = match summary {
         Some(summary) => (summary.rows, Some(summary.measure), summary.layers),
         None => {
-            // The leaf's scales come from the spec without its aggregates.
-            let stacked = scales.stacked.filter(|measure| {
+            // The leaf's scales come from the spec without its aggregates and the stacks of
+            // points.
+            let stacked = encoding
+                .filter(|_| super::vegalite::point_stack::is_placed_mark(mark))
+                .and_then(super::vegalite::point_stack::stacked_channel);
+            let stacked = stacked.or(scales.stacked).filter(|measure| {
                 !encoding.is_some_and(|encoding| {
                     super::vegalite::draws_one_row_per_group(encoding, measure)
                 })
@@ -3872,9 +3876,10 @@ fn expand_node(
         let color_legend = super::vegalite::legend::take_color_legend(&mut effective)
             .map_err(|error| prefix_path(path, error))?;
         let raw_spec = (has_encoding_aggregate(&effective)
-            || effective
-                .as_object()
-                .is_some_and(super::vegalite::missing::has_missing_values))
+            || effective.as_object().is_some_and(|effective| {
+                super::vegalite::missing::has_missing_values(effective)
+                    || super::vegalite::point_stack::has_stack(effective)
+            }))
         .then(|| effective.clone());
         let share_axes = super::vegalite::axis_defaults::share_axes(&effective);
         let effective_object = effective.as_object_mut().expect("object checked above");
