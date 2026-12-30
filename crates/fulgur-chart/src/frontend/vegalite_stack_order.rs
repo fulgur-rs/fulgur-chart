@@ -200,7 +200,12 @@ pub(in crate::frontend) fn apply_stack_order(spec: &mut ChartSpec, order: StackO
 /// A total ascending order over the color values: missing values first, then numbers numerically before
 /// strings, strings lexically. (Comparing mixed pairs another way would not be
 /// transitive.) Ties keep the domain order (the sort is stable).
-fn compare_values(a: &str, a_numeric: bool, b: &str, b_numeric: bool) -> std::cmp::Ordering {
+pub(super) fn compare_values(
+    a: &str,
+    a_numeric: bool,
+    b: &str,
+    b_numeric: bool,
+) -> std::cmp::Ordering {
     let number = |name: &str, numeric: bool| {
         numeric
             .then(|| name.parse::<f64>().ok())

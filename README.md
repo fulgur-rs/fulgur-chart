@@ -222,9 +222,10 @@ inline `data.values`, and `encoding` fields `x` / `y` / `color` / `theta` / `sha
 `point`, `circle` and `square` take their size, opacity, stroke width and angle from the data (see
 [Looks from the data](#looks-from-the-data)), while `trail` uses quantitative `size`
 for a variable line width (1–4 px by default, or a uniform 1 px when omitted). `area` stacks by default when `color` is present
-(`encoding.y.stack: null` to disable), matching Vega-Lite. `bar` places categories at band centers and
+(`encoding.y.stack: null` to disable), matching Vega-Lite, and takes the same stacks as bars. `bar` places categories at band centers and
 also stacks color series by default (`encoding.y.stack`: `"zero"` / `true`); `null` / `false` overlays the series in
-the same band and `"normalize"` stacks each band's shares of its absolute total. `"center"` is not supported yet.
+the same band and `"normalize"` stacks each band's shares of its absolute total. `"center"` lines up the middles of the stacks (not with
+bars side by side yet).
 `mark.orient` (`"horizontal"` / `"vertical"`) sets the bar orientation; without it, a quantitative `x` with a
 nominal/ordinal `y` draws horizontal bars. Horizontal bars read the stack from `encoding.x.stack`. `xOffset` (or `yOffset` for horizontal bars) draws grouped
 bars; its field must match `color.field` when both are set, and without `color` all groups share one color. Geoshape accepts Feature arrays and
@@ -258,7 +259,7 @@ records are grouped by every non-aggregated field channel (first-seen order), an
 value is drawn in place of the field.
 
 - **Channels:** `y` on `bar` / `line` / `area` / `trail` (`x` on a horizontal bar, whose `y` is the
-  category), `x`, `y`, `color` and the [channels of numbers](#looks-from-the-data) on `point` / `circle` / `square`, and `theta` on `arc`. `aggregate` on any
+  category), `x`, `y`, `color` and the [channels of numbers](#looks-from-the-data) on `point` / `circle` / `square`, `color` on `rect`, and `theta` on `arc`. `aggregate` on any
   other channel of these marks is an error. Records are grouped only by channels the mark draws
   separately (`x` / `color` / `xOffset` for bar, or `y` / `color` / `yOffset` for a horizontal bar;
   `x` / `color` for line, area, and trail;
@@ -283,8 +284,8 @@ value is drawn in place of the field.
 }
 ```
 
-See the [aggregate example](examples/specs/vegalite-aggregate.json). `rect` keeps its own
-`color.aggregate` (`mean` / `sum` / `min` / `max`).
+See the [aggregate example](examples/specs/vegalite-aggregate.json). With `bin` on both axes, a
+`rect` whose `color` is `{"aggregate": "count"}` is a two-dimensional histogram.
 
 ### Transforms
 
@@ -477,7 +478,7 @@ marks on both sides, and light grid lines on continuous, unbinned axes only
 without a time unit read bottom to top, up to 180px.
 
 Continuous axes ask for one tick per 40px. Numbers have thousands separators and as many decimals as
-the tick step needs (`2,500`, `0.50`), and percents on a `stack: "normalize"` bar axis. Where the
+the tick step needs (`2,500`, `0.50`), and percents on the axis of `stack: "normalize"`. Where the
 labels of a continuous or time-unit x axis would overlap, every other one is hidden while its tick
 and grid line stay. The first and last labels of a continuous x axis stay inside it.
 

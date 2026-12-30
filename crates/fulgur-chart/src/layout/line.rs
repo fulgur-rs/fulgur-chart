@@ -654,6 +654,17 @@ fn stack_offsets(spec: &ChartSpec) -> Vec<Vec<(f64, f64)>> {
     // Sign of the first non-zero value stacked so far: a Chart.js zero (`applyStack`) sits
     // on the running total of that sign, not on the positive one.
     let mut first_sign = vec![vec![0.0_f64; n.max(1)]; group_count];
+    if spec.y_axis.ticks.vega_stack.is_some() {
+        for category in 0..n.max(1) {
+            let axis = &spec.y_axis;
+            let starts =
+                common::stack_starts(spec, axis, &stack_groups, group_count, category, true);
+            for (running, start) in pos_running.iter_mut().zip(starts) {
+                running[category] = start;
+            }
+        }
+    }
+    let is_share = spec.y_axis.ticks.vega_stack == Some(crate::ir::VegaStack::Shares);
     spec.series
         .iter()
         .enumerate()
@@ -681,6 +692,10 @@ fn stack_offsets(spec: &ChartSpec) -> Vec<Vec<(f64, f64)>> {
                     };
                     let near = *running;
                     *running += v;
+                    if is_share {
+                        // Rounded shares stay on the scale.
+                        *running = running.min(1.0);
+                    }
                     (near, *running)
                 })
                 .collect()

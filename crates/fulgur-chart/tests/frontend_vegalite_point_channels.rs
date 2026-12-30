@@ -645,9 +645,15 @@ fn cells_with_several_records_need_one_look() {
     let condition = json!({"test": "datum.q < 3", "value": "red"});
     let color = json!({"field": "q", "type": "quantitative", "condition": condition});
     assert!(error(spec(color.clone())).contains("different looks"));
-    let mut aggregated = color;
-    aggregated["aggregate"] = json!("mean");
-    assert!(error(spec(aggregated)).contains("aggregated rect"));
+    // Aggregated records have one look; the test reads the aggregated record.
+    let fill = |test: &str| {
+        let mut aggregated = color.clone();
+        aggregated["aggregate"] = json!("mean");
+        aggregated["condition"]["test"] = json!(test);
+        svg(&parse(spec(aggregated))).contains("#ff0000")
+    };
+    assert!(!fill("datum.q < 3"));
+    assert!(fill("datum.mean_q < 6"));
 }
 
 #[test]

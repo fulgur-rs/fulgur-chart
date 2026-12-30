@@ -56,9 +56,21 @@ pub(super) fn apply_axis_defaults(spec: &mut ChartSpec) {
     }
 }
 
+/// Whether x and y ask for shares. Their axes have percent labels even where an aggregate
+/// leaves nothing to stack, so this reads the spec before its aggregates are resolved.
+pub(in crate::frontend) fn share_axes(value: &Value) -> [bool; 2] {
+    let mark = value.as_object().and_then(super::read_mark_name);
+    let stacks = matches!(mark, Some("bar" | "area"));
+    ["x", "y"].map(|channel| {
+        let stack = value.pointer(&format!("/encoding/{channel}/stack"));
+        stacks && stack.and_then(Value::as_str) == Some("normalize")
+    })
+}
+
 /// Give the axes of a Cartesian chart Vega's look. `value` is the unit spec: its bins
 /// decide on the grid lines. `axis` properties are applied afterwards.
-pub(super) fn apply_axis_look(spec: &mut ChartSpec, value: &Value) {
+/// `shares` tells which of x and y show percents ([`share_axes`]).
+pub(super) fn apply_axis_look(spec: &mut ChartSpec, value: &Value, shares: [bool; 2]) {
     if !is_cartesian(&spec.kind) {
         return;
     }
@@ -70,12 +82,11 @@ pub(super) fn apply_axis_look(spec: &mut ChartSpec, value: &Value) {
         Some("area" | "circle" | "errorband" | "line" | "point" | "square" | "text" | "trail")
     );
     let (x, y) = quantitative_axes(spec);
-    let normalizes = matches!(spec.kind, ChartKind::Bar { .. } | ChartKind::VegaRule(_));
     let temporal_x = matches!(spec.x_positions, XPositions::Temporal { .. });
     let temporal_y = matches!(spec.y_positions, XPositions::Temporal { .. });
-    for (channel, axis, continuous) in [
-        ("x", &mut spec.x_axis, x || temporal_x),
-        ("y", &mut spec.y_axis, y || temporal_y),
+    for (channel, axis, continuous, is_share) in [
+        ("x", &mut spec.x_axis, x || temporal_x, shares[0]),
+        ("y", &mut spec.y_axis, y || temporal_y, shares[1]),
     ] {
         let definition = |channel: &str| {
             value
@@ -91,11 +102,8 @@ pub(super) fn apply_axis_look(spec: &mut ChartSpec, value: &Value) {
                 .zip(definition(&format!("{channel}2")))
                 .is_some_and(|(main, end)| super::bin::is_derived_end(main, end));
         }
-        // `config.normalizedNumberFormat`. Areas do not stack to shares yet.
-        if normalizes
-            && axis.ticks.vega.is_some()
-            && property("stack").and_then(Value::as_str) == Some("normalize")
-        {
+        // `config.normalizedNumberFormat`.
+        if is_share && axis.ticks.vega.is_some() {
             axis.ticks.format = crate::d3format::NumberFormat::parse(".0%")
                 .ok()
                 .map(|format| AxisTickFormat {

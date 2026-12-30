@@ -607,9 +607,11 @@ fn validate_view_config(top: &Map<String, Value>) -> Result<(), String> {
         .and_then(Value::as_object)
         .and_then(|config| config.get("view"))
         .and_then(Value::as_object)
-        && view.get("stroke").is_some_and(|stroke| !stroke.is_null())
+        && view
+            .get("stroke")
+            .is_some_and(|stroke| !super::is_hidden_stroke(stroke))
     {
-        return Err("config.view.stroke only accepts null".into());
+        return Err("config.view.stroke must be null or \"transparent\"".into());
     }
     Ok(())
 }

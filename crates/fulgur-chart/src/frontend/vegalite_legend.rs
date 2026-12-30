@@ -281,7 +281,9 @@ pub(in crate::frontend) fn take_color_legend(value: &mut Value) -> Result<ColorL
     let Some(color) = encoding.get_mut("color").and_then(Value::as_object_mut) else {
         return Ok(legend);
     };
-    legend.has_color_field = color.get("field").is_some_and(|field| !field.is_null());
+    legend.has_color_field = color.get("field").is_some_and(|field| !field.is_null())
+        // A count needs no field.
+        || color.get("aggregate").is_some_and(|op| op == "count");
     if let Some(raw) = color.remove("legend") {
         legend.properties = Some(parse_legend(&raw, "encoding.color.legend")?);
     }

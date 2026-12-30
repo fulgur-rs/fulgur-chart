@@ -8,9 +8,8 @@
 //!
 //! - グループの順序は入力での first-seen 順(決定的)。
 //! - 対応 mark とチャネル: bar / line / area / trail の `y`、
-//!   point / circle / square の `x` / `y`、arc の `theta`。
-//!   それ以外の mark(rect の color aggregate など独自の集計規則を持つもの)は
-//!   書き換えずに既存パーサへ委ねる。
+//!   point / circle / square の `x` / `y`、arc の `theta`、rect の `color`。
+//!   それ以外の mark は書き換えずに既存パーサへ委ねる。
 //! - 数値集計は JSON number のみを値として扱い、null / 欠落は missing として除外する。
 //!   number 以外(文字列など)は誤った集計を黙って返さないよう Err にする。
 //! - group-by キーは後段パーサと同じ同値関係で正規化する(数値は f64 として `2` と `2.0`
@@ -142,6 +141,7 @@ fn aggregate_channels(
             "angle",
         ]),
         "arc" => Some(&["theta"]),
+        "rect" => Some(&["color"]),
         _ => None,
     }
 }
@@ -268,6 +268,14 @@ pub(super) fn apply_encoding_aggregate(
     reject_unknown_fields(&records, &measures)?;
     let aggregated = aggregate_records(&records, &group_keys, &measures)?;
     let field_sorts = resolve_field_sorts(encoding, mark, horizontal, &records, &aggregated)?;
+    let is_rect = mark == "rect";
+    // Single values have nothing to stack on.
+    let unstacked: Vec<&str> = ["x", "y"]
+        .into_iter()
+        .filter(|channel| {
+            matches!(mark, "bar" | "area") && super::draws_one_row_per_group(encoding, channel)
+        })
+        .collect();
     let bar_aggregated_x = (mark == "bar").then_some(allowed == ["x"]);
 
     if let Some(data) = top.get_mut("data").and_then(Value::as_object_mut) {
@@ -279,12 +287,32 @@ pub(super) fn apply_encoding_aggregate(
                 channel.insert("sort".into(), order);
             }
         }
+        for channel in unstacked {
+            if let Some(stack) = encoding.get_mut(channel).and_then(|c| c.get_mut("stack"))
+                && matches!(stack.as_str(), Some("normalize" | "center"))
+            {
+                *stack = Value::Null;
+            }
+        }
         for measure in &measures {
             if let Some(channel) = encoding
                 .get_mut(&measure.channel)
                 .and_then(Value::as_object_mut)
             {
                 channel.remove("aggregate");
+                if channel.get("type").is_none_or(Value::is_null) {
+                    let picks_record =
+                        matches!(measure.op, AggregateOp::ArgMin | AggregateOp::ArgMax);
+                    if picks_record
+                        && matches!(measure.channel.as_str(), "color" | "fill" | "stroke")
+                    {
+                        // Vega-Lite's default type of a field from the picked record.
+                        channel.insert("type".into(), "nominal".into());
+                    } else if is_rect {
+                        // The parsers of cells tell a number from a category by the type.
+                        channel.insert("type".into(), "quantitative".into());
+                    }
+                }
                 channel.insert("field".into(), Value::String(measure.output.clone()));
             }
         }
@@ -520,6 +548,7 @@ fn key_role(mark: &str, path_scale: Option<super::path::PathScale>, channel: &st
         ("point" | "circle" | "square", "x" | "y") => KeyRole::Number,
         ("point" | "circle" | "square", "color") => KeyRole::Category,
         ("arc", "x" | "color") => KeyRole::Category,
+        ("rect", "x" | "y" | "x2" | "y2") => KeyRole::Category,
         _ => KeyRole::Raw,
     }
 }
@@ -550,6 +579,8 @@ fn renderer_group_channels(mark: &str, encoding: &Map<String, Value>) -> &'stati
         ],
         "arc" if super::channel_field(encoding, "color").is_some() => &["color"],
         "arc" => &["x"],
+        // Cells that `detail` splits are drawn over each other.
+        "rect" => &["x", "y", "x2", "y2", "detail"],
         _ => &[],
     }
 }
@@ -580,9 +611,24 @@ fn group_by_keys(
             Value::Array(items) => items.iter().collect(),
             other => vec![other],
         };
-        let position_is_temporal = matches!(mark, "point" | "circle" | "square")
-            && matches!(name.as_str(), "x" | "y")
-            && super::channel_type(encoding, name) == Some("temporal");
+        // The far end of a range takes its type from the near one.
+        let axis = match name.as_str() {
+            "x" | "x2" => "x",
+            "y" | "y2" => "y",
+            _ => "",
+        };
+        let is_ranged = match axis {
+            "x" => encoding.contains_key("x2"),
+            _ => encoding.contains_key("y2"),
+        };
+        let has_dates = match mark {
+            "point" | "circle" | "square" | "rect" => true,
+            "bar" => is_ranged,
+            _ => false,
+        };
+        let position_is_temporal = has_dates
+            && !axis.is_empty()
+            && super::channel_type(encoding, axis) == Some("temporal");
         let role = if position_is_temporal {
             KeyRole::Timestamp
         } else {
@@ -1418,6 +1464,27 @@ mod tests {
     }
 
     #[test]
+    fn ranged_marks_group_equal_dates() {
+        let spec = apply(json!({
+            "mark": "rect",
+            "data": {"values": [
+                {"s": "2020-01-01", "e": "2020-01-02", "g": "a"},
+                {"s": "2020-01-01T00:00:00Z", "e": "2020-01-02T00:00:00Z", "g": "a"}
+            ]},
+            "encoding": {
+                "x": {"field": "s", "type": "temporal"},
+                "x2": {"field": "e"},
+                "y": {"field": "g", "type": "nominal"},
+                "color": {"aggregate": "count"}
+            }
+        }))
+        .unwrap();
+        let rows = spec["data"]["values"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["s"], "2020-01-01");
+    }
+
+    #[test]
     fn category_keys_match_downstream_category_labels() {
         // 後段の category_value は true と "true" を同じカテゴリにする。
         let spec = apply(json!({
@@ -1522,16 +1589,25 @@ mod tests {
     }
 
     #[test]
-    fn marks_with_their_own_aggregation_are_left_untouched() {
+    fn cells_of_a_heatmap_group_by_both_positions() {
         let spec = json!({
             "mark": "rect",
-            "data": {"values": [{"a": "x", "b": "y", "c": 1}]},
+            "data": {"values": [
+                {"a": "x", "b": "y"}, {"a": "x", "b": "z"}, {"a": "x", "b": "y"}
+            ]},
             "encoding": {
-                "x": {"field": "a"}, "y": {"field": "b"},
-                "color": {"field": "c", "aggregate": "mean"}
+                "x": {"field": "a"}, "y": {"field": "b"}, "color": {"aggregate": "count"}
             }
         });
-        assert_eq!(apply(spec.clone()).unwrap(), spec);
+        let spec = apply(spec).unwrap();
+        assert_eq!(
+            spec["data"]["values"],
+            json!([{"a": "x", "b": "y", "__count": 2}, {"a": "x", "b": "z", "__count": 1}])
+        );
+        assert_eq!(
+            spec["encoding"]["color"],
+            json!({"field": "__count", "type": "quantitative"})
+        );
     }
 
     #[test]

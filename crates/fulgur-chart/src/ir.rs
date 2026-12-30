@@ -1350,6 +1350,8 @@ pub struct AxisTickOptions {
     pub vega_look: Option<Box<VegaAxisLook>>,
     /// The Vega-Lite `scale` properties that the spec sets, for scales that views share.
     pub vega_scale: Option<Box<VegaScaleSpec>>,
+    /// How the bars or areas on this value axis stack, if not from zero.
+    pub vega_stack: Option<VegaStack>,
     /// The same for a discrete position scale.
     pub vega_band: Option<Box<VegaBandSpec>>,
     /// The parts of a Vega axis that the layout has put aside to draw around the view.
@@ -1739,6 +1741,37 @@ pub enum VegaBase {
     Lower,
     /// At the upper end of the domain: the first value of a descending one.
     Upper,
+}
+
+/// Vega-Lite `stack`, for values that the front end has made positive.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum VegaStack {
+    /// `"normalize"`: the values of each stack are shares that add up to 1.
+    Shares,
+    /// `"center"`: all stacks share the middle of the one with this total, the largest.
+    Center { total: f64 },
+}
+
+impl VegaStack {
+    /// Where a stack whose values add up to `sum` starts on a `vertical` or horizontal axis.
+    pub(crate) fn start(self, sum: f64, vertical: bool) -> f64 {
+        match self {
+            // An empty stack has no shares: Vega draws it on the first pixel of the view.
+            Self::Shares if sum == 0.0 && vertical => 1.0,
+            Self::Shares => 0.0,
+            Self::Center { total } => total / 2.0 - sum / 2.0,
+        }
+    }
+
+    /// Where a stack whose values add up to `sum` ends.
+    pub(crate) fn end(self, sum: f64) -> f64 {
+        match self {
+            // The shares are rounded.
+            Self::Shares if (sum - 1.0).abs() < 1e-9 => 1.0,
+            Self::Shares => sum,
+            Self::Center { total } => total / 2.0 + sum / 2.0,
+        }
+    }
 }
 
 /// How a numeric Vega scale spreads its domain.
