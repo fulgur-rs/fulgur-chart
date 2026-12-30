@@ -922,7 +922,16 @@ fn draw_line_dataset(
                 }
                 crate::ir::LineInterpolation::CatmullRom { tension } => {
                     items.push(Prim::StyledPath {
-                        d: catmull_rom_path(&xy, tension, frame.plot_top, frame.plot_bottom),
+                        d: super::chartjs_spline::spline_path(
+                            &xy,
+                            tension,
+                            Some(super::chartjs_spline::CapArea::new(
+                                frame.plot_left,
+                                frame.plot_right,
+                                frame.plot_top,
+                                frame.plot_bottom,
+                            )),
+                        ),
                         stroke: ser.stroke_at(0),
                         stroke_width: ser.stroke_width,
                         dash: border_dash.to_vec(),
@@ -963,7 +972,16 @@ fn draw_line_dataset(
                 });
             }
             crate::ir::LineInterpolation::CatmullRom { tension } => {
-                let d = catmull_rom_path(&xy, tension, frame.plot_top, frame.plot_bottom);
+                let d = super::chartjs_spline::spline_path(
+                    &xy,
+                    tension,
+                    Some(super::chartjs_spline::CapArea::new(
+                        frame.plot_left,
+                        frame.plot_right,
+                        frame.plot_top,
+                        frame.plot_bottom,
+                    )),
+                );
                 items.push(Prim::Path {
                     d,
                     fill: None,
@@ -1171,43 +1189,6 @@ fn transpose_path_data(d: &str) -> String {
     }
     flush(&mut pending, &mut out, command);
     out.join(" ")
-}
-
-/// Catmull-Rom スプラインを 3 次ベジエの SVG path data へ変換する(line.rs から複製)。
-/// 端点は自身を複製して扱う。`pts.len() >= 2` を前提とする。
-fn catmull_rom_path(pts: &[(f64, f64)], tension: f64, min_y: f64, max_y: f64) -> String {
-    // 極小キャンバスでは plot_top > plot_bottom になり得る。f64::clamp は
-    // min > max で panic するため境界を正規化する(FCHART-47)。
-    let (min_y, max_y) = (min_y.min(max_y), min_y.max(max_y));
-    let k = pts.len();
-    let mut d = String::new();
-    write!(d, "M {} {} ", fmt_num(pts[0].0), fmt_num(pts[0].1)).unwrap();
-    for i in 0..k - 1 {
-        let p0 = pts[i.saturating_sub(1)];
-        let p1 = pts[i];
-        let p2 = pts[i + 1];
-        let p3 = pts[(i + 2).min(k - 1)];
-        let cp1 = (
-            p1.0 + (p2.0 - p0.0) / 6.0 * tension,
-            (p1.1 + (p2.1 - p0.1) / 6.0 * tension).clamp(min_y, max_y),
-        );
-        let cp2 = (
-            p2.0 - (p3.0 - p1.0) / 6.0 * tension,
-            (p2.1 - (p3.1 - p1.1) / 6.0 * tension).clamp(min_y, max_y),
-        );
-        write!(
-            d,
-            "C {} {} {} {} {} {} ",
-            fmt_num(cp1.0),
-            fmt_num(cp1.1),
-            fmt_num(cp2.0),
-            fmt_num(cp2.1),
-            fmt_num(p2.0),
-            fmt_num(p2.1)
-        )
-        .unwrap();
-    }
-    d
 }
 
 #[cfg(test)]
