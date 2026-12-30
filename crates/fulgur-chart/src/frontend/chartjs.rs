@@ -3626,6 +3626,11 @@ struct ValueScales {
     dataset_axes: Vec<usize>,
     /// Side of each scale in `ids`.
     sides: Vec<AxisSide>,
+    /// Datasets whose `yAxisID` names a declared x scale (such as a scale at
+    /// `position: "top"`). Chart.js links both of their axes to horizontal scales, so a line
+    /// dataset never gets a `y` and draws nothing; a bar dataset draws stray horizontal
+    /// rectangles, which this approximates by drawing nothing too.
+    off_plot: Vec<bool>,
 }
 
 impl ValueScales {
@@ -4111,6 +4116,8 @@ fn resolve_value_scales(
     );
     let mut ids: Vec<String> = Vec::new();
     let mut options: HashMap<String, AxisOptions> = HashMap::new();
+    // Declared scales that Chart.js makes x scales.
+    let mut x_scale_ids: Vec<&str> = Vec::new();
     if let Some(scales) = raw_scales {
         // The axis of the first dataset that names each id.
         let mut dataset_axis_of: HashMap<&str, char> = HashMap::new();
@@ -4124,7 +4131,13 @@ fn resolve_value_scales(
         for id in &scales.order {
             let value = scales.others.get(id);
             let dataset_axis = dataset_axis_of.get(id.as_str()).copied();
-            match chartjs_scale_axis(id, value, dataset_axis) {
+            let axis = chartjs_scale_axis(id, value, dataset_axis);
+            // Chart.js `mergeScaleConfig` skips scale entries that aren't objects.
+            // `x`, `y` and `r` live outside `others`, so their value is `None` here.
+            if axis == Some('x') && value.is_none_or(|value| value.is_object()) {
+                x_scale_ids.push(id);
+            }
+            match axis {
                 Some('y') => {
                     if let Some(value) = value.filter(|value| !value.is_null()) {
                         let parsed = AxisOptions::deserialize(value)
@@ -4161,8 +4174,18 @@ fn resolve_value_scales(
         .enumerate()
         .map(|(index, id)| (id.clone(), index))
         .collect();
-    for dataset in datasets {
+    let mut off_plot = vec![false; datasets.len()];
+    for (index, dataset) in datasets.iter().enumerate() {
         let id = dataset.y_axis_id.as_deref().unwrap_or("y");
+        if multi_axis_kind && x_scale_ids.contains(&id) {
+            if strict {
+                return Err(format!(
+                    "data.datasets[{index}].yAxisID `{id}` names an x scale; Chart.js draws nothing usable for the dataset"
+                ));
+            }
+            off_plot[index] = true;
+            continue;
+        }
         if !positions.contains_key(id) {
             positions.insert(id.to_owned(), ids.len());
             ids.push(id.to_owned());
@@ -4183,10 +4206,12 @@ fn resolve_value_scales(
     }
     let dataset_axes = datasets
         .iter()
-        .map(|dataset| {
+        .zip(&off_plot)
+        .map(|(dataset, &off_plot)| {
             dataset
                 .y_axis_id
                 .as_deref()
+                .filter(|_| !off_plot)
                 .and_then(|id| positions.get(id).copied())
                 .unwrap_or(0)
         })
@@ -4196,6 +4221,7 @@ fn resolve_value_scales(
         options,
         dataset_axes,
         sides: Vec::new(),
+        off_plot,
     };
     let mut sides = Vec::with_capacity(scales.ids.len());
     for index in 0..scales.ids.len() {
@@ -5807,6 +5833,12 @@ fn parse_chart(
                         .and_then(|table| table.take(i))
                         .map(Box::new),
                 };
+                if value_scales.off_plot.get(i).copied().unwrap_or(false) {
+                    series.values.fill(f64::NAN);
+                    for point in &mut series.points {
+                        point.y = f64::NAN;
+                    }
+                }
                 series.legend_stroke = chartjs_legend_stroke(
                     &series,
                     &kind,
@@ -5918,8 +5950,13 @@ fn parse_chart(
         .and_then(|a| a.begin_at_zero)
         .unwrap_or(is_horizontal && value_begin_at_zero);
     let mut axis_has_bars = vec![false; value_scales.ids.len()];
-    for (series_type, &axis) in series_types.iter().zip(&value_scales.dataset_axes) {
-        axis_has_bars[axis] |= matches!(series_type, SeriesType::Bar);
+    for ((series_type, &axis), &off_plot) in series_types
+        .iter()
+        .zip(&value_scales.dataset_axes)
+        .zip(&value_scales.off_plot)
+    {
+        // A dataset drawn off the plot is not on the scale it was parked on.
+        axis_has_bars[axis] |= !off_plot && matches!(series_type, SeriesType::Bar);
     }
     let extra_axis_bar_defaults = |index: usize, configured: bool| {
         (configured && raw.chart_type == "bar") || axis_has_bars[index]
@@ -6514,14 +6551,23 @@ fn chartjs_legend_stroke(
                 .and_then(|points| points.border_width.first().copied())
                 .unwrap_or(1.0),
         ),
-        SeriesType::Line => (
-            series.stroke_at(0),
-            series
-                .line_style
-                .as_ref()
+        SeriesType::Line => {
+            // The line element's dash, caps and joins style the box outline too.
+            let style = series.line_style.as_ref();
+            let width = style
                 .and_then(|style| style.line_width)
-                .unwrap_or(series.stroke_width),
-        ),
+                .unwrap_or(series.stroke_width);
+            return legend_box_stroke(series.stroke_at(0), width).map(|stroke| match style {
+                Some(style) => LegendBoxStroke {
+                    dash: style.border_dash.clone(),
+                    dash_offset: style.border_dash_offset,
+                    cap: style.cap,
+                    join: style.join,
+                    ..stroke
+                },
+                None => stroke,
+            });
+        }
     };
     legend_box_stroke(color, width)
 }
@@ -6529,10 +6575,8 @@ fn chartjs_legend_stroke(
 /// A legend box outline, `None` without a positive width. The width is capped: a box is
 /// 40 px wide, so anything wider paints the same.
 fn legend_box_stroke(color: Color, width: f64) -> Option<LegendBoxStroke> {
-    (width.is_finite() && width > 0.0).then(|| LegendBoxStroke {
-        color,
-        width: width.min(MAX_LEGEND_OUTLINE_WIDTH),
-    })
+    (width.is_finite() && width > 0.0)
+        .then(|| LegendBoxStroke::solid(color, width.min(MAX_LEGEND_OUTLINE_WIDTH)))
 }
 
 const MAX_LEGEND_OUTLINE_WIDTH: f64 = 1_000.0;
@@ -8091,10 +8135,8 @@ fn parse_treemap(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         Some(serde_json::Value::Number(label)) => label.to_string(),
         _ => String::new(),
     };
-    let legend_stroke = (border_width > 0.0).then_some(crate::ir::LegendBoxStroke {
-        color: border,
-        width: border_width,
-    });
+    let legend_stroke =
+        (border_width > 0.0).then(|| crate::ir::LegendBoxStroke::solid(border, border_width));
 
     let no_axis = AxisSpec {
         title: None,
@@ -11622,6 +11664,11 @@ mod tests {
         );
         assert_eq!(spec.series[0].value_axis, 0);
         assert_eq!(spec.series[1].value_axis, 1);
+        // A declared `x` is an x scale too.
+        let json = r#"{"type":"line","data":{"labels":["a","b"],"datasets":[{"label":"A","data":[1,2]},
+            {"label":"B","data":[3,4],"yAxisID":"x"}]},"options":{"scales":{"x":{"ticks":{"display":true}}}}}"#;
+        let spec = parse(json, false).unwrap();
+        assert!(spec.series[1].values.iter().all(|value| value.is_nan()));
     }
 
     #[test]
@@ -11834,6 +11881,47 @@ mod tests {
         let spec = parse(case, false).expect("lenient");
         assert!(spec.index_axes.is_none());
         assert!(parse(case, true).is_err());
+    }
+
+    #[test]
+    fn a_dataset_on_an_x_scale_by_yaxisid_is_drawn_off_the_plot() {
+        // Chart.js 4.6.2: `y1` at `position: "top"` is an x scale (axisFromPosition), so
+        // both of dataset B's axes are horizontal, its points never get a `y` and nothing is
+        // drawn; `y` spans only dataset A (1..3) and `y1` is a top category axis.
+        let json = r#"{"type":"line","data":{"labels":["a","b","c"],"datasets":[{"label":"A","data":[1,3,2]},
+            {"label":"B","data":[20,10,30],"yAxisID":"y1"}]},"options":{"scales":{"y1":{"position":"top"}}}}"#;
+        let error = parse(json, true).unwrap_err().to_string();
+        assert!(error.contains("yAxisID `y1` names an x scale"), "{error}");
+        let spec = parse(json, false).unwrap();
+        assert!(spec.value_axes.is_none());
+        assert_eq!(spec.series[1].value_axis, 0);
+        assert!(spec.series[1].values.iter().all(|value| value.is_nan()));
+        assert_eq!(spec.series[1].name, "B");
+        assert_eq!(spec.series[0].values, [1.0, 3.0, 2.0]);
+        // An off-plot bar dataset leaves the line-only y scale its line defaults (no
+        // beginAtZero), as in Chart.js.
+        let json = r#"{"type":"line","data":{"labels":["a","b"],"datasets":[{"label":"A","data":[100,110]},
+            {"type":"bar","label":"B","data":[1,2],"yAxisID":"x"}]},"options":{"scales":{"x":{}}}}"#;
+        let spec = parse(json, false).unwrap();
+        assert!(spec.series[1].values.iter().all(|value| value.is_nan()));
+        assert!(!spec.y_axis.begin_at_zero);
+    }
+
+    #[test]
+    fn a_scatter_dataset_on_an_x_scale_by_yaxisid_draws_nothing() {
+        // Chart.js ScatterController: both axes are horizontal, so `y` is never set.
+        let json = r#"{"type":"bar","data":{"labels":["a","b"],"datasets":[{"label":"A","data":[1,2]},
+            {"type":"scatter","label":"S","data":[{"x":"a","y":5},{"x":"b","y":6}],"yAxisID":"y1"}]},
+            "options":{"scales":{"y1":{"position":"bottom"}}}}"#;
+        let spec = parse(json, false).unwrap();
+        assert!(spec.value_axes.is_none());
+        assert!(spec.series[1].points.iter().all(|point| point.y.is_nan()));
+        // A scale entry that isn't an object is skipped, so `x2` is a y scale.
+        let json = r#"{"type":"line","data":{"labels":["a","b"],"datasets":[{"label":"A","data":[1,2]},
+            {"label":"B","data":[3,4],"yAxisID":"x2"}]},"options":{"scales":{"x2":5}}}"#;
+        let spec = parse(json, false).unwrap();
+        assert_eq!(spec.series[1].values, [3.0, 4.0]);
+        assert_eq!(spec.series[1].value_axis, 1);
     }
 
     #[test]
