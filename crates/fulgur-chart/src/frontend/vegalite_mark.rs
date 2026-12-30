@@ -138,6 +138,8 @@ pub(in crate::frontend) struct MarkStyle {
     encoding_fill_opacity: Option<f64>,
     /// `encoding.color.value`. Unlike `mark.color`, the overlay layers share it.
     encoding_color: Option<Color>,
+    /// `mark.clip`, on the marks that do not read it themselves.
+    clip: bool,
 }
 
 impl MarkStyle {
@@ -216,17 +218,30 @@ pub(in crate::frontend) fn take_mark_style(value: &mut Value) -> Result<MarkStyl
         },
         _ => return Ok(style),
     };
-    let Some(keys) = supported_keys(name) else {
-        return Ok(style);
-    };
-    if !matches!(name, "point" | "circle" | "square")
-        && let Some(Value::Object(encoding)) = top.get("encoding")
-        && ["x2", "y2"]
-            .iter()
-            .any(|channel| encoding.get(*channel).is_some_and(|value| !value.is_null()))
-    {
+    let keys = supported_keys(name);
+    if keys.is_none() && !matches!(name, "text" | "tick" | "image") {
         return Ok(style);
     }
+    let ranged = !matches!(name, "point" | "circle" | "square")
+        && matches!(top.get("encoding"), Some(Value::Object(encoding)) if ["x2", "y2"]
+            .iter()
+            .any(|channel| encoding.get(*channel).is_some_and(|value| !value.is_null())));
+    if ranged {
+        return Ok(style);
+    }
+    let clip = top
+        .get_mut("mark")
+        .and_then(Value::as_object_mut)
+        .and_then(|mark| mark.remove("clip"));
+    style.clip = match clip {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(clip)) => clip,
+        Some(_) => return Err("mark.clip must be a boolean".into()),
+    };
+    let name = super::read_mark_name(top).unwrap_or_default();
+    let Some(keys) = keys else {
+        return Ok(style);
+    };
     style.mark = match name {
         "bar" => "bar",
         "area" => "area",
@@ -366,6 +381,7 @@ fn stroke_width(taken: &Map<String, Value>, scope: &str) -> Result<Option<f64>, 
 
 /// Apply the style taken by [`take_mark_style`] to the parsed chart.
 pub(in crate::frontend) fn apply_mark_style(spec: &mut ChartSpec, style: MarkStyle) {
+    spec.clip_marks |= style.clip;
     if style.mark.is_empty() {
         return;
     }

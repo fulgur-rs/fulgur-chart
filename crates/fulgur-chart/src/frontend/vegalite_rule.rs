@@ -162,6 +162,25 @@ pub(super) fn parse_rule_spec(
         && x_field.is_some()
         && y_kind == Some(PositionKind::Quantitative);
     check_bar_orient(mark, has_x2, has_y2, x_baseline, y_baseline)?;
+    // A rule with both positions and no range runs from the baseline of its measure.
+    let (mut x_from_base, mut y_from_base) = (x_baseline, y_baseline);
+    if mark_name == "rule" && x_field.is_some() && y_field.is_some() && !has_x2 && !has_y2 {
+        let measure = |channel, kind| {
+            kind == Some(PositionKind::Quantitative) && !is_binned(encoding, channel)
+        };
+        let (x_measure, y_measure) = (measure("x", x_kind), measure("y", y_kind));
+        let orient = mark
+            .and_then(|mark| mark.get("orient"))
+            .filter(|orient| !orient.is_null());
+        let vertical = match orient.map(Value::as_str) {
+            None => y_measure,
+            Some(Some("vertical")) => true,
+            Some(Some("horizontal")) => false,
+            Some(_) => return Err("mark.orient must be \"horizontal\" or \"vertical\"".into()),
+        };
+        y_from_base = vertical && y_measure;
+        x_from_base = !vertical && x_measure;
+    }
 
     let mut x_categories = CategoryDomain::default();
     let mut y_categories = CategoryDomain::default();
@@ -252,8 +271,8 @@ pub(super) fn parse_rule_spec(
                         index,
                         "x2",
                     )?
-                } else if x_baseline {
-                    VegaRulePosition::Quantitative(0.0)
+                } else if x_from_base {
+                    VegaRulePosition::Baseline
                 } else {
                     x1
                 };
@@ -266,8 +285,8 @@ pub(super) fn parse_rule_spec(
                         index,
                         "y2",
                     )?
-                } else if y_baseline {
-                    VegaRulePosition::Quantitative(0.0)
+                } else if y_from_base {
+                    VegaRulePosition::Baseline
                 } else {
                     y1
                 };
@@ -587,6 +606,7 @@ pub(super) fn parse_rule_spec(
         height,
         size_mode: SizeMode::Canvas,
         view_frame: None,
+        clip_marks: false,
         data_labels: false,
         theme,
         decimation: Decimation::default(),
@@ -750,6 +770,7 @@ fn check_unknown_keys(top: &Map<String, Value>) -> Result<(), String> {
             "strokeWidth",
             "strokeDash",
             "clip",
+            "orient",
         ],
         Some("bar") => &["type", "color", "opacity", "clip", "orient"],
         Some("rect") => &["type", "color", "opacity", "clip"],

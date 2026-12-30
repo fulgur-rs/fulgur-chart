@@ -612,18 +612,24 @@ fn apply_axis_domain(
             } else {
                 &mut spec.y_axis
             };
-            // The union of the views' data domains gets the scale's zero and nice, as
-            // Vega applies them after merging domains.
+            // The union of the views' data domains gets the scale's zero and bounds, as
+            // Vega applies them after merging domains. Its ticks add padding and nice.
             let (mut min, mut max) = (*min, *max);
+            let scale = axis.ticks.vega_scale.as_deref();
+            // The domain of the spec is on the axis already.
+            if scale.is_some_and(|scale| scale.domain.is_some()) {
+                return;
+            }
             if axis.begin_at_zero {
                 min = min.min(0.0);
                 max = max.max(0.0);
             }
-            if axis.ticks.vega.is_some_and(|vega| vega.nice) {
-                if max <= min {
-                    max = min + 1.0;
-                }
-                (min, max) = crate::scale::vega_nice_domain(min, max);
+            if let Some(scale) = scale {
+                min = scale.domain_min.unwrap_or(min);
+                max = scale.domain_max.unwrap_or(max);
+            }
+            if max <= min && axis.ticks.vega.is_some_and(|vega| vega.nice) {
+                max = min + 1.0;
             }
             axis.min = Some(min);
             axis.max = Some(max);

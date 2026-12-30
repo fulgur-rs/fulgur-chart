@@ -27,9 +27,6 @@ fn bar_domain_fixes_the_value_axis() {
         (chart.y_axis.min, chart.y_axis.max),
         (Some(0.0), Some(150.0))
     );
-    // An explicit domain turns Vega-Lite's default zero off.
-    assert!(!chart.y_axis.begin_at_zero);
-    assert!(chart.y_axis.ticks.omit_bound_ticks);
 }
 
 #[test]
@@ -70,16 +67,16 @@ fn zero_can_be_turned_off_or_on() {
 }
 
 #[test]
-fn null_scales_change_nothing() {
-    let plain = parse_both(&spec(
-        "bar",
-        r#"{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative"}}"#,
-    ));
-    let null = parse_both(&spec(
+fn null_scales_are_rejected() {
+    // The values would be pixels, without an axis.
+    let json = spec(
         "bar",
         r#"{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative","scale":null}}"#,
-    ));
-    assert_eq!(plain, null);
+    );
+    for strict in [false, true] {
+        let error = vegalite::parse(&json, strict).unwrap_err();
+        assert!(error.contains("encoding.y.scale null"), "{error}");
+    }
 }
 
 #[test]
@@ -87,15 +84,11 @@ fn unsupported_scales_are_rejected_in_both_modes() {
     let cases = [
         spec(
             "bar",
-            r#"{"x":{"field":"a","type":"nominal"},"y":{"field":"b","scale":{"reverse":true}}}"#,
-        ),
-        spec(
-            "bar",
             r#"{"x":{"field":"a","type":"nominal"},"y":{"field":"b","scale":{"type":"log"}}}"#,
         ),
         spec(
             "bar",
-            r#"{"x":{"field":"a","type":"nominal"},"y":{"field":"b","scale":{"domain":[10,0]}}}"#,
+            r#"{"x":{"field":"a","type":"nominal"},"y":{"field":"b","scale":{"domain":[10,10]}}}"#,
         ),
         spec(
             "bar",
@@ -110,12 +103,9 @@ fn unsupported_scales_are_rejected_in_both_modes() {
             "line",
             r#"{"x":{"field":"a","type":"nominal","scale":{"domain":[0,1]}},"y":{"field":"b"}}"#,
         ),
-        // Composed views do not apply position scales yet.
+        // Composed views say where the scale is.
         format!(
-            r#"{{"data":{DATA},"layer":[{{"mark":"bar","encoding":{{"x":{{"field":"a","type":"nominal"}},"y":{{"field":"b","scale":{{"domain":[0,100]}}}}}}}}]}}"#
-        ),
-        format!(
-            r#"{{"data":{DATA},"encoding":{{"y":{{"field":"b","scale":{{"zero":false}}}}}},"layer":[{{"mark":"line","encoding":{{"x":{{"field":"a","type":"nominal"}}}}}}]}}"#
+            r#"{{"data":{DATA},"layer":[{{"mark":"bar","encoding":{{"x":{{"field":"a","type":"nominal"}},"y":{{"field":"b","scale":{{"type":"log"}}}}}}}}]}}"#
         ),
     ];
     for json in cases {
@@ -159,7 +149,11 @@ fn typed_schema_accepts_position_scales() {
         ),
         (
             "area",
-            r#"{"x":{"field":"a","type":"nominal"},"y":{"field":"b","scale":{"domainMin":0.5}}}"#,
+            r#"{"x":{"field":"a","type":"nominal"},"y":{"field":"b","scale":{"domainMin":0.5,"nice":5,"padding":3}}}"#,
+        ),
+        (
+            "text",
+            r#"{"x":{"field":"b","type":"quantitative","scale":{"nice":false,"reverse":true}},"y":{"field":"b","type":"quantitative"}}"#,
         ),
         (
             "point",
@@ -185,11 +179,7 @@ fn typed_schema_accepts_position_scales() {
         let expected: serde_json::Value = serde_json::from_str(encoding).unwrap();
         assert_eq!(serde_json::to_value(&typed).unwrap()["encoding"], expected);
     }
-    for scale in [
-        r#"{"reverse":true}"#,
-        r#"{"type":"log"}"#,
-        r#"{"domain":[0]}"#,
-    ] {
+    for scale in [r#"{"reverse":1}"#, r#"{"type":"log"}"#, r#"{"domain":[0]}"#] {
         let json = format!(
             r#"{{"mark":"bar","data":{DATA},"encoding":{{"x":{{"field":"a"}},"y":{{"field":"b","scale":{scale}}}}}}}"#
         );
@@ -298,4 +288,157 @@ fn explicit_zero_widens_a_domain() {
         y(r#"{"domain":[10,200],"zero":true,"domainMin":5}"#),
         (Some(5.0), Some(200.0))
     );
+}
+
+/// The ticks of the y axis, whose labels end left of the view, from top to bottom.
+fn y_labels(json: &str) -> Vec<String> {
+    use fulgur_chart::scene::{Prim, Scene};
+    let measurer = fulgur_chart::text::TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
+    let scene: Scene = fulgur_chart::layout::build_scene(&parse_both(json), &measurer);
+    fn visit(items: &[Prim], labels: &mut Vec<(f64, String)>) {
+        for item in items {
+            match item {
+                Prim::Group { children, .. } => visit(children, labels),
+                Prim::Text {
+                    y,
+                    content,
+                    anchor: fulgur_chart::scene::Anchor::End,
+                    ..
+                } => labels.push((*y, content.clone())),
+                _ => {}
+            }
+        }
+    }
+    let mut labels = Vec::new();
+    visit(&scene.items, &mut labels);
+    labels.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // The categories end at the axis too.
+    labels
+        .into_iter()
+        .map(|(_, label)| label)
+        .filter(|label| label.parse::<f64>().is_ok())
+        .collect()
+}
+
+fn bars(scale: &str) -> String {
+    spec(
+        "bar",
+        &format!(
+            r#"{{"x":{{"field":"a","type":"nominal"}},"y":{{"field":"b","type":"quantitative","scale":{scale}}}}}"#
+        ),
+    )
+}
+
+#[test]
+fn reversed_scales_run_downwards() {
+    let plain = y_labels(&bars("{}"));
+    assert_eq!((plain[0].as_str(), plain[5].as_str()), ("100", "0"));
+    let mut turned = plain;
+    turned.reverse();
+    assert_eq!(y_labels(&bars(r#"{"reverse":true}"#)), turned);
+    assert_eq!(y_labels(&bars(r#"{"domain":[100,0]}"#)), turned);
+    // Turned around twice.
+    turned.reverse();
+    assert_eq!(
+        y_labels(&bars(r#"{"domain":[100,0],"reverse":true}"#)),
+        turned
+    );
+}
+
+#[test]
+fn nice_and_padding_widen_the_domain() {
+    use fulgur_chart::layout::common::compute;
+    let measurer = fulgur_chart::text::TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
+    let domain = |scale: &str| {
+        let ticks = compute(&parse_both(&bars(scale)), &measurer).ticks;
+        (ticks.min, ticks.max)
+    };
+    assert_eq!(domain("{}"), (0.0, 100.0));
+    assert_eq!(domain(r#"{"nice":false}"#), (0.0, 91.0));
+    assert_eq!(domain(r#"{"domain":[3,97]}"#), (3.0, 97.0));
+    assert_eq!(domain(r#"{"domain":[3,97],"nice":true}"#), (0.0, 100.0));
+    assert_eq!(domain(r#"{"domain":[3,197],"nice":2}"#), (0.0, 200.0));
+    // 20 of the 300 pixels that a view without a layout counts on stay free at both ends.
+    let (min, max) = domain(r#"{"domain":[0,80],"padding":20}"#);
+    assert!((max - min - 80.0 * 300.0 / 260.0).abs() < 1e-9);
+    assert!((max + min - 80.0).abs() < 1e-9);
+}
+
+/// The height of the image.
+fn height(json: &str) -> f64 {
+    let measurer = fulgur_chart::text::TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
+    fulgur_chart::layout::build_scene(&parse_both(json), &measurer).height
+}
+
+#[test]
+fn marks_leave_a_narrow_domain_unless_clipped() {
+    let bar = |mark: &str| {
+        spec(
+            "bar",
+            r#"{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative","scale":{"domain":[0,50]}}}"#,
+        )
+        .replace(r#""mark":"bar""#, &format!(r#""mark":{mark}"#))
+    };
+    // The bar of 91 is 164 pixels higher than the view of 200.
+    let clipped = height(&bar(r#"{"type":"bar","clip":true}"#));
+    let whole = height(&bar(r#""bar""#));
+    assert!((whole - clipped - 158.0).abs() <= 6.0, "{whole} {clipped}");
+}
+
+#[test]
+fn stacked_bars_start_at_zero_outside_of_the_domain() {
+    // Vega-Lite stacks bars, so that zero is a part of their data ...
+    assert_eq!(y_labels(&bars(r#"{"zero":false}"#)).last().unwrap(), "0");
+    // ... but not without `stack`, where they start at the edge.
+    let overlay = spec(
+        "bar",
+        r#"{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative","stack":null,"scale":{"zero":false}}}"#,
+    );
+    assert_eq!(y_labels(&overlay).last().unwrap(), "30");
+}
+
+#[test]
+fn views_that_share_a_scale_merge_it() {
+    let layer = |first: &str, second: &str| {
+        let view = |mark: &str, scale: &str| {
+            format!(
+                r#"{{"mark":"{mark}","encoding":{{"x":{{"field":"a","type":"nominal"}},"y":{{"field":"b","type":"quantitative"{scale}}}}}}}"#
+            )
+        };
+        y_labels(&format!(
+            r#"{{"width":300,"height":200,"data":{DATA},"layer":[{},{}]}}"#,
+            view("point", first),
+            view("line", second)
+        ))
+    };
+    let ends = |labels: Vec<String>| (labels.last().unwrap().clone(), labels[0].clone());
+    let pair = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+    // The scale of one view is that of both.
+    let one = layer(r#","scale":{"domain":[20,60]}"#, "");
+    assert_eq!(ends(one), pair("20", "60"));
+    // The default `zero` of the first view stays, even so.
+    let later = layer("", r#","scale":{"domain":[20,60]}"#);
+    assert_eq!(ends(later), pair("0", "60"));
+    // Explicit domains are joined, and the first value of another property wins.
+    let both = layer(
+        r#","scale":{"domain":[20,60],"reverse":true}"#,
+        r#","scale":{"domain":[50,80],"reverse":false}"#,
+    );
+    assert_eq!(ends(both), pair("80", "20"));
+    let bound = layer(r#","scale":{"domainMax":200}"#, "");
+    assert_eq!(ends(bound), pair("0", "200"));
+}
+
+#[test]
+fn dashes_far_outside_of_a_clipped_view_are_limited() {
+    let line = |clip: bool| {
+        format!(
+            r#"{{"mark":{{"type":"rule","clip":{clip},"strokeDash":[1,1]}},"data":{{"values":[{{"a":"A","v":1e9}}]}},"encoding":{{"x":{{"field":"a","type":"nominal"}},"y":{{"field":"v","type":"quantitative","scale":{{"domain":[0,1]}}}}}}}}"#
+        )
+    };
+    let measurer = fulgur_chart::text::TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
+    for clip in [false, true] {
+        let chart = parse_both(&line(clip));
+        assert!(fulgur_chart::layout::build_scene_checked(&chart, &measurer).is_err());
+    }
 }

@@ -19,6 +19,8 @@ pub(crate) struct VegaBoxPlotFrame {
     pub plot_top: f64,
     pub plot_bottom: f64,
     pub value_ticks: NiceTicks,
+    /// The scale runs from its high end to its low one.
+    pub reversed: bool,
     pub value_min: f64,
     pub value_max: f64,
     /// The padding of the category band scale.
@@ -91,24 +93,21 @@ pub(crate) fn compute_frame(spec: &ChartSpec) -> VegaBoxPlotFrame {
             VegaBoxPlotOrient::Vertical => spec.x_axis.band_padding,
             VegaBoxPlotOrient::Horizontal => spec.y_axis.band_padding,
         },
+        reversed: axis.ticks.reverse,
     }
 }
 
 fn value_scale(frame: &VegaBoxPlotFrame, orient: VegaBoxPlotOrient) -> LinearScale {
-    match orient {
-        VegaBoxPlotOrient::Vertical => LinearScale::new(
-            frame.value_min,
-            frame.value_max,
-            frame.plot_bottom,
-            frame.plot_top,
-        ),
-        VegaBoxPlotOrient::Horizontal => LinearScale::new(
-            frame.value_min,
-            frame.value_max,
-            frame.plot_left,
-            frame.plot_right,
-        ),
-    }
+    let (start, end) = match orient {
+        VegaBoxPlotOrient::Vertical => (frame.plot_bottom, frame.plot_top),
+        VegaBoxPlotOrient::Horizontal => (frame.plot_left, frame.plot_right),
+    };
+    let (start, end) = if frame.reversed {
+        (end, start)
+    } else {
+        (start, end)
+    };
+    LinearScale::new(frame.value_min, frame.value_max, start, end)
 }
 
 /// Vega-Lite centers every group on its category, so color groups of one category overlap.

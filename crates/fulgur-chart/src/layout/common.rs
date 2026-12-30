@@ -1581,6 +1581,11 @@ pub(crate) fn value_domain_on(spec: &ChartSpec, axis: &AxisSpec, value_axis: usi
             }
         }
     }
+    // Vega's domain holds both ends of every stacked mark.
+    if data_min.is_finite() && axis.ticks.vega.is_some_and(|vega| vega.from_zero) {
+        data_min = data_min.min(0.0);
+        data_max = data_max.max(0.0);
+    }
     // Chart.js `BarController.updateRangeFromParsed`: a floating bar widens the range to
     // both of its ends (`_custom.min` / `max`), stacked or not.
     for series in spec.series.iter().filter(on_axis) {
@@ -2272,6 +2277,10 @@ pub(crate) fn apply_hard_bounds(
     max: Option<f64>,
     options: &crate::ir::AxisTickOptions,
 ) -> NiceTicks {
+    // The domain of a Vega scale starts from its bounds and may still grow from there.
+    if options.vega.is_some() {
+        return ticks;
+    }
     let hard_min = min.filter(|v| v.is_finite());
     let hard_max = max.filter(|v| v.is_finite() && hard_min.is_none_or(|min| *v > min));
     if let Some(min) = hard_min {
@@ -2459,7 +2468,8 @@ pub(crate) fn axis_temporal_tick_label(
 
 /// 値が線形/対数軸の可視 domain 内にあるかを返す。
 pub(crate) fn axis_value_in_bounds(value: f64, ticks: &NiceTicks) -> bool {
-    value.is_finite() && value >= ticks.min && value <= ticks.max
+    let open = ticks.overflow != crate::scale::Overflow::Cut;
+    value.is_finite() && (open || value >= ticks.min && value <= ticks.max)
 }
 
 /// Returns whether the value interval intersects the visible axis domain before clipping.
@@ -2468,8 +2478,24 @@ pub(crate) fn axis_interval_intersects_range(start: f64, end: f64, ticks: &NiceT
 }
 
 /// 範囲外の値を軸端へ制限し、描画座標がプロット領域から出ないようにする。
+/// Vega marks leave the view instead.
 pub(crate) fn clip_axis_value(value: f64, ticks: &NiceTicks) -> f64 {
-    value.clamp(ticks.min, ticks.max)
+    match ticks.overflow {
+        crate::scale::Overflow::Cut => value.clamp(ticks.min, ticks.max),
+        _ => value,
+    }
+}
+
+/// [`clip_axis_value`] of the value where a bar or area starts.
+pub(crate) fn clip_base_value(value: f64, ticks: &NiceTicks) -> f64 {
+    match ticks.overflow {
+        crate::scale::Overflow::Shown { base }
+            if value == 0.0 && !(ticks.min..=ticks.max).contains(&value) =>
+        {
+            base
+        }
+        _ => clip_axis_value(value, ticks),
+    }
 }
 
 /// 対数軸専用のドメイン計算。線形版(上の `value_domain` 本体)と異なる点:
@@ -2772,6 +2798,7 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
                     .iter()
                     .map(|tick| tick.unix_millis as f64)
                     .collect(),
+                overflow: Default::default(),
             },
             Vec::new(),
         )
@@ -3486,6 +3513,7 @@ pub(crate) fn index_axis_view(spec: &ChartSpec, extra: &crate::ir::ExtraIndexAxi
         height: spec.height,
         size_mode: spec.size_mode,
         view_frame: spec.view_frame,
+        clip_marks: spec.clip_marks,
         data_labels: spec.data_labels,
         theme: spec.theme.clone(),
         decimation: spec.decimation,
@@ -6391,6 +6419,7 @@ mod tests {
             height: 400.0,
             size_mode: SizeMode::Canvas,
             view_frame: None,
+            clip_marks: false,
             data_labels: false,
             theme: crate::ir::Theme::default(),
             decimation: crate::ir::Decimation::default(),
@@ -6414,6 +6443,7 @@ mod tests {
             max: 11.0,
             step: 1.0,
             ticks: (0..=11).map(f64::from).collect(),
+            overflow: Default::default(),
         };
 
         let bounded = apply_hard_axis_bounds(ticks, &spec.x_axis);
@@ -6430,6 +6460,7 @@ mod tests {
             max: 11.0,
             step: 1.0,
             ticks: (0..=11).map(f64::from).collect(),
+            overflow: Default::default(),
         };
 
         let bounded = apply_hard_axis_bounds(ticks, &spec.x_axis);

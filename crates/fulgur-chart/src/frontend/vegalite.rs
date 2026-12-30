@@ -77,7 +77,7 @@ mod repeat;
 #[path = "vegalite_rule.rs"]
 mod rule;
 #[path = "vegalite_scale.rs"]
-mod scale;
+pub(super) mod scale;
 #[path = "vegalite_shape.rs"]
 pub(super) mod shape;
 #[path = "vegalite_sort.rs"]
@@ -202,7 +202,6 @@ pub fn parse_value_with_limits(
             .iter()
             .any(|key| object.contains_key(*key))
     }) {
-        scale::reject_composed_position_scales(&value)?;
         missing::reject_composed_invalid_config(&value)?;
         return super::vegalite_composition::parse_composition_value(
             value,
@@ -252,7 +251,7 @@ fn parse_preprocessed_unit(
     // An arc under text layers comes here directly.
     mark::drop_overridden_color(&mut value);
     // encoding.<x|y>.scale is applied to the parsed axes (vegalite_scale.rs).
-    let scales = scale::take_position_scales(&mut value)?;
+    let scales = scale::PositionScales::take(&mut value)?;
     // encoding.<x|y>.axis likewise (vegalite_axis.rs). Axis titles name the fields before
     // aggregates rename them (vegalite_axis_titles.rs).
     let axes = axis::PositionAxes::take(&mut value, strict)?;
@@ -318,7 +317,7 @@ fn parse_preprocessed_unit(
         .iter()
         .map(|series| series.name.clone())
         .collect();
-    scale::apply_position_scales(&mut spec, scales)?;
+    scales.apply(&mut spec)?;
     axes.apply(&mut spec)?;
     let color_entries = guides::color_entries(&spec);
     let legend_properties = legend::apply_color_legend(&mut spec, color_legend, &legends)?;
@@ -1260,6 +1259,7 @@ fn parse_unit_after_aggregate(
             SizeMode::Canvas
         },
         view_frame: None,
+        clip_marks: false,
         data_labels: false,
         theme,
         decimation: Decimation::default(),
@@ -1439,6 +1439,7 @@ fn parse_geoshape_spec(
         height,
         size_mode: SizeMode::Canvas,
         view_frame: None,
+        clip_marks: false,
         data_labels: false,
         theme,
         decimation: Decimation::default(),

@@ -146,6 +146,14 @@ impl ErrorMarkFrame {
                 ErrorAxis::X => self.plot_right,
                 ErrorAxis::Y => self.plot_bottom,
             }),
+            VegaRulePosition::Baseline => {
+                let ticks = match axis {
+                    ErrorAxis::X => &self.x.nice_ticks,
+                    ErrorAxis::Y => &self.y.nice_ticks,
+                };
+                let base = super::common::clip_base_value(0.0, ticks);
+                self.map_position(axis, ErrorPosition::Quantitative(base))
+            }
             VegaRulePosition::Category(index) => {
                 self.map_position(axis, ErrorPosition::Category(index))
             }
@@ -311,6 +319,7 @@ fn axis_domain_for_positions(
                         max: count as f64,
                         step: 1.0,
                         ticks: (0..count).map(|index| index as f64).collect(),
+                        overflow: Default::default(),
                     },
                     temporal_values: Vec::new(),
                 },
@@ -330,6 +339,7 @@ fn axis_domain_for_positions(
                     max: 1.0,
                     step: 1.0,
                     ticks: Vec::new(),
+                    overflow: Default::default(),
                 },
                 temporal_values: Vec::new(),
             },
@@ -364,6 +374,7 @@ fn axis_domain_for_positions(
                 max,
                 step: 0.0,
                 ticks: ticks.iter().map(|tick| tick.unix_millis as f64).collect(),
+                overflow: Default::default(),
             };
             AxisDomain {
                 info: ErrorAxisInfo {
@@ -461,6 +472,7 @@ fn build_mapper(domain: &AxisDomain, start: f64, end: f64, axis: &AxisSpec) -> A
         },
         AxisMapperKind::FullAxis => AxisMapper::FullAxis,
         AxisMapperKind::Continuous => {
+            let (start, end) = super::common::oriented(axis, start, end);
             let ticks = &domain.info.nice_ticks;
             let scale = if domain.info.kind == ErrorAxisKind::Temporal {
                 ValueScale::Temporal(TemporalScale::with_domain(

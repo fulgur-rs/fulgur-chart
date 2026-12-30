@@ -243,7 +243,9 @@ fn rule_rejects_unsupported_encodings_and_accepts_optional_endpoints() {
         .filter(|line| is_red(line.4))
         .collect::<Vec<_>>();
     assert_eq!(rules.len(), 1);
-    assert_eq!((rules[0].0, rules[0].1), (rules[0].2, rules[0].3));
+    // It stands on the baseline of its measure, as in Vega-Lite.
+    assert_eq!(rules[0].0, rules[0].2);
+    assert_eq!((rules[0].1 - rules[0].3).abs(), 300.0);
 }
 
 #[test]

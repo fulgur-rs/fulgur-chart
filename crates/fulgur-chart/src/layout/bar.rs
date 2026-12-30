@@ -1000,7 +1000,7 @@ pub(crate) fn for_each_vertical_bar_box(
         .map(|index| {
             let axis_frame = frame.for_value_axis(index);
             let is_log = spec.value_axis(index).scale_kind == crate::ir::ScaleKind::Logarithmic;
-            let base_v = 0.0_f64.clamp(axis_frame.ticks.min, axis_frame.ticks.max);
+            let base_v = super::common::clip_base_value(0.0, &axis_frame.ticks);
             let baseline_y = axis_frame.ys.map(base_v);
             (axis_frame, is_log, baseline_y)
         })
@@ -1119,7 +1119,7 @@ pub(crate) fn for_each_vertical_bar_box(
                 head_v += visual_offset;
                 let base = frame
                     .ys
-                    .map(super::common::clip_axis_value(base_v, &frame.ticks));
+                    .map(super::common::clip_base_value(base_v, &frame.ticks));
                 let head = frame
                     .ys
                     .map(super::common::clip_axis_value(head_v, &frame.ticks));
@@ -1889,6 +1889,7 @@ fn lay_out_horizontal(
                     .iter()
                     .map(|tick| tick.unix_millis as f64)
                     .collect(),
+                overflow: Default::default(),
             },
             Vec::new(),
         )
@@ -2389,7 +2390,7 @@ fn lay_out_horizontal(
     );
     let slots = super::common::BarSlots::of(spec);
 
-    let base_v = 0.0_f64.clamp(ticks.min, ticks.max);
+    let base_v = super::common::clip_base_value(0.0, &ticks);
     let baseline_x = xs.map(base_v);
 
     let value_stacked = matches!(
@@ -2580,7 +2581,7 @@ fn lay_out_horizontal(
                 };
                 base_v += visual_offset;
                 head_v += visual_offset;
-                let base = xs.map(super::common::clip_axis_value(base_v, &ticks));
+                let base = xs.map(super::common::clip_base_value(base_v, &ticks));
                 let head = xs.map(super::common::clip_axis_value(head_v, &ticks));
                 let based = ser.bar_geometry.and_then(|geometry| geometry.base);
                 let (base, head, visual_value) = if let Some(base_value) = based {
@@ -5798,6 +5799,7 @@ mod horizontal_axis_style_tests {
             max: 1.0,
             step: 0.0,
             ticks: vec![1e-15],
+            overflow: Default::default(),
         };
         let linear = parse(
             r#"{"type":"bar","data":{"labels":["A"],"datasets":[{"data":[1]}]},"options":{"indexAxis":"y"}}"#,

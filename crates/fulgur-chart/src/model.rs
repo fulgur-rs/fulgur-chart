@@ -841,6 +841,7 @@ fn compute_axes(spec: &ChartSpec, m: &TextMeasurer) -> Option<(AxisModel, AxisMo
                     max: hi,
                     step: 0.0,
                     ticks: ticks.iter().map(|tick| tick.unix_millis as f64).collect(),
+                    overflow: Default::default(),
                 };
                 let model = value_axis_model(&spec.x_axis, &nt, &ticks);
                 (nt, model)
@@ -1101,6 +1102,7 @@ fn apply_axis_values(model: &mut ChartModel, spec: &ChartSpec) {
             max,
             step: 0.0,
             ticks: Vec::new(),
+            overflow: Default::default(),
         };
         let Some(ticks) = crate::layout::vega_axes::ticks_of_values(axis_spec, &domain) else {
             continue;

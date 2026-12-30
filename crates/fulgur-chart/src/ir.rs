@@ -1294,6 +1294,8 @@ pub struct AxisTickOptions {
     /// Vega-Lite `axis` properties without a field of their own here. `None` leaves all of
     /// them at Vega's defaults.
     pub vega_look: Option<Box<VegaAxisLook>>,
+    /// The Vega-Lite `scale` properties that the spec sets, for scales that views share.
+    pub vega_scale: Option<Box<VegaScaleSpec>>,
     /// The parts of a Vega axis that the layout has put aside to draw around the view.
     pub(crate) vega_parts: Option<Box<VegaAxisParts>>,
 }
@@ -1486,12 +1488,40 @@ impl AxisTickOptions {
     }
 }
 
+/// The properties of a Vega-Lite position scale that a spec sets.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct VegaScaleSpec {
+    /// `domain`; the first number of a reversed one is the larger.
+    pub domain: Option<(f64, f64)>,
+    pub domain_min: Option<f64>,
+    pub domain_max: Option<f64>,
+    pub zero: Option<bool>,
+    pub nice: Option<VegaNice>,
+    /// `padding` of a continuous scale, in pixels.
+    pub padding: Option<f64>,
+    pub reverse: Option<bool>,
+}
+
+/// Vega-Lite `scale.nice`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum VegaNice {
+    Off,
+    /// Round the domain to the steps of about this many ticks.
+    Count(f64),
+}
+
 /// Vega's linear scale and axis ticks: d3's `nice` (about ten steps) rounds the domain,
 /// and the axis asks d3 for one tick per 40 px of the view.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct VegaTicks {
     /// Vega-Lite `scale.nice`: round an automatic domain outwards to tick steps.
     pub nice: bool,
+    /// The number of ticks that `nice` rounds for, in place of ten.
+    pub nice_count: Option<f64>,
+    /// The marks stack from zero, so their data always includes it.
+    pub from_zero: bool,
+    /// Pixels that the domain leaves free at both ends, before it is rounded.
+    pub padding: f64,
     /// The view's side along the axis in px, which Vega-Lite's default tick count
     /// (`ceil(side / 40)`) reads. `None` until the layout has resolved the plot area.
     pub extent: Option<f64>,
@@ -2524,6 +2554,9 @@ pub enum VegaRulePosition {
     /// The center of the plot area on an axis without an explicit position channel.
     FullAxisCenter,
     FullAxisEnd,
+    /// Zero on a quantitative axis, or the first value of a domain without it. It does not
+    /// count as data.
+    Baseline,
     Category(usize),
     Quantitative(f64),
     Temporal(i64),
@@ -3130,6 +3163,8 @@ pub struct ChartSpec {
     /// The image around a Vega-Lite unit view: the canvas is fitted to everything drawn and
     /// `padding` is added. `None` keeps the margins of the chart's own layout.
     pub view_frame: Option<ViewFrame>,
+    /// Vega-Lite `mark.clip`: cut the marks off at the edges of the view.
+    pub clip_marks: bool,
     /// データラベルを描画するか(frontend で解決済み)。
     pub data_labels: bool,
     /// 視覚トークンのテーマ(frontend で解決済み)。
@@ -3752,6 +3787,7 @@ mod radial_axis_tests {
             height: 400.0,
             size_mode: SizeMode::default(),
             view_frame: None,
+            clip_marks: false,
             data_labels: false,
             theme: Theme::default(),
             decimation: Decimation::default(),

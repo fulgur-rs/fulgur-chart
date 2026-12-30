@@ -69,6 +69,21 @@ pub struct NiceTicks {
     pub max: f64,
     pub step: f64,
     pub ticks: Vec<f64>,
+    /// What marks do with values outside the domain.
+    pub overflow: Overflow,
+}
+
+/// What marks do with values outside the domain of their scale.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Overflow {
+    /// They end at the edge of the plot (Chart.js).
+    #[default]
+    Cut,
+    /// They reach out of the view (Vega). Bars and areas that do not stack start at zero or,
+    /// if the domain leaves that out, at `base`, the domain's first value.
+    Shown { base: f64 },
+    /// Like `Shown`, with stacked bars and areas that start at zero wherever that is.
+    ShownFromZero,
 }
 
 fn expand_finite_degenerate_domain(value: f64) -> (f64, f64) {
@@ -143,6 +158,7 @@ pub fn nice_ticks(data_min: f64, data_max: f64, target_count: usize) -> NiceTick
         max: nice_max,
         step,
         ticks,
+        overflow: Default::default(),
     }
 }
 
@@ -160,11 +176,7 @@ pub fn configured_ticks(
     hard_max: Option<f64>,
 ) -> NiceTicks {
     if let Some(vega) = options.vega {
-        let hard_bounds = [hard_min, hard_max]
-            .into_iter()
-            .flatten()
-            .any(f64::is_finite);
-        return vega_ticks(data_min, data_max, options, vega, hard_bounds);
+        return vega_ticks(data_min, data_max, options, vega);
     }
     let requested_step = options
         .step_size
@@ -202,6 +214,7 @@ pub fn configured_ticks(
                 max,
                 step: base.step,
                 ticks: vec![max],
+                overflow: Default::default(),
             };
         }
         let span = max - min;
@@ -221,6 +234,7 @@ pub fn configured_ticks(
                 max,
                 step,
                 ticks,
+                overflow: Default::default(),
             };
         }
         return base;
@@ -397,6 +411,7 @@ fn configured_ticks_from_step(
         max,
         step: actual_step,
         ticks,
+        overflow: Default::default(),
     }
 }
 
@@ -916,6 +931,7 @@ pub(crate) fn log_axis_ticks_oriented(
                 max: log.max,
                 step: 0.0,
                 ticks: log.major,
+                overflow: Default::default(),
             },
             log.minor,
         );
@@ -945,6 +961,7 @@ pub(crate) fn log_axis_ticks_oriented(
             max: domain_max.max(last),
             step: chartjs_log_label_delta(&values).abs(),
             ticks: labeled,
+            overflow: Default::default(),
         },
         blank,
     )
@@ -1112,9 +1129,11 @@ pub(crate) fn vega_label_step(ticks: &NiceTicks, options: &AxisTickOptions) -> O
     })
 }
 
-/// d3-scale's linear `nice`: widen a domain to tick steps of about ten ticks.
-pub(crate) fn vega_nice_domain(min: f64, max: f64) -> (f64, f64) {
-    const NICE_COUNT: f64 = 10.0;
+/// The ticks that d3-scale's `nice` rounds for by default.
+const NICE_COUNT: f64 = 10.0;
+
+/// d3-scale's linear `nice`: widen a domain to tick steps of about `count` ticks.
+pub(crate) fn vega_nice_domain(min: f64, max: f64, count: f64) -> (f64, f64) {
     const MAX_ROUNDS: usize = 10;
     if !min.is_finite() || !max.is_finite() || min >= max {
         return (min, max);
@@ -1122,7 +1141,7 @@ pub(crate) fn vega_nice_domain(min: f64, max: f64) -> (f64, f64) {
     let (mut start, mut stop) = (min, max);
     let mut previous = None;
     for _ in 0..MAX_ROUNDS {
-        let Some((_, _, increment)) = d3_tick_spec(start, stop, NICE_COUNT) else {
+        let Some((_, _, increment)) = d3_tick_spec(start, stop, count) else {
             break;
         };
         if previous == Some(increment) {
@@ -1175,29 +1194,59 @@ fn d3_tick_step(span: f64, count: f64) -> f64 {
 /// Vega-Lite's default view side, for a chart whose plot area is not resolved yet.
 const DEFAULT_VEGA_EXTENT: f64 = 300.0;
 
+/// The domain of a linear Vega scale with its `padding` and `nice`, in this order.
+fn vega_scale_domain(min: f64, max: f64, vega: crate::ir::VegaTicks) -> (f64, f64) {
+    let (mut min, mut max) = (min, max);
+    let extent = vega.extent.unwrap_or(DEFAULT_VEGA_EXTENT);
+    // A view that is all padding has no scale to widen.
+    if vega.padding != 0.0 && extent > 2.0 * vega.padding {
+        let middle = min / 2.0 + max / 2.0;
+        let widening = extent / (extent - 2.0 * vega.padding);
+        let wide = (
+            middle + (min - middle) * widening,
+            middle + (max - middle) * widening,
+        );
+        if wide.0.is_finite() && wide.1.is_finite() && wide.0 < wide.1 {
+            (min, max) = wide;
+        }
+    }
+    if vega.nice {
+        (min, max) = vega_nice_domain(min, max, vega.nice_count.unwrap_or(NICE_COUNT));
+    }
+    (min, max)
+}
+
 /// The scale domain and axis ticks of a continuous Vega-Lite position axis.
 fn vega_ticks(
     data_min: f64,
     data_max: f64,
     options: &AxisTickOptions,
     vega: crate::ir::VegaTicks,
-    hard_bounds: bool,
 ) -> NiceTicks {
     let (min, max) = if data_max > data_min {
         (data_min, data_max)
     } else {
         expand_finite_degenerate_domain(data_min)
     };
-    let (min, max) = if vega.nice && !hard_bounds {
-        vega_nice_domain(min, max)
+    let (min, max) = vega_scale_domain(min, max, vega);
+    let flipped = options
+        .vega_scale
+        .as_ref()
+        .and_then(|scale| scale.domain)
+        .is_some_and(|(first, last)| first > last);
+    let overflow = if vega.from_zero {
+        Overflow::ShownFromZero
     } else {
-        (min, max)
+        Overflow::Shown {
+            base: if flipped { max } else { min },
+        }
     };
     let empty = NiceTicks {
         min,
         max,
         step: 0.0,
         ticks: Vec::new(),
+        overflow,
     };
     let bins = options.step_size;
     let count = vega_axis_tick_count(&empty, bins, vega, false);
@@ -1227,10 +1276,14 @@ fn vega_ticks(
             max,
             step,
             ticks,
+            overflow,
         };
     }
     let Some((first, last, increment)) = d3_tick_spec(min, max, count) else {
-        return bounded_ticks(min, max, 1);
+        return NiceTicks {
+            overflow,
+            ..bounded_ticks(min, max, 1)
+        };
     };
     let intervals = (last - first).clamp(0.0, MAX_TICK_INTERVALS as f64) as usize;
     let tick = |index: usize| {
@@ -1254,6 +1307,7 @@ fn vega_ticks(
         } else {
             (0..=intervals).map(tick).collect()
         },
+        overflow,
     }
 }
 
@@ -1409,6 +1463,7 @@ fn bounded_ticks(data_min: f64, data_max: f64, count: usize) -> NiceTicks {
         max,
         step,
         ticks,
+        overflow: Default::default(),
     }
 }
 
@@ -1818,18 +1873,27 @@ mod tests {
     fn vega_nice_domain_contains_the_data_despite_rounding() {
         // d3-scale returns 0.3..0.35, one unit in the last place below the maximum.
         let (min, max) = (0.30000000000000004, 0.35000000000000003);
-        assert_eq!(vega_nice_domain(min, max), (0.3, max));
+        assert_eq!(vega_nice_domain(min, max, NICE_COUNT), (0.3, max));
         let ticks = configured_ticks(min, max, &vega_options(true, 200.0), None, None);
         assert_eq!(ticks.ticks, vec![0.3, 0.31, 0.32, 0.33, 0.34, 0.35]);
     }
 
     #[test]
     fn vega_ticks_keep_a_fixed_domain() {
-        let fixed = configured_ticks(3.0, 97.0, &vega_options(true, 200.0), Some(3.0), Some(97.0));
+        let fixed = configured_ticks(
+            3.0,
+            97.0,
+            &vega_options(false, 200.0),
+            Some(3.0),
+            Some(97.0),
+        );
         assert_eq!((fixed.min, fixed.max), (3.0, 97.0));
         assert_eq!(fixed.ticks, vec![20.0, 40.0, 60.0, 80.0]);
         let not_nice = configured_ticks(3.0, 97.0, &vega_options(false, 200.0), None, None);
         assert_eq!(not_nice, fixed);
+        // An explicit `nice` widens an explicit domain too.
+        let nice = configured_ticks(3.0, 97.0, &vega_options(true, 200.0), Some(3.0), Some(97.0));
+        assert_eq!((nice.min, nice.max), (0.0, 100.0));
     }
 
     #[test]
