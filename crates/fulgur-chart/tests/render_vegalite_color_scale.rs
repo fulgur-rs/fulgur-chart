@@ -566,6 +566,14 @@ fn painted_values_outside_of_the_domain_need_one_order() {
     let mut grouped = bars(mixed.clone(), color.clone());
     grouped["encoding"]["xOffset"] = json!({"field": "s"});
     parse(&grouped);
+    // Numbers need no type to be the length of the bars.
+    let swapped = json!([["A", "p", 1], ["A", "q", 2], ["B", "p", 2], ["B", "q", 1]]);
+    let mut untyped = bars(swapped, color.clone());
+    untyped["encoding"]["y"] = json!({"field": "v"});
+    vegalite::parse_value(untyped, false).unwrap();
+    let mut unset = bars(mixed.clone(), color.clone());
+    unset["encoding"]["xOffset"] = json!(null);
+    error(&unset);
     let found = error(&bars(mixed, color));
     assert!(found.contains("encoding.color.condition"), "{found}");
 }

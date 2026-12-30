@@ -234,9 +234,9 @@ fn check_painted_ties(top: &Map<String, Value>, listed: &[String]) -> Result<(),
         let is_unstacked = |channel: &Value| {
             matches!(channel.get("stack"), Some(Value::Null | Value::Bool(false)))
         };
-        ["order", "xOffset", "yOffset"]
-            .iter()
-            .any(|key| encoding.contains_key(*key))
+        let is_ordered = encoding.get("order").is_some_and(|order| !order.is_null());
+        is_ordered
+            || field("xOffset").or(field("yOffset")).is_some()
             || ["x", "y"]
                 .iter()
                 .filter_map(|key| encoding.get(*key))
@@ -256,12 +256,28 @@ fn check_painted_ties(top: &Map<String, Value>, listed: &[String]) -> Result<(),
     let label = |row: &Value, field: &str| super::category_value(&row[field]);
     let listed: HashSet<&str> = listed.iter().map(String::as_str).collect();
     let mut places = HashMap::new();
-    // The channels that part the stacks, not the one along which they grow.
+    // The channels that part the stacks, not the one along which they grow. A field without a
+    // type holds numbers if all of its values are.
     let parts = |channel: &&str| {
-        let channel = encoding.and_then(|encoding| encoding.get(*channel));
-        channel.is_some_and(|channel| !holds_numbers(channel))
+        let Some(channel) = encoding.and_then(|encoding| encoding.get(*channel)) else {
+            return false;
+        };
+        let field = channel.get("field").and_then(Value::as_str);
+        let is_typed = channel.get("type").is_some_and(|kind| !kind.is_null());
+        !holds_numbers(channel)
+            && field.is_some_and(|field| {
+                is_typed
+                    || !rows
+                        .iter()
+                        .all(|row| row.get(field).is_some_and(Value::is_number))
+            })
     };
-    for position in ["x", "y"].into_iter().filter(parts).filter_map(field) {
+    let mut positions: Vec<&str> = ["x", "y"].into_iter().filter(parts).collect();
+    if positions.is_empty() {
+        // Bars between two axes of numbers grow along y.
+        positions.push("x");
+    }
+    for position in positions.into_iter().filter_map(field) {
         // The last new value of each stack, and all of its values.
         let mut stacks: HashMap<String, (usize, HashSet<usize>)> = HashMap::new();
         for row in rows {
