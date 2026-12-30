@@ -2926,6 +2926,17 @@ pub(in crate::frontend) fn parsed_leaf_domains(
             *domain = category_domain(explicit);
         }
     }
+    // All bins of a binned channel, also those that a part of a facet has no records in.
+    for (axis, domain) in [
+        (&spec.x_axis, &mut domains.x),
+        (&spec.y_axis, &mut domains.y),
+    ] {
+        if let Some((low, high)) = axis.ticks.vega.and_then(|vega| vega.bins)
+            && let Some(crate::ir::VegaScaleDomain::Numeric { min, max }) = domain
+        {
+            (*min, *max) = (min.min(low), max.max(high));
+        }
+    }
     // The data of stacked marks hold both of their ends.
     for (axis, domain) in [
         (&spec.x_axis, &mut domains.x),

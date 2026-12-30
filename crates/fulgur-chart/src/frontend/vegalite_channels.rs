@@ -630,6 +630,8 @@ pub(super) struct ScaleContext {
     pub(super) steps: (f64, f64),
     /// Whether the unit is a view of a composition.
     pub(super) composed: bool,
+    /// `config.scale.clamp`.
+    pub(super) clamp: bool,
 }
 
 /// Take the channels out of a unit whose records are the drawn ones, and evaluate them.
@@ -982,7 +984,7 @@ fn number_scale(
         domain,
         range,
         kind,
-        clamp: flag("clamp")?.unwrap_or(false),
+        clamp: flag("clamp")?.unwrap_or(context.clamp),
     }))
 }
 

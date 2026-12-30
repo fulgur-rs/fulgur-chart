@@ -104,6 +104,8 @@ struct ChannelDefaults {
     descending: bool,
     /// Whether a bar or an area stands on zero whatever `config.scale.zero` says.
     keeps_zero: bool,
+    /// The ends of the bins that `bin` cut the data into. A part of a facet may lack some.
+    bins: Option<(f64, f64)>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -196,7 +198,11 @@ impl PositionScales {
         scales.config = *config;
         scales.stacked = stacked_from_zero(top);
         let fills = matches!(super::read_mark_name(top), Some("bar" | "area"));
-        let is_path = matches!(super::read_mark_name(top), Some("area" | "line" | "trail"));
+        // The other marks can stand on dates as on categories, in this order.
+        let is_numeric = matches!(
+            super::read_mark_name(top),
+            Some("area" | "line" | "trail" | "text")
+        );
         scales.fills_bands = matches!(super::read_mark_name(top), Some("bar" | "rect"));
         let Some(Value::Object(encoding)) = top.get_mut("encoding") else {
             return Ok(scales);
@@ -205,9 +211,12 @@ impl PositionScales {
             ("x", &mut scales.x, &mut scales.x_defaults),
             ("y", &mut scales.y, &mut scales.y_defaults),
         ] {
-            let ranged = encoding
-                .get(&format!("{name}2"))
-                .is_some_and(|end| !end.is_null());
+            let end = encoding.get(&format!("{name}2"));
+            let ranged = end.is_some_and(|end| !end.is_null());
+            sides.bins = end
+                .and_then(Value::as_object)
+                .and_then(super::bin::derived_range)
+                .map(|(extent, _)| extent);
             let Some(channel) = encoding.get_mut(name).and_then(Value::as_object_mut) else {
                 continue;
             };
@@ -219,8 +228,7 @@ impl PositionScales {
                     channel.get("sort").and_then(Value::as_str)
             {
                 sides.descending = sort == "descending";
-                // Bars can stand on the dates as on categories, in this order.
-                if is_path || channel.contains_key("aggregate") || channel.contains_key("bin") {
+                if is_numeric || channel.contains_key("aggregate") || channel.contains_key("bin") {
                     channel.remove("sort");
                 }
             }
@@ -256,6 +264,9 @@ impl PositionScales {
                 vega.from_zero = numeric && self.stacked == Some(channel);
                 // Vega has ticks at the bins only, however far a scale reaches.
                 if vega.binned && axis.ticks.step_size.is_some() && vega.bins.is_none() {
+                    if let Some((low, high)) = defaults.bins {
+                        (axis.min, axis.max) = (Some(low), Some(high));
+                    }
                     vega.bins = axis.min.zip(axis.max);
                 }
             }

@@ -518,8 +518,10 @@ if it is a text, as in Vega-Lite. Only the `config` of the whole spec counts, no
 `barBandPaddingInner`, `tickBandPaddingInner` and `rectBandPaddingInner` for one kind of mark,
 `bandWithNestedOffsetPaddingInner` and `bandWithNestedOffsetPaddingOuter` for groups of an offset
 channel, `pointPadding`, `continuousPadding`, `zero`, `xReverse`, `clamp`, and `round` on discrete
-scales. The rest has no effect yet and is rejected in strict mode, except `invalid`.
-`sort: "descending"` on a quantitative or temporal `x` or `y` reverses the scale.
+scales. `clamp` also counts for the scales of sizes, opacities, and angles. The rest has no effect
+yet and is rejected in strict mode, except `invalid`.
+`sort: "descending"` on a quantitative or temporal `x` or `y` reverses the scale, except for box
+plots, error bars, and error bands, which reject it.
 
 ### Titles, padding, background, and description
 

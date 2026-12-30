@@ -275,3 +275,48 @@ fn what_config_scale_cannot_do_is_an_error() {
     let error = vegalite::parse(&with_config(&narrow, r#"{"clamp":true}"#), false).unwrap_err();
     assert!(error.contains("config.scale.clamp"), "{error}");
 }
+
+/// The bins of a facet come from all of its records, so each part has every tick.
+#[test]
+fn parts_of_a_facet_with_scales_of_their_own_know_all_bins() {
+    let ticks = |scale: &str| {
+        let json = format!(
+            r#"{{"mark":"bar","data":{{"values":[{{"v":10,"g":"u"}},{{"v":20,"g":"u"}},{{"v":32,"g":"v"}},{{"v":79,"g":"v"}}]}},"encoding":{{"x":{{"field":"v","type":"quantitative","bin":true{scale}}},"y":{{"aggregate":"count"}},"column":{{"field":"g","type":"nominal"}}}},"resolve":{{"scale":{{"x":"independent"}}}}}}"#
+        );
+        let svg = svg(&json);
+        ["10", "20", "30", "40", "50", "60", "70", "80"]
+            .map(|label| svg.matches(&format!(">{label}</text>")).count())
+    };
+    assert_eq!(ticks(""), [2; 8]);
+    assert_eq!(ticks(r#","scale":{"domainMin":0}"#), [2; 8]);
+    assert_eq!(
+        ticks(r#","scale":{"domain":[20,50]}"#),
+        [0, 2, 2, 2, 2, 0, 0, 0]
+    );
+}
+
+#[test]
+fn clamp_reaches_the_scales_of_sizes_and_opacities() {
+    for channel in ["size", "opacity"] {
+        let sized = |more: &str| {
+            let scale = format!(r#","{channel}":{{{B},"scale":{{"domain":[30,60]{more}}}}}"#);
+            view("circle", Q, B, &scale)
+        };
+        let clamped = sized(r#","clamp":true"#);
+        assert_ne!(svg(&sized("")), svg(&clamped));
+        assert_same(&with_config(&sized(""), r#"{"clamp":true}"#), &clamped);
+        let free = sized(r#","clamp":false"#);
+        assert_same(&with_config(&free, r#"{"clamp":true}"#), &sized(""));
+    }
+}
+
+#[test]
+fn descending_turns_the_scales_of_text() {
+    let text = r#","text":{"field":"a","type":"nominal"}"#;
+    let turned = |channel: &str| format!(r#"{channel},"sort":"descending""#);
+    let reversed = |channel: &str| format!(r#"{channel},"scale":{{"reverse":true}}"#);
+    assert_same(
+        &view("text", &turned(Q), &turned(B), text),
+        &view("text", &reversed(Q), &reversed(B), text),
+    );
+}

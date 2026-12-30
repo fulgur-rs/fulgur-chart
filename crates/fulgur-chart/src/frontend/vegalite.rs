@@ -597,6 +597,7 @@ fn parse_unit_value_without_arc_geometry(
             opacity_domain: scale_overrides.opacity_numeric_domain,
             steps: scale_overrides.steps.unwrap_or((20.0, 20.0)),
             composed: !leaf.is_empty(),
+            clamp: color_time_keys.scales.clamp(),
         };
         records = channels::take_channels(top, strict, &context)?;
     }

@@ -115,6 +115,11 @@ impl ScaleConfig {
         }
     }
 
+    /// Whether the scales of numbers, such as sizes, keep to their range.
+    pub(super) fn clamp(&self) -> bool {
+        self.clamp == Some(true)
+    }
+
     /// Whether marks other than bars and areas have the zero on their scale.
     pub(super) fn zero(&self) -> bool {
         self.zero != Some(false)
