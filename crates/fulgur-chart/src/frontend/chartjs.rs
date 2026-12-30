@@ -5853,6 +5853,8 @@ fn parse_chart(
     // Chart.js は order 昇順で凡例・tooltip の系列を並べ、同値では宣言順を使う。
     // 描画側はこの順序を逆にたどり、高い order を先に(背面へ)描く。
     // 非 mixed chart は追加の order 配列・並べ替え領域を確保しない。
+    // Each shown series' index in `data.datasets`, when `order` moved any.
+    let mut declaration_indices = Vec::new();
     let (series, hidden) = if let Some(orders) = dataset_orders {
         let mut ordered_series: Vec<(f64, usize, Series)> = series
             .into_iter()
@@ -5880,6 +5882,18 @@ fn parse_chart(
             .iter()
             .map(|(_, original_index, _)| hidden[*original_index])
             .collect::<Vec<_>>();
+        if ordered_series
+            .iter()
+            .enumerate()
+            .any(|(sorted_index, (_, original_index, _))| sorted_index != *original_index)
+        {
+            declaration_indices = ordered_series
+                .iter()
+                .zip(&sorted_hidden)
+                .filter(|(_, hidden)| !**hidden)
+                .map(|((_, original_index, _), _)| *original_index)
+                .collect();
+        }
         (
             ordered_series
                 .into_iter()
@@ -6391,6 +6405,7 @@ fn parse_chart(
         index_axes,
         layout_padding: layout_padding(raw.options.layout.as_ref()),
         chartjs_auto_padding: auto_padding(raw.options.layout.as_ref(), hidden_overflow),
+        chartjs_declaration_indices: declaration_indices,
         chartjs_canvas_fit: None,
         chartjs_annotations: Vec::new(),
     };
@@ -8220,6 +8235,7 @@ fn parse_treemap(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         value_axes: None,
         layout_padding: None,
         chartjs_auto_padding: None,
+        chartjs_declaration_indices: Vec::new(),
         chartjs_canvas_fit: None,
         index_axes: None,
         chartjs_annotations: Vec::new(),
@@ -8758,6 +8774,7 @@ fn parse_matrix(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         value_axes: None,
         layout_padding: layout_padding(raw.options.layout.as_ref()),
         chartjs_auto_padding: None,
+        chartjs_declaration_indices: Vec::new(),
         chartjs_canvas_fit: None,
         index_axes: None,
         chartjs_annotations: Vec::new(),
@@ -9139,6 +9156,7 @@ fn parse_sankey(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         value_axes: None,
         layout_padding: None,
         chartjs_auto_padding: None,
+        chartjs_declaration_indices: Vec::new(),
         chartjs_canvas_fit: None,
         index_axes: None,
         chartjs_annotations: Vec::new(),
@@ -9384,6 +9402,7 @@ fn parse_gauge(input: ChartJsInput<'_>, radial: bool) -> Result<ChartSpec, Strin
         value_axes: None,
         layout_padding: None,
         chartjs_auto_padding: None,
+        chartjs_declaration_indices: Vec::new(),
         chartjs_canvas_fit: None,
         index_axes: None,
         chartjs_annotations: Vec::new(),
@@ -9675,6 +9694,7 @@ fn parse_wordcloud(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         value_axes: None,
         layout_padding: None,
         chartjs_auto_padding: None,
+        chartjs_declaration_indices: Vec::new(),
         chartjs_canvas_fit: None,
         index_axes: None,
         chartjs_annotations: Vec::new(),

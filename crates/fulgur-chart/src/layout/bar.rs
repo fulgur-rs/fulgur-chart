@@ -931,6 +931,45 @@ fn carry_visual_value(positive: &mut f64, negative: &mut f64, value: f64, visual
     }
 }
 
+/// The values stacked so far in one stack at one category, as `(series, raw, visual)`.
+/// Chart.js updates controllers in declaration order, so `applyStack` sees the
+/// `minBarLength` visual value of an earlier dataset only when it was declared earlier
+/// ([`ChartSpec::declared_before`]); otherwise it still sees the raw value.
+#[derive(Clone, Default)]
+struct StackSeen(Vec<(usize, f64, f64)>);
+
+impl StackSeen {
+    fn push(&mut self, series: usize, raw: f64, visual: f64) {
+        self.0.push((series, raw, visual));
+    }
+
+    /// The `(positive, negative)` growth of earlier visual values that series `later`
+    /// does not see yet: take it off visual offsets that carry every earlier growth.
+    fn unseen_growth(&self, spec: &ChartSpec, later: usize) -> (f64, f64) {
+        let (mut positive, mut negative) = (0.0, 0.0);
+        for &(earlier, raw, visual) in &self.0 {
+            if !spec.declared_before(earlier, later) {
+                carry_visual_value(&mut positive, &mut negative, raw, visual);
+            }
+        }
+        (positive, negative)
+    }
+
+    /// Where Chart.js `applyStack(0)` starts a zero value of series `later`.
+    fn zero_start(&self, spec: &ChartSpec, later: usize) -> f64 {
+        let mut sum = 0.0;
+        for &(earlier, raw, visual) in &self.0 {
+            let value = if spec.declared_before(earlier, later) {
+                visual
+            } else {
+                raw
+            };
+            super::mixed::push_stack(&mut sum, value);
+        }
+        sum
+    }
+}
+
 struct StackedMinBarLength<'a> {
     minimum: Option<f64>,
     positive_direction: f64,
@@ -1030,7 +1069,7 @@ pub(crate) fn for_each_vertical_bar_box(
             // Where a zero bar starts per stack, raw and visual: Chart.js `applyStack(0)`
             // folds the earlier values in dataset order, so keep that fold as it goes.
             let mut zero_raw = vec![0.0_f64; stack_group_count];
-            let mut zero_visual = vec![0.0_f64; stack_group_count];
+            let mut seen = vec![StackSeen::default(); stack_group_count];
             for (sidx, ser) in spec.series.iter().enumerate() {
                 let (frame, is_log, _) = {
                     let (axis_frame, is_log, baseline_y) =
@@ -1051,15 +1090,16 @@ pub(crate) fn for_each_vertical_bar_box(
                     // A floating bar stacks its end like any bar; it floats `[start, end]`
                     // above the earlier bars' visual ends (Chart.js `applyStack` reads
                     // `_visualValues`), and never enlarges them itself (`!floating`).
+                    let unseen = seen[stack_group].unseen_growth(spec, sidx);
                     let offset = if v > 0.0 {
-                        pos_acc[stack_group] + pos_visual_offsets[stack_group]
+                        pos_acc[stack_group] + pos_visual_offsets[stack_group] - unseen.0
                     } else if v < 0.0 {
-                        neg_acc[stack_group] + neg_visual_offsets[stack_group]
+                        neg_acc[stack_group] + neg_visual_offsets[stack_group] - unseen.1
                     } else {
-                        zero_visual[stack_group]
+                        seen[stack_group].zero_start(spec, sidx)
                     };
                     super::mixed::push_stack(&mut zero_raw[stack_group], v);
-                    super::mixed::push_stack(&mut zero_visual[stack_group], v);
+                    seen[stack_group].push(sidx, v, v);
                     if v > 0.0 {
                         pos_acc[stack_group] += v;
                     } else {
@@ -1098,7 +1138,7 @@ pub(crate) fn for_each_vertical_bar_box(
                     neg_acc[stack_group] += v;
                     (neg_acc[stack_group], hi)
                 } else {
-                    let start = zero_visual[stack_group];
+                    let start = seen[stack_group].zero_start(spec, sidx);
                     (start, start)
                 };
                 let (visible_start, visible_end) = if v == 0.0 {
@@ -1108,10 +1148,11 @@ pub(crate) fn for_each_vertical_bar_box(
                     (v0, v1)
                 };
                 let (mut base_v, mut head_v) = if v > 0.0 { (v0, v1) } else { (v1, v0) };
+                let unseen = seen[stack_group].unseen_growth(spec, sidx);
                 let visual_offset = if v > 0.0 {
-                    pos_visual_offsets[stack_group]
+                    pos_visual_offsets[stack_group] - unseen.0
                 } else if v < 0.0 {
-                    neg_visual_offsets[stack_group]
+                    neg_visual_offsets[stack_group] - unseen.1
                 } else {
                     0.0
                 };
@@ -1169,7 +1210,7 @@ pub(crate) fn for_each_vertical_bar_box(
                     visual_value,
                 );
                 super::mixed::push_stack(&mut zero_raw[stack_group], v);
-                super::mixed::push_stack(&mut zero_visual[stack_group], visual_value);
+                seen[stack_group].push(sidx, v, visual_value);
                 let y_top = base.min(head);
                 let h = (head - base).abs();
                 emit(BarBox {
@@ -2619,7 +2660,7 @@ fn lay_out_horizontal(
             // folds the earlier values in dataset order, so keep that fold as it goes. A
             // nonzero `applyStack(v)` sums the earlier visual values of v's sign.
             let mut zero_raw = vec![0.0_f64; stack_group_count];
-            let mut zero_visual = vec![0.0_f64; stack_group_count];
+            let mut seen = vec![StackSeen::default(); stack_group_count];
             let mut visual_sums = vec![(0.0_f64, 0.0_f64); stack_group_count];
             for (series_index, ser) in spec.series.iter().enumerate() {
                 let (xs, ticks, _) = scale_of(ser);
@@ -2635,7 +2676,7 @@ fn lay_out_horizontal(
                 if !is_bar(ser) {
                     add_visual_sum(&mut visual_sums[stack_group], v);
                     super::mixed::push_stack(&mut zero_raw[stack_group], v);
-                    super::mixed::push_stack(&mut zero_visual[stack_group], v);
+                    seen[stack_group].push(series_index, v, v);
                     // A line sharing the stack key still adds to the sums (Chart.js
                     // `applyStack` reads every dataset of the stack); it just draws no bar.
                     if v > 0.0 {
@@ -2653,12 +2694,13 @@ fn lay_out_horizontal(
                     // above the earlier bars' visual ends (Chart.js `applyStack` reads
                     // `_visualValues`), and never enlarges them itself (`!floating`).
                     let (positive, negative) = visual_sums[stack_group];
+                    let unseen = seen[stack_group].unseen_growth(spec, series_index);
                     let offset = if v > 0.0 {
-                        positive
+                        positive - unseen.0
                     } else if v < 0.0 {
-                        negative
+                        negative - unseen.1
                     } else {
-                        zero_visual[stack_group]
+                        seen[stack_group].zero_start(spec, series_index)
                     };
                     if v > 0.0 {
                         pos_acc[stack_group] += v;
@@ -2680,7 +2722,7 @@ fn lay_out_horizontal(
                     }
                     add_visual_sum(&mut visual_sums[stack_group], v);
                     super::mixed::push_stack(&mut zero_raw[stack_group], v);
-                    super::mixed::push_stack(&mut zero_visual[stack_group], v);
+                    seen[stack_group].push(series_index, v, v);
                     stacked_segments.push(StackedHorizontalSegment {
                         series_index,
                         stack_group,
@@ -2705,7 +2747,7 @@ fn lay_out_horizontal(
                     neg_acc[stack_group] += v;
                     (neg_acc[stack_group], hi)
                 } else {
-                    let start = zero_visual[stack_group];
+                    let start = seen[stack_group].zero_start(spec, series_index);
                     (start, start)
                 };
                 let (visible_start, visible_end) = if v == 0.0 {
@@ -2715,10 +2757,11 @@ fn lay_out_horizontal(
                     (v0, v1)
                 };
                 let (mut base_v, mut head_v) = if v > 0.0 { (v0, v1) } else { (v1, v0) };
+                let unseen = seen[stack_group].unseen_growth(spec, series_index);
                 let visual_offset = if v > 0.0 {
-                    pos_visual_offsets[stack_group]
+                    pos_visual_offsets[stack_group] - unseen.0
                 } else if v < 0.0 {
-                    neg_visual_offsets[stack_group]
+                    neg_visual_offsets[stack_group] - unseen.1
                 } else {
                     0.0
                 };
@@ -2772,7 +2815,7 @@ fn lay_out_horizontal(
                 }
                 add_visual_sum(&mut visual_sums[stack_group], visual_value);
                 super::mixed::push_stack(&mut zero_raw[stack_group], v);
-                super::mixed::push_stack(&mut zero_visual[stack_group], visual_value);
+                seen[stack_group].push(series_index, v, visual_value);
                 let x = base.min(head);
                 let w = (head - base).abs();
                 stacked_segments.push(StackedHorizontalSegment {

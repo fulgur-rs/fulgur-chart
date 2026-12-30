@@ -3278,6 +3278,11 @@ pub struct ChartSpec {
     /// dataset overflow (`getMaxOverflow`) from each edge of the chart. `None` keeps no
     /// such room.
     pub chartjs_auto_padding: Option<ChartJsAutoPadding>,
+    /// Each series' index in Chart.js `data.datasets`, where dataset `order` sorted the
+    /// series. Empty when the series keep their declaration order. Chart.js updates
+    /// controllers in declaration order, so a stacked dataset sees the `minBarLength`
+    /// visual value only of bars declared before it ([`ChartSpec::declared_before`]).
+    pub chartjs_declaration_indices: Vec<usize>,
     /// Chart.js `maintainAspectRatio` sizing: the container the chart is fitted into.
     /// `None` uses `width` / `height` as they are.
     pub chartjs_canvas_fit: Option<ChartJsCanvasFit>,
@@ -3530,6 +3535,18 @@ impl ChartSpec {
                 .get(k - 1)
                 .map_or(&self.y_axis, |extra| &extra.axis),
         }
+    }
+
+    /// Whether Chart.js declared series `earlier` before series `later` in `data.datasets`
+    /// (see [`ChartSpec::chartjs_declaration_indices`]).
+    pub fn declared_before(&self, earlier: usize, later: usize) -> bool {
+        let index = |series: usize| {
+            self.chartjs_declaration_indices
+                .get(series)
+                .copied()
+                .unwrap_or(series)
+        };
+        index(earlier) < index(later)
     }
 
     /// Whether `series` accumulates onto the other series of its stack: the chart-wide
@@ -3891,6 +3908,7 @@ mod radial_axis_tests {
             value_axes: None,
             layout_padding: None,
             chartjs_auto_padding: None,
+            chartjs_declaration_indices: Vec::new(),
             chartjs_canvas_fit: None,
             index_axes: None,
             chartjs_annotations: Vec::new(),
