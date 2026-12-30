@@ -3066,6 +3066,7 @@ fn build_categorical(
                 std::mem::take(&mut paths[series_index]),
                 categories.len(),
                 fill_absent,
+                path_order.is_some(),
             )
         };
         let color = palette_pick(
@@ -3105,7 +3106,7 @@ fn build_categorical(
         });
         if let Some(series) = series.last_mut() {
             crate::layout::common::set_absent_categories(series, vertices.absent);
-            path::set_row_categories(series, vertices.row_categories);
+            path::set_row_categories(series, vertices.row_categories, vertices.ordered);
         }
         size_values.push(vertices.sizes);
     }
@@ -3420,7 +3421,7 @@ fn build_temporal_line_with_overrides(
                 size,
             })
             .collect();
-        let vertices = path::path_vertices(rows, domain.len(), fill_absent);
+        let vertices = path::path_vertices(rows, domain.len(), fill_absent, path_order.is_some());
         let color = palette_pick(
             &theme.palette,
             category_palette_index(&name, palette_index, color_palette_domain),
@@ -3458,7 +3459,7 @@ fn build_temporal_line_with_overrides(
         });
         if let Some(series) = series.last_mut() {
             crate::layout::common::set_absent_categories(series, vertices.absent);
-            path::set_row_categories(series, vertices.row_categories);
+            path::set_row_categories(series, vertices.row_categories, vertices.ordered);
         }
         trail_size_values.push(vertices.sizes);
     }

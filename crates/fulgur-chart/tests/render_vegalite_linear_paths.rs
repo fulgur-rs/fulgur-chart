@@ -311,6 +311,71 @@ fn a_shared_domain_keeps_the_order_of_the_path() {
 }
 
 #[test]
+fn an_order_along_the_own_domain_survives_another_shared_one() {
+    let line = json!({
+        "data": {"values": [
+            {"t": "c", "b": 2, "o": 1}, {"t": "b", "b": 1, "o": 2}, {"t": "d", "b": 3, "o": 3}
+        ]},
+        "mark": "line",
+        "encoding": {
+            "x": {"field": "t", "type": "nominal", "sort": null},
+            "y": {"field": "b", "type": QUANTITATIVE},
+            "order": {"field": "o"}
+        }
+    });
+    let points = json!({
+        "data": {"values": [
+            {"t": "a", "b": 1}, {"t": "b", "b": 1}, {"t": "c", "b": 1}, {"t": "d", "b": 1}
+        ]},
+        "mark": "point",
+        "encoding": {
+            "x": {"field": "t", "type": "nominal"},
+            "y": {"field": "b", "type": QUANTITATIVE}
+        }
+    });
+    let spec = vegalite::parse_value(json!({"layer": [line, points]}), false).unwrap();
+    let ys: Vec<f64> = paths(&spec)[0].iter().map(|point| point.1).collect();
+    assert_eq!(ys, [100.0, 200.0, 0.0]);
+}
+
+#[test]
+fn composed_views_show_all_the_bins() {
+    let view = json!({
+        "mark": "line",
+        "encoding": {
+            "x": {"field": "a", "bin": true, "type": QUANTITATIVE},
+            "y": {"field": "b", "aggregate": "mean", "type": QUANTITATIVE}
+        }
+    });
+    for key in ["hconcat", "layer"] {
+        let mut spec = json!({"data": {"values": rows()}});
+        spec[key] = json!([view]);
+        let texts = texts(&vegalite::parse_value(spec, true).unwrap());
+        assert_eq!((&*texts[0], &*texts[6]), ("−2.0", "10.0"), "{key}");
+    }
+}
+
+#[test]
+fn a_record_without_a_bin_is_left_out() {
+    for mark in ["line", "area", "trail"] {
+        let bin = json!({"field": "a", "bin": true, "type": QUANTITATIVE});
+        let mut spec = unit(json!(mark), json!({"x": bin}));
+        spec["data"]["values"][1]["a"] = Value::Null;
+        assert_eq!(parse(spec).series[0].values, [5.0, 3.0, 1.0, 3.0], "{mark}");
+    }
+    // Bins cut beforehand.
+    let mut spec = unit(
+        json!("line"),
+        json!({"x": {"field": "a", "bin": "binned", "type": QUANTITATIVE}, "x2": {"field": "e"}}),
+    );
+    spec["data"]["values"] = json!([{"a": 0, "e": 2, "b": 1}, {"a": 2, "e": 4, "b": 3}]);
+    let XPositions::Linear { values } = parse(spec).x_positions else {
+        panic!("not linear");
+    };
+    assert_eq!(values, [1.0, 3.0]);
+}
+
+#[test]
 fn layers_share_the_numbers_of_x() {
     let encoding = |field: &str| {
         json!({
@@ -342,10 +407,17 @@ fn what_cannot_be_drawn_is_an_error() {
         "field t must be a finite number"
     );
     let horizontal = json!({"type": "line", "orient": "horizontal"});
-    assert!(error(unit(horizontal.clone(), json!({}))).starts_with("mark.orient "));
-    // Only the aggregated y counts then.
     let mean = json!({"y": {"field": "b", "aggregate": "mean"}});
-    vegalite::parse_value(unit(horizontal, mean), false).unwrap();
+    for encoding in [json!({}), mean] {
+        assert!(error(unit(horizontal.clone(), encoding)).starts_with("mark.orient "));
+    }
+    let x = |key: &str, value: Value| {
+        let mut spec = unit(json!("line"), json!({}));
+        spec["encoding"]["x"][key] = value;
+        error(spec)
+    };
+    assert!(x("timeUnit", json!("month")).starts_with("encoding.x.timeUnit "));
+    assert!(x("sort", json!("descending")).starts_with("encoding.x.sort "));
 
     for (order, expected) in [
         (json!([{"field": "o"}]), "encoding.order must be an object"),
@@ -354,6 +426,9 @@ fn what_cannot_be_drawn_is_an_error() {
             "encoding.order.sort must be",
         ),
         (json!({"sort": "ascending"}), "encoding.order.field must be"),
+        (json!({"field": "o.q"}), "encoding.order.field o.q is not"),
+        (json!({"field": "o", "type": "foo"}), "encoding.order.type "),
+        (json!({"value": 3}), "encoding.order.value must be"),
     ] {
         let error = error(unit(json!("line"), json!({"order": order})));
         assert!(error.starts_with(expected), "{error}");

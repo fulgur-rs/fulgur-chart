@@ -199,9 +199,15 @@ pub(super) fn apply_encoding_aggregate(
     // 後段の描画が区別しないチャネルで group-by すると、集計済みの値がそこで再び
     // 合算されて誤った値になる。そうしたチャネルの field は黙って描かずに拒否する。
     let group_channels = renderer_group_channels(mark, encoding);
+    // Only the bins on x have an end that a path reads.
+    let is_path = matches!(mark, "line" | "area" | "trail");
+    let x_is_binned = encoding
+        .get("x")
+        .and_then(|x| x.get("bin"))
+        .is_some_and(|bin| bin == "binned");
     for (name, channel) in encoding {
         if measures.iter().any(|measure| &measure.channel == name)
-            || group_channels.contains(&name.as_str())
+            || group_channels.contains(&name.as_str()) && !(name == "x2" && is_path && !x_is_binned)
         {
             continue;
         }
@@ -213,6 +219,14 @@ pub(super) fn apply_encoding_aggregate(
             }),
             _ => false,
         };
+        // An order along x is the usual one.
+        let along_x = || {
+            let x = encoding.get("x").and_then(|x| x.get("field"));
+            x.is_some() && channel.get("field") == x
+        };
+        if is_path && name == "order" && along_x() {
+            continue;
+        }
         if has_field {
             return Err(format!(
                 "encoding.{name}.field cannot be combined with aggregate on {mark} marks"

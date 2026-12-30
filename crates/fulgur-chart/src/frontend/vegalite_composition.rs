@@ -2662,7 +2662,14 @@ fn parsed_leaf_domains(spec: &crate::ir::ChartSpec) -> crate::ir::VegaLeafScaleD
         domains.x = temporal_domain(unix_millis.iter().copied());
     }
     if let XPositions::Linear { values } = &spec.x_positions {
-        domains.x = numeric_domain(values.iter().copied());
+        domains.x = numeric_domain(
+            values
+                .iter()
+                .copied()
+                // The bins of a binned axis reach past their middles.
+                .chain(spec.x_axis.min)
+                .chain(spec.x_axis.max),
+        );
     }
     match &spec.kind {
         ChartKind::VegaRect {

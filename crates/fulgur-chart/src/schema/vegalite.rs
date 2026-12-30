@@ -5073,6 +5073,9 @@ pub struct VlStrokeDashValueDef {
 #[serde(deny_unknown_fields)]
 pub struct VlTemporalLineEncoding {
     pub x: VlTemporalXChannel,
+    /// The ends of the bins of `x` with `bin: "binned"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x2: Option<VlErrorAxisChannel>,
     pub y: VlMeasure<VlTemporalYChannel, VlTemporalCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<VlFieldOrValue<VlTemporalColorChannel, VlColorValueDef>>,
@@ -5132,10 +5135,17 @@ pub enum VlStackMode {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 /// The continuous x of a line, area or trail: dates or numbers.
-// Time scales take no `scale` and no bins yet.
+// Time scales take no `scale` and no bins yet, bins no `scale`, and numbers no `timeUnit`.
 #[schemars(extend(
     "if" = {"properties": {"type": {"const": "temporal"}}},
-    "then" = {"properties": {"scale": {"type": "null"}, "bin": {"enum": [null, false]}}}
+    "then" = {"properties": {"scale": {"type": "null"}, "bin": {"enum": [null, false]}}},
+    "else" = {
+        "properties": {"timeUnit": {"type": "null"}},
+        "anyOf": [
+            {"properties": {"bin": {"enum": [null, false]}}},
+            {"properties": {"scale": {"type": "null"}}}
+        ]
+    }
 ))]
 pub struct VlTemporalXChannel {
     pub field: String,
@@ -5353,6 +5363,9 @@ pub struct VlTemporalTrailSpec {
 #[serde(deny_unknown_fields)]
 pub struct VlTemporalTrailEncoding {
     pub x: VlTemporalXChannel,
+    /// The ends of the bins of `x` with `bin: "binned"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x2: Option<VlErrorAxisChannel>,
     pub y: VlMeasure<VlTemporalYChannel, VlTemporalCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<VlFieldOrValue<VlTemporalColorChannel, VlColorValueDef>>,
@@ -5602,6 +5615,9 @@ pub struct VlTemporalAreaSpec {
 #[serde(deny_unknown_fields)]
 pub struct VlTemporalAreaEncoding {
     pub x: VlTemporalXChannel,
+    /// The ends of the bins of `x` with `bin: "binned"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x2: Option<VlErrorAxisChannel>,
     pub y: VlMeasure<VlTemporalAreaYChannel, VlTemporalAreaCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<VlFieldOrValue<VlTemporalColorChannel, VlColorValueDef>>,

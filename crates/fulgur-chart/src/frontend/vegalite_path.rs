@@ -91,7 +91,11 @@ impl PathOrder {
         if let Some(value) = definition.get("value") {
             super::check_object(definition, &["value"], "encoding.order")?;
             // Vega-Lite's way to ask for the order of the data.
-            let data_order = matches!(value, Value::Null | Value::Bool(false));
+            let data_order = match value {
+                Value::Null | Value::Bool(false) => true,
+                Value::Bool(true) => false,
+                _ => return Err("encoding.order.value must be null or a boolean".into()),
+            };
             return Ok(data_order.then(|| Self {
                 ranks: (0..records.len()).collect(),
             }));
@@ -119,7 +123,22 @@ impl PathOrder {
                 return Err("encoding.order.sort must be \"ascending\" or \"descending\"".into());
             }
         };
-        let temporal = definition.get("type").and_then(Value::as_str) == Some("temporal");
+        if super::missing::is_unknown_field(records, field) {
+            return Err(format!(
+                "encoding.order.field {} is not in the data",
+                bounded_error_fragment(field)
+            ));
+        }
+        let temporal = match definition.get("type") {
+            None | Some(Value::Null) => false,
+            Some(Value::String(kind)) if kind == "temporal" => true,
+            Some(Value::String(kind))
+                if matches!(kind.as_str(), "nominal" | "ordinal" | "quantitative") =>
+            {
+                false
+            }
+            Some(_) => return Err("encoding.order.type is not a type of Vega-Lite".into()),
+        };
         let keys = OrderKeys::of(field, temporal, records)?;
         let mut order: Vec<usize> = (0..records.len()).collect();
         // Stable: ties stay in data order.
@@ -213,6 +232,8 @@ pub(super) struct PathVertices {
     pub absent: Vec<bool>,
     /// Category of each vertex, or empty when `values` holds one entry per category.
     pub row_categories: Vec<usize>,
+    /// The rows came with an order of their own.
+    pub ordered: bool,
 }
 
 /// Order the records of a path. The categories without a record become zeros if
@@ -221,18 +242,21 @@ pub(super) fn path_vertices(
     mut rows: Vec<PathRow>,
     category_count: usize,
     fill_absent: bool,
+    ordered: bool,
 ) -> PathVertices {
     // Stable: records of one category keep the data order.
     rows.sort_by_key(|row| (row.rank, row.category));
-    if rows
-        .windows(2)
-        .all(|pair| pair[0].category < pair[1].category)
+    if !ordered
+        && rows
+            .windows(2)
+            .all(|pair| pair[0].category < pair[1].category)
     {
         let mut vertices = PathVertices {
             values: vec![if fill_absent { 0.0 } else { f64::NAN }; category_count],
             sizes: vec![f64::NAN; category_count],
             absent: vec![true; category_count],
             row_categories: Vec::new(),
+            ordered,
         };
         for row in rows {
             vertices.values[row.category] = row.value;
@@ -269,12 +293,15 @@ pub(super) fn path_vertices(
         sizes: rows.iter().map(|(row, _)| row.size).collect(),
         absent: rows.iter().map(|(_, absent)| *absent).collect(),
         row_categories: rows.iter().map(|(row, _)| row.category).collect(),
+        ordered,
     }
 }
 
-/// Record that `series` has several vertices in some category.
-pub(super) fn set_row_categories(series: &mut crate::ir::Series, rows: Vec<usize>) {
+/// Record that `series` has several vertices in some category, or an order of its own.
+pub(super) fn set_row_categories(series: &mut crate::ir::Series, rows: Vec<usize>, ordered: bool) {
     if !rows.is_empty() {
-        crate::layout::common::line_style(series).row_categories = rows;
+        let style = crate::layout::common::line_style(series);
+        style.row_categories = rows;
+        style.ordered = ordered;
     }
 }

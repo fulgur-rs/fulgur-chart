@@ -247,22 +247,30 @@ fn check_unit(
         return Ok(());
     }
 
-    // Two numeric positions leave the direction of a path to `orient`, unless only y is
-    // aggregated.
-    let says = |channel, key: &str| encoding.object(channel).and_then(|main| main.get(key));
+    let says = |key: &str| encoding.object("x").and_then(|x| x.get(key));
     if matches!(mark, "line" | "area" | "trail")
-        && object
-            .get("mark")
-            .and_then(|mark| mark.get("orient"))
-            .and_then(Value::as_str)
-            == Some("horizontal")
-        && says("x", "type").and_then(Value::as_str) == Some("quantitative")
-        && says("y", "aggregate").is_none_or(Value::is_null)
+        && says("type").and_then(Value::as_str) == Some("quantitative")
     {
-        return Err((
-            "mark.orient".into(),
-            format!("\"horizontal\" is not supported on {mark} marks yet"),
-        ));
+        // Two numeric positions leave the direction of a path to `orient`.
+        let orient = object.get("mark").and_then(|mark| mark.get("orient"));
+        if orient.and_then(Value::as_str) == Some("horizontal") {
+            return Err((
+                "mark.orient".into(),
+                format!("\"horizontal\" is not supported on {mark} marks yet"),
+            ));
+        }
+        if says("timeUnit").is_some_and(|unit| !unit.is_null()) {
+            return Err((
+                "encoding.x.timeUnit".into(),
+                format!("on a quantitative axis is not supported on {mark} marks yet"),
+            ));
+        }
+        if says("sort").is_some_and(|sort| !sort.is_null() && sort != "ascending") {
+            return Err((
+                "encoding.x.sort".into(),
+                format!("on a quantitative axis is not supported on {mark} marks yet"),
+            ));
+        }
     }
 
     let color_is_overridden = color_is_overridden(object, encoding);

@@ -7401,6 +7401,17 @@
         "x": {
           "$ref": "#/$defs/VlTemporalXChannel"
         },
+        "x2": {
+          "description": "The ends of the bins of `x` with `bin: \"binned\"`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlErrorAxisChannel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "y": {
           "$ref": "#/$defs/VlMeasure2"
         },
@@ -7568,6 +7579,32 @@
             ]
           }
         }
+      },
+      "else": {
+        "properties": {
+          "timeUnit": {
+            "type": "null"
+          }
+        },
+        "anyOf": [
+          {
+            "properties": {
+              "bin": {
+                "enum": [
+                  null,
+                  false
+                ]
+              }
+            }
+          },
+          {
+            "properties": {
+              "scale": {
+                "type": "null"
+              }
+            }
+          }
+        ]
       }
     },
     "VlContinuousType": {
@@ -8803,6 +8840,17 @@
         "x": {
           "$ref": "#/$defs/VlTemporalXChannel"
         },
+        "x2": {
+          "description": "The ends of the bins of `x` with `bin: \"binned\"`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlErrorAxisChannel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "y": {
           "$ref": "#/$defs/VlMeasure2"
         },
@@ -9560,6 +9608,17 @@
       "properties": {
         "x": {
           "$ref": "#/$defs/VlTemporalXChannel"
+        },
+        "x2": {
+          "description": "The ends of the bins of `x` with `bin: \"binned\"`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlErrorAxisChannel"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "y": {
           "$ref": "#/$defs/VlMeasure4"

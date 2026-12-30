@@ -659,7 +659,11 @@ fn remap_path_rows(series: &mut crate::ir::Series, positions: &[Option<usize>]) 
         })
         .collect();
     // An `encoding.order` wins over the order of the domain.
-    if series.row_categories().is_some_and(|rows| rows.is_sorted()) {
+    if series
+        .line_style
+        .as_deref()
+        .is_none_or(|style| !style.ordered)
+    {
         rows.sort_by_key(|&(category, _)| category);
     }
     series.values = rows
