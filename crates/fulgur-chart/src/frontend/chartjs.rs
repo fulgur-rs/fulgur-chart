@@ -5967,7 +5967,12 @@ fn parse_chart(
             .collect();
         let scales = annotation::Scales {
             horizontal,
-            index_id: if horizontal { "y" } else { "x" },
+            // Without a scale `x`, the first declared x scale is the index scale.
+            index_id: if horizontal {
+                "y"
+            } else {
+                index_scales.primary.as_str()
+            },
             index,
             value_ids,
             values,
@@ -11508,6 +11513,26 @@ mod tests {
                     && axes.dataset_scale_count == 1
                     && axes.slot_stacked == [None])
         );
+    }
+
+    #[test]
+    fn annotations_find_a_first_declared_x_scale_by_its_id() {
+        let spec = parse(
+            r#"{"type":"line","data":{"labels":["A","B"],"datasets":[{"data":[1,2],"xAxisID":"x2"}]},
+              "options":{"scales":{"x2":{"axis":"x"}},
+                "plugins":{"annotation":{"annotations":{"l":{"type":"line","scaleID":"x2","value":"B"}}}}}}"#,
+            true,
+        )
+        .expect("annotation on x2");
+        let annotation = &spec.chartjs_annotations[0];
+        assert!(matches!(
+            annotation.shape,
+            crate::ir::AnnotationShape::Line {
+                scale: Some(crate::ir::AnnotationAxis::Index),
+                value: Some(value),
+                ..
+            } if value == 1.0
+        ));
     }
 
     #[test]
