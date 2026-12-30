@@ -559,3 +559,36 @@ fn a_radial_grace_of_the_wrong_type_is_a_strict_error_and_ignored_otherwise() {
         );
     }
 }
+
+#[test]
+fn a_radial_grace_of_the_wrong_type_keeps_the_other_scale_keys() {
+    let spec = |grace: &str| {
+        format!(
+            r#"{{"type":"radar","data":{{"labels":["a","b","c"],"datasets":[{{"data":[3,7,12]}}]}},
+            "options":{{"scales":{{"r":{{"min":0,"max":100,"grace":{grace}}}}}}}}}"#
+        )
+    };
+    let bounded = render(
+        r#"{"type":"radar","data":{"labels":["a","b","c"],"datasets":[{"data":[3,7,12]}]},
+        "options":{"scales":{"r":{"min":0,"max":100}}}}"#,
+    );
+    assert_eq!(render(&spec("{}")), bounded);
+    assert!(chartjs::parse(&spec("{}"), true).is_err());
+}
+
+#[test]
+fn a_single_radial_tick_keeps_the_ungraced_range() {
+    // Chart.js 4.6.2: `ticks.count: 1` generates one NaN tick, so the scale keeps the data
+    // range 13..37 that grace never touched.
+    let render_with = |scale: &str| {
+        render(&format!(
+            r#"{{"type":"radar","data":{{"labels":["a","b","c"],"datasets":[{{"data":[13,37,20]}}]}},
+            "options":{{"scales":{{"r":{scale}}}}}}}"#
+        ))
+    };
+    assert_eq!(
+        first_series_vertex(&render_with(r#"{"grace":5,"ticks":{"count":1}}"#))
+            .expect("graced series path"),
+        first_series_vertex(&render_with(r#"{"ticks":{"count":1}}"#)).expect("plain series path")
+    );
+}

@@ -194,10 +194,12 @@ impl RadialScale {
         if ticks.len() < 2 && axis.min.is_some() && axis.max.is_some() && lo < hi {
             ticks = vec![lo, hi];
         }
+        // A single tick leaves the range resolved before `grace` (Chart.js generates one
+        // NaN tick, which `_setMinAndMaxByKey` skips).
         let (min, max) = if ticks.len() >= 2 {
             (ticks[0], ticks[ticks.len() - 1])
         } else {
-            (lo, hi)
+            (data_lo, data_hi)
         };
         // `_setMinAndMaxByKey` only widens the scale to its ticks: a negative grace that
         // leaves the ticks inside the data keeps the scale over the data.

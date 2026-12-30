@@ -175,7 +175,12 @@ struct RawRadialAxis {
     suggested_max: Option<f64>,
     #[serde(rename = "beginAtZero", default)]
     begin_at_zero: Option<bool>,
-    #[serde(default)]
+    /// A `grace` of the wrong type is dropped alone (strict mode reports it from the raw
+    /// JSON), so the axis keeps its other keys.
+    #[serde(
+        default,
+        deserialize_with = "crate::schema::common::deserialize_lenient_grace"
+    )]
     grace: Option<AxisGraceOption>,
     #[serde(default)]
     display: Option<bool>,
