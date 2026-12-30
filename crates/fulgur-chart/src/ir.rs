@@ -2655,6 +2655,8 @@ pub struct VegaColorRamp {
     pub min: f64,
     pub max: f64,
     pub colors: Vec<Color>,
+    /// Whether the domain goes from `max` to `min`, as its legend then does.
+    pub descending: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]

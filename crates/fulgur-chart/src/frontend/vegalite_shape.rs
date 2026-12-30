@@ -164,19 +164,6 @@ pub(in crate::frontend) fn take_shape(
         .ok_or("encoding must be an object")?;
     match super::channel_field(encoding, "color") {
         Some(color_field) if color_field == field => {
-            // A color domain (`scale.domain`) can drop or add values the shape domain
-            // keeps; `sort` only reorders the series, and symbols follow the sorted values.
-            if encoding
-                .get("color")
-                .and_then(Value::as_object)
-                .and_then(|color| color.get("scale"))
-                .is_some_and(|scale| !scale.is_null())
-            {
-                return Err(
-                    "encoding.color.scale with a shape on the same field is not supported yet"
-                        .into(),
-                );
-            }
             // The shared legend takes shape.legend (see `merge_field_legend`).
             Ok((
                 Some(Shape::Field {

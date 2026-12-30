@@ -234,7 +234,7 @@ Feature, or FeatureCollection in `encoding.shape.field`. It supports all 16 Vega
 projections with automatic fitting. URL data and TopoJSON are not supported for geoshape.
 Geoshape rendering needs the optional `geo` Cargo feature (`cargo install fulgur-chart-cli --features geo`,
 or `features = ["geo"]` on the `fulgur-chart` dependency); without it, geoshape specs return an error. The Tableau10 color
-palette is applied automatically to categorical Vega-Lite encodings. Input is converted to a
+palette is applied automatically to categorical Vega-Lite encodings without a [color scale](#color-scales). Input is converted to a
 shared intermediate representation, so output determinism and Fulgur integration are identical
 to chart.js input.
 
@@ -409,6 +409,22 @@ Quantitative size fields map to the tick size range, and opacity fields map to 0
 `config.tick.thickness` defaults to 1 px. Inline values are required; URL data, aggregation,
 binning, and unsupported channels are rejected. Tick marks use the shared Scene in native and WASM
 rendering. See the [tick mark example](examples/specs/vegalite-tick.json).
+
+### Color scales
+
+`encoding.color.scale` sets the colors of a field:
+
+- `scheme`: a [color scheme of Vega](https://vega.github.io/vega/docs/schemes/), or `{"name",
+  "count", "extent"}`; `range`: a list of CSS colors. A field of numbers blends them (`interpolate`:
+  `"hcl"`, the default for listed colors, or `"rgb"`).
+- `domain` for numbers: `[first, last]` or `[first, middle, last]`, with `domainMin`, `domainMax`,
+  `domainMid` (which makes the default colors diverge), `zero` and `clamp`.
+- `domain` for other fields: the list of values, in the order of the legend. Values that are left out
+  are not painted, as in Vega-Lite. On a nominal field, the list orders stacks and grouped bars too.
+- `reverse` turns the colors around, and `"scale": null` takes the values as colors.
+
+Views that share a color scale share these settings. Binning scales (`quantize`, `quantile`,
+`threshold`), scales of dates and `unionWith` are errors for now.
 
 ### Sorting discrete scales
 

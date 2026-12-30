@@ -209,6 +209,11 @@ fn measure_gradient<'a>(
     let mut labels: Vec<_> = values
         .into_iter()
         .map(|(position, label)| {
+            let position = if gradient.ramp.descending {
+                1.0 - position
+            } else {
+                position
+            };
             let label = match style.label_limit {
                 Some(limit) => vega_text::truncate_to(&label, limit, None, font, m),
                 None => label,
@@ -522,20 +527,24 @@ impl GradientBox<'_> {
             (self.length, self.thickness)
         };
         let VegaLegendGradient { ramp, opacity, .. } = self.gradient;
+        let mut stops: Vec<Color> = ramp
+            .colors
+            .iter()
+            .map(|color| Color {
+                a: color.a * *opacity as f32,
+                ..*color
+            })
+            .collect();
+        if ramp.descending {
+            stops.reverse();
+        }
         items.push(Prim::GradientRect(Box::new(GradientRect {
             x: x + self.x,
             y: y + self.y,
             w,
             h,
             vertical: self.vertical,
-            stops: ramp
-                .colors
-                .iter()
-                .map(|color| Color {
-                    a: color.a * *opacity as f32,
-                    ..*color
-                })
-                .collect(),
+            stops,
         })));
         for (label_x, label_y, anchor, content) in &self.labels {
             items.push(Prim::Text {

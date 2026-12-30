@@ -15,7 +15,7 @@
 //!   `vegalite_mark.rs`.)
 //!
 //! Channels on different fields (several legends), a quantitative `strokeWidth`,
-//! `scale` / `sort` on the channels, `color.scale` or two legends with a same-field
+//! `scale` / `sort` on the channels, a null `color.scale` or two legends with a same-field
 //! channel, `detail` with a field channel, and these channels in layered or concatenated
 //! views are rejected for now.
 
@@ -68,6 +68,11 @@ impl LineStroke {
     /// split then owns.
     pub(in crate::frontend) fn synthesized_color(&self) -> bool {
         self.split.as_ref().is_some_and(|split| split.recolor)
+    }
+
+    /// Whether the spec has a color on the field of the strokes.
+    pub(in crate::frontend) fn shares_the_color_field(&self) -> bool {
+        self.split.as_ref().is_some_and(|split| !split.recolor)
     }
 }
 
@@ -236,18 +241,6 @@ pub(in crate::frontend) fn take_line_stroke(
     }
     let recolor = match super::channel_field(encoding, "color") {
         Some(color_field) if color_field == field => {
-            // A color domain (`scale.domain`) can drop or add values the stroke domain
-            // keeps; `sort` only reorders the series, and strokes follow the sorted values.
-            if encoding
-                .get("color")
-                .and_then(Value::as_object)
-                .and_then(|color| color.get("scale"))
-                .is_some_and(|scale| !scale.is_null())
-            {
-                return Err(format!(
-                    "encoding.color.scale with {names} on the same field is not supported yet"
-                ));
-            }
             // The shared legend takes the channel legend (see `merge_field_legend`).
             false
         }

@@ -10,6 +10,8 @@ use serde_json::{Map, Value};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
+/// Where the color channel keeps the values that its scale lists, for [`take_stack`].
+pub(super) const LISTED_KEY: &str = "\u{0}listed";
 /// The key that hands the range of all stacks on to the axis.
 const RANGE_KEY: &str = "__fulgur_stack_range";
 
@@ -48,6 +50,9 @@ fn holds_numbers(encoding: &Map<String, Value>, channel: &str) -> Result<bool, S
     }
 }
 
+/// The place of each value of a listed color domain, as a sort key.
+type Places = HashMap<String, (i64, usize)>;
+
 /// The stacks that a point-like mark asks for.
 pub(super) struct PointStack {
     channel: &'static str,
@@ -58,6 +63,11 @@ pub(super) struct PointStack {
     places: Vec<(&'static str, bool)>,
     /// The fields that divide a stack, which also order it.
     parts: Vec<String>,
+    /// Whether the first part is at the end of the stack.
+    is_reversed: bool,
+    /// The color field and the places of the values that its scale lists, which then order
+    /// a stack instead.
+    listed: Option<(String, Places)>,
 }
 
 /// Take `stack` and its `bandPosition` out of a point-like mark, before its aggregates are
@@ -66,10 +76,27 @@ pub(super) fn take_stack(top: &mut Map<String, Value>) -> Result<Option<PointSta
     if !super::read_mark_name(top).is_some_and(is_placed_mark) {
         return Ok(None);
     }
+    let is_text = super::read_mark_name(top) == Some("text");
     let Some(encoding) = top.get_mut("encoding").and_then(Value::as_object_mut) else {
         return Ok(None);
     };
-    let stack = find_stack(encoding)?;
+    let listed = encoding
+        .get_mut("color")
+        .and_then(Value::as_object_mut)
+        .and_then(|color| color.remove(LISTED_KEY));
+    let mut stack = find_stack(encoding)?;
+    if let Some(stack) = &mut stack
+        && let Some(Value::Array(listed)) = listed
+        && let Some(field) = super::channel_field(encoding, "color")
+    {
+        let values: Vec<String> = listed
+            .iter()
+            .filter_map(|value| value.as_str().map(str::to_owned))
+            .collect();
+        // Only text has an orientation like that of bars.
+        stack.is_reversed |= !is_text;
+        stack.listed = Some((field, super::stack_order::listed_places(&values)));
+    }
     if stack.is_some()
         && encoding.get("order").is_some_and(|order| {
             let orders = order
@@ -173,6 +200,8 @@ impl PointStack {
             position,
             places,
             parts,
+            is_reversed: channel == "y",
+            listed: None,
         }))
     }
 
@@ -233,9 +262,7 @@ impl PointStack {
         for members in stacks.values_mut() {
             members.sort_by(|&a, &b| {
                 let order = self.compare(&rows[a], &rows[b], time_keys);
-                // The first part is on top of a vertical stack and on the left of a
-                // horizontal one.
-                if self.channel == "y" {
+                if self.is_reversed {
                     order.reverse()
                 } else {
                     order
@@ -315,6 +342,15 @@ impl PointStack {
             Some(value) => (true, value.is_number(), super::category_value(value)),
             None => (false, false, String::new()),
         };
+        if let Some((field, places)) = &self.listed {
+            let place = |row: &Value| {
+                let label = row.get(field).map(super::category_value);
+                label
+                    .and_then(|label| places.get(&label))
+                    .map_or(-1, |place| place.0)
+            };
+            return place(a).cmp(&place(b));
+        }
         self.parts
             .iter()
             .map(|field| {
