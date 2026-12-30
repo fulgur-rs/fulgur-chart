@@ -430,3 +430,36 @@ fn a_filled_curve_keeps_the_window_shape() {
     };
     assert_eq!(d.matches('C').count(), 2, "{d}");
 }
+
+#[test]
+fn a_category_without_a_datum_neither_starts_nor_breaks_the_line() {
+    // Object data that skips a category has no Chart.js point there. With `min` "D" the
+    // curve comes in from C, and C's other neighbor is A (B has no point), so A's value
+    // still shapes the segment into D.
+    let x = r#"{"min":"D","offset":true}"#;
+    let path = |a: u32| {
+        let data = format!(
+            r#"[{{"x":"A","y":{a}}},{{"x":"C","y":2}},{{"x":"D","y":8}},{{"x":"E","y":3}}]"#
+        );
+        let spec = window_line(&format!(r#"{{"data":{data},"tension":0.4}}"#), x);
+        match lines(&spec).remove(0).1 {
+            LineShape::Path(d) => d,
+            other => panic!("{other:?}"),
+        }
+    };
+    let curve = path(12);
+    assert_eq!(curve.matches('C').count(), 2, "C→D, D→E: {curve}");
+    assert_ne!(curve, path(1), "A bends the segment out of C");
+
+    // A window that starts on a category without a datum still takes the line in from
+    // the last point before it: A → C → D with `min` "B".
+    let spec = window_line(
+        r#"{"data":[{"x":"A","y":10},{"x":"C","y":2},{"x":"D","y":8}]}"#,
+        r#"{"min":"B","offset":true}"#,
+    );
+    let found = lines(&spec);
+    let LineShape::Points(points) = &found[0].1 else {
+        panic!("{found:?}")
+    };
+    assert_eq!(points.len(), 3, "A, C, D: {points:?}");
+}

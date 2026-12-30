@@ -387,6 +387,11 @@ pub struct CategoryWindowContext {
     pub before: Vec<f64>,
     /// Values of the labelled categories after the window.
     pub after: Vec<f64>,
+    /// Which of `before` have no datum at all (object data missing that category): Chart.js
+    /// has no point there, so the line runs past it. Empty when every category has one.
+    pub before_absent: Vec<bool>,
+    /// Which of `after` have no datum at all, like `before_absent`.
+    pub after_absent: Vec<bool>,
 }
 
 impl DatasetLineStyle {

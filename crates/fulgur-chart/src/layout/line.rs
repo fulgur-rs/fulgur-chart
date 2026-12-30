@@ -2989,18 +2989,32 @@ fn window_ends(
     // Before the window: the line starts at the point just before `min`. On a first
     // render the dataset options are not resolved yet, so `spanGaps` never moves that
     // start back past a null; it only lets the curve see the defined points beyond.
-    if first.first().is_some_and(|&(_, _, index)| index == 0) || span {
+    // A category with no datum at all (object data that skips it) has no Chart.js point:
+    // the line runs past it, so it neither starts the line nor breaks it.
+    let absent_in = |flags: &[bool], index: usize| flags.get(index).copied().unwrap_or(false);
+    let window_absent = series
+        .line_style
+        .as_ref()
+        .map(|style| style.absent_categories.as_slice())
+        .unwrap_or_default();
+    let starts_window = first
+        .first()
+        .is_some_and(|&(_, _, index)| (0..index).all(|i| absent_in(window_absent, i)));
+    if starts_window || span {
         let before = context.before.len();
-        let start_defined = context
-            .before
-            .last()
-            .is_some_and(|&value| point(-1.0, value).is_some());
+        let present_before = || {
+            context
+                .before
+                .iter()
+                .enumerate()
+                .rev()
+                .filter(|&(index, _)| !absent_in(&context.before_absent, index))
+        };
+        let start_defined = present_before()
+            .next()
+            .is_some_and(|(index, &value)| point(index as f64 - before as f64, value).is_some());
         let wanted = usize::from(start_defined) + usize::from(curved);
-        let defined: Vec<(f64, f64)> = context
-            .before
-            .iter()
-            .enumerate()
-            .rev()
+        let defined: Vec<(f64, f64)> = present_before()
             .map(|(index, &value)| point(index as f64 - before as f64, value))
             .take_while(|p| span || p.is_some())
             .flatten()
@@ -3010,11 +3024,15 @@ fn window_ends(
         ends.lead = defined.into_iter().rev().collect();
     }
     // After the window: the line ends at `max`, and a curve bends toward the next point.
-    if curved && (last.last().is_some_and(|&(_, _, index)| index + 1 == n) || span) {
+    let ends_window = last
+        .last()
+        .is_some_and(|&(_, _, index)| (index + 1..n).all(|i| absent_in(window_absent, i)));
+    if curved && (ends_window || span) {
         ends.trail = context
             .after
             .iter()
             .enumerate()
+            .filter(|&(index, _)| !absent_in(&context.after_absent, index))
             .map(|(index, &value)| point((n + index) as f64, value))
             .take_while(|p| span || p.is_some())
             .flatten()
