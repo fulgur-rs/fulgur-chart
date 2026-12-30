@@ -369,7 +369,7 @@ fn time_unit_keys_stay_in_their_own_view() {
         let fulgur_chart::ir::ChartKind::VegaComposition(root) = &parsed.kind else {
             panic!("not a composition: {:?}", parsed.kind);
         };
-        let fulgur_chart::ir::VegaCompositionNode::HConcat(concat) = root.as_ref() else {
+        let fulgur_chart::ir::VegaCompositionNode::Concat(concat) = root.as_ref() else {
             panic!("not an hconcat");
         };
         let leaf_stack = |index: usize| match &concat.children[index] {

@@ -2583,7 +2583,7 @@ pub enum ChartKind {
     VegaTick(Box<VegaTickData>),
     /// Vega-Lite `boxplot` composite mark with dedicated statistics and layout.
     VegaBoxPlot(Box<VegaBoxPlotData>),
-    /// Recursive Vega-Lite `layer` / `hconcat` / `vconcat` composition root.
+    /// Recursive Vega-Lite `layer` / `concat` composition root.
     VegaComposition(Box<VegaCompositionNode>),
     /// QuickChart 互換の progress バー。軸なし水平バー。
     /// series[0].values=各バーの値、series.get(1).values=per-bar max(省略時100)。
@@ -2798,16 +2798,95 @@ pub struct VegaLayerNode {
     pub legends: VegaNodeLegends,
 }
 
+/// A setting for the rows and one for the columns of a grid of views.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VegaRowCol<T> {
+    pub row: T,
+    pub column: T,
+}
+
+/// How the views of a grid line up along one direction.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VegaGridAlign {
+    /// Like `Each`, but the room for what is drawn before a view is its own.
+    None,
+    /// Every row or column is as large as its largest view.
+    #[default]
+    Each,
+    /// All rows or columns are as large as the largest view.
+    All,
+}
+
+/// How a concatenation places its views: the `layout` of a Vega group.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VegaGridLayout {
+    /// The views in a row before the next one starts. `None` is a single row.
+    pub columns: Option<std::num::NonZeroUsize>,
+    pub align: VegaRowCol<VegaGridAlign>,
+    pub spacing: VegaRowCol<f64>,
+    pub center: VegaRowCol<bool>,
+    /// Whether the views are placed by their own size, without what is drawn around them.
+    pub flush: bool,
+}
+
+impl VegaGridLayout {
+    /// The views per row when there are `views` in all.
+    pub fn columns_of(&self, views: usize) -> usize {
+        self.columns.map_or(views, |columns| columns.get()).max(1)
+    }
+
+    pub fn is_row(&self) -> bool {
+        self.columns.is_none()
+    }
+
+    pub fn is_column(&self) -> bool {
+        self.columns.is_some_and(|columns| columns.get() == 1)
+    }
+
+    /// The width and height of views of the given sizes side by side, without the spacing.
+    pub fn span(&self, sizes: &[(f64, f64)]) -> (f64, f64) {
+        let columns = self.columns_of(sizes.len());
+        let mut widths = vec![0.0_f64; columns.min(sizes.len())];
+        let mut heights = vec![0.0_f64; sizes.len().div_ceil(columns)];
+        for (view, &(width, height)) in sizes.iter().enumerate() {
+            let (row, column) = (view / columns, view % columns);
+            widths[column] = widths[column].max(width);
+            heights[row] = heights[row].max(height);
+        }
+        let total = |align, lengths: &[f64]| match align {
+            VegaGridAlign::All => {
+                lengths.len() as f64 * lengths.iter().copied().fold(0.0, f64::max)
+            }
+            VegaGridAlign::None | VegaGridAlign::Each => lengths.iter().sum(),
+        };
+        (
+            total(self.align.column, &widths),
+            total(self.align.row, &heights),
+        )
+    }
+
+    /// The spacing between all columns and between all rows of `views` views.
+    pub fn gaps(&self, views: usize) -> (f64, f64) {
+        let columns = self.columns_of(views);
+        let gaps = |count: usize| count.saturating_sub(1) as f64;
+        (
+            self.spacing.column * gaps(columns.min(views)),
+            self.spacing.row * gaps(views.div_ceil(columns)),
+        )
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct VegaConcatNode {
     pub path: String,
     pub children: Vec<VegaCompositionNode>,
     pub width: f64,
     pub height: f64,
-    /// Whether the views have one common length across the row or column, which Vega-Lite
-    /// gives the concatenation too. Legends in a corner stand in a view of that length.
+    /// Whether the views of a single row or column have one common length across it, which
+    /// Vega-Lite gives the concatenation too. Legends in a corner stand in a view of that
+    /// length.
     pub has_common_side: bool,
-    pub spacing: f64,
+    pub layout: VegaGridLayout,
     pub title: Option<Box<VegaTitle>>,
     pub background: Option<Color>,
     pub resolve: VegaCompositionResolve,
@@ -2819,8 +2898,7 @@ pub struct VegaConcatNode {
 pub enum VegaCompositionNode {
     Unit(Box<VegaCompositionLeaf>),
     Layer(Box<VegaLayerNode>),
-    HConcat(Box<VegaConcatNode>),
-    VConcat(Box<VegaConcatNode>),
+    Concat(Box<VegaConcatNode>),
 }
 
 impl VegaCompositionNode {
@@ -2832,7 +2910,7 @@ impl VegaCompositionNode {
                 .title
                 .as_deref()
                 .or_else(|| layer.children.iter().find_map(Self::title)),
-            Self::HConcat(concat) | Self::VConcat(concat) => concat.title.as_deref(),
+            Self::Concat(concat) => concat.title.as_deref(),
         }
     }
 
@@ -2841,7 +2919,7 @@ impl VegaCompositionNode {
         match self {
             Self::Unit(leaf) => &leaf.legends,
             Self::Layer(layer) => &layer.legends,
-            Self::HConcat(concat) | Self::VConcat(concat) => &concat.legends,
+            Self::Concat(concat) => &concat.legends,
         }
     }
 
@@ -2849,7 +2927,7 @@ impl VegaCompositionNode {
         match self {
             Self::Unit(leaf) => &mut leaf.legends,
             Self::Layer(layer) => &mut layer.legends,
-            Self::HConcat(concat) | Self::VConcat(concat) => &mut concat.legends,
+            Self::Concat(concat) => &mut concat.legends,
         }
     }
 }

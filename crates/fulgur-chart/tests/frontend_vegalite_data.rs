@@ -119,6 +119,22 @@ fn lists_urls_in_document_order_once_each() {
 }
 
 #[test]
+fn lists_the_urls_of_repeated_and_concatenated_views() {
+    let view = |url: &str| json!({"mark": "bar", "data": {"url": url}});
+    let spec = json!({
+        "repeat": {"row": ["a", "b"], "column": ["c"]},
+        "spec": {"concat": [view("one.json"), {"repeat": ["d"], "spec": view("two.json")}]}
+    });
+    assert_eq!(
+        urls(&spec),
+        pairs(&[
+            ("one.json", "spec.concat[0].data.url"),
+            ("two.json", "spec.concat[1].spec.data.url"),
+        ])
+    );
+}
+
+#[test]
 fn does_not_list_image_urls_or_urls_in_rows() {
     let spec = json!({
         "mark": "image",
@@ -191,16 +207,13 @@ fn takes_the_format_from_the_definition_then_the_extension() {
 
 #[test]
 fn asks_for_no_data_when_the_composition_is_unsupported() {
-    for operator in ["concat", "facet", "repeat"] {
-        let mut spec = bar(json!({"url": "d.json"}));
-        spec[operator] = json!([]);
-        let error = data_requests(&json!({"layer": [spec]}), &DataLimits::default()).unwrap_err();
-        assert!(
-            matches!(&error, DataError::InvalidSpec { path, .. }
-                if *path == format!("layer[0].{operator}")),
-            "{error:?}"
-        );
-    }
+    let mut spec = bar(json!({"url": "d.json"}));
+    spec["facet"] = json!([]);
+    let error = data_requests(&json!({"layer": [spec]}), &DataLimits::default()).unwrap_err();
+    assert!(
+        matches!(&error, DataError::InvalidSpec { path, .. } if *path == "layer[0].facet"),
+        "{error:?}"
+    );
 }
 
 #[test]

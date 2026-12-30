@@ -135,9 +135,7 @@ pub(super) fn background(node: &VegaCompositionNode) -> Option<Color> {
     match node {
         VegaCompositionNode::Unit(leaf) => leaf.spec.theme.background,
         VegaCompositionNode::Layer(layer) => layer.background,
-        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
-            concat.background
-        }
+        VegaCompositionNode::Concat(concat) => concat.background,
     }
 }
 
@@ -336,9 +334,10 @@ pub(super) fn build_view(
                 layer_mark_count: None,
             })
         }
-        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => Err(
-            format!("{}a concatenation is not a view", path_prefix(&concat.path)),
-        ),
+        VegaCompositionNode::Concat(concat) => Err(format!(
+            "{}a concatenation is not a view",
+            path_prefix(&concat.path)
+        )),
     }
 }
 

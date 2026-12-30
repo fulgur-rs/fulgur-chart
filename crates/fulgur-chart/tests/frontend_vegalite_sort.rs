@@ -1098,7 +1098,7 @@ fn a_composition_wrapper_keeps_a_boxplots_unsorted_colors() {
         let ChartKind::VegaComposition(root) = &spec.kind else {
             panic!("expected a composition");
         };
-        let fulgur_chart::ir::VegaCompositionNode::HConcat(concat) = root.as_ref() else {
+        let fulgur_chart::ir::VegaCompositionNode::Concat(concat) = root.as_ref() else {
             panic!("expected an hconcat");
         };
         let fulgur_chart::ir::VegaCompositionNode::Unit(leaf) = &concat.children[0] else {
@@ -1136,7 +1136,7 @@ fn composed_error_marks_rank_colors_under_the_callers_limits() {
     let ChartKind::VegaComposition(root) = &spec.kind else {
         panic!("expected a composition");
     };
-    let fulgur_chart::ir::VegaCompositionNode::HConcat(concat) = root.as_ref() else {
+    let fulgur_chart::ir::VegaCompositionNode::Concat(concat) = root.as_ref() else {
         panic!("expected an hconcat");
     };
     let fulgur_chart::ir::VegaCompositionNode::Unit(leaf) = &concat.children[0] else {
@@ -1488,7 +1488,7 @@ fn leaves(json: &str) -> Vec<fulgur_chart::ir::VegaCompositionLeaf> {
                     .iter()
                     .for_each(|child| collect(child, output));
             }
-            VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
+            VegaCompositionNode::Concat(concat) => {
                 concat
                     .children
                     .iter()

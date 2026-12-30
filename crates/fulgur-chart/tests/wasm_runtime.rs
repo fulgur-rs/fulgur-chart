@@ -125,7 +125,7 @@ fn composition_leaf_count(node: &VegaCompositionNode) -> usize {
         VegaCompositionNode::Layer(layer) => {
             layer.children.iter().map(composition_leaf_count).sum()
         }
-        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
+        VegaCompositionNode::Concat(concat) => {
             concat.children.iter().map(composition_leaf_count).sum()
         }
     }
@@ -150,13 +150,15 @@ fn vegalite_composition_examples_parse_in_native_and_wasm() {
         let expected_leaves = if name == "vegalite-layer" { 2 } else { 4 };
         assert_eq!(composition_leaf_count(root), expected_leaves, "{name}");
         if name == "vegalite-nested-concat" {
-            assert!(matches!(root.as_ref(), VegaCompositionNode::VConcat(_)));
-            let VegaCompositionNode::VConcat(vconcat) = root.as_ref() else {
+            assert!(
+                matches!(root.as_ref(), VegaCompositionNode::Concat(root) if root.layout.is_column())
+            );
+            let VegaCompositionNode::Concat(vconcat) = root.as_ref() else {
                 unreachable!()
             };
             assert!(matches!(
-                vconcat.children[0],
-                VegaCompositionNode::HConcat(_)
+                &vconcat.children[0],
+                VegaCompositionNode::Concat(row) if row.layout.is_row()
             ));
             assert!(matches!(vconcat.children[1], VegaCompositionNode::Unit(_)));
         }

@@ -80,9 +80,7 @@ fn has_unsettled_ticks(node: &VegaCompositionNode) -> bool {
     match node {
         VegaCompositionNode::Unit(leaf) => unsettled_ticks(&leaf.spec),
         VegaCompositionNode::Layer(layer) => layer.children.iter().any(has_unsettled_ticks),
-        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
-            concat.children.iter().any(has_unsettled_ticks)
-        }
+        VegaCompositionNode::Concat(concat) => concat.children.iter().any(has_unsettled_ticks),
     }
 }
 
@@ -90,9 +88,7 @@ fn set_node_extents(node: &mut VegaCompositionNode, extents: Option<(f64, f64)>)
     let children = match node {
         VegaCompositionNode::Unit(leaf) => return set_extents(&mut leaf.spec, extents),
         VegaCompositionNode::Layer(layer) => &mut layer.children,
-        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
-            &mut concat.children
-        }
+        VegaCompositionNode::Concat(concat) => &mut concat.children,
     };
     for child in children {
         set_node_extents(child, extents);
@@ -160,7 +156,7 @@ fn settle_node(node: &mut VegaCompositionNode, m: &TextMeasurer) {
             });
             set_node_extents(node, Some(extents));
         }
-        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
+        VegaCompositionNode::Concat(concat) => {
             concat
                 .children
                 .iter_mut()
@@ -250,9 +246,7 @@ fn has_view_sizes(node: &VegaCompositionNode) -> bool {
     match node {
         VegaCompositionNode::Unit(leaf) => leaf.spec.size_mode == SizeMode::VegaView,
         VegaCompositionNode::Layer(layer) => layer.children.iter().any(has_view_sizes),
-        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
-            concat.children.iter().any(has_view_sizes)
-        }
+        VegaCompositionNode::Concat(concat) => concat.children.iter().any(has_view_sizes),
     }
 }
 
@@ -293,7 +287,7 @@ fn fit_node(node: &mut VegaCompositionNode, m: &TextMeasurer) {
             (layer.x_axis_gutters, layer.y_axis_gutters) = gutters;
             set_layer_cell(layer, width, height);
         }
-        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
+        VegaCompositionNode::Concat(concat) => {
             concat
                 .children
                 .iter_mut()
@@ -322,7 +316,7 @@ fn set_layer_cell(layer: &mut VegaLayerNode, width: f64, height: f64) {
                     (height - extra_height).max(1.0),
                 );
             }
-            VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_) => {}
+            VegaCompositionNode::Concat(_) => {}
         }
     }
     layer.view_width = width;
@@ -352,7 +346,7 @@ fn layer_plot_rect(layer: &VegaLayerNode, m: &TextMeasurer) -> Option<PlotRect> 
                     ..rect
                 }
             }
-            VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_) => return None,
+            VegaCompositionNode::Concat(_) => return None,
         };
         common = Some(match common {
             Some(parent) => clamped_intersection(parent, rect),

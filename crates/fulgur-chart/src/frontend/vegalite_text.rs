@@ -1095,6 +1095,7 @@ fn check_text_spec_keys(top: &Map<String, Value>, _strict: bool) -> Result<(), S
         "layer",
         "hconcat",
         "vconcat",
+        "concat",
     ] {
         if top.contains_key(key) {
             return Err(format!("text mark does not support {key}"));
