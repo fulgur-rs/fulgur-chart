@@ -4040,6 +4040,7 @@ mod tests {
                         value_axis: 0,
                         index_scale: 0,
                         color_index_offset: 0,
+                        past_label_values: Vec::new(),
                         data_label: None,
                         bar_starts: None,
                         financial: None,

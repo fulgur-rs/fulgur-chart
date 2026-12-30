@@ -103,3 +103,49 @@ fn a_zero_line_stacks_on_the_negative_line_below_it() {
         polyline_points(&svg, "#ff0000")
     );
 }
+
+#[test]
+fn values_past_the_labels_stack_together_in_the_range() {
+    // Chart.js parses a value past the labels with `x: null`, so every such value stacks
+    // under the one key "null": 100 + 50 sets the range although neither is drawn.
+    let json = r#"{"type":"bar","data":{"labels":["a"],
+        "datasets":[{"data":[1,100]},{"data":[1,50]}]},
+        "options":{"plugins":{"legend":{"display":false}},"scales":{"y":{"stacked":true}}}}"#;
+    assert_eq!(bounds(json), (0.0, 160.0));
+    // Positive and negative values stack apart there too, and a dataset's last value
+    // past the labels is the one the later datasets see.
+    let json = r#"{"type":"bar","data":{"labels":["a"],
+        "datasets":[{"data":[1,-100]},{"data":[1,50,-20]},{"data":[1,30,7]}]},
+        "options":{"plugins":{"legend":{"display":false}},"scales":{"y":{"stacked":true}}}}"#;
+    assert_eq!(bounds(json), (-120.0, 60.0));
+}
+
+#[test]
+fn values_hidden_by_a_label_appended_later_still_count() {
+    // The scatter dataset appends "b" after the line was parsed, so the line's 100 has no
+    // category: it is not drawn, yet Chart.js still fits the value scale to it.
+    let json = r#"{"type":"bar","data":{"labels":["a"],
+        "datasets":[{"type":"line","data":[1,100]},{"type":"scatter","data":[{"x":"b","y":2}]}]},
+        "options":{"plugins":{"legend":{"display":false}}}}"#;
+    assert_eq!(bounds(json), (0.0, 100.0));
+    // Stacked, they join the "null" stack of the values past the labels.
+    let json = r#"{"type":"bar","data":{"labels":["a"],
+        "datasets":[{"data":[1,-100]},{"data":[1,50,-20]},{"type":"scatter","data":[{"x":"b","y":2}]},{"data":[1,30,7]}]},
+        "options":{"plugins":{"legend":{"display":false}},"scales":{"y":{"stacked":true}}}}"#;
+    assert_eq!(bounds(json), (-120.0, 60.0));
+}
+
+#[test]
+fn an_index_min_past_the_first_label_drops_values_past_the_labels() {
+    // `getMinMax` skips a value whose index is below the index scale's user `min`, and a
+    // value past the labels has index `null` (0): only a `min` on the first label keeps it.
+    let json = |min: &str| {
+        format!(
+            r#"{{"type":"bar","data":{{"labels":["a","b"],
+            "datasets":[{{"type":"line","data":[1,2,100]}},{{"type":"scatter","data":[{{"x":"c","y":3}}]}}]}},
+            "options":{{"plugins":{{"legend":{{"display":false}}}},"scales":{{"x":{{"min":"{min}"}}}}}}}}"#
+        )
+    };
+    assert_eq!(bounds(&json("a")), (0.0, 100.0));
+    assert_eq!(bounds(&json("b")), (2.0, 3.0));
+}
