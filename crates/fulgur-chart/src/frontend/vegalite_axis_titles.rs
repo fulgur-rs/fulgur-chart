@@ -246,7 +246,8 @@ fn channel_title(
     }
     let main_title = own_title(main, channel, strict)?;
     let default_title = |definition: &Map<String, Value>| keys.titles.title(definition, Some(keys));
-    let main_field = default_title(main);
+    let source = super::bin::source_definition(encoding, channel);
+    let main_field = default_title(source.as_ref().unwrap_or(main));
     if composite_value {
         // Box plots and error marks title their value axis themselves.
         return Ok(ChannelTitle::Text {
@@ -256,11 +257,7 @@ fn channel_title(
     }
     let end = secondary
         .and_then(|name| Some((name, definition(name)?)))
-        .filter(|(_, end)| {
-            let field = main.get("field").and_then(Value::as_str);
-            let is_derived = field.is_some_and(|field| keys.binned_fields.contains(field));
-            !(is_derived && super::bin::is_derived_end(main, end))
-        });
+        .filter(|_| source.is_none());
     let end_title = match end {
         Some((name, end)) => own_title(end, name, strict)?,
         None => None,
@@ -391,14 +388,12 @@ fn composite_value_channel(
 
 #[cfg(test)]
 mod tests {
+    use super::super::bin::RANGE_KEY;
     use super::*;
     use serde_json::json;
 
     fn from_unit(value: &Value, strict: bool) -> Result<AxisTitles, String> {
-        // As if the bins of `v` were derived.
-        let mut keys = ColorTimeKeys::default();
-        keys.binned_fields = ["v (binned)".to_owned()].into();
-        AxisTitles::from_unit(value, &keys, strict)
+        AxisTitles::from_unit(value, &ColorTimeKeys::default(), strict)
     }
 
     fn titles(encoding: Value) -> [Option<String>; 2] {
@@ -459,9 +454,17 @@ mod tests {
         assert_eq!(
             x(
                 json!({"field": "v (binned)", "bin": "binned"}),
-                json!({"field": "v (binned end)"})
+                json!({"field": "v (binned end)", (RANGE_KEY): [0.0, 5.0, 1.0]})
             ),
             some("v (binned)")
+        );
+        // Such names may come with the data.
+        assert_eq!(
+            x(
+                json!({"field": "v (binned)", "bin": "binned"}),
+                json!({"field": "v (binned end)"})
+            ),
+            some("v (binned), v (binned end)")
         );
     }
 

@@ -17,7 +17,7 @@
 
 use crate::temporal::{bounded_error_fragment, vega_millis};
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use time::{Date, Month, OffsetDateTime, PrimitiveDateTime, Time, Weekday};
 
@@ -470,8 +470,6 @@ pub(in crate::frontend) struct ColorTimeKeys {
     pub(in crate::frontend) titles: super::field_titles::FieldTitles,
     /// The field each derived one comes from, and what Vega-Lite calls the derived one.
     sources: HashMap<String, (String, String)>,
-    /// The fields with the starts of the bins that the spec asks for.
-    pub(super) binned_fields: BTreeSet<String>,
     /// The time unit of each derived field.
     units: HashMap<String, TimeUnit>,
     /// What the categories of all position channels stand for that are no strings in the

@@ -124,19 +124,12 @@ impl<'a> Source<'a> {
             binned,
             unit,
         };
-        if let Some(field) = field {
-            if keys.is_some_and(|keys| keys.binned_fields.contains(field))
-                && bin == "binned"
-                && let Some(source) = super::bin::binned_source(field)
-            {
-                return given(true, None, Some(source));
-            }
-            if let Some(keys) = keys
-                && let Some(unit) = keys.unit(field)
-                && let Some((source, _)) = keys.source(field)
-            {
-                return given(false, Some(unit.title()), Some(source));
-            }
+        if let Some(field) = field
+            && let Some(keys) = keys
+            && let Some(unit) = keys.unit(field)
+            && let Some((source, _)) = keys.source(field)
+        {
+            return given(false, Some(unit.title()), Some(source));
         }
         // Bins that come with the data say nothing about the field.
         let binned = match bin {

@@ -12,7 +12,6 @@
 
 use crate::temporal::bounded_error_fragment;
 use serde_json::{Map, Number, Value};
-use std::collections::BTreeSet;
 
 /// Vega's tolerance when assigning a value to a bin.
 const EPSILON: f64 = 1e-14;
@@ -249,11 +248,11 @@ struct PendingBin {
 }
 
 /// Rewrite every binned `x` / `y` channel of `spec` into a pre-binned channel pair and
-/// add the bin fields to every inline data table. Returns the names of the start fields.
+/// add the bin fields to every inline data table.
 pub(super) fn apply_bins(
     spec: &mut Value,
     limits: &crate::guard::InputLimits,
-) -> Result<BTreeSet<String>, String> {
+) -> Result<(), String> {
     let mut pending = Vec::new();
     // Runs before the composition preflight, so bound the recursion here too.
     collect_bins(spec, &mut Vec::new(), 0, limits, &mut pending)?;
@@ -319,9 +318,7 @@ pub(super) fn apply_bins(
             add_bin_fields(records, field, *bins)?;
         }
     }
-    let mut derived = BTreeSet::new();
     for (bin, range) in pending.into_iter().zip(ranges) {
-        derived.insert(start_name(&bin.field));
         let Some(encoding) = object_at_path_mut(spec, &bin.path) else {
             continue;
         };
@@ -344,7 +341,7 @@ pub(super) fn apply_bins(
             block_inherited_endpoint(view, &bin.channel, &secondary);
         }
     }
-    Ok(derived)
+    Ok(())
 }
 
 fn block_inherited_endpoint(view: &mut Map<String, Value>, channel: &str, secondary: &str) {
@@ -396,6 +393,23 @@ pub(in crate::frontend) fn forget_ranges(top: &mut Map<String, Value>) {
 /// The field behind a derived start field.
 pub(super) fn binned_source(field: &str) -> Option<&str> {
     field.strip_suffix(" (binned)")
+}
+
+/// The definition with the `bin` that [`apply_bins`] rewrote on `channel`, if it did. The
+/// field's name alone does not say so: other data may hold a field of that name.
+pub(super) fn source_definition(
+    encoding: &Map<String, Value>,
+    channel: &str,
+) -> Option<Map<String, Value>> {
+    derived_range(encoding.get(&format!("{channel}2"))?.as_object()?)?;
+    let field = binned_source(encoding.get(channel)?.get("field")?.as_str()?)?;
+    let members = [("field", field.into()), ("bin", true.into())];
+    Some(
+        members
+            .map(|(key, value)| (key.to_owned(), value))
+            .into_iter()
+            .collect(),
+    )
 }
 
 /// Whether `end` is the end channel that [`apply_bins`] derived for `start`.

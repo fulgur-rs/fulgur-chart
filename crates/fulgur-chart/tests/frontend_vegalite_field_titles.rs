@@ -232,3 +232,23 @@ fn a_given_end_is_named_whatever_it_is_called() {
     let json = r#"{"data":{"values":[{"v (binned)":0,"v (binned end)":5,"n":2}]},"mark":"bar","encoding":{"x":{"field":"v (binned)","bin":"binned","type":"quantitative"},"x2":{"field":"v (binned end)"},"y":{"field":"n","type":"quantitative"}}}"#;
     assert!(texts(json).contains(&"v (binned), v (binned end)".to_owned()));
 }
+
+#[test]
+fn a_view_with_derived_bins_does_not_rename_the_fields_of_another() {
+    let spec = |style: &str| {
+        format!(
+            r#"{{"config":{{"fieldTitle":"{style}"}},"hconcat":[
+{{"data":{{"values":[{{"a":1}},{{"a":9}}]}},"mark":"bar","encoding":{{"x":{{"field":"a","bin":true}},"y":{{"field":"a","type":"quantitative"}}}}}},
+{{"data":{{"values":[{{"a (binned)":0,"n":2}},{{"a (binned)":5,"n":3}}]}},"mark":"point","encoding":{{"x":{{"field":"a (binned)","bin":"binned"}},"y":{{"field":"n","type":"quantitative"}}}}}}]}}"#
+        )
+    };
+    let named = |style, text: &str| {
+        let texts = texts(&spec(style));
+        texts.iter().filter(|label| *label == text).count()
+    };
+    // The derived bins: x of the first view (its y is the plain `a`).
+    assert_eq!(named("plain", "a"), 2);
+    assert_eq!(named("plain", "a (binned)"), 1);
+    assert_eq!(named("functional", "BIN(a)"), 1);
+    assert_eq!(named("functional", "a (binned)"), 1);
+}
