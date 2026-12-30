@@ -31,7 +31,7 @@ const MAX_MEMORY: u64 = 512 * 1024 * 1024;
 const MAX_PARSER_NESTING: usize = 2 * MAX_EXPRESSION_DEPTH;
 
 pub(super) const VALUE_BYTES: usize = size_of::<V>();
-const FIELD_BYTES: usize = size_of::<(Rc<str>, V)>();
+pub(super) const FIELD_BYTES: usize = size_of::<(Rc<str>, V)>();
 /// A heap block of its own: the header, reference counts and rounding.
 pub(super) const BLOCK_BYTES: usize = 32;
 pub(super) const JSON_BYTES: usize = size_of::<Value>();

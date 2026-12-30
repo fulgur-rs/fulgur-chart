@@ -303,18 +303,24 @@ fn chart_title_is_drawn_above_the_plot_with_vega_defaults() {
     );
 
     let m = measurer();
-    let frame = common::compute(&spec, &m);
-    assert_eq!(frame.plot_right - frame.plot_left, spec.width);
-    assert_eq!(frame.plot_bottom - frame.plot_top, spec.height);
+    let size = chart_size(&spec, &m);
+    let plot = fulgur_chart::model::build_model(&spec, &m)
+        .geometry
+        .unwrap()
+        .plot_area;
+    assert!((plot.w * size.width - spec.width).abs() < 1e-6);
+    assert!((plot.h * size.height - spec.height).abs() < 1e-6);
 
+    // Where the view starts in the coordinates of the chart, whose axes stand around it.
+    const PLOT_ORIGIN: f64 = 8.0;
     // Vega draws the title 4 px above the highest thing in the chart, centered on the view.
     let svg = render_chart(&spec);
     assert!(svg.contains(&format!(
         "x=\"{}\" y=\"{}\" font-family=\"Noto Sans JP, sans-serif\" font-size=\"13\" font-weight=\"bold\" text-anchor=\"middle\" fill=\"#000000\">{CHART_TITLE}</text>",
-        fmt_num((frame.plot_left + frame.plot_right) / 2.0),
-        // The top tick label is the highest: its baseline is 3.5 px below the plot top and it
+        fmt_num(PLOT_ORIGIN + spec.width / 2.0),
+        // The top tick label is the highest: its baseline is 3 px below the plot top and it
         // rises 8 px. Then 4 px of offset and 3 px of descent.
-        fmt_num(frame.plot_top + 3.5 - 8.0 - 7.0)
+        fmt_num(PLOT_ORIGIN + 3.0 - 8.0 - 7.0)
     )));
 }
 

@@ -524,6 +524,14 @@ pub(crate) struct HorizontalBarLayout {
     pub plot_bottom: f64,
     pub value_ticks: crate::scale::NiceTicks,
     pub value_scale: crate::scale::ValueScale,
+    /// The unlabelled ticks of a logarithmic value scale.
+    pub value_minor_ticks: Vec<f64>,
+    pub value_temporal_ticks: Vec<crate::temporal::TemporalTick>,
+    /// The ticks and the scale of a temporal index (y) axis.
+    pub index_temporal: Option<(
+        Vec<crate::temporal::TemporalTick>,
+        crate::temporal::TemporalScale,
+    )>,
     pub bars: Vec<HorizontalBarBox>,
     /// Where each series' primitives start in the scene's items when bars are painted
     /// dataset by dataset (empty otherwise). A mixed chart inserts its line datasets there.
@@ -1336,8 +1344,6 @@ fn horizontal_legend_band_width(
 struct HorizontalTickLabels<'a> {
     axis: &'a crate::ir::AxisSpec,
     temporal_ticks: Option<&'a [crate::temporal::TemporalTick]>,
-    /// How far the labels of a Vega axis reach past the ends of the plot.
-    vega_overhang: Option<(f64, f64)>,
 }
 
 fn horizontal_plot_bounds(
@@ -1413,12 +1419,8 @@ fn horizontal_plot_bounds(
             count,
         ))
     };
-    let (left_half, right_half) = labels.vega_overhang.unwrap_or_else(|| {
-        (
-            left_w * share(0),
-            right_w * (1.0 - share(count.saturating_sub(1))),
-        )
-    });
+    let left_half = left_w * share(0);
+    let right_half = right_w * (1.0 - share(count.saturating_sub(1)));
     let left_pad = (left_half - base_left).max(0.0);
     let right_pad = right_half;
     let available_width = (base_right - base_left).max(0.0);
@@ -1664,6 +1666,37 @@ pub(crate) fn horizontal_annotations(
 
 pub(crate) fn horizontal_bar_layout(spec: &ChartSpec, m: &TextMeasurer) -> HorizontalBarLayout {
     build_horizontal_with_geometry(spec, m).1
+}
+
+/// The scales the axes of a horizontal bar chart stand for.
+pub(crate) fn horizontal_axis_scales(
+    spec: &ChartSpec,
+    m: &TextMeasurer,
+) -> super::vega_axes::ViewScales {
+    use super::vega_axes::{AxisScale, ViewScales};
+    let layout = lay_out_horizontal(spec, m, None, false).1;
+    let (top, bottom) = (layout.plot_top, layout.plot_bottom);
+    let y = match layout.index_temporal {
+        Some((ticks, scale)) => AxisScale::temporal(ticks, scale),
+        None => AxisScale::categories(&spec.categories, spec.y_axis.band_padding, |index| {
+            horizontal_category_position(spec, index, spec.categories.len().max(1), top, bottom)
+        }),
+    };
+    ViewScales {
+        plot: super::vega_composition::PlotRect {
+            left: layout.plot_left,
+            top,
+            right: layout.plot_right,
+            bottom,
+        },
+        x: Some(AxisScale::Continuous {
+            ticks: layout.value_ticks,
+            minor: layout.value_minor_ticks,
+            temporal: layout.value_temporal_ticks,
+            scale: layout.value_scale,
+        }),
+        y: Some(y),
+    }
 }
 
 /// The frame of [`horizontal_bar_layout`] at a cost that does not grow with the bars. Fitting
@@ -2061,31 +2094,6 @@ fn lay_out_horizontal(
             axis_temporal_tick_label(&spec.x_axis, &ticks, &x_temporal_ticks, index, tick)
         })
         .collect();
-    let vega_overhang = spec.x_axis.ticks.vega.and_then(|vega| {
-        let extent = vega
-            .extent
-            .unwrap_or(spec.width - base_left - OUTER_PAD)
-            .max(MIN_HORIZONTAL_PLOT_WIDTH);
-        let (start, end) = super::common::oriented(&spec.x_axis, 0.0, extent);
-        let (min, max) = if is_log {
-            (ticks.min.log10(), ticks.max.log10())
-        } else {
-            (ticks.min, ticks.max)
-        };
-        let scale = LinearScale::new(min, max, start, end);
-        let position = |tick: f64| scale.map(if is_log { tick.log10() } else { tick });
-        super::vega_labels::x_label_overhang(
-            &spec.x_axis,
-            m,
-            x_font,
-            extent,
-            ticks
-                .ticks
-                .iter()
-                .map(|&tick| position(tick))
-                .zip(x_labels.iter().map(String::as_str)),
-        )
-    });
     let (plot_left, plot_right) = horizontal_plot_bounds(
         base_left,
         spec.width - OUTER_PAD - legend_right,
@@ -2096,7 +2104,6 @@ fn lay_out_horizontal(
         HorizontalTickLabels {
             axis: &spec.x_axis,
             temporal_ticks: is_temporal_x.then_some(x_temporal_ticks.as_slice()),
-            vega_overhang,
         },
     );
     // Chart.js pads the plot for the widest edge labels of any x scale.
@@ -2231,6 +2238,11 @@ fn lay_out_horizontal(
         plot_bottom,
         value_ticks: ticks.clone(),
         value_scale: xs.clone(),
+        value_minor_ticks: minor_ticks.clone(),
+        value_temporal_ticks: x_temporal_ticks.clone(),
+        index_temporal: y_temporal_scale
+            .clone()
+            .map(|scale| (y_temporal_ticks.clone(), scale)),
         bars: Vec::new(),
         series_item_starts: Vec::new(),
         stacked_visual_values: std::collections::HashMap::new(),
@@ -2266,17 +2278,6 @@ fn lay_out_horizontal(
     // display=false のとき Prim::Line を落とすが、値ラベルは常に残す。
     let x_grid_cfg = &spec.x_axis.grid;
     let x_grid_color = x_grid_cfg.color.unwrap_or(spec.theme.grid_color);
-    let vega_anchors = super::vega_labels::x_label_anchors(
-        &spec.x_axis,
-        m,
-        x_font,
-        (plot_left, plot_right),
-        ticks
-            .ticks
-            .iter()
-            .map(|&tick| xs.map(tick))
-            .zip(x_labels.iter().map(String::as_str)),
-    );
     for (index, &t) in ticks.ticks.iter().enumerate() {
         let x = xs.map(t);
         if x_grid_cfg.display {
@@ -2296,15 +2297,8 @@ fn lay_out_horizontal(
             } else {
                 index
             };
-            let anchor = match &vega_anchors {
-                Some(anchors) => anchors[index],
-                None => Some(crate::layout::common::x_tick_label_anchor(
-                    &spec.x_axis,
-                    visual,
-                    ticks.ticks.len(),
-                )),
-            };
-            let Some(anchor) = anchor else { continue };
+            let anchor =
+                crate::layout::common::x_tick_label_anchor(&spec.x_axis, visual, ticks.ticks.len());
             items.push(crate::layout::common::tick_label_text(
                 &spec.x_axis,
                 Prim::Text {
@@ -2405,12 +2399,9 @@ fn lay_out_horizontal(
     }
 
     // 3d. Category grid lines and tick marks of the index (y) scale: between the categories
-    // with Chart.js `grid.offset`, else on them (Vega marks the band centres).
-    let chartjs_index_grid = !spec.y_axis.ticks.vega_guides && spec.y_axis.grid.display;
+    // with Chart.js `grid.offset`, else on them.
     if y_temporal_positions.is_none()
-        && (spec.y_axis.grid.draws_tick_marks()
-            || spec.y_axis.ticks.vega_guides
-            || chartjs_index_grid)
+        && (spec.y_axis.grid.draws_tick_marks() || spec.y_axis.grid.display)
         && spec.y_axis.ticks.label_padding.is_some()
         && !spec.categories.is_empty()
     {
@@ -2418,7 +2409,7 @@ fn lay_out_horizontal(
         let centers: Vec<f64> = (0..count)
             .map(|i| horizontal_category_position(spec, i, count, plot_top, plot_bottom).0)
             .collect();
-        let tick_ys = if spec.y_axis.grid.offset && !spec.y_axis.ticks.vega_guides {
+        let tick_ys = if spec.y_axis.grid.offset {
             crate::layout::common::chartjs_offset_grid_lines(&centers, plot_top, plot_bottom)
         } else {
             centers
@@ -6004,7 +5995,6 @@ mod horizontal_axis_style_tests {
             HorizontalTickLabels {
                 axis: &spec.x_axis,
                 temporal_ticks: None,
-                vega_overhang: None,
             },
         )
         .1
@@ -6043,7 +6033,6 @@ mod horizontal_axis_style_tests {
             HorizontalTickLabels {
                 axis: &linear.x_axis,
                 temporal_ticks: None,
-                vega_overhang: None,
             },
         );
         let (_, plot_right_log) = horizontal_plot_bounds(
@@ -6056,7 +6045,6 @@ mod horizontal_axis_style_tests {
             HorizontalTickLabels {
                 axis: &logarithmic.x_axis,
                 temporal_ticks: None,
-                vega_overhang: None,
             },
         );
         assert!(

@@ -828,6 +828,17 @@ fn validate_stroke_dash_expansion(mark_name: &str, elements: usize) -> Result<()
     Ok(())
 }
 
+/// Limit the pieces that dash patterns cut the lines of the axes into. How many ticks and
+/// grid lines there are is only known once the axes are laid out.
+pub(crate) fn validate_axis_dashes(pieces: f64) -> Result<(), String> {
+    if pieces > MAX_STROKE_DASH_EXPANSION_ELEMENTS as f64 {
+        return Err(format!(
+            "the dash patterns of the axes cut their lines into more than {MAX_STROKE_DASH_EXPANSION_ELEMENTS} pieces"
+        ));
+    }
+    Ok(())
+}
+
 fn vega_stroke_dash_expansion(spec: &ChartSpec) -> usize {
     match &spec.kind {
         ChartKind::ErrorMark(data) => error_mark_stroke_dash_expansion(data),

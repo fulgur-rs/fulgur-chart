@@ -173,13 +173,15 @@ fn composed_views_leave_room_for_the_last_time_unit_label() {
 #[test]
 fn bars_over_time_do_not_write_labels_over_each_other() {
     let svg = svg(
-        r#"{"width":200,"data":{"values":[{"t":"2024-01-05","v":1},{"t":"2024-02-05","v":2}]},
+        r#"{"width":200,"data":{"values":[{"t":"2024-01-05","v":1},{"t":"2024-02-05","v":2},
+            {"t":"2024-03-05","v":1},{"t":"2024-04-05","v":2},{"t":"2024-05-05","v":1}]},
             "mark":"bar","encoding":{
             "x":{"timeUnit":"yearmonth","field":"t","type":"temporal"},
             "y":{"field":"v","type":"quantitative"}}}"#,
     );
     let labels = x_labels(&svg);
-    assert_eq!(labels.len(), 1, "{labels:?}");
+    // The first and the last: Vega never leaves fewer than two.
+    assert_eq!(labels.len(), 2, "{labels:?}");
 }
 
 /// `days` bars in two colors, as the members of a unit spec.

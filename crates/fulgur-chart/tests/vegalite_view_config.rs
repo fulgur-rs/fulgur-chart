@@ -25,7 +25,7 @@ fn view_of(spec: Value, view: Value) -> (f64, f64) {
     let spec = parse(spec, view).unwrap();
     match &spec.kind {
         ChartKind::VegaComposition(node) => match node.as_ref() {
-            VegaCompositionNode::Layer(layer) => (layer.view_width, layer.view_height),
+            VegaCompositionNode::Layer(layer) => (layer.width, layer.height),
             _ => panic!("expected a layer"),
         },
         _ => (spec.width, spec.height),

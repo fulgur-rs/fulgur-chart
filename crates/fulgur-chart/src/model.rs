@@ -945,7 +945,7 @@ fn compute_axes(spec: &ChartSpec, m: &TextMeasurer) -> Option<(AxisModel, AxisMo
             Some((x, y, frame.y.ticks.len()))
         }
         ChartKind::VegaBoxPlot(data) => {
-            let frame = crate::layout::vega_boxplot::compute_frame(spec, m);
+            let frame = crate::layout::vega_boxplot::compute_frame(spec);
             let value = linear_axis(&frame.value_ticks);
             let category = category_axis(&data.categories);
             match data.orient {
@@ -1064,6 +1064,54 @@ fn set_model_axes(model: &mut ChartModel, spec: &ChartSpec, m: &TextMeasurer) {
             model.counts.y_ticks = y_ticks;
         }
         model.axes = Some(Axes { x, y });
+        apply_axis_values(model, spec);
+    }
+}
+
+/// Vega-Lite `axis.values` replace the ticks of a continuous axis.
+fn apply_axis_values(model: &mut ChartModel, spec: &ChartSpec) {
+    let Some(axes) = &mut model.axes else {
+        return;
+    };
+    // Horizontal charts report their value axis as y.
+    let swapped = matches!(
+        spec.kind,
+        ChartKind::Bar {
+            horizontal: true,
+            ..
+        } | ChartKind::Mixed {
+            horizontal: true,
+            ..
+        } | ChartKind::Violin { horizontal: true }
+    );
+    let (x_spec, y_spec) = if swapped {
+        (&spec.y_axis, &spec.x_axis)
+    } else {
+        (&spec.x_axis, &spec.y_axis)
+    };
+    for (axis, axis_spec, count) in [
+        (&mut axes.x, x_spec, &mut model.counts.x_ticks),
+        (&mut axes.y, y_spec, &mut model.counts.y_ticks),
+    ] {
+        let (Some(min), Some(max)) = (axis.min, axis.max) else {
+            continue;
+        };
+        let domain = crate::scale::NiceTicks {
+            min,
+            max,
+            step: 0.0,
+            ticks: Vec::new(),
+        };
+        let Some(ticks) = crate::layout::vega_axes::ticks_of_values(axis_spec, &domain) else {
+            continue;
+        };
+        *count = ticks.len();
+        axis.step = None;
+        if axis.kind == "temporal" {
+            let label = |&tick: &f64| crate::temporal::tick_label(tick as i64);
+            axis.labels = Some(ticks.iter().map(label).collect());
+        }
+        axis.ticks = Some(ticks);
     }
 }
 

@@ -45,7 +45,8 @@ fn bars(items: &[Prim], horizontal: bool) -> Vec<(f64, f64)> {
         .collect()
 }
 
-/// The center of an x-axis label. Vertical labels start their baseline 0.35 em beside it.
+/// The center of an x-axis label, half a pixel beside its place in the group of its axis.
+/// Vertical labels start their baseline 0.3 em beside it.
 fn label_x(items: &[Prim], label: &str) -> f64 {
     items
         .iter()
@@ -57,9 +58,9 @@ fn label_x(items: &[Prim], label: &str) -> f64 {
                 rotate_deg,
                 ..
             } if content == label => Some(if rotate_deg.is_some() {
-                x - size * 0.35
+                x + 0.5 - size * 0.3
             } else {
-                *x
+                x + 0.5
             }),
             _ => None,
         })
@@ -138,7 +139,7 @@ fn offset_bars_share_a_padded_band() {
 
 #[test]
 fn lines_and_areas_sit_half_a_step_inside_the_view() {
-    // Vega: x = 50, 150, 250 in a 300 px view, labels at the same positions.
+    // Vega: x = 50, 150, 250 in a 300 px view, the axis half a pixel to the right.
     let items = prims(
         r#""width":300,"mark":"line","encoding":{
         "x":{"field":"a","type":"nominal"},
@@ -154,7 +155,7 @@ fn lines_and_areas_sit_half_a_step_inside_the_view() {
     let axis_start = view_start(&items, false);
     for (index, point) in points.iter().enumerate() {
         assert_close(point.0 - axis_start, 50.0 + 100.0 * index as f64);
-        assert_close(point.0, label_x(&items, ["A", "B", "C"][index]));
+        assert_close(point.0 + 0.5, label_x(&items, ["A", "B", "C"][index]));
     }
     for mark in ["area", "trail"] {
         let spec = vegalite::parse(

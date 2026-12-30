@@ -288,7 +288,8 @@ See the [aggregate example](examples/specs/vegalite-aggregate.json). `rect` keep
 ### Transforms
 
 The `transform` array of a view, a layer or a concat supports `filter`, `calculate`, `aggregate`,
-`joinaggregate`, `window`, `bin`, `timeUnit`, `stack`, `fold`, `flatten`, `pivot` and `impute`:
+`joinaggregate`, `window`, `bin`, `timeUnit`, `stack`, `fold`, `flatten`, `pivot`, `impute`,
+`lookup`, `density`, `quantile`, `regression` and `loess`:
 
 ```json
 {
@@ -310,12 +311,20 @@ and most math, date, string, array, type and formatting functions. Regular expre
 parameters, scale, color and data functions, `now()`, `random()` and text that `Date.parse`
 cannot read are errors, and so is every function that is not implemented. So are NaN,
 infinite and invalid date results in categories, text marks and most aggregates. The transforms of
-one chart may allocate 512 MiB in total. The other transforms (`lookup`, `density`, `quantile`,
-`regression`, `loess`, `sample`, `extent`) are errors too, and so is a `timeUnit` with a `step`,
-with weeks or with a `binned` unit. `data.format.parse: null` turns off the implicit field conversions in all views
+one chart may allocate 512 MiB in total. A `sample` that would pick records at random, `extent`,
+a `lookup` in a selection, in named data or in URL data, and a `timeUnit` with a `step`, with weeks
+or with a `binned` unit are errors too. So is a `lookup` in the same values as a view that converts
+a field it uses, such as text dates: Vega-Lite then looks up in the converted values.
+
+A few results differ from Vega-Lite on purpose. A `bin` always runs in the order it is written in;
+Vega-Lite may run it before a transform that makes new records, such as `aggregate`, `impute` or
+`density`, and lose its result. `density` and `regression` without an `extent` read numbers in text
+as numbers, where Vega joins them as text. Groups without a value to compute from give no records.
+`data.format.parse: null` turns off the implicit field conversions in all views
 below the data, while Vega-Lite 6.5.0 resumes them two levels down. See the
-[filter and calculate example](examples/specs/vegalite-transform.json) and the
-[table example](examples/specs/vegalite-transform-table.json).
+[filter and calculate example](examples/specs/vegalite-transform.json), the
+[table example](examples/specs/vegalite-transform-table.json), and the
+[lookup and density example](examples/specs/vegalite-density.json).
 
 ### Layer and concat composition
 
@@ -437,14 +446,25 @@ as Vega-Lite does: `price`, `Mean of price`, `Count of Records`, `price (binned)
 titles (`actual, forecast`). An independent axis of a later layer is drawn right of or above the
 view, with further ones outside it.
 
-`encoding.<x|y>.axis` on a position channel of a unit `bar`, `line`, `area`, `trail`, `point`,
-`circle`, or `square` mark accepts `title` (`null` removes it), `titleColor`, `titleFontSize`,
-`grid`, `domain` (the axis line), and, on a quantitative linear axis, `format` with
-`formatType: "number"`. Formats are d3-format specifiers (`",.2f"`, `".0%"`, `"~s"`, `"$,d"`, ...)
-rendered as d3-format 3 does with its default en-US locale, including the `−` minus sign.
-`axis: null`, other axis properties (`labelAngle`, `orient`, `tickCount`, `values`, ...),
-time formats, and axes inside layered or concatenated views are rejected for now. Ranged and binned bars (histograms) do
-not take axis options yet.
+`encoding.<x|y>.axis` works on every mark with position axes, in single views and inside layered or
+concatenated ones. `null` removes the axis. An object takes:
+
+- the title: `title` (`null` removes it), `titleAlign`, `titleAnchor`, `titleAngle`,
+  `titleBaseline`, `titleColor`, `titleFont`, `titleFontSize`, `titleFontStyle`,
+  `titleFontWeight`, `titleLimit`, `titleOpacity`, `titlePadding`, `titleX`, `titleY`
+- the labels: `labels`, `labelAlign`, `labelAngle`, `labelBaseline`, `labelBound`, `labelColor`,
+  `labelFlush`, `labelFlushOffset`, `labelFont`, `labelFontSize`, `labelFontStyle`,
+  `labelFontWeight`, `labelLimit`, `labelOffset`, `labelOpacity`, `labelOverlap`, `labelPadding`,
+  `labelSeparation`, and on a quantitative linear axis `format` with `formatType: "number"`
+- the ticks: `ticks`, `tickBand`, `tickColor`, `tickCount` (a number), `tickDash`, `tickMinStep`,
+  `tickOffset`, `tickOpacity`, `tickSize`, `tickWidth`, `bandPosition`, `values`
+- the lines: `domain`, `grid`, and their `...Color`, `...Dash`, `...Opacity` and `...Width`
+- the place: `orient`, `offset`, `position`, `minExtent`, `maxExtent`, `zindex`
+
+Formats are d3-format specifiers (`",.2f"`, `".0%"`, `"~s"`, `"$,d"`, ...) rendered as d3-format 3
+does with its default en-US locale, including the `−` minus sign. Layers that share an axis merge
+these properties one by one, and the first layer that sets one wins. `labelExpr`, time formats,
+tick intervals (`tickCount: "month"`) and conditional values are rejected for now.
 
 ### Titles, padding, background, and description
 
@@ -786,8 +806,7 @@ The following are not yet implemented (candidates for future support):
 
 - Data labels on scatter / radar
 - Mixing scatter / bubble datasets into bar / line charts
-- Vega-Lite URL data and the transforms `lookup`, `density`, `quantile`, `regression`, `loess`,
-  `sample` and `extent`
+- Vega-Lite URL data and the transform `extent`
 - Font subsetting (binary size reduction)
 
 ## License

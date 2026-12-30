@@ -127,8 +127,9 @@ fn text_x(svg: &str, content: &str) -> f64 {
 
 #[test]
 fn bar_text_layers_put_labels_on_the_category_centers() {
-    // The middle of a vertical axis label lies 0.35 em left of its baseline.
-    let half_line = 10.0 * 0.35;
+    // The middle of a vertical axis label lies 0.3 em left of its baseline. The axis is drawn
+    // half a pixel to the right.
+    let half_line = 10.0 * 0.3 - 0.5;
     let json = r#"{"data":{"values":[{"c":"a","v":28},{"c":"b","v":55},{"c":"z","v":43}]},
         "encoding":{"x":{"field":"c","type":"nominal"},"y":{"field":"v","type":"quantitative"}},
         "layer":[{"mark":"bar"},

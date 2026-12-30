@@ -26,7 +26,7 @@ enum ChannelTitle {
 
 /// The axis titles of a view.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(in crate::frontend) struct AxisTitles {
+pub(super) struct AxisTitles {
     x: ChannelTitle,
     y: ChannelTitle,
 }
@@ -35,7 +35,7 @@ impl AxisTitles {
     /// Take the titles out of a unit spec whose aggregates are still in place, so that no
     /// mark has to handle a channel `title` itself. Only `strict` rejects titles that are
     /// not strings, except on lines over time.
-    pub(in crate::frontend) fn take(value: &mut Value, strict: bool) -> Result<Self, String> {
+    pub(super) fn take(value: &mut Value, strict: bool) -> Result<Self, String> {
         let titles = Self::from_unit(value, strict)?;
         if let Some(encoding) = value.get_mut("encoding").and_then(Value::as_object_mut) {
             for channel in ["x", "y", "x2", "y2"] {
@@ -75,7 +75,7 @@ impl AxisTitles {
     }
 
     /// The titles of the axes that this view and a later layer share.
-    pub(in crate::frontend) fn merge(self, other: Self) -> Self {
+    pub(super) fn merge(self, other: Self) -> Self {
         Self {
             x: self.x.merge(other.x),
             y: self.y.merge(other.y),
@@ -83,7 +83,7 @@ impl AxisTitles {
     }
 
     /// These titles without those of the axes not asked for.
-    pub(in crate::frontend) fn only(self, x: bool, y: bool) -> Self {
+    pub(super) fn only(self, x: bool, y: bool) -> Self {
         let keep = |title, keep: bool| if keep { title } else { ChannelTitle::Absent };
         Self {
             x: keep(self.x, x),
@@ -91,20 +91,15 @@ impl AxisTitles {
         }
     }
 
-    pub(in crate::frontend) fn apply(&self, spec: &mut ChartSpec) {
-        self.apply_x(spec);
-        self.apply_y(spec);
-    }
-
-    pub(in crate::frontend) fn apply_x(&self, spec: &mut ChartSpec) {
+    pub(super) fn apply_x(&self, spec: &mut ChartSpec) {
         if axis_defaults::is_cartesian(&spec.kind) {
-            self.x.apply(&mut spec.x_axis, "x");
+            self.x.apply(&mut spec.x_axis);
         }
     }
 
-    pub(in crate::frontend) fn apply_y(&self, spec: &mut ChartSpec) {
+    pub(super) fn apply_y(&self, spec: &mut ChartSpec) {
         if axis_defaults::is_cartesian(&spec.kind) {
-            self.y.apply(&mut spec.y_axis, "y");
+            self.y.apply(&mut spec.y_axis);
         }
     }
 }
@@ -159,11 +154,11 @@ impl ChannelTitle {
         }
     }
 
-    fn apply(&self, axis: &mut AxisSpec, channel: &str) {
+    fn apply(&self, axis: &mut AxisSpec) {
         let text = self.text();
         let color = axis.title.take().and_then(|title| title.color);
         axis.title = text.filter(|text| !text.is_empty()).map(|text| {
-            let mut title = axis_defaults::axis_title(text, channel, &axis.ticks);
+            let mut title = axis_defaults::axis_title(text);
             title.color = color.or(title.color);
             title
         });
