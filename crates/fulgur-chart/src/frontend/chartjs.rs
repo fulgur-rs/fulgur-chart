@@ -1423,6 +1423,22 @@ enum FloatDatum {
     },
 }
 
+/// Chart.js `setInflateAmount` for `inflateAmount: "auto"`: 0.33 when `_getRuler`'s
+/// `ratio` is 1, which it is for any truthy `barThickness` (a non-zero pixel value or
+/// `"flex"`), else `categoryPercentage * barPercentage` (defaults 0.8 and 0.9).
+fn chartjs_bar_inflate_amount(
+    thickness: Option<&SchemaBarThickness>,
+    category_percentage: Option<f64>,
+    bar_percentage: Option<f64>,
+) -> f64 {
+    let ratio = match thickness {
+        Some(SchemaBarThickness::Pixels(value)) if *value != 0.0 && !value.is_nan() => 1.0,
+        Some(SchemaBarThickness::Mode(_)) => 1.0,
+        _ => category_percentage.unwrap_or(0.8) * bar_percentage.unwrap_or(0.9),
+    };
+    if ratio == 1.0 { 0.33 } else { 0.0 }
+}
+
 /// A linear value scale's `parse` of a raw JSON value (`+raw`); `None` is null.
 /// Maps Chart.js `borderSkipped` to the IR.
 fn bar_border_skipped(value: SchemaBorderSkipped) -> crate::ir::BarBorderSkipped {
@@ -5736,7 +5752,8 @@ fn parse_chart(
                         || ds.base.is_some()
                         || ds.border_skipped.is_some()
                         || ds.grouped == Some(false)
-                        || ds.skip_null == Some(true))
+                        || ds.skip_null == Some(true)
+                        || ds.border_width.is_some_and(|width| width > 0.0))
                 {
                     Some(BarGeometryOptions {
                         category_percentage: ds.category_percentage,
@@ -5763,6 +5780,15 @@ fn parse_chart(
                         declared_first: i == 0,
                         ungrouped: ds.grouped == Some(false),
                         skip_null: ds.skip_null == Some(true),
+                        border_width: ds
+                            .border_width
+                            .filter(|width| width.is_finite() && *width > 0.0)
+                            .unwrap_or(0.0),
+                        inflate_amount: chartjs_bar_inflate_amount(
+                            ds.bar_thickness.as_ref(),
+                            ds.category_percentage,
+                            ds.bar_percentage,
+                        ),
                     })
                 } else {
                     None
@@ -10063,6 +10089,30 @@ pub(super) fn check_object(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bar_inflate_amount_auto_follows_the_ruler_ratio() {
+        use crate::schema::chartjs::BarThicknessMode;
+        let flex = SchemaBarThickness::Mode(BarThicknessMode::Flex);
+        let pixels = |value| SchemaBarThickness::Pixels(value);
+        assert_eq!(chartjs_bar_inflate_amount(None, None, None), 0.0);
+        assert_eq!(
+            chartjs_bar_inflate_amount(Some(&pixels(12.0)), None, None),
+            0.33
+        );
+        // `barThickness: 0` is falsy: the percentages decide.
+        assert_eq!(
+            chartjs_bar_inflate_amount(Some(&pixels(0.0)), None, None),
+            0.0
+        );
+        // `"flex"` is truthy, so `_getRuler` sets `ratio: 1` whatever the percentages.
+        assert_eq!(
+            chartjs_bar_inflate_amount(Some(&flex), None, Some(0.5)),
+            0.33
+        );
+        assert_eq!(chartjs_bar_inflate_amount(None, Some(1.0), Some(1.0)), 0.33);
+        assert_eq!(chartjs_bar_inflate_amount(None, Some(1.0), Some(0.9)), 0.0);
+    }
 
     #[test]
     fn stack_group_ids_use_chart_type_defaults_and_are_allowed_in_strict_mode() {
