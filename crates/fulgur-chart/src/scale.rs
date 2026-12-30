@@ -928,6 +928,8 @@ pub(crate) fn log_axis_ticks(
 /// Chart.js `autoSkip` over a log axis split by [`log_axis_ticks`]: keeps the ticks
 /// `chartjs_auto_skip` picks from the merged list (powers of ten are major), each staying
 /// labeled or blank. `tick_size` is the label extent plus `autoSkipPadding` along the axis.
+/// It runs even when every tick would fit (the log scale enables `ticks.major`), so a tail
+/// past the last power of ten can lose ticks: 1..90 ends at 80.
 pub(crate) fn chartjs_log_auto_skip(
     ticks: &mut NiceTicks,
     minor: &mut Vec<f64>,
@@ -950,9 +952,8 @@ pub(crate) fn chartjs_log_auto_skip(
         .min(chart_length / tick_size)
         .floor();
     let max_ticks = limit.map_or(max_ticks, |limit| max_ticks.min(limit as f64));
-    if merged.len() as f64 <= max_ticks {
-        return;
-    }
+    // No early return when every tick fits: Chart.js always runs the major segments, and
+    // the last one stops one average major spacing past the last power of ten.
     let majors: Vec<bool> = merged
         .iter()
         .map(|(v, _)| chartjs_log_is_major(*v))
@@ -2450,6 +2451,17 @@ mod tests {
         let (ticks, _) = log_axis_ticks(17.0, 24.0, None, None);
         assert_eq!(ticks.ticks, vec![17.0, 17.5, 18.0, 19.0, 21.0, 23.0, 24.0]);
         assert!((ticks.min - 16.8).abs() < 1e-9, "{}", ticks.min);
+    }
+
+    #[test]
+    fn chartjs_log_auto_skip_trims_the_tail_past_one_major_spacing_even_when_all_fit() {
+        // Chart.js 4.6.2: data 1..90 on a tall vertical axis keeps 1..80, not 90.
+        let (mut ticks, mut minor) = log_axis_ticks(1.0, 90.0, None, None);
+        chartjs_log_auto_skip(&mut ticks, &mut minor, 10_000.0, 10_000.0, 17.4, None);
+        let mut kept: Vec<f64> = ticks.ticks.iter().chain(minor.iter()).copied().collect();
+        kept.sort_by(f64::total_cmp);
+        assert_eq!(kept.last(), Some(&80.0), "{kept:?}");
+        assert_eq!(kept.first(), Some(&1.0), "{kept:?}");
     }
 
     #[test]
