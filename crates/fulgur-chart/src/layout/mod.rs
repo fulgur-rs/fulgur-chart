@@ -546,7 +546,7 @@ fn build_chart_scene(
         ChartKind::Sparkline => sparkline::build(spec, m),
         ChartKind::RadialGauge { .. } | ChartKind::Gauge { .. } => gauge::build(spec, m),
         ChartKind::OutlabeledPie { .. } => outlabeled_pie::build(spec, m),
-        ChartKind::Treemap => treemap::build(spec, m),
+        ChartKind::Treemap(_) => treemap::build(spec, m),
         ChartKind::WordCloud { .. } => wordcloud::build(spec, m),
         ChartKind::Sankey { .. } => sankey::build(spec, m),
     };

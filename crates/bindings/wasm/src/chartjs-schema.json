@@ -7577,7 +7577,7 @@
           ]
         },
         "tree": {
-          "description": "Hierarchical data: either a flat array of numbers, or an array of objects\ngrouped via `key` + `groups`.",
+          "description": "Hierarchical data: either a flat array of numbers, or an array of objects\ngrouped via `key` + `groups`. chartjs-chart-treemap 5 calls it `data`; both names\nare read.",
           "$ref": "#/$defs/TreemapTree"
         },
         "key": {
@@ -7596,6 +7596,58 @@
           "items": {
             "type": "string"
           }
+        },
+        "backgroundColor": {
+          "description": "Fill of every rectangle (default: the palette's first color at half opacity).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "borderColor": {
+          "description": "Border color (default: the palette's first color).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "borderWidth": {
+          "description": "Border width in px inside each rectangle (default 0).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "spacing": {
+          "description": "Gap in px around each rectangle (default 0.5).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "captions": {
+          "description": "Group captions at the top of each group (shown by default).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TreemapTextOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "labels": {
+          "description": "Leaf labels: name and value in the middle of each leaf (hidden by default).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TreemapTextOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -7621,6 +7673,26 @@
           }
         }
       ]
+    },
+    "TreemapTextOptions": {
+      "description": "`captions` / `labels` of a treemap dataset.",
+      "type": "object",
+      "properties": {
+        "display": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "color": {
+          "description": "Text color (default black).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
     },
     "TreemapOptions": {
       "type": "object",
@@ -7664,7 +7736,6 @@
       "additionalProperties": false
     },
     "TreemapPlugins": {
-      "description": "treemap は凡例を描かない(各矩形がラベルを持つ)ため legend は公開しない。",
       "type": "object",
       "properties": {
         "title": {
@@ -7681,6 +7752,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/TitlePlugin"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "legend": {
+          "description": "The legend lists the dataset (shown by default, as in Chart.js).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LegendPlugin"
             },
             {
               "type": "null"

@@ -1,29 +1,24 @@
-//! Treemap チャートのレイアウト。階層データを squarified アルゴリズム
-//! (Bruls/Huizing/van Wijk) でネストした矩形に分割し、深さに応じた色で塗る。
+//! chartjs-chart-treemap 5 layout and drawing.
+//!
+//! The rectangles come from the plugin's own squarify (`packInto` with `Rect.map` and
+//! `compareAspectRatio`), level by level: a group's children fill the group's rectangle
+//! below its caption band. Each node is drawn as `TreemapElement.draw` does it: a border
+//! ring, the fill, then the group caption or (when `labels.display`) the leaf label.
+//! Rectangles are placed on the plugin's hidden linear scales, which round every pixel to
+//! the canvas pixel grid (`alignToPixels`), then shrunk by `spacing` on each side.
 
 use super::common::{OUTER_PAD, TEXT_BASELINE_RATIO, TITLE_BAND, TITLE_FONT};
-use crate::ir::{ChartSpec, Color, TreeNode};
-use crate::num::fmt_num;
-use crate::scene::{Anchor, Prim, Scene};
+use crate::ir::{ChartKind, ChartSpec, Color, LegendPos, TreeNode, TreemapStyle, TreemapText};
+use crate::scene::{Anchor, ClipRect, Prim, Scene};
 use crate::text::TextMeasurer;
 
-/// 隣接矩形間の隙間 (px)。各セルをこの分だけ内側へ縮める。
-const SPACING: f64 = 2.0;
-/// depth ごとに白へ寄せる比率 (上限あり)。
-const DEPTH_LIGHTEN: f64 = 0.18;
-const DEPTH_LIGHTEN_MAX: f64 = 0.6;
-/// キャプション帯やラベルのパディング (px)。
-const PAD: f64 = 3.0;
+/// Chart.js's default `font.lineHeight`.
+const LINE_HEIGHT: f64 = 1.2;
+/// Default `captions.padding` / `labels.padding`.
+const TEXT_PADDING: f64 = 3.0;
 
-const WHITE: Color = Color {
-    r: 255,
-    g: 255,
-    b: 255,
-    a: 1.0,
-};
-
-/// レイアウト用の矩形 (左上原点)。
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// A rectangle in layout units (pixels from the chart area's top left corner).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct TreemapRect {
     pub x: f64,
     pub y: f64,
@@ -31,407 +26,534 @@ pub(crate) struct TreemapRect {
     pub h: f64,
 }
 
-fn lerp_color(lo: Color, hi: Color, t: f64) -> Color {
-    let t = if t.is_nan() { 0.0 } else { t.clamp(0.0, 1.0) };
-    Color {
-        r: (lo.r as f64 + (hi.r as f64 - lo.r as f64) * t).round() as u8,
-        g: (lo.g as f64 + (hi.g as f64 - lo.g as f64) * t).round() as u8,
-        b: (lo.b as f64 + (hi.b as f64 - lo.b as f64) * t).round() as u8,
-        a: lo.a + (hi.a - lo.a) * t as f32,
+/// A node placed by the layout, in the plugin's flattened order.
+struct Placed<'a> {
+    node: &'a TreeNode,
+    rect: TreemapRect,
+    leaf: bool,
+}
+
+/// The plugin's `Rect`: the free part of a rectangle while rows are laid into it.
+struct PackRect {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    ix: f64,
+    iy: f64,
+}
+
+impl PackRect {
+    fn iw(&self) -> f64 {
+        self.w - self.ix
     }
-}
-
-/// depth に応じて base 色を白へ寄せる。depth 0 は base そのもの。
-fn lighten(base: Color, depth: usize) -> Color {
-    let t = (depth as f64 * DEPTH_LIGHTEN).min(DEPTH_LIGHTEN_MAX);
-    lerp_color(base, WHITE, t)
-}
-
-/// 背景色を白キャンバスにブレンドした実効色の輝度から、コントラストの取れる
-/// 文字色 (濃灰 or 白) を選ぶ。半透明の塗りでも視認性を確保する。
-fn text_on(bg: Color) -> Color {
-    let a = bg.a.clamp(0.0, 1.0) as f64;
-    let r = bg.r as f64 * a + 255.0 * (1.0 - a);
-    let g = bg.g as f64 * a + 255.0 * (1.0 - a);
-    let b = bg.b as f64 * a + 255.0 * (1.0 - a);
-    let lum = 0.299 * r + 0.587 * g + 0.114 * b;
-    if lum > 140.0 {
-        Color {
-            r: 60,
-            g: 60,
-            b: 60,
-            a: 1.0,
+    fn ih(&self) -> f64 {
+        self.h - self.iy
+    }
+    /// `dir`: `true` for `'y'` (a column down the free height).
+    fn along_y(&self) -> bool {
+        let ih = self.ih();
+        ih <= self.iw() && ih > 0.0
+    }
+    fn side(&self) -> f64 {
+        if self.along_y() { self.ih() } else { self.iw() }
+    }
+    /// `Rect.map`: lays out one row and moves past it.
+    fn map(&mut self, row: &[(usize, f64)], nsum: f64, out: &mut [TreemapRect]) {
+        let along_y = self.along_y();
+        let side = self.side();
+        let w2 = side * side;
+        let s2 = nsum * nsum;
+        let mut max_d2 = 0.0_f64;
+        let mut total_d1 = 0.0;
+        for &(index, a) in row {
+            // `getDims`: `!a` (0 or NaN) gives an empty rectangle.
+            let (d1, d2) = if a == 0.0 || a.is_nan() {
+                (0.0, 0.0)
+            } else {
+                let ar = w2 * a / s2;
+                let d1 = (a * ar).sqrt();
+                (d1, a / d1)
+            };
+            total_d1 += d1;
+            max_d2 = max_d2.max(d2);
+            let (w, h) = if along_y { (d2, d1) } else { (d1, d2) };
+            out[index] = TreemapRect {
+                x: self.x + self.ix,
+                y: self.y + self.iy,
+                w,
+                h,
+            };
+            if along_y {
+                self.iy += d1;
+            } else {
+                self.ix += d1;
+            }
         }
-    } else {
-        WHITE
-    }
-}
-
-/// `s` を `max_w` 以内に収める。収まらなければ末尾を削り "…" を付す。
-/// "…" 単体でも収まらなければ None (描画しない)。
-fn truncate_to_width(s: &str, max_w: f64, font: f64, m: &TextMeasurer) -> Option<String> {
-    if max_w <= 0.0 || s.is_empty() {
-        return None;
-    }
-    if m.width(s, font as f32) as f64 <= max_w {
-        return Some(s.to_string());
-    }
-    let ell = "…";
-    if m.width(ell, font as f32) as f64 > max_w {
-        return None;
-    }
-    let chars: Vec<char> = s.chars().collect();
-    // 収まる最大の接頭辞長を二分探索する。幅は接頭辞長に対し単調非減少なので
-    // 線形走査と同じ結果になり、出力は byte 一致のまま。
-    let mut lo = 0usize;
-    let mut hi = chars.len();
-    while lo < hi {
-        let mid = (lo + hi).div_ceil(2);
-        let mut cand: String = chars[..mid].iter().collect();
-        cand.push_str(ell);
-        if m.width(&cand, font as f32) as f64 <= max_w {
-            lo = mid;
+        if along_y {
+            self.ix += max_d2;
+            self.iy -= total_d1;
         } else {
-            hi = mid - 1;
+            self.iy += max_d2;
+            self.ix -= total_d1;
         }
     }
-    let mut cand: String = chars[..lo].iter().collect();
-    cand.push_str(ell);
-    Some(cand)
 }
 
-/// `worst`: 与えた area 行を length 辺に沿って並べたときの最悪アスペクト比。
-/// Bruls et al. の定義。
-fn worst(row: &[f64], length: f64) -> f64 {
-    if row.is_empty() || length <= 0.0 {
-        return f64::INFINITY;
+/// The running statistics of a row (`StatArray`), over normalized areas.
+#[derive(Clone, Copy)]
+struct RowStat {
+    sum: f64,
+    nsum: f64,
+    nmin: f64,
+    nmax: f64,
+}
+
+impl RowStat {
+    const EMPTY: Self = Self {
+        sum: 0.0,
+        nsum: 0.0,
+        nmin: f64::INFINITY,
+        nmax: f64::NEG_INFINITY,
+    };
+    fn with(self, value: f64, normalized: f64) -> Self {
+        Self {
+            sum: self.sum + value,
+            nsum: self.nsum + normalized,
+            nmin: self.nmin.min(normalized),
+            nmax: self.nmax.max(normalized),
+        }
     }
-    let s: f64 = row.iter().sum();
-    if s <= 0.0 {
-        return f64::INFINITY;
+}
+
+/// `compareAspectRatio`: whether adding to the row keeps its worst aspect ratio.
+fn keeps_aspect(old: RowStat, new: RowStat, length: f64) -> bool {
+    if old.sum == 0.0 {
+        return true;
     }
-    let rmax = row.iter().cloned().fold(f64::MIN, f64::max);
-    let rmin = row.iter().cloned().fold(f64::MAX, f64::min);
+    let os2 = old.nsum * old.nsum;
+    let ns2 = new.nsum * new.nsum;
     let l2 = length * length;
-    let s2 = s * s;
-    (l2 * rmax / s2).max(s2 / (l2 * rmin.max(f64::EPSILON)))
+    let old_ratio = (l2 * old.nmax / os2).max(os2 / (l2 * old.nmin));
+    let new_ratio = (l2 * new.nmax / ns2).max(ns2 / (l2 * new.nmin));
+    new_ratio <= old_ratio
 }
 
-/// squarified treemap: `areas` (各ノードの値) を `rect` 内へ充填し、入力順に対応する
-/// 矩形列を返す。面積は値に比例し、矩形は rect を重なりなくタイルする。
-pub(crate) fn squarify(areas: &[f64], rect: TreemapRect) -> Vec<TreemapRect> {
-    let n = areas.len();
-    let zero = TreemapRect {
+/// `packInto`: the rectangles of `values` (already sorted) inside `rect`.
+pub(crate) fn pack(values: &[f64], rect: TreemapRect) -> Vec<TreemapRect> {
+    let mut out = vec![TreemapRect::default(); values.len()];
+    if values.is_empty() {
+        return out;
+    }
+    let mut free = PackRect {
         x: rect.x,
         y: rect.y,
-        w: 0.0,
-        h: 0.0,
+        w: rect.w,
+        h: rect.h,
+        ix: 0.0,
+        iy: 0.0,
     };
-    if n == 0 || rect.w <= 0.0 || rect.h <= 0.0 {
-        return vec![zero; n];
-    }
-    // 非有限値(overflow した合計や NaN/Inf)は面積を持てないので 0 として扱う。
-    let clamped: Vec<f64> = areas
-        .iter()
-        .map(|a| if a.is_finite() && *a > 0.0 { *a } else { 0.0 })
-        .collect();
-    let area = rect.w * rect.h;
-    let total: f64 = clamped.iter().sum();
-    let scale = area / total;
-    let scaled: Vec<f64> = if total.is_finite() && total > 0.0 && scale.is_finite() {
-        clamped.iter().map(|a| a * scale).collect()
-    } else {
-        // total が +Inf に overflow した場合、または極小の total で scale が非有限に
-        // なる(underflow)場合: max で正規化(各 ≤ 1・和 ≤ n で有限)してから container
-        // 面積へスケールし直し、空描画を防ぐ。
-        let maxv = clamped.iter().cloned().fold(0.0_f64, f64::max);
-        if maxv <= 0.0 {
-            return vec![zero; n];
-        }
-        let norm: Vec<f64> = clamped.iter().map(|a| a / maxv).collect();
-        let norm_total: f64 = norm.iter().sum();
-        let s = area / norm_total;
-        if norm_total <= 0.0 || !s.is_finite() {
-            return vec![zero; n];
-        }
-        norm.iter().map(|x| x * s).collect()
-    };
-
-    let mut result = vec![zero; n];
-    let mut free = rect;
-    let mut i = 0;
-    while i < n {
-        let shorter = free.w.min(free.h);
-        // worst を悪化させない範囲で行を伸ばす。
-        let mut row_end = i + 1;
-        let mut best = worst(&scaled[i..row_end], shorter);
-        while row_end < n {
-            let cand = worst(&scaled[i..row_end + 1], shorter);
-            if cand <= best {
-                best = cand;
-                row_end += 1;
-            } else {
-                break;
-            }
-        }
-        let row = &scaled[i..row_end];
-        let row_sum: f64 = row.iter().sum();
-        if free.w >= free.h {
-            // 左側に縦ストリップを敷く。幅 = row_sum / free.h。
-            let strip_w = if free.h > 0.0 { row_sum / free.h } else { 0.0 };
-            let mut y = free.y;
-            for (j, &a) in row.iter().enumerate() {
-                let cell_h = if strip_w > 0.0 { a / strip_w } else { 0.0 };
-                result[i + j] = TreemapRect {
-                    x: free.x,
-                    y,
-                    w: strip_w,
-                    h: cell_h,
-                };
-                y += cell_h;
-            }
-            free.x += strip_w;
-            free.w -= strip_w;
+    let ratio = rect.w * rect.h / values.iter().sum::<f64>();
+    let mut row: Vec<(usize, f64)> = Vec::new();
+    let mut stat = RowStat::EMPTY;
+    let mut length = free.side();
+    for (index, &value) in values.iter().enumerate() {
+        let normalized = value * ratio;
+        let next = stat.with(value, normalized);
+        if keeps_aspect(stat, next, length) {
+            row.push((index, normalized));
+            stat = next;
         } else {
-            // 上側に横ストリップを敷く。高さ = row_sum / free.w。
-            let strip_h = if free.w > 0.0 { row_sum / free.w } else { 0.0 };
-            let mut x = free.x;
-            for (j, &a) in row.iter().enumerate() {
-                let cell_w = if strip_h > 0.0 { a / strip_h } else { 0.0 };
-                result[i + j] = TreemapRect {
-                    x,
-                    y: free.y,
-                    w: cell_w,
-                    h: strip_h,
-                };
-                x += cell_w;
-            }
-            free.y += strip_h;
-            free.h -= strip_h;
+            free.map(&row, stat.nsum, &mut out);
+            length = free.side();
+            row.clear();
+            row.push((index, normalized));
+            stat = RowStat::EMPTY.with(value, normalized);
         }
-        i = row_end;
     }
-    result
+    if !row.is_empty() {
+        free.map(&row, stat.nsum, &mut out);
+    }
+    out
 }
 
-fn inset(r: TreemapRect, by: f64) -> TreemapRect {
-    TreemapRect {
-        x: r.x + by / 2.0,
-        y: r.y + by / 2.0,
-        w: (r.w - by).max(0.0),
-        h: (r.h - by).max(0.0),
-    }
+/// The nodes of one level, largest first (`sortNodes`; JavaScript's sort is stable).
+fn sorted(nodes: &[TreeNode]) -> Vec<&TreeNode> {
+    let mut order: Vec<&TreeNode> = nodes.iter().collect();
+    order.sort_by(|a, b| b.value.total_cmp(&a.value));
+    order
 }
 
-/// リーフ矩形の中央にラベル(+値)を描く。収まらなければ truncate、極小は省略。
-fn draw_leaf_label(
-    node: &TreeNode,
-    r: TreemapRect,
-    fill: Color,
+fn line_height(font: f64) -> f64 {
+    font * LINE_HEIGHT
+}
+
+/// `shouldDrawCaption` for the default `containerBoxes` display mode.
+fn caption_fits(display: bool, w: f64, h: f64, font: f64) -> bool {
+    if !display {
+        return false;
+    }
+    let min = line_height(font);
+    let padding = (TEXT_PADDING * 2.0).min(w.min(h)).max(0.0);
+    w - padding > min && h - padding > min
+}
+
+/// `layoutLevel`, collecting each level's nodes in the order `flattenNodes` lists them.
+fn layout_level<'a>(
+    nodes: &[&'a TreeNode],
+    rect: TreemapRect,
+    style: &TreemapStyle,
     font: f64,
-    m: &TextMeasurer,
-    items: &mut Vec<Prim>,
+    out: &mut Vec<Placed<'a>>,
 ) {
-    let avail_w = r.w - 2.0 * PAD;
-    let avail_h = r.h - 2.0 * PAD;
-    if avail_w <= 0.0 || avail_h < font {
-        return;
-    }
-    let color = text_on(fill);
-    let cx = r.x + r.w / 2.0;
-    let cy = r.y + r.h / 2.0;
-    let value_str = fmt_num(node.value);
-    let two_lines = !node.label.is_empty() && avail_h >= 2.0 * font + 2.0;
-    if two_lines {
-        if let Some(lbl) = truncate_to_width(&node.label, avail_w, font, m) {
-            items.push(Prim::Text {
-                x: cx,
-                y: cy - font * 0.1,
-                size: font,
-                anchor: Anchor::Middle,
-                fill: color,
-                content: lbl,
-                rotate_deg: None,
-            });
-        }
-        if let Some(v) = truncate_to_width(&value_str, avail_w, font, m) {
-            items.push(Prim::Text {
-                x: cx,
-                y: cy + font * 0.95,
-                size: font,
-                anchor: Anchor::Middle,
-                fill: color,
-                content: v,
-                rotate_deg: None,
-            });
-        }
-    } else {
-        let single = if node.label.is_empty() {
-            value_str
-        } else {
-            node.label.clone()
-        };
-        if let Some(t) = truncate_to_width(&single, avail_w, font, m) {
-            items.push(Prim::Text {
-                x: cx,
-                y: cy + font * TEXT_BASELINE_RATIO,
-                size: font,
-                anchor: Anchor::Middle,
-                fill: color,
-                content: t,
-                rotate_deg: None,
-            });
-        }
-    }
-}
-
-/// グループ矩形の上部にキャプション(グループ名)を描く。
-fn draw_caption(
-    label: &str,
-    r: TreemapRect,
-    fill: Color,
-    font: f64,
-    m: &TextMeasurer,
-    items: &mut Vec<Prim>,
-) {
-    // 縦方向に収まらない極小グループ矩形ではキャプションを描かない (リーフと対称)。
-    if r.h < font + PAD {
-        return;
-    }
-    let avail_w = r.w - 2.0 * PAD;
-    if let Some(t) = truncate_to_width(label, avail_w, font, m) {
-        items.push(Prim::Text {
-            x: r.x + PAD,
-            y: r.y + font + 1.0,
-            size: font,
-            anchor: Anchor::Start,
-            fill: text_on(fill),
-            content: t,
-            rotate_deg: None,
+    let values: Vec<f64> = nodes.iter().map(|node| node.value).collect();
+    let rects = pack(&values, rect);
+    let start = out.len();
+    for (node, rect) in nodes.iter().zip(&rects) {
+        out.push(Placed {
+            node,
+            rect: *rect,
+            leaf: node.children.is_empty(),
         });
     }
-}
-
-/// ノード列を rect 内に squarify して再帰描画する。
-/// base=None ならトップレベル (各ノードに palette[i])、Some なら親色を継承。
-#[allow(clippy::too_many_arguments)]
-fn draw_nodes(
-    nodes: &[TreeNode],
-    rect: TreemapRect,
-    depth: usize,
-    base: Option<Color>,
-    palette: &[Color],
-    font: f64,
-    m: &TextMeasurer,
-    items: &mut Vec<Prim>,
-) {
-    if nodes.is_empty() || palette.is_empty() {
-        return;
-    }
-    // value 降順、同値は元 index で安定 tie-break (determinism)。
-    let mut order: Vec<usize> = (0..nodes.len()).collect();
-    order.sort_by(|&a, &b| {
-        nodes[b]
-            .value
-            .partial_cmp(&nodes[a].value)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then(a.cmp(&b))
-    });
-    let areas: Vec<f64> = order.iter().map(|&i| nodes[i].value.max(0.0)).collect();
-    let rects = squarify(&areas, rect);
-
-    for (k, &i) in order.iter().enumerate() {
-        let node = &nodes[i];
-        let node_base = base.unwrap_or_else(|| palette[i % palette.len()]);
-        let fill = lighten(node_base, depth);
-        let cell = inset(rects[k], SPACING);
-        if cell.w <= 0.0 || cell.h <= 0.0 {
+    // `flattenNodes` lists a level, then each node's descendants in turn.
+    for index in start..start + nodes.len() {
+        let Placed { node, rect, .. } = out[index];
+        if node.children.is_empty() {
             continue;
         }
-        items.push(Prim::Rect {
-            x: cell.x,
-            y: cell.y,
-            w: cell.w,
-            h: cell.h,
-            fill,
-        });
-        if node.children.is_empty() {
-            draw_leaf_label(node, cell, fill, font, m, items);
+        let children = sorted(&node.children);
+        layout_level(&children, sub_rect(rect, style, font), style, font, out);
+    }
+}
+
+/// `getSubRect`: a group's rectangle less the dataset's spacing and border, and less the
+/// caption band when a caption fits.
+fn sub_rect(rect: TreemapRect, style: &TreemapStyle, font: f64) -> TreemapRect {
+    let sp = style.layout_spacing;
+    let bw_x = style.border_width.min(rect.w / 2.0).max(0.0);
+    let bw_y = style.border_width.min(rect.h / 2.0).max(0.0);
+    let mut sub = TreemapRect {
+        x: rect.x + sp + bw_x,
+        y: rect.y + sp + bw_y,
+        w: rect.w - 2.0 * sp - 2.0 * bw_x,
+        h: rect.h - 2.0 * sp - 2.0 * bw_y,
+    };
+    if caption_fits(style.captions.display, sub.w, sub.h, font) {
+        let band = line_height(font) + TEXT_PADDING * 2.0;
+        sub.y += band;
+        sub.h -= band;
+    }
+    sub
+}
+
+/// JavaScript `Math.round` (halves up), as `_alignPixel` rounds.
+fn js_round(value: f64) -> f64 {
+    (value + 0.5).floor()
+}
+
+/// The pixel of a value on one of the plugin's hidden scales: `start + value / range *
+/// length`, rounded to the canvas grid, as `getPixelForDecimal` with `alignToPixels`.
+fn pixel(value: f64, start: f64, length: f64, canvas_offset: f64) -> f64 {
+    let decimal = if length != 0.0 { value / length } else { 0.0 };
+    let canvas = canvas_offset + start + decimal * length;
+    js_round(canvas).clamp(-32768.0, 32767.0) - canvas_offset
+}
+
+/// Shortens `text` with `...` to fit `width` (`sliceTextToFitWidth`); empty when even the
+/// dots do not fit.
+fn slice_to_width(text: &str, width: f64, font: f64, m: &TextMeasurer) -> String {
+    let measure = |text: &str| m.width(text, font as f32) as f64;
+    if measure("...") >= width {
+        return String::new();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let (mut lower, mut upper) = (1usize, chars.len());
+    while lower <= upper {
+        let mid = (lower + upper) / 2;
+        let candidate: String = chars[..mid].iter().collect();
+        if measure(&candidate) + measure("...") > width {
+            upper = mid - 1;
         } else {
-            // キャプション帯は子を潰さない高さがある場合のみ確保する。帯を引くと
-            // 子が潰れる極小グループ矩形では帯を省き、子を全面にレイアウトして
-            // 実データ(正の子孫)を落とさない。帯確保後に子再帰の SPACING inset でも
-            // 子が残るよう、最低でも cap_h + SPACING を要求する。
-            let cap_h = font + 6.0;
-            let child_rect = if cell.h > cap_h + SPACING {
-                draw_caption(&node.label, cell, fill, font, m, items);
-                TreemapRect {
-                    x: cell.x,
-                    y: cell.y + cap_h,
-                    w: cell.w,
-                    h: cell.h - cap_h,
-                }
-            } else {
-                cell
-            };
-            draw_nodes(
-                &node.children,
-                child_rect,
-                depth + 1,
-                Some(node_base),
-                palette,
-                font,
-                m,
-                items,
-            );
+            lower = mid + 1;
         }
     }
+    let kept: String = chars[..lower.saturating_sub(1)].iter().collect();
+    if kept.is_empty() { kept } else { kept + "..." }
+}
+
+fn text_prim(x: f64, middle: f64, font: f64, anchor: Anchor, color: Color, text: String) -> Prim {
+    Prim::Text {
+        x,
+        y: middle + font * TEXT_BASELINE_RATIO,
+        size: font,
+        anchor,
+        fill: color,
+        content: text,
+        rotate_deg: None,
+    }
+}
+
+/// Text clipped to the rectangle less `padding` on the sides and `clip_y` at the top and
+/// bottom (`clipToPadding`).
+fn clipped(rect: TreemapRect, padding: f64, clip_y: f64, children: Vec<Prim>) -> Prim {
+    let x = padding.max(0.0);
+    let y = clip_y.max(0.0);
+    Prim::Group {
+        translate_x: 0.0,
+        translate_y: 0.0,
+        clip: Some(Box::new(ClipRect {
+            x: rect.x + x,
+            y: rect.y + y,
+            w: (rect.w - 2.0 * x).max(0.0),
+            h: (rect.h - 2.0 * y).max(0.0),
+        })),
+        children,
+    }
+}
+
+/// `captionBlock`: the group name at the top left of the group.
+fn caption(
+    rect: TreemapRect,
+    node: &TreeNode,
+    options: TreemapText,
+    spacing: f64,
+    font: f64,
+    m: &TextMeasurer,
+) -> Option<Prim> {
+    let line_height = line_height(font);
+    if line_height > rect.h || node.label.is_empty() {
+        return None;
+    }
+    let text = if m.width(&node.label, font as f32) as f64 + 2.0 * TEXT_PADDING <= rect.w {
+        node.label.clone()
+    } else {
+        slice_to_width(&node.label, rect.w - 2.0 * TEXT_PADDING, font, m)
+    };
+    let top = rect.y + TEXT_PADDING + spacing;
+    Some(clipped(
+        rect,
+        TEXT_PADDING,
+        TEXT_PADDING,
+        vec![text_prim(
+            rect.x + TEXT_PADDING,
+            top + line_height / 2.0,
+            font,
+            Anchor::Start,
+            options.color,
+            text,
+        )],
+    ))
+}
+
+/// `labelBlock` with the default formatter (`[g, v]`, or `v` alone), centered, cut at
+/// the padding.
+fn label(rect: TreemapRect, node: &TreeNode, options: TreemapText, font: f64) -> Option<Prim> {
+    let value = crate::frontend::chartjs::js_number_text(node.value);
+    let lines: Vec<String> = if node.label.is_empty() {
+        vec![value]
+    } else {
+        node.label
+            .split('\n')
+            .map(str::to_owned)
+            .chain(std::iter::once(value))
+            .collect()
+    };
+    let line_height = line_height(font);
+    let height = line_height * lines.len() as f64;
+    let top = rect.y + (rect.h - height) / 2.0 + TEXT_PADDING;
+    let x = rect.x + rect.w / 2.0;
+    let children = lines
+        .into_iter()
+        .enumerate()
+        .map(|(index, line)| {
+            text_prim(
+                x,
+                top + index as f64 * line_height + line_height / 2.0,
+                font,
+                Anchor::Middle,
+                options.color,
+                line,
+            )
+        })
+        .collect();
+    Some(clipped(rect, TEXT_PADDING, TEXT_PADDING, children))
+}
+
+/// `TreemapElement.draw`: border ring, fill, then text.
+fn draw_node(
+    items: &mut Vec<Prim>,
+    placed: &Placed<'_>,
+    outer: TreemapRect,
+    style: &TreemapStyle,
+    font: f64,
+    m: &TextMeasurer,
+) {
+    let bw_x = style.border_width.min(outer.w / 2.0).max(0.0);
+    let bw_y = style.border_width.min(outer.h / 2.0).max(0.0);
+    let inner = TreemapRect {
+        x: outer.x + bw_x,
+        y: outer.y + bw_y,
+        w: outer.w - 2.0 * bw_x,
+        h: outer.h - 2.0 * bw_y,
+    };
+    if bw_x > 0.0 || bw_y > 0.0 {
+        // The ring between the outer and the inner rectangle, as four strips.
+        let strips = [
+            (outer.x, outer.y, outer.w, bw_y),
+            (outer.x, inner.y + inner.h, outer.w, bw_y),
+            (outer.x, inner.y, bw_x, inner.h),
+            (inner.x + inner.w, inner.y, bw_x, inner.h),
+        ];
+        for (x, y, w, h) in strips {
+            if w > 0.0 && h > 0.0 {
+                items.push(Prim::Rect {
+                    x,
+                    y,
+                    w,
+                    h,
+                    fill: style.border,
+                });
+            }
+        }
+    }
+    if inner.w > 0.0 && inner.h > 0.0 {
+        items.push(Prim::Rect {
+            x: inner.x,
+            y: inner.y,
+            w: inner.w,
+            h: inner.h,
+            fill: style.background,
+        });
+    }
+    let text = if placed.leaf {
+        style
+            .labels
+            .display
+            .then(|| label(inner, placed.node, style.labels, font))
+            .flatten()
+    } else if caption_fits(style.captions.display, inner.w, inner.h, font) {
+        caption(inner, placed.node, style.captions, style.spacing, font, m)
+    } else {
+        None
+    };
+    items.extend(text);
 }
 
 pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
-    let font = spec.theme.font_size;
+    let ChartKind::Treemap(style) = &spec.kind else {
+        unreachable!("treemap layout for a treemap chart")
+    };
     let ink = spec.theme.text_color;
-    let title_band = if spec.title.is_some() {
-        TITLE_BAND
-    } else {
-        0.0
-    };
-
-    let plot = TreemapRect {
-        x: OUTER_PAD,
-        y: OUTER_PAD + title_band,
-        w: (spec.width - 2.0 * OUTER_PAD).max(0.0),
-        h: (spec.height - 2.0 * OUTER_PAD - title_band).max(0.0),
-    };
-
+    let font = spec.theme.font_size;
     let mut items: Vec<Prim> = Vec::new();
-    if let Some(title) = &spec.title {
-        items.push(Prim::Text {
-            x: spec.width / 2.0,
-            y: OUTER_PAD + TITLE_FONT,
-            size: TITLE_FONT,
-            anchor: Anchor::Middle,
-            fill: ink,
-            content: title.clone(),
-            rotate_deg: None,
-        });
+
+    // Only specs built by hand have a plain title; Chart.js's are drawn around the chart.
+    let title_band = match &spec.title {
+        Some(title) => {
+            items.push(Prim::Text {
+                x: spec.width / 2.0,
+                y: OUTER_PAD + TITLE_FONT,
+                size: TITLE_FONT,
+                anchor: Anchor::Middle,
+                fill: ink,
+                content: title.clone(),
+                rotate_deg: None,
+            });
+            OUTER_PAD + TITLE_BAND
+        }
+        None => 0.0,
+    };
+    // The plugin has no axes, so the legend touches the canvas edge.
+    let legend = (spec.legend != LegendPos::None
+        && (super::common::has_named_legend_series(spec)
+            || super::common::legend_title(spec).is_some()))
+    .then(|| super::common::chartjs_series_legend(spec, m, font))
+    .flatten();
+    let (mut left, mut top, mut right, mut bottom) = (0.0, title_band, spec.width, spec.height);
+    if let Some(legend) = &legend {
+        let thickness = legend.thickness();
+        let (inset_left, inset_top, inset_right, inset_bottom) = spec
+            .legend_options
+            .chartjs
+            .as_deref()
+            .filter(|_| legend.full_size())
+            .map_or((0.0, 0.0, 0.0, 0.0), |options| options.canvas_inset);
+        let across = (-inset_left, spec.width + inset_right);
+        let down = (title_band - inset_top, spec.height + inset_bottom);
+        let (start, span) = match spec.legend {
+            LegendPos::Bottom => {
+                bottom -= thickness;
+                (bottom, across)
+            }
+            LegendPos::Left => {
+                left = thickness;
+                (0.0, down)
+            }
+            LegendPos::Right => {
+                right -= thickness;
+                (right, down)
+            }
+            LegendPos::Top | LegendPos::None => {
+                top += thickness;
+                (title_band, across)
+            }
+        };
+        legend.draw(&mut items, start, span, ink, m);
     }
 
+    let (width, height) = ((right - left).max(0.0), (bottom - top).max(0.0));
     let forest: &[TreeNode] = spec
         .series
         .first()
-        .map(|s| s.tree.as_slice())
+        .map(|series| series.tree.as_slice())
         .unwrap_or(&[]);
-    draw_nodes(
-        forest,
-        plot,
-        0,
-        None,
-        &spec.theme.palette,
+    let mut placed = Vec::new();
+    layout_level(
+        &sorted(forest),
+        TreemapRect {
+            x: 0.0,
+            y: 0.0,
+            w: width,
+            h: height,
+        },
+        style,
         font,
-        m,
-        &mut items,
+        &mut placed,
     );
+
+    let (offset_x, offset_y) = style.canvas_offset;
+    let sp = style.spacing;
+    let mut cells = Vec::new();
+    for node in &placed {
+        // `scaleRect`.
+        let x = pixel(node.rect.x, left, width, offset_x);
+        let y = pixel(node.rect.y, top, height, offset_y);
+        let w = pixel(node.rect.x + node.rect.w, left, width, offset_x) - x;
+        let h = pixel(node.rect.y + node.rect.h, top, height, offset_y) - y;
+        if 2.0 * sp > w || 2.0 * sp > h {
+            continue;
+        }
+        let outer = TreemapRect {
+            x: x + sp,
+            y: y + sp,
+            w: w - 2.0 * sp,
+            h: h - 2.0 * sp,
+        };
+        draw_node(&mut cells, node, outer, style, font, m);
+    }
+    // The controller clips its drawing to the chart area.
+    items.push(Prim::Group {
+        translate_x: 0.0,
+        translate_y: 0.0,
+        clip: Some(Box::new(ClipRect {
+            x: left,
+            y: top,
+            w: width,
+            h: height,
+        })),
+        children: cells,
+    });
 
     Scene {
         width: spec.width,
@@ -446,183 +568,174 @@ mod tests {
     use crate::font::TEST_FONT as DEFAULT_FONT;
     use crate::frontend::chartjs;
 
-    fn rects_overlap(a: &TreemapRect, b: &TreemapRect) -> bool {
-        let eps = 1e-6;
-        a.x + eps < b.x + b.w
-            && b.x + eps < a.x + a.w
-            && a.y + eps < b.y + b.h
-            && b.y + eps < a.y + a.h
-    }
-
-    #[test]
-    fn squarify_areas_proportional_to_values() {
-        let rect = TreemapRect {
-            x: 0.0,
-            y: 0.0,
-            w: 100.0,
-            h: 100.0,
-        };
-        let values = [6.0, 4.0, 3.0, 2.0, 1.0];
-        let total: f64 = values.iter().sum();
-        let rects = squarify(&values, rect);
-        let container = rect.w * rect.h;
-        for (k, &v) in values.iter().enumerate() {
-            let area = rects[k].w * rects[k].h;
-            let expected = v / total * container;
-            assert!(
-                (area - expected).abs() < 1e-3,
-                "leaf {k}: area {area} != expected {expected}"
-            );
-        }
-    }
-
-    #[test]
-    fn squarify_tiles_without_overlap_and_fills_container() {
-        let rect = TreemapRect {
-            x: 5.0,
-            y: 7.0,
-            w: 200.0,
-            h: 120.0,
-        };
-        let values = [10.0, 7.0, 5.0, 3.0, 2.0, 1.0, 1.0];
-        let rects = squarify(&values, rect);
-        let sum: f64 = rects.iter().map(|r| r.w * r.h).sum();
-        assert!(
-            (sum - rect.w * rect.h).abs() < 1e-3,
-            "areas must fill container"
-        );
-        for a in 0..rects.len() {
-            for b in (a + 1)..rects.len() {
-                assert!(
-                    !rects_overlap(&rects[a], &rects[b]),
-                    "rects {a} and {b} overlap"
-                );
-            }
-        }
-        for r in &rects {
-            assert!(r.x >= rect.x - 1e-6 && r.y >= rect.y - 1e-6);
-            assert!(r.x + r.w <= rect.x + rect.w + 1e-6);
-            assert!(r.y + r.h <= rect.y + rect.h + 1e-6);
-        }
-    }
-
-    #[test]
-    fn squarify_handles_overflowing_total() {
-        // 大きな有限値の合計が +Inf に overflow しても空描画にならず、container を
-        // ほぼ充填し、座標は有限であること。
-        let rect = TreemapRect {
-            x: 0.0,
-            y: 0.0,
-            w: 100.0,
-            h: 100.0,
-        };
-        let vals = [1e308_f64; 10]; // 合計 = 1e309 → +Inf
-        let rects = squarify(&vals, rect);
-        let sum: f64 = rects.iter().map(|r| r.w * r.h).sum();
-        assert!(
-            (sum - rect.w * rect.h).abs() < 1e-3,
-            "overflowing totals must still fill the container, got {sum}"
-        );
-        for r in &rects {
-            assert!(r.w * r.h > 0.0, "each rect must have positive area");
-            assert!(
-                r.w.is_finite() && r.h.is_finite() && r.x.is_finite() && r.y.is_finite(),
-                "coords must be finite"
-            );
-        }
-    }
-
-    #[test]
-    fn squarify_handles_subnormal_total() {
-        // 極小だが有限な値で total が subnormal になり scale が +Inf になる underflow でも
-        // 空描画にならず、container を充填し、座標は有限であること。
-        let rect = TreemapRect {
-            x: 0.0,
-            y: 0.0,
-            w: 100.0,
-            h: 100.0,
-        };
-        let vals = [1e-320_f64, 1e-320_f64];
-        let rects = squarify(&vals, rect);
-        let sum: f64 = rects.iter().map(|r| r.w * r.h).sum();
-        assert!(
-            (sum - rect.w * rect.h).abs() < 1e-3,
-            "subnormal totals must still fill the container, got {sum}"
-        );
-        for r in &rects {
-            assert!(r.w * r.h > 0.0, "each rect must have positive area");
-            assert!(
-                r.w.is_finite() && r.h.is_finite() && r.x.is_finite() && r.y.is_finite(),
-                "coords must be finite"
-            );
-        }
-    }
-
     fn treemap_spec(json: &str) -> ChartSpec {
         chartjs::parse(json, false).expect("parse error")
     }
 
+    fn cells(scene: &Scene) -> Vec<(f64, f64, f64, f64)> {
+        let Some(Prim::Group { children, .. }) = scene.items.last() else {
+            panic!("treemap cells group");
+        };
+        children
+            .iter()
+            .filter_map(|prim| match prim {
+                Prim::Rect { x, y, w, h, .. } => Some((*x, *y, *w, *h)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Node rectangles read from chartjs-chart-treemap 5.0.2 (`meta._parsed`) for the
+    /// gallery sample on an 800 × 333.6 chart area.
     #[test]
-    fn nested_treemap_has_rects_and_text() {
-        let json = r#"{
-            "type": "treemap",
-            "data": { "datasets": [{
-                "key": "v", "groups": ["a", "b"],
-                "tree": [
-                    {"a":"X","b":"p","v":8},
-                    {"a":"X","b":"q","v":4},
-                    {"a":"Y","b":"r","v":6}
-                ]
-            }] }
-        }"#;
-        let spec = treemap_spec(json);
+    fn pack_matches_the_plugin() {
+        let rects = pack(
+            &[29.0, 22.0, 20.0],
+            TreemapRect {
+                x: 0.0,
+                y: 0.0,
+                w: 800.0,
+                h: 333.6,
+            },
+        );
+        let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        assert!(close(rects[0].w, 326.76056338028167));
+        assert!(close(rects[1].x, 326.76056338028167) && close(rects[1].w, 247.8873239436619));
+        assert!(close(rects[2].x, 574.6478873239436));
+        assert!(rects.iter().all(|rect| close(rect.h, 333.6)));
+
+        // APAC's children below its 20.4 px caption band.
+        let rects = pack(
+            &[15.0, 7.0],
+            TreemapRect {
+                x: 326.76056338028167,
+                y: 20.4,
+                w: 247.8873239436619,
+                h: 313.2000000000001,
+            },
+        );
+        assert!(close(rects[0].h, 213.54545454545462));
+        assert!(close(rects[1].y, 233.94545454545462));
+    }
+
+    /// Element rectangles read from the plugin in Chromium (800 × 400 canvas, 66.4 px of
+    /// title and legend): the pixels are rounded, then spacing 0.5 comes off each side.
+    #[test]
+    fn gallery_sample_matches_plugin_pixels() {
+        let spec = treemap_spec(
+            r#"{"type":"treemap","width":800,"height":400,"data":{"datasets":[{
+                "label":"Revenue by region","key":"value","groups":["region","product"],
+                "data":[{"region":"EMEA","product":"Widgets","value":12},
+                        {"region":"EMEA","product":"Gadgets","value":8},
+                        {"region":"APAC","product":"Widgets","value":7},
+                        {"region":"APAC","product":"Gadgets","value":15},
+                        {"region":"AMER","product":"Widgets","value":20},
+                        {"region":"AMER","product":"Gadgets","value":9}]}]},
+               "options":{"plugins":{"title":{"display":true,"text":"Revenue Treemap"}}}}"#,
+        );
         let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
-        let scene = build(&spec, &m);
-        let rects = scene
-            .items
-            .iter()
-            .filter(|p| matches!(p, Prim::Rect { .. }))
-            .count();
-        let texts = scene
-            .items
-            .iter()
-            .filter(|p| matches!(p, Prim::Text { .. }))
-            .count();
-        assert!(rects >= 5, "expected nested rects, got {rects}");
-        assert!(texts > 0, "expected labels/captions");
-        assert!(!format!("{:?}", scene.items).contains("NaN"));
+        let scene = crate::layout::build_scene(&spec, &m);
+        fn walk(items: &[Prim], dx: f64, dy: f64, out: &mut Vec<(f64, f64, f64, f64)>) {
+            for prim in items {
+                match prim {
+                    // The legend box is far smaller than any cell.
+                    Prim::Rect { x, y, w, h, .. } if *w > 50.0 => {
+                        out.push((x + dx, y + dy, *w, *h))
+                    }
+                    Prim::Group {
+                        translate_x,
+                        translate_y,
+                        children,
+                        ..
+                    } => walk(children, dx + translate_x, dy + translate_y, out),
+                    _ => {}
+                }
+            }
+        }
+        let mut got = Vec::new();
+        walk(&scene.items, 0.0, 0.0, &mut got);
+        let expected = [
+            (0.5, 66.5, 326.0, 333.0),
+            (327.5, 66.5, 247.0, 333.0),
+            (575.5, 66.5, 224.0, 333.0),
+            (0.5, 87.5, 224.0, 312.0),
+            (225.5, 87.5, 101.0, 312.0),
+            (327.5, 87.5, 247.0, 212.0),
+            (327.5, 300.5, 247.0, 99.0),
+            (575.5, 87.5, 224.0, 187.0),
+            (575.5, 275.5, 224.0, 124.0),
+        ];
+        assert_eq!(got.len(), expected.len(), "{got:?}");
+        for (got, want) in got.iter().zip(expected) {
+            assert!(
+                (got.0 - want.0).abs() < 1e-6
+                    && (got.1 - want.1).abs() < 1e-6
+                    && (got.2 - want.2).abs() < 1e-6
+                    && (got.3 - want.3).abs() < 1e-6,
+                "{got:?} vs {want:?}"
+            );
+        }
     }
 
     #[test]
-    fn small_group_cell_still_renders_children() {
-        // 背の低いチャートでグループ矩形がキャプション帯(font+6)より低くなっても、
-        // 帯を省いて子(実データ)を描画すること。帯確保で child 高さが 0 になり子が
-        // 全て消える回帰を防ぐ。
-        let json = r#"{
-            "type": "treemap",
-            "data": { "datasets": [{
-                "key": "v", "groups": ["a", "b"],
-                "tree": [
-                    {"a":"X","b":"p","v":8},
-                    {"a":"X","b":"q","v":4},
-                    {"a":"Y","b":"r","v":6}
-                ]
-            }] }
-        }"#;
-        let mut spec = treemap_spec(json);
-        spec.height = 30.0; // プロット高さ < cap_h(font+6) になり、全グループ矩形が極小
+    fn defaults_fill_with_the_first_palette_color_and_hide_leaf_labels() {
+        let spec = treemap_spec(
+            r#"{"type":"treemap","data":{"datasets":[{"key":"v","groups":["a"],
+                "tree":[{"a":"X","v":8},{"a":"Y","v":4}]}]}}"#,
+        );
+        let ChartKind::Treemap(style) = &spec.kind else {
+            panic!()
+        };
+        assert_eq!(
+            style.background,
+            Color {
+                r: 54,
+                g: 162,
+                b: 235,
+                a: 0.5
+            }
+        );
         let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
         let scene = build(&spec, &m);
-        let rects = scene
-            .items
-            .iter()
-            .filter(|p| matches!(p, Prim::Rect { .. }))
-            .count();
-        // トップグループ(X,Y)=2。子(p,q,r)が描かれれば rect は 2 より多い。
-        assert!(
-            rects > 2,
-            "children must render even when group cells are shorter than the caption band, got {rects}"
+        let text = format!("{:?}", scene.items);
+        // One level of groups: the groups are the leaves, so nothing is written.
+        assert!(!text.contains("content: \"X\""), "{text}");
+        assert_eq!(cells(&scene).len(), 2);
+    }
+
+    #[test]
+    fn groups_get_captions_and_labels_can_be_turned_on() {
+        let json = |labels: &str| {
+            format!(
+                r#"{{"type":"treemap","data":{{"datasets":[{{"key":"v","groups":["a","b"],
+                "labels":{{"display":{labels}}},
+                "tree":[{{"a":"X","b":"p","v":8}},{{"a":"X","b":"q","v":4}},{{"a":"Y","b":"r","v":6}}]}}]}}}}"#
+            )
+        };
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let hidden = format!("{:?}", build(&treemap_spec(&json("false")), &m).items);
+        assert!(hidden.contains("content: \"X\"") && hidden.contains("content: \"Y\""));
+        assert!(!hidden.contains("content: \"p\""));
+        let shown = format!("{:?}", build(&treemap_spec(&json("true")), &m).items);
+        assert!(shown.contains("content: \"p\"") && shown.contains("content: \"8\""));
+    }
+
+    #[test]
+    fn border_width_draws_a_ring_in_the_border_color() {
+        let spec = treemap_spec(
+            r#"{"type":"treemap","data":{"datasets":[{"tree":[3,1],
+                "backgroundColor":"red","borderColor":"blue","borderWidth":2}]}}"#,
         );
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let scene = build(&spec, &m);
+        let Some(Prim::Group { children, .. }) = scene.items.last() else {
+            panic!()
+        };
+        let blue = children
+            .iter()
+            .filter(|p| matches!(p, Prim::Rect { fill, .. } if fill.b == 255 && fill.r == 0))
+            .count();
+        assert_eq!(blue, 8, "four strips per rectangle");
     }
 
     #[test]
@@ -633,9 +746,7 @@ mod tests {
         }"#;
         let spec = treemap_spec(json);
         let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
-        let a = build(&spec, &m);
-        let b = build(&spec, &m);
-        assert_eq!(a, b, "same spec must produce identical scene");
+        assert_eq!(build(&spec, &m), build(&spec, &m));
     }
 
     #[test]

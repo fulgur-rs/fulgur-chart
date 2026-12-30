@@ -147,6 +147,10 @@ pub(crate) fn chart_view_spec(spec: &ChartSpec, layout: &ChartJsTitleLayout) -> 
                 ..auto
             }
         });
+        if let crate::ir::ChartKind::Treemap(style) = &mut child.kind {
+            style.canvas_offset.0 += layout.left;
+            style.canvas_offset.1 += layout.top;
+        }
         if let Some(legend) = child.legend_options.chartjs.as_deref_mut() {
             legend.canvas_inset = (
                 layout.left,

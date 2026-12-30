@@ -141,6 +141,36 @@ pub struct MatrixCell {
     pub stroke: Option<Color>,
 }
 
+/// The look of a chartjs-chart-treemap dataset (`TreemapElement` options).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TreemapStyle {
+    /// `backgroundColor` of every rectangle.
+    pub background: Color,
+    /// `borderColor`.
+    pub border: Color,
+    /// `borderWidth` (default 0).
+    pub border_width: f64,
+    /// `spacing` between rectangles (default 0.5).
+    pub spacing: f64,
+    /// The dataset's own `spacing` (0 when unset), which the plugin's layout reads to inset
+    /// the children of a group: the 0.5 default reaches only the drawn rectangles.
+    pub layout_spacing: f64,
+    /// Group captions (`captions`, shown by default).
+    pub captions: TreemapText,
+    /// Leaf labels (`labels`, hidden by default).
+    pub labels: TreemapText,
+    /// Where the chart's viewport sits on the canvas. The plugin's scales round pixels to
+    /// whole canvas pixels (`alignToPixels`), so the layout needs the canvas position.
+    pub canvas_offset: (f64, f64),
+}
+
+/// `captions` / `labels` options of a treemap.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TreemapText {
+    pub display: bool,
+    pub color: Color,
+}
+
 /// treemap の階層ノード。リーフは children 空・value はリーフ値。
 /// グループは value=子の合算・children=サブノード。任意の深さにネストできる。
 #[derive(Clone, Debug, PartialEq)]
@@ -2610,9 +2640,9 @@ pub enum ChartKind {
         donut_ratio: f64,
         outlabel: OutlabelConfig,
     },
-    /// QuickChart / chartjs-chart-treemap 互換の treemap。階層データを squarified で
-    /// ネストした矩形に分割し、深さに応じた色で塗る。データは series[0].tree に持つ。
-    Treemap,
+    /// chartjs-chart-treemap 5 の treemap。階層データ(series[0].tree)を plugin と同じ
+    /// squarify で分割して描く。
+    Treemap(Box<TreemapStyle>),
     /// QuickChart / chartjs-chart-wordcloud 互換のワードクラウド。
     /// 単語の重要度をフォントサイズで表現し、d3-cloud の手順で重ならないように置く。
     WordCloud {
