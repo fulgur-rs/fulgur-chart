@@ -1887,7 +1887,13 @@ fn build_horizontal_with_geometry_using_temporal_values(
             Vec::new(),
         )
     } else if is_log {
-        crate::scale::log_axis_ticks(dmin, dmax)
+        crate::scale::log_axis_ticks_oriented(
+            dmin,
+            dmax,
+            spec.x_axis.min,
+            spec.x_axis.max,
+            spec.x_axis.ticks.reverse,
+        )
     } else {
         (
             super::common::span_ungraced_range(
@@ -2091,11 +2097,27 @@ fn build_horizontal_with_geometry_using_temporal_values(
                 )
             });
 
+    let (ticks, minor_ticks) = super::common::chartjs_log_horizontal_skip(
+        spec,
+        &spec.x_axis,
+        ticks,
+        minor_ticks,
+        plot_right - plot_left,
+        m,
+    );
+    // Auto-skip may drop log ticks: label the ones left.
+    let x_labels: Vec<String> = if is_log {
+        ticks
+            .ticks
+            .iter()
+            .map(|&tick| super::common::format_axis_tick(&spec.x_axis, &ticks, tick))
+            .collect()
+    } else {
+        x_labels
+    };
     // 値→X(非反転)。対数軸は log10 空間の LinearScale を内側に持つ ValueScale::Log。
-    // ticks.min/max は log_ticks_within(dmin, dmax) の戻り値で、渡した tight
-    // ドメイン(常に正、dmin < dmax)をそのまま折り返す(decade 境界には丸めない)。
-    // chart.js 実機は log 軸のピクセル写像を tight データドメインでそのまま行う
-    // (scale.min/max がそれ)ため、これに合わせる(PR #144 の自動レビュー P1 指摘)。
+    // ticks.min/max は log_axis_ticks の戻り値で、Chart.js の bounds: 'ticks' と同じく
+    // データドメインを最初と最後の生成目盛まで広げたもの(scale.min/max がそれ)。
     let (x_start, x_end) = super::common::oriented(&spec.x_axis, plot_left, plot_right);
     let xs = if is_temporal_x {
         let values = temporal_values.map_or_else(
@@ -2199,12 +2221,11 @@ fn build_horizontal_with_geometry_using_temporal_values(
             ));
         }
     }
-    // 2b. 対数軸の minor グリッド(mantissa 2..9、ラベルなし)。線形軸では
-    // minor_ticks が常に空なので no-op。major と同じ濃さだと decade 境界が
-    // 埋もれるため、common.rs::draw_frame と同様に半透明で薄く描く。
+    // 2b. 対数軸のラベルなし目盛のグリッド(Chart.js と同じくラベル付きと同じ色)。
+    // 線形軸では minor_ticks が常に空なので no-op。
     if x_grid_cfg.display {
         let minor_grid_color = crate::ir::Color {
-            a: x_grid_color.a * 0.5,
+            a: x_grid_color.a,
             ..x_grid_color
         };
         for &t in &minor_ticks {
@@ -6452,7 +6473,6 @@ mod horizontal_log_scale_tests {
     use crate::font::TEST_FONT as DEFAULT_FONT;
     use crate::frontend::chartjs;
     use crate::ir::{ChartSpec, ScaleKind};
-    use crate::num::fmt_num_log;
     use crate::scene::{Anchor, Prim, Scene};
     use crate::text::TextMeasurer;
 
@@ -6600,55 +6620,56 @@ mod horizontal_log_scale_tests {
         );
     }
 
-    #[test]
-    fn major_labels_use_fmt_num_log_and_cover_every_decade_boundary() {
-        let scene = scene_for(LOG_JSON);
-        // 値ラベルは Anchor::Middle で描かれる(カテゴリラベルは Anchor::End、
-        // 凡例/タイトルはこの spec に存在しない)。
-        let mut labels: Vec<String> = scene
+    /// Value-axis labels (drawn with `Anchor::Middle`) left to right.
+    fn value_labels_by_x(scene: &Scene) -> Vec<String> {
+        let mut labels: Vec<(f64, String)> = scene
             .items
             .iter()
             .filter_map(|p| match p {
                 Prim::Text {
+                    x,
                     content,
                     anchor: Anchor::Middle,
                     ..
-                } => Some(content.clone()),
+                } => Some((*x, content.clone())),
                 _ => None,
             })
             .collect();
-        labels.sort();
-        // データ 5..50000、横棒 x軸は begin_at_zero:true が既定。min_positive=5 は
-        // decade 境界ではないため decade floor(10^floor(log10(5))=1)へ切り下げ、
-        // domain_max は tight(50000 のまま、100000 へは外側丸めしない — P1 修正)。
-        // よって major は domain [1, 50000] に収まる 1..10000 の5本
-        // (100000 は domain_max=50000 を超えるので出ない)。
-        let expected: Vec<String> = ["1", "10", "100", "1000", "10000"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
-        assert_eq!(labels, expected);
-        // fmt_num_log の丸めなし表現であることの直接確認(fmt_num との違いが出るケースで検証)。
+        labels.sort_by(|a, b| a.0.total_cmp(&b.0));
+        labels.into_iter().map(|(_, label)| label).collect()
+    }
+
+    #[test]
+    fn log_labels_match_chartjs() {
+        // The logarithmic formatter's labels with en-US grouping. Chart.js 4.6.2 also
+        // rotates these labels (calculateLabelRotation), which shrinks the tick size so
+        // autoSkip keeps every second tick (1, 3, 10, 20, …). Horizontal log-axis labels
+        // are not rotated here yet, so autoSkip spaces them by the unrotated label width.
+        let scene = scene_for(LOG_JSON);
+        assert_eq!(
+            value_labels_by_x(&scene),
+            [
+                "1", "10", "30", "100", "300", "1,000", "3,000", "10,000", "30,000"
+            ]
+        );
         let sub_one_scene = scene_for(
             r#"{"type":"bar","data":{"labels":["A"],"datasets":[{"data":[0.0003]}]},
                 "options":{"indexAxis":"y","scales":{"x":{"type":"logarithmic"}}}}"#,
         );
-        let has_full_precision_label = sub_one_scene.items.iter().any(|p| {
-            matches!(p,
-                Prim::Text { content, anchor: Anchor::Middle, .. }
-                    if content == &fmt_num_log(0.0001)
-            )
-        });
-        assert!(
-            has_full_precision_label,
-            "sub-1 の対数ラベルは fmt_num_log の全桁表現を使う"
+        assert_eq!(
+            value_labels_by_x(&sub_one_scene),
+            // V8's `Math.pow(10, -4)` is 0.00009999999999999999, so Chart.js doesn't
+            // treat the first tick (0.0001) as a power of ten and blanks its label.
+            [
+                "0.00011", "0.00012", "0.00013", "0.00015", "0.00020", "0.00025", "0.00030"
+            ]
         );
     }
 
     #[test]
     fn grid_lines_count_covers_major_and_minor_ticks() {
-        // 2 decade ドメイン [1,100] → major=[1,10,100](3本)、
-        // minor=mantissa 2..9 × 2 decades(16本) = 縦グリッド計 19 本。
+        // 2 decade ドメイン [1,100] → Chart.js generateTicks の 20 本(1..9, 10, 15,
+        // 20..90, 100)すべてに縦グリッドを引く。
         // beginAtZero:false を明示: 横棒の値軸は既定 beginAtZero:true で、
         // 最小値 1 はちょうど decade 境界(10^0)なので既定のままだと
         // log_value_domain の beginAtZero 特例でドメインが [0.1,100] に広がり
@@ -6664,8 +6685,8 @@ mod horizontal_log_scale_tests {
         let scene = build(&spec, &m);
         assert_eq!(
             count_vertical_gridlines(&scene, &spec),
-            3 + 16,
-            "major(3) + minor(16) の縦グリッド線"
+            20,
+            "Chart.js と同じ 20 本の縦グリッド線"
         );
     }
 
@@ -6697,8 +6718,8 @@ mod horizontal_log_scale_tests {
             })
             .count();
         assert_eq!(
-            label_count, 3,
-            "major tick ラベル(1,10,100)は grid.display と無関係に残る"
+            label_count, 12,
+            "Chart.js のラベル (1,2,3,5,10,15,20,30,50,80,90,100) は grid.display と無関係に残る"
         );
     }
 
@@ -6725,11 +6746,7 @@ mod horizontal_log_scale_tests {
                 )
             })
             .count();
-        assert_eq!(
-            tick_count,
-            3 + 16,
-            "log 軸の tick 刻み数は major(3)+minor(16) の本数と一致すべき"
-        );
+        assert_eq!(tick_count, 20, "log 軸の tick 刻みはグリッド線と同じ 20 本");
     }
 
     #[test]

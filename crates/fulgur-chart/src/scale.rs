@@ -430,6 +430,9 @@ fn configured_ticks_from_step(
 /// tick 挿入)とラベル可視性ルール(`Ticks.formatters.logarithmic`)を持つが、
 /// `log_ticks` は意図的にこれらを再現しない。上記の構造的不変条件のみが
 /// テスト・保証される範囲であり、それ以上を期待しないこと。
+/// Chart.js の対数軸そのものは [`chartjs_log_ticks`] / [`log_axis_ticks`] が
+/// `generateTicks` とラベル規則を移植して描く(`log_ticks_within` はその生成が
+/// 歩けないドメインのフォールバックとしてだけ残る)。
 /// 経緯・実測根拠: `docs/plans/2026-08-08-fulgur-chart-smw-logarithmic-scale.md`
 /// の「Task 6 実測結果」節(特に末尾の「スコープ決定」小節)、および
 /// `bd show fulgur-chart-smw` の acceptance フィールド。
@@ -695,19 +698,337 @@ pub fn log_ticks_within(domain_min: f64, domain_max: f64) -> LogTicks {
     }
 }
 
-/// LogTicks を layout/model 共通の NiceTicks 形式と minor 目盛りへ変換する。
-/// 対数軸では一定間隔の step がないため、対数軸用 `NiceTicks` の `step: 0.0` はここだけで設定する。
-pub(crate) fn log_axis_ticks(domain_min: f64, domain_max: f64) -> (NiceTicks, Vec<f64>) {
-    let log = log_ticks_within(domain_min, domain_max);
+/// One tick of a Chart.js 4.6.2 `LogarithmicScale` (`generateTicks`): its value and the
+/// significand the generator stepped through (`10` / `15` past the first decade).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ChartjsLogTick {
+    pub value: f64,
+    pub significand: f64,
+}
+
+/// Exponents whose V8 `Math.pow(10, n)` lands one ulp above the correctly rounded `1e{n}`.
+const V8_POW10_ULP_UP: [i32; 38] = [
+    -307, -303, -278, -268, -246, -207, -163, -148, -145, -106, -104, -88, -76, -57, -39, -29, -24,
+    -23, -21, -20, 29, 34, 39, 49, 58, 61, 111, 126, 165, 166, 169, 187, 210, 215, 225, 273, 274,
+    275,
+];
+/// Exponents whose V8 `Math.pow(10, n)` lands one ulp below the correctly rounded `1e{n}`
+/// (`Math.pow(10, -4)` is `0.00009999999999999999`).
+const V8_POW10_ULP_DOWN: [i32; 31] = [
+    -306, -222, -166, -138, -128, -122, -111, -101, -63, -32, -17, -5, -4, 26, 36, 42, 70, 95, 96,
+    136, 142, 191, 218, 232, 242, 244, 260, 279, 284, 290, 294,
+];
+
+/// `Math.pow(10, exp)` as V8 computes it. Chart.js' log scale compares these results
+/// exactly (`isMajor`, the formatter's significand), so `0.0001` is not a power of ten there.
+pub(crate) fn js_pow10(exp: f64) -> f64 {
+    static EXACT: std::sync::OnceLock<Vec<f64>> = std::sync::OnceLock::new();
+    if exp.fract() != 0.0 || !(-330.0..=310.0).contains(&exp) {
+        return 10f64.powf(exp);
+    }
+    let n = exp as i32;
+    let exact = EXACT.get_or_init(|| {
+        (-330..=310)
+            .map(|n: i32| format!("1e{n}").parse::<f64>().unwrap_or(0.0))
+            .collect()
+    })[(n + 330) as usize];
+    if V8_POW10_ULP_UP.contains(&n) {
+        f64::from_bits(exact.to_bits() + 1)
+    } else if V8_POW10_ULP_DOWN.contains(&n) {
+        f64::from_bits(exact.to_bits() - 1)
+    } else {
+        exact
+    }
+}
+
+fn chartjs_log10_floor(v: f64) -> f64 {
+    v.log10().floor()
+}
+
+/// Chart.js `startExp`: the exponent of the step that gives about ten steps over the range,
+/// never above the exponent of `min`.
+fn chartjs_log_start_exp(min: f64, max: f64) -> f64 {
+    let steps = |range_exp: f64| {
+        let range_step = js_pow10(range_exp);
+        (max / range_step).ceil() - (min / range_step).floor()
+    };
+    let mut range_exp = chartjs_log10_floor(max - min);
+    if !range_exp.is_finite() {
+        return chartjs_log10_floor(min);
+    }
+    let mut guard = 0;
+    while steps(range_exp) > 10.0 && guard < 2 * MAX_LOG_DECADES {
+        range_exp += 1.0;
+        guard += 1;
+    }
+    while steps(range_exp) < 10.0 && guard < 4 * MAX_LOG_DECADES {
+        range_exp -= 1.0;
+        guard += 1;
+    }
+    range_exp.min(chartjs_log10_floor(min))
+}
+
+/// Chart.js 4.6.2 `LogarithmicScale` `generateTicks`: ticks from `min` (or the user `min`)
+/// stepping 1..9 × 10^exp and then by decade, ending with one tick at or past `max` (or the
+/// user `max`). Returns nothing for a domain the generator can't walk.
+pub(crate) fn chartjs_log_ticks(
+    min: f64,
+    max: f64,
+    user_min: Option<f64>,
+    user_max: Option<f64>,
+) -> Vec<ChartjsLogTick> {
+    // Chart.js `LogarithmicScale.parse` turns 0 into undefined and negatives into null, so
+    // such bounds are ignored.
+    let positive = |bound: Option<f64>| bound.filter(|v| v.is_finite() && *v > 0.0);
+    let (user_min, user_max) = (positive(user_min), positive(user_max));
+    let min = user_min.unwrap_or(min);
+    if !(min.is_finite() && max.is_finite() && min > 0.0 && max > 0.0) {
+        return Vec::new();
+    }
+    let min_exp = chartjs_log10_floor(min);
+    let mut exp = chartjs_log_start_exp(min, max);
+    if !exp.is_finite() || exp.abs() > MAX_LOG_DECADES as f64 {
+        return Vec::new();
+    }
+    let mut precision = if exp < 0.0 { js_pow10(exp.abs()) } else { 1.0 };
+    let step_size = js_pow10(exp);
+    let base = if min_exp > exp {
+        js_pow10(min_exp)
+    } else {
+        0.0
+    };
+    let start = ((min - base) * precision).round() / precision;
+    let offset = ((min - base) / step_size / 10.0).floor() * step_size * 10.0;
+    let mut significand = ((start - offset) / js_pow10(exp)).floor();
+    let value_at = |significand: f64, exp: f64, precision: f64| {
+        ((base + offset + significand * js_pow10(exp)) * precision).round() / precision
+    };
+    let mut value = user_min.unwrap_or_else(|| value_at(significand, exp, precision));
+    let mut ticks = Vec::new();
+    while value < max {
+        if !value.is_finite() || ticks.len() >= MAX_TICK_INTERVALS {
+            return Vec::new();
+        }
+        ticks.push(ChartjsLogTick { value, significand });
+        if significand >= 10.0 {
+            significand = if significand < 15.0 { 15.0 } else { 20.0 };
+        } else {
+            significand += 1.0;
+        }
+        if significand >= 20.0 {
+            exp += 1.0;
+            significand = 2.0;
+            if exp >= 0.0 {
+                precision = 1.0;
+            }
+        }
+        value = value_at(significand, exp, precision);
+    }
+    let last = user_max.unwrap_or(value);
+    if !last.is_finite() {
+        // The step past the data overflowed (data near f64::MAX).
+        return Vec::new();
+    }
+    ticks.push(ChartjsLogTick {
+        value: last,
+        significand,
+    });
+    ticks
+}
+
+/// Chart.js `isMajor` on a logarithmic tick: an exact power of ten.
+pub(crate) fn chartjs_log_is_major(value: f64) -> bool {
+    value / js_pow10(chartjs_log10_floor(value)) == 1.0
+}
+
+/// Chart.js `Ticks.formatters.logarithmic` shows a label only for significands 1, 2, 3, 5,
+/// 10 and 15, and for the last fifth of the ticks.
+fn chartjs_log_label_shown(ticks: &[ChartjsLogTick], index: usize) -> bool {
+    let tick = ticks[index];
+    let remain = if tick.significand != 0.0 {
+        tick.significand
+    } else {
+        tick.value / js_pow10(chartjs_log10_floor(tick.value))
+    };
+    [1.0, 2.0, 3.0, 5.0, 10.0, 15.0].contains(&remain) || index as f64 > 0.8 * ticks.len() as f64
+}
+
+/// Chart.js `calculateDelta` over the generated ticks, which `Ticks.formatters.numeric`
+/// turns into the label decimals.
+pub(crate) fn chartjs_log_label_delta(ticks: &[f64]) -> f64 {
+    match ticks {
+        [_, second, third, _, ..] => third - second,
+        [first, second, ..] => second - first,
+        _ => 0.0,
+    }
+}
+
+/// Log axis ticks the Chart.js way: `ticks` hold the generated ticks that show a label,
+/// the returned minor ticks the ones whose label the logarithmic formatter blanks (they
+/// keep their grid line and tick mark). `min` / `max` widen to the first and last tick
+/// (`bounds: 'ticks'`), and `step` carries the size of the formatter's delta.
+#[cfg(test)]
+pub(crate) fn log_axis_ticks(
+    domain_min: f64,
+    domain_max: f64,
+    user_min: Option<f64>,
+    user_max: Option<f64>,
+) -> (NiceTicks, Vec<f64>) {
+    log_axis_ticks_oriented(domain_min, domain_max, user_min, user_max, false)
+}
+
+/// [`log_axis_ticks`] on an axis that may be reversed: Chart.js reverses the ticks in
+/// `buildTicks`, before the formatter picks labels (the last fifth) and its delta.
+pub(crate) fn log_axis_ticks_oriented(
+    domain_min: f64,
+    domain_max: f64,
+    user_min: Option<f64>,
+    user_max: Option<f64>,
+    reverse: bool,
+) -> (NiceTicks, Vec<f64>) {
+    // Chart.js builds the ticks twice: layout calls `update()` again with the data limits
+    // cached, so the second `generateTicks` walks the bounds the first pass widened to its
+    // ticks (`bounds: 'ticks'`). Float error can put the first pass's first tick below the
+    // data, and the second pass then starts from it (data 7..9 gives 7.0, 7.5, 8.0, 9.0).
+    let first_pass = chartjs_log_ticks(domain_min, domain_max, user_min, user_max);
+    let (mut domain_min, mut domain_max) = (domain_min, domain_max);
+    let generated = if first_pass.len() < 2 {
+        first_pass
+    } else {
+        domain_min = first_pass
+            .iter()
+            .fold(domain_min, |m, tick| m.min(tick.value));
+        domain_max = first_pass
+            .iter()
+            .fold(domain_max, |m, tick| m.max(tick.value));
+        let second_pass = chartjs_log_ticks(domain_min, domain_max, user_min, user_max);
+        if second_pass.len() < 2 {
+            first_pass
+        } else {
+            second_pass
+        }
+    };
+    if generated.len() < 2 {
+        let log = log_ticks_within(domain_min, domain_max);
+        return (
+            NiceTicks {
+                min: log.min,
+                max: log.max,
+                step: 0.0,
+                ticks: log.major,
+            },
+            log.minor,
+        );
+    }
+    let mut generated = generated;
+    if reverse {
+        generated.reverse();
+    }
+    let values: Vec<f64> = generated.iter().map(|tick| tick.value).collect();
+    let (mut labeled, mut blank) = (Vec::new(), Vec::new());
+    for (index, tick) in generated.iter().enumerate() {
+        if chartjs_log_label_shown(&generated, index) {
+            labeled.push(tick.value);
+        } else {
+            blank.push(tick.value);
+        }
+    }
+    if reverse {
+        labeled.reverse();
+        blank.reverse();
+    }
+    let first = values.iter().copied().fold(f64::INFINITY, f64::min);
+    let last = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     (
         NiceTicks {
-            min: log.min,
-            max: log.max,
-            step: 0.0,
-            ticks: log.major,
+            min: domain_min.min(first),
+            max: domain_max.max(last),
+            step: chartjs_log_label_delta(&values).abs(),
+            ticks: labeled,
         },
-        log.minor,
+        blank,
     )
+}
+
+#[cfg(test)]
+pub(crate) fn chartjs_log_auto_skip(
+    ticks: &mut NiceTicks,
+    minor: &mut Vec<f64>,
+    length: f64,
+    chart_length: f64,
+    tick_size: f64,
+    limit: Option<usize>,
+    reverse: bool,
+) {
+    chartjs_log_auto_skip_with_majors(
+        ticks,
+        minor,
+        length,
+        chart_length,
+        tick_size,
+        limit,
+        reverse,
+        true,
+    );
+}
+
+/// Chart.js `autoSkip` over a log axis split by [`log_axis_ticks`]: keeps the ticks
+/// `chartjs_auto_skip` picks from the merged list (powers of ten are major), each staying
+/// labeled or blank. `tick_size` is the label extent plus `autoSkipPadding` along the axis.
+/// It runs even when every tick would fit (the log scale enables `ticks.major`), so a tail
+/// past the last power of ten can lose ticks: 1..90 ends at 80.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn chartjs_log_auto_skip_with_majors(
+    ticks: &mut NiceTicks,
+    minor: &mut Vec<f64>,
+    length: f64,
+    chart_length: f64,
+    tick_size: f64,
+    limit: Option<usize>,
+    reverse: bool,
+    majors_enabled: bool,
+) {
+    let mut merged: Vec<(f64, bool)> = ticks
+        .ticks
+        .iter()
+        .map(|&v| (v, true))
+        .chain(minor.iter().map(|&v| (v, false)))
+        .collect();
+    merged.sort_by(|a, b| a.0.total_cmp(&b.0));
+    if reverse {
+        // A reversed scale reverses its ticks before `autoSkip`, which picks by index.
+        merged.reverse();
+    }
+    if merged.is_empty() || !(tick_size > 0.0 && tick_size.is_finite()) {
+        return;
+    }
+    let max_ticks = (length / tick_size + 1.0)
+        .min(chart_length / tick_size)
+        .floor();
+    let max_ticks = limit.map_or(max_ticks, |limit| max_ticks.min(limit as f64));
+    // No early return when every tick fits: Chart.js always runs the major segments, and
+    // the last one stops one average major spacing past the last power of ten.
+    // `ticks.major.enabled` (on by default on a logarithmic scale) makes autoSkip keep
+    // the powers of ten first; disabled, every tick is spaced alike.
+    let majors: Vec<bool> = merged
+        .iter()
+        .map(|(v, _)| majors_enabled && chartjs_log_is_major(*v))
+        .collect();
+    let kept = crate::layout::common::chartjs_auto_skip(merged.len(), Some(&majors), max_ticks);
+    ticks.ticks = kept
+        .iter()
+        .filter(|&&i| merged[i].1)
+        .map(|&i| merged[i].0)
+        .collect();
+    *minor = kept
+        .iter()
+        .filter(|&&i| !merged[i].1)
+        .map(|&i| merged[i].0)
+        .collect();
+    if reverse {
+        ticks.ticks.reverse();
+        minor.reverse();
+    }
 }
 
 /// d3-array's `tickSpec`: the first and last tick index and the increment of about `count`
@@ -1974,19 +2295,354 @@ mod tests {
     }
 
     #[test]
-    fn log_axis_ticks_returns_nice_ticks_and_minor_ticks() {
-        let (major, minor) = log_axis_ticks(40.0, 4000.0);
+    fn chartjs_log_ticks_match_chartjs_generate_ticks() {
+        // Expected values come from Chart.js 4.6.2 `generateTicks` run in node.
+        #[allow(clippy::type_complexity)]
+        let cases: Vec<(f64, f64, Option<f64>, Option<f64>, Vec<(f64, f64)>)> = vec![
+            (
+                40.0,
+                4000.0,
+                None,
+                None,
+                vec![
+                    (40.0, 4.0),
+                    (50.0, 5.0),
+                    (60.0, 6.0),
+                    (70.0, 7.0),
+                    (80.0, 8.0),
+                    (90.0, 9.0),
+                    (100.0, 10.0),
+                    (150.0, 15.0),
+                    (200.0, 2.0),
+                    (300.0, 3.0),
+                    (400.0, 4.0),
+                    (500.0, 5.0),
+                    (600.0, 6.0),
+                    (700.0, 7.0),
+                    (800.0, 8.0),
+                    (900.0, 9.0),
+                    (1000.0, 10.0),
+                    (1500.0, 15.0),
+                    (2000.0, 2.0),
+                    (3000.0, 3.0),
+                    (4000.0, 4.0),
+                ],
+            ),
+            (
+                0.003,
+                0.7,
+                None,
+                None,
+                vec![
+                    (0.003, 3.0),
+                    (0.004, 4.0),
+                    (0.005, 5.0),
+                    (0.006, 6.0),
+                    (0.007, 7.0),
+                    (0.008, 8.0),
+                    (0.009, 9.0),
+                    (0.01, 10.0),
+                    (0.015, 15.0),
+                    (0.02, 2.0),
+                    (0.03, 3.0),
+                    (0.04, 4.0),
+                    (0.05, 5.0),
+                    (0.06, 6.0),
+                    (0.07, 7.0),
+                    (0.08, 8.0),
+                    (0.09, 9.0),
+                    (0.1, 10.0),
+                    (0.15, 15.0),
+                    (0.2, 2.0),
+                    (0.3, 3.0),
+                    (0.4, 4.0),
+                    (0.5, 5.0),
+                    (0.6, 6.0),
+                    (0.7, 7.0),
+                ],
+            ),
+            (
+                3.0,
+                7.0,
+                None,
+                None,
+                vec![
+                    (3.0, 0.0),
+                    (3.1, 1.0),
+                    (3.2, 2.0),
+                    (3.3, 3.0),
+                    (3.4, 4.0),
+                    (3.5, 5.0),
+                    (3.6, 6.0),
+                    (3.7, 7.0),
+                    (3.8, 8.0),
+                    (3.9, 9.0),
+                    (4.0, 10.0),
+                    (4.5, 15.0),
+                    (5.0, 2.0),
+                    (6.0, 3.0),
+                    (7.0, 4.0),
+                ],
+            ),
+            (
+                5.0,
+                50000.0,
+                Some(3.5),
+                None,
+                vec![
+                    (3.5, 4.0),
+                    (5.0, 5.0),
+                    (6.0, 6.0),
+                    (7.0, 7.0),
+                    (8.0, 8.0),
+                    (9.0, 9.0),
+                    (10.0, 10.0),
+                    (15.0, 15.0),
+                    (20.0, 2.0),
+                    (30.0, 3.0),
+                    (40.0, 4.0),
+                    (50.0, 5.0),
+                    (60.0, 6.0),
+                    (70.0, 7.0),
+                    (80.0, 8.0),
+                    (90.0, 9.0),
+                    (100.0, 10.0),
+                    (150.0, 15.0),
+                    (200.0, 2.0),
+                    (300.0, 3.0),
+                    (400.0, 4.0),
+                    (500.0, 5.0),
+                    (600.0, 6.0),
+                    (700.0, 7.0),
+                    (800.0, 8.0),
+                    (900.0, 9.0),
+                    (1000.0, 10.0),
+                    (1500.0, 15.0),
+                    (2000.0, 2.0),
+                    (3000.0, 3.0),
+                    (4000.0, 4.0),
+                    (5000.0, 5.0),
+                    (6000.0, 6.0),
+                    (7000.0, 7.0),
+                    (8000.0, 8.0),
+                    (9000.0, 9.0),
+                    (10000.0, 10.0),
+                    (15000.0, 15.0),
+                    (20000.0, 2.0),
+                    (30000.0, 3.0),
+                    (40000.0, 4.0),
+                    (50000.0, 5.0),
+                ],
+            ),
+            (
+                2.0,
+                900.0,
+                None,
+                Some(1000.0),
+                vec![
+                    (2.0, 2.0),
+                    (3.0, 3.0),
+                    (4.0, 4.0),
+                    (5.0, 5.0),
+                    (6.0, 6.0),
+                    (7.0, 7.0),
+                    (8.0, 8.0),
+                    (9.0, 9.0),
+                    (10.0, 10.0),
+                    (15.0, 15.0),
+                    (20.0, 2.0),
+                    (30.0, 3.0),
+                    (40.0, 4.0),
+                    (50.0, 5.0),
+                    (60.0, 6.0),
+                    (70.0, 7.0),
+                    (80.0, 8.0),
+                    (90.0, 9.0),
+                    (100.0, 10.0),
+                    (150.0, 15.0),
+                    (200.0, 2.0),
+                    (300.0, 3.0),
+                    (400.0, 4.0),
+                    (500.0, 5.0),
+                    (600.0, 6.0),
+                    (700.0, 7.0),
+                    (800.0, 8.0),
+                    (1000.0, 9.0),
+                ],
+            ),
+        ];
+        for (min, max, user_min, user_max, expected) in cases {
+            let ticks: Vec<(f64, f64)> = chartjs_log_ticks(min, max, user_min, user_max)
+                .iter()
+                .map(|tick| (tick.value, tick.significand))
+                .collect();
+            assert_eq!(ticks, expected, "domain {min}..{max}");
+        }
+    }
 
-        assert_eq!((major.min, major.max), (40.0, 4000.0));
-        assert_eq!(major.step, 0.0);
-        assert_eq!(major.ticks, vec![100.0, 1000.0]);
+    #[test]
+    fn log_axis_ticks_split_labeled_and_blank_ticks_like_the_chartjs_formatter() {
+        let (labeled, blank) = log_axis_ticks(40.0, 4000.0, None, None);
+        assert_eq!((labeled.min, labeled.max), (40.0, 4000.0));
+        // Significands 1, 2, 3, 5, 10, 15 and the last fifth (index > 16.8 of 21) keep labels.
         assert_eq!(
-            minor,
+            labeled.ticks,
             vec![
-                40.0, 50.0, 60.0, 70.0, 80.0, 90.0, 200.0, 300.0, 400.0, 500.0, 600.0, 700.0,
-                800.0, 900.0, 2000.0, 3000.0, 4000.0,
+                50.0, 100.0, 150.0, 200.0, 300.0, 500.0, 1000.0, 1500.0, 2000.0, 3000.0, 4000.0
             ]
         );
+        assert_eq!(
+            blank,
+            vec![
+                40.0, 60.0, 70.0, 80.0, 90.0, 400.0, 600.0, 700.0, 800.0, 900.0
+            ]
+        );
+        // calculateDelta: ticks[2] - ticks[1].
+        assert_eq!(labeled.step, 10.0);
+    }
+
+    #[test]
+    fn log_axis_ticks_regenerate_over_the_widened_bounds_like_chartjs_layout() {
+        // Chart.js 4.6.2 (autoSkip off) on vertical log axes: data 7..9 → 7.0, 7.5, 8.0, 9.0
+        // with min 6.9; data 17..24 → 17.0, 17.5, 18.0, 19.0, 21.0, 23.0, 24.0 with min 16.8.
+        let (ticks, _) = log_axis_ticks(7.0, 9.0, None, None);
+        assert_eq!(ticks.ticks, vec![7.0, 7.5, 8.0, 9.0]);
+        assert!((ticks.min - 6.9).abs() < 1e-9, "{}", ticks.min);
+        let (ticks, _) = log_axis_ticks(17.0, 24.0, None, None);
+        assert_eq!(ticks.ticks, vec![17.0, 17.5, 18.0, 19.0, 21.0, 23.0, 24.0]);
+        assert!((ticks.min - 16.8).abs() < 1e-9, "{}", ticks.min);
+    }
+
+    #[test]
+    fn chartjs_log_auto_skip_trims_the_tail_past_one_major_spacing_even_when_all_fit() {
+        // Chart.js 4.6.2: data 1..90 on a tall vertical axis keeps 1..80, not 90.
+        let (mut ticks, mut minor) = log_axis_ticks(1.0, 90.0, None, None);
+        chartjs_log_auto_skip(
+            &mut ticks, &mut minor, 10_000.0, 10_000.0, 17.4, None, false,
+        );
+        let mut kept: Vec<f64> = ticks.ticks.iter().chain(minor.iter()).copied().collect();
+        kept.sort_by(f64::total_cmp);
+        assert_eq!(kept.last(), Some(&80.0), "{kept:?}");
+        assert_eq!(kept.first(), Some(&1.0), "{kept:?}");
+    }
+
+    #[test]
+    fn chartjs_log_auto_skip_spaces_powers_of_ten_alike_when_major_ticks_are_disabled() {
+        // Chart.js 4.6.2, 1..100000 with maxTicksLimit 5: major ticks on keep 1, 100 and
+        // 10,000; `ticks.major.enabled: false` keeps 1, 15, 150, 1,500 and 15,000.
+        let run = |majors: bool| {
+            let (mut ticks, mut minor) = log_axis_ticks(1.0, 100_000.0, Some(1.0), Some(100_000.0));
+            chartjs_log_auto_skip_with_majors(
+                &mut ticks,
+                &mut minor,
+                10_000.0,
+                10_000.0,
+                17.4,
+                Some(5),
+                false,
+                majors,
+            );
+            let mut kept: Vec<f64> = ticks.ticks.iter().chain(minor.iter()).copied().collect();
+            kept.sort_by(f64::total_cmp);
+            kept
+        };
+        assert_eq!(run(true), vec![1.0, 100.0, 10_000.0]);
+        assert_eq!(run(false), vec![1.0, 15.0, 150.0, 1_500.0, 15_000.0]);
+    }
+
+    #[test]
+    fn chartjs_log_auto_skip_picks_in_the_reversed_order_on_a_reversed_axis() {
+        // Chart.js 4.6.2, 1..100000 with maxTicksLimit 5: 1, 100, 10000 normally, and
+        // 100000, 1000, 10 when the axis is reversed.
+        let skip = |reverse: bool| {
+            let (mut ticks, mut minor) = log_axis_ticks(1.0, 100_000.0, None, None);
+            chartjs_log_auto_skip(
+                &mut ticks,
+                &mut minor,
+                1000.0,
+                1000.0,
+                17.4,
+                Some(5),
+                reverse,
+            );
+            let mut kept: Vec<f64> = ticks.ticks.iter().chain(minor.iter()).copied().collect();
+            kept.sort_by(f64::total_cmp);
+            kept
+        };
+        assert_eq!(skip(false), vec![1.0, 100.0, 10_000.0]);
+        assert_eq!(skip(true), vec![10.0, 1000.0, 100_000.0]);
+    }
+
+    #[test]
+    fn chartjs_log_ticks_fall_back_when_the_last_step_overflows() {
+        assert!(chartjs_log_ticks(1e307, 1.7e308, None, None).is_empty());
+        let (ticks, _) = log_axis_ticks(1e307, 1.7e308, None, None);
+        assert!(ticks.max.is_finite() && ticks.ticks.iter().all(|t| t.is_finite()));
+    }
+
+    #[test]
+    fn reversed_log_axis_labels_follow_the_reversed_tick_order() {
+        // Chart.js 4.6.2 reverses the ticks before formatting: on a reversed 0.001..700 axis
+        // the last fifth is the smallest ticks (0.007, 0.004 labeled) and the delta comes
+        // from the top (|200 - 300| = 100), so labels have no decimals forced by 0.001.
+        let (ticks, blank) = log_axis_ticks_oriented(0.001, 700.0, None, None, true);
+        assert!(ticks.ticks.contains(&0.004) && ticks.ticks.contains(&0.007));
+        assert!(!ticks.ticks.contains(&700.0) && blank.contains(&700.0));
+        assert_eq!(ticks.step, 100.0);
+        let (plain, _) = log_axis_ticks(0.001, 700.0, None, None);
+        assert_eq!(plain.step, 0.001);
+    }
+
+    #[test]
+    fn js_pow10_matches_v8_math_pow() {
+        // `Math.pow(10, n)` in V8.
+        assert_eq!(js_pow10(-4.0), 0.00009999999999999999);
+        assert_eq!(js_pow10(-5.0), 0.000009999999999999999);
+        assert_eq!(js_pow10(-3.0), 0.001);
+        assert_eq!(js_pow10(-20.0), 1.0000000000000001e-20);
+        assert_eq!(js_pow10(26.0), 9.999999999999999e25);
+        assert_eq!(js_pow10(5.0), 100000.0);
+        // So `0.0001` is not a power of ten to Chart.js' `isMajor`.
+        assert!(!chartjs_log_is_major(0.0001));
+        assert!(chartjs_log_is_major(0.001));
+    }
+
+    #[test]
+    fn chartjs_log_ticks_ignore_non_positive_user_bounds() {
+        // Chart.js parses a 0 / negative log bound to undefined / null and ignores it.
+        let plain = chartjs_log_ticks(5.0, 500.0, None, None);
+        for bound in [0.0, -5.0] {
+            assert_eq!(chartjs_log_ticks(5.0, 500.0, Some(bound), None), plain);
+            assert_eq!(chartjs_log_ticks(5.0, 500.0, None, Some(bound)), plain);
+        }
+        let (ticks, _) = log_axis_ticks(5.0, 500.0, Some(0.0), Some(-1.0));
+        assert!(ticks.step > 0.0);
+        assert!(ticks.ticks.iter().all(|tick| *tick > 0.0));
+    }
+
+    #[test]
+    fn log_axis_ticks_widen_the_domain_to_the_last_tick() {
+        // `bounds: 'ticks'`: data up to 45000 ends on the 50000 tick.
+        let (ticks, _) = log_axis_ticks(5.0, 45000.0, None, None);
+        assert_eq!((ticks.min, ticks.max), (5.0, 50000.0));
+    }
+
+    #[test]
+    fn chartjs_log_auto_skip_keeps_powers_of_ten_and_spaces_the_rest() {
+        let (mut ticks, mut blank) = log_axis_ticks(1.0, 50000.0, None, None);
+        // The gallery bar_logarithmic axis: 355.2px, 12px labels (14.4 + 3 padding).
+        chartjs_log_auto_skip(&mut ticks, &mut blank, 355.2, 450.0, 17.4, None, false);
+        let mut kept: Vec<f64> = ticks.ticks.iter().chain(blank.iter()).copied().collect();
+        kept.sort_by(f64::total_cmp);
+        // Chart.js 4.6.2 keeps these ticks on that axis.
+        assert_eq!(
+            kept,
+            vec![
+                1.0, 4.0, 7.0, 10.0, 30.0, 70.0, 100.0, 300.0, 700.0, 1000.0, 3000.0, 7000.0,
+                10000.0, 30000.0
+            ]
+        );
+        assert_eq!(blank, vec![4.0, 7.0, 70.0, 700.0, 7000.0]);
     }
 
     #[test]

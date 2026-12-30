@@ -62,6 +62,205 @@ fn fmt_hundredths(k: i64) -> String {
     s
 }
 
+/// `Intl.NumberFormat` fixed digits as V8 renders them: `shortest`, the shortest
+/// round-trip decimal of a value (plain digits, no sign or exponent), rounded half away
+/// from zero (`1.005` → `1.01`) or padded with zeros to `decimals`.
+fn intl_fixed_digits(shortest: &str, decimals: usize) -> String {
+    let (int_part, frac_part) = shortest.split_once('.').unwrap_or((shortest, ""));
+    if frac_part.len() <= decimals {
+        let mut out = int_part.to_string();
+        if decimals > 0 {
+            out.push('.');
+            out.push_str(frac_part);
+            out.extend(std::iter::repeat_n('0', decimals - frac_part.len()));
+        }
+        return out;
+    }
+    let mut digits: Vec<u8> = int_part
+        .bytes()
+        .chain(frac_part.bytes().take(decimals))
+        .collect();
+    if frac_part.as_bytes()[decimals] >= b'5' {
+        let mut index = digits.len();
+        loop {
+            if index == 0 {
+                digits.insert(0, b'1');
+                break;
+            }
+            index -= 1;
+            if digits[index] == b'9' {
+                digits[index] = b'0';
+            } else {
+                digits[index] += 1;
+                break;
+            }
+        }
+    }
+    let split = digits.len() - decimals;
+    let mut out = String::from_utf8_lossy(&digits[..split]).into_owned();
+    if decimals > 0 {
+        out.push('.');
+        out.push_str(&String::from_utf8_lossy(&digits[split..]));
+    }
+    out
+}
+
+/// `v` with `decimals` fraction digits and en-US digit grouping (`1,234.5`), the way
+/// `Intl.NumberFormat('en-US', {minimumFractionDigits: d, maximumFractionDigits: d})`
+/// writes it.
+pub fn fmt_en_us_fixed(v: f64, decimals: usize) -> String {
+    let decimals = decimals.min(20);
+    fmt_en_us_fraction(v, decimals, decimals)
+}
+
+/// `Intl.NumberFormat('en-US')` standard notation with `minimumFractionDigits` /
+/// `maximumFractionDigits`: rounded to `maximum` digits, trailing zeros trimmed down to
+/// `minimum`, integer digits grouped. Digit counts are capped at Intl's 100.
+fn fmt_en_us_fraction(v: f64, minimum: usize, maximum: usize) -> String {
+    if !v.is_finite() {
+        return "0".to_string();
+    }
+    // A value rounding to zero prints "0", where Intl writes "-0"; log axis ticks, the
+    // only callers with formats, are positive.
+    fmt_en_us_digits(&format!("{}", v.abs()), v < 0.0, minimum, maximum)
+}
+
+/// [`fmt_en_us_fraction`] over the shortest decimal digits of a magnitude.
+fn fmt_en_us_digits(shortest: &str, negative: bool, minimum: usize, maximum: usize) -> String {
+    let maximum = maximum.min(100);
+    let minimum = minimum.min(maximum);
+    let mut text = intl_fixed_digits(shortest, maximum);
+    if let Some(dot) = text.find('.') {
+        let keep = dot + 1 + minimum;
+        while text.len() > keep && text.ends_with('0') {
+            text.pop();
+        }
+        if text.ends_with('.') {
+            text.pop();
+        }
+    }
+    let (int_part, frac_part) = match text.split_once('.') {
+        Some((i, f)) => (i, Some(f)),
+        None => (text.as_str(), None),
+    };
+    let mut grouped = String::with_capacity(int_part.len() + int_part.len() / 3);
+    for (i, ch) in int_part.chars().enumerate() {
+        if i > 0 && (int_part.len() - i) % 3 == 0 {
+            grouped.push(',');
+        }
+        grouped.push(ch);
+    }
+    let negative = negative && text.chars().any(|c| c.is_ascii_digit() && c != '0');
+    let mut out = String::new();
+    if negative {
+        out.push('-');
+    }
+    out.push_str(&grouped);
+    if let Some(frac) = frac_part {
+        out.push('.');
+        out.push_str(frac);
+    }
+    out
+}
+
+/// Intl scientific notation from `v`'s shortest decimal (never a re-parsed mantissa, whose
+/// shortest form can differ in the last digits): `1.5E-5`, a rounding carry moving to the
+/// next power (`9.99E20` at no decimals is `1E21`).
+fn fmt_en_us_scientific(v: f64, minimum: usize, maximum: usize) -> String {
+    let text = format!("{:e}", v.abs());
+    let Some((mantissa, exponent)) = text.split_once('e') else {
+        return fmt_en_us_fraction(v, minimum, maximum);
+    };
+    let mut exponent: i32 = exponent.parse().unwrap_or(0);
+    let mut digits = fmt_en_us_digits(mantissa, v < 0.0, minimum, maximum);
+    if digits.trim_start_matches('-').starts_with("10") {
+        exponent += 1;
+        digits = fmt_en_us_digits("1", v < 0.0, minimum, maximum);
+    }
+    format!("{digits}E{exponent}")
+}
+
+/// The fraction digits Chart.js `Ticks.formatters.numeric` gives `v` (`calculateDelta`).
+fn chartjs_numeric_decimals(v: f64, delta: f64) -> usize {
+    let mut delta = delta;
+    if delta.abs() >= 1.0 && v != v.floor() {
+        delta = v - v.floor();
+    }
+    let log_delta = delta.abs().log10();
+    if log_delta.is_nan() {
+        1
+    } else {
+        (-log_delta.floor()).clamp(0.0, 20.0) as usize
+    }
+}
+
+fn chartjs_numeric_scientific(max_tick: f64) -> bool {
+    max_tick < 1e-4 || max_tick > 1e15
+}
+
+/// `Ticks.formatters.numeric` with the scale's `ticks.format`: Chart.js spreads the user's
+/// Intl options over its own `{notation, minimumFractionDigits, maximumFractionDigits}`, so
+/// options the format leaves out keep the delta-derived defaults.
+pub fn fmt_chartjs_numeric_with_format(
+    v: f64,
+    delta: f64,
+    max_tick: f64,
+    format: Option<&AxisTickFormat>,
+) -> String {
+    let Some(format) = format else {
+        return fmt_chartjs_numeric(v, delta, max_tick);
+    };
+    if format.d3.is_some() {
+        return fmt_axis_tick(v, Some(format));
+    }
+    if v == 0.0 || !v.is_finite() {
+        return "0".to_string();
+    }
+    let decimals = chartjs_numeric_decimals(v, delta).min(u8::MAX as usize) as u8;
+    let (minimum, maximum) = match (
+        format.minimum_fraction_digits,
+        format.maximum_fraction_digits,
+    ) {
+        (None, None) => (decimals, decimals),
+        (Some(minimum), None) => (minimum, minimum.max(decimals)),
+        (None, Some(maximum)) => (decimals.min(maximum), maximum),
+        (Some(minimum), Some(maximum)) => (minimum, maximum),
+    };
+    let notation = format
+        .notation
+        .or_else(|| chartjs_numeric_scientific(max_tick).then_some(AxisTickNotation::Scientific));
+    match notation.unwrap_or_default() {
+        AxisTickNotation::Standard => {
+            return fmt_en_us_fraction(v, minimum as usize, maximum as usize);
+        }
+        AxisTickNotation::Scientific => {
+            return fmt_en_us_scientific(v, minimum as usize, maximum as usize);
+        }
+        AxisTickNotation::Engineering | AxisTickNotation::Compact => {}
+    }
+    let merged = AxisTickFormat {
+        minimum_fraction_digits: Some(minimum),
+        maximum_fraction_digits: Some(maximum),
+        notation,
+        d3: None,
+    };
+    fmt_axis_tick(v, Some(&merged))
+}
+
+/// Chart.js `Ticks.formatters.numeric` for a tick whose axis ticks are `delta` apart
+/// (`calculateDelta`) and reach `max_tick` in magnitude: as many decimals as the delta
+/// needs, en-US grouping, scientific notation past 1e15 or below 1e-4.
+pub fn fmt_chartjs_numeric(v: f64, delta: f64, max_tick: f64) -> String {
+    if v == 0.0 || !v.is_finite() {
+        return "0".to_string();
+    }
+    let decimals = chartjs_numeric_decimals(v, delta);
+    if chartjs_numeric_scientific(max_tick) {
+        return fmt_en_us_scientific(v, decimals, decimals);
+    }
+    fmt_en_us_fixed(v, decimals)
+}
+
 /// 線形軸のラベルを `ticks.format` の対応 subset で整形する。
 /// format 未指定時は既存チャートの表示を保つ。
 pub fn fmt_axis_tick(v: f64, options: Option<&AxisTickFormat>) -> String {
@@ -478,6 +677,106 @@ mod tests {
         // 巨大でも有限の値は "0" に化けず、実際の桁数で描画される。
         assert_ne!(s, "0", "huge finite must not collapse to 0: {s}");
         assert!(s.starts_with('1') && s.len() > 100, "got {s}");
+    }
+
+    #[test]
+    fn fmt_chartjs_numeric_groups_digits_and_follows_the_delta() {
+        assert_eq!(fmt_chartjs_numeric(30000.0, 10.0, 50000.0), "30,000");
+        assert_eq!(fmt_chartjs_numeric(1234567.0, 1.0, 2e6), "1,234,567");
+        assert_eq!(fmt_chartjs_numeric(0.03, 0.001, 0.7), "0.030");
+        assert_eq!(fmt_chartjs_numeric(4.5, 0.1, 7.0), "4.5");
+        // A fractional tick on an integer delta takes its own fraction (calculateDelta).
+        assert_eq!(fmt_chartjs_numeric(1.5, 10.0, 100.0), "1.5");
+        assert_eq!(fmt_chartjs_numeric(-1000.0, 100.0, 1000.0), "-1,000");
+        assert_eq!(fmt_chartjs_numeric(0.0, 1.0, 1.0), "0");
+    }
+
+    #[test]
+    fn fmt_chartjs_numeric_with_format_keeps_the_delta_digits_it_does_not_override() {
+        // An empty format keeps the formatter's own digits (Chart.js spreads it over them).
+        let empty = AxisTickFormat::default();
+        assert_eq!(
+            fmt_chartjs_numeric_with_format(0.0003, 0.0001, 0.0003, Some(&empty)),
+            "0.0003"
+        );
+        assert_eq!(
+            fmt_chartjs_numeric_with_format(3000.0, 1.0, 10000.0, Some(&empty)),
+            "3,000"
+        );
+        let standard = AxisTickFormat {
+            notation: Some(AxisTickNotation::Standard),
+            ..AxisTickFormat::default()
+        };
+        assert_eq!(
+            fmt_chartjs_numeric_with_format(0.00003, 0.00001, 0.00003, Some(&standard)),
+            "0.00003"
+        );
+        let two = AxisTickFormat {
+            maximum_fraction_digits: Some(2),
+            ..AxisTickFormat::default()
+        };
+        assert_eq!(
+            fmt_chartjs_numeric_with_format(0.125, 0.001, 1.0, Some(&two)),
+            "0.13"
+        );
+        // Intl: digits past the minimum lose their trailing zeros, and grouping stays.
+        assert_eq!(
+            fmt_chartjs_numeric_with_format(2.0, 0.1, 10.0, Some(&two)),
+            "2.0"
+        );
+        assert_eq!(
+            fmt_chartjs_numeric_with_format(3000.0, 1.0, 10000.0, Some(&two)),
+            "3,000"
+        );
+        let thirty = AxisTickFormat {
+            minimum_fraction_digits: Some(30),
+            maximum_fraction_digits: Some(30),
+            ..AxisTickFormat::default()
+        };
+        assert_eq!(
+            fmt_chartjs_numeric_with_format(1.0, 1.0, 10.0, Some(&thirty)),
+            format!("1.{}", "0".repeat(30))
+        );
+        // Long coefficients keep the value's own shortest digits (V8 Intl).
+        let twenty = AxisTickFormat {
+            maximum_fraction_digits: Some(20),
+            ..AxisTickFormat::default()
+        };
+        assert_eq!(
+            fmt_chartjs_numeric_with_format(3.6738879991108026e-18, 1e-19, 1e-17, Some(&twenty)),
+            "3.6738879991108026000E-18"
+        );
+        let hundred = AxisTickFormat {
+            minimum_fraction_digits: Some(100),
+            maximum_fraction_digits: Some(120),
+            ..AxisTickFormat::default()
+        };
+        assert_eq!(
+            fmt_chartjs_numeric_with_format(0.5, 0.1, 1.0, Some(&hundred)),
+            format!("0.5{}", "0".repeat(99))
+        );
+        // An empty format on a scientific axis still normalizes a rounding carry.
+        assert_eq!(
+            fmt_chartjs_numeric_with_format(9.99e20, 1e20, 1e21, Some(&empty)),
+            "1E21"
+        );
+    }
+
+    #[test]
+    fn fmt_chartjs_numeric_follows_intl_digits() {
+        // Expected strings from V8 `Intl.NumberFormat('en-US', {minimumFractionDigits: d,
+        // maximumFractionDigits: d, notation})`.
+        assert_eq!(fmt_en_us_fixed(0.01, 20), "0.01000000000000000000");
+        assert_eq!(fmt_en_us_fixed(0.1 + 0.2, 20), "0.30000000000000004000");
+        assert_eq!(fmt_en_us_fixed(1.005, 2), "1.01");
+        assert_eq!(fmt_en_us_fixed(0.125, 2), "0.13");
+        assert_eq!(fmt_en_us_fixed(2.5, 0), "3");
+        assert_eq!(fmt_en_us_fixed(9.95, 1), "10.0");
+        assert_eq!(fmt_en_us_fixed(-999.5, 0), "-1,000");
+        assert_eq!(fmt_chartjs_numeric(1e-7, 1e-7, 1e-6), "1.0000000E-7");
+        assert_eq!(fmt_chartjs_numeric(2.2e-5, 1e-6, 5e-5), "2.200000E-5");
+        assert_eq!(fmt_chartjs_numeric(1e20, 1e19, 1e20), "1E20");
+        assert_eq!(fmt_chartjs_numeric(9.99e20, 1e20, 1e21), "1E21");
     }
 
     #[test]

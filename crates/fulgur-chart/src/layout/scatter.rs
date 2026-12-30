@@ -302,6 +302,21 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
     } else {
         y_ticks
     };
+    let (x_ticks, x_minor_ticks) = super::common::chartjs_log_horizontal_skip(
+        spec,
+        &spec.x_axis,
+        x_ticks,
+        x_minor_ticks,
+        plot_right - plot_left,
+        m,
+    );
+    let (y_ticks, y_minor_ticks) = super::common::chartjs_log_vertical_skip(
+        spec,
+        &spec.y_axis,
+        y_ticks,
+        y_minor_ticks,
+        plot_bottom - plot_top,
+    );
     ScatterLayout {
         xs: axis_scale(&spec.x_axis, x_range, &x_values, plot_left, plot_right),
         ys: axis_scale(&spec.y_axis, y_range, &y_values, plot_bottom, plot_top),
@@ -428,7 +443,13 @@ fn axis_ticks(
         );
     }
     if axis.scale_kind == ScaleKind::Logarithmic {
-        let (ticks, minor_ticks) = crate::scale::log_axis_ticks(data_min, data_max);
+        let (ticks, minor_ticks) = crate::scale::log_axis_ticks_oriented(
+            data_min,
+            data_max,
+            axis.min,
+            axis.max,
+            axis.ticks.reverse,
+        );
         (ticks, minor_ticks, Vec::new())
     } else if super::common::is_temporal_scale(axis) {
         let temporal_ticks = super::common::temporal_axis_ticks(
@@ -950,7 +971,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     let y_grid_color = y_grid_cfg.color.unwrap_or(spec.theme.grid_color);
     if y_grid_cfg.display {
         let minor_color = Color {
-            a: y_grid_color.a * 0.5,
+            a: y_grid_color.a,
             ..y_grid_color
         };
         for &t in y_minor_ticks {
@@ -1016,7 +1037,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     let x_grid_color = x_grid_cfg.color.unwrap_or(spec.theme.grid_color);
     if x_grid_cfg.display {
         let minor_color = Color {
-            a: x_grid_color.a * 0.5,
+            a: x_grid_color.a,
             ..x_grid_color
         };
         for &t in x_minor_ticks {
@@ -1781,13 +1802,15 @@ mod tests {
         let layout = compute_scatter_layout(&spec, &m);
         let points = scatter_points(&spec, &layout);
 
-        assert_eq!(layout.x_ticks.step, 0.0);
-        assert_eq!(
-            layout.x_ticks.ticks,
-            vec![1.0, 10.0, 100.0],
-            "major ticks should mark each decade"
-        );
-        assert!(!layout.x_minor_ticks.is_empty());
+        // `step` holds the label delta (2 - 1), and every decade keeps a labeled tick.
+        assert_eq!(layout.x_ticks.step, 1.0);
+        for decade in [1.0, 10.0, 100.0] {
+            assert!(
+                layout.x_ticks.ticks.contains(&decade),
+                "{:?}",
+                layout.x_ticks.ticks
+            );
+        }
         assert!((points[0].cx - layout.plot_left).abs() < 1e-9);
         assert!((points[1].cx - (layout.plot_left + layout.plot_right) / 2.0).abs() < 1e-9);
         assert!((points[2].cx - layout.plot_right).abs() < 1e-9);
@@ -1810,6 +1833,8 @@ mod tests {
 
     #[test]
     fn log_axis_tick_labels_keep_small_values_full_precision() {
+        // Chart.js 4.6.2 labels this x axis "0.0001", "0.0003", "0.0010", … and the y axis
+        // "0.001", "0.010", …: decimals from the label delta, never rounded away.
         let mut spec = make_scatter_spec(&[(0.0001, 0.001), (1.0, 1000.0)]);
         spec.x_axis.scale_kind = ScaleKind::Logarithmic;
         spec.y_axis.scale_kind = ScaleKind::Logarithmic;
@@ -1821,9 +1846,21 @@ mod tests {
         assert!(
             scene.items.iter().any(|item| matches!(
                 item,
-                Prim::Text { content, anchor: Anchor::Middle, .. } if content == "0.0001"
+                Prim::Text { content, anchor: Anchor::Middle, .. } if content == "0.0010"
             )),
-            "logarithmic x-axis labels should preserve small values"
+            "logarithmic x-axis labels should preserve small values: {:?}",
+            scene
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    Prim::Text {
+                        content,
+                        anchor: Anchor::Middle,
+                        ..
+                    } => Some(content.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
         );
         assert!(
             scene.items.iter().any(|item| matches!(
@@ -1841,11 +1878,18 @@ mod tests {
                         if (x1 - x2).abs() < 1e-9
                             && (*y1 - layout.plot_top).abs() < 1e-9
                             && (*y2 - layout.plot_bottom).abs() < 1e-9
-                            && (stroke.a - spec.theme.grid_color.a * 0.5).abs() < 1e-6
+                            && (stroke.a - spec.theme.grid_color.a).abs() < 1e-6
                 )
             })
             .count();
-        assert_eq!(x_minor_lines, layout.x_minor_ticks.len());
+        // Blank-label ticks draw their grid line in the same color as labeled ones; the
+        // y-axis border (grid-colored by default) runs the full height too.
+        assert_eq!(
+            x_minor_lines,
+            layout.x_ticks.ticks.len()
+                + layout.x_minor_ticks.len()
+                + usize::from(spec.y_axis.border.display)
+        );
 
         let y_minor_lines = scene
             .items
@@ -1856,11 +1900,16 @@ mod tests {
                         if (y1 - y2).abs() < 1e-9
                             && (*x1 - layout.plot_left).abs() < 1e-9
                             && (*x2 - layout.plot_right).abs() < 1e-9
-                            && (stroke.a - spec.theme.grid_color.a * 0.5).abs() < 1e-6
+                            && (stroke.a - spec.theme.grid_color.a).abs() < 1e-6
                 )
             })
             .count();
-        assert_eq!(y_minor_lines, layout.y_minor_ticks.len());
+        assert_eq!(
+            y_minor_lines,
+            layout.y_ticks.ticks.len()
+                + layout.y_minor_ticks.len()
+                + usize::from(spec.x_axis.border.display)
+        );
     }
 
     #[test]

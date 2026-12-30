@@ -1172,6 +1172,9 @@ pub struct AxisTickOptions {
     /// Chart.js `ticks.major.enabled`: on a time axis, ticks on the start of the next
     /// larger common unit take that unit's display format.
     pub major_enabled: bool,
+    /// Chart.js `ticks.major.enabled: false` set explicitly: a logarithmic axis, whose
+    /// major ticks are on by default, then auto-skips without favoring powers of ten.
+    pub major_disabled: bool,
     /// Chart.js `ticks.source` of a time axis: where its ticks come from.
     pub time_source: TimeTickSource,
     /// Labels of a Vega-Lite point scale (a nominal, ordinal or temporal-as-discrete

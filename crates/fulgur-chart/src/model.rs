@@ -822,7 +822,8 @@ fn compute_axes(spec: &ChartSpec, m: &TextMeasurer) -> Option<(AxisModel, AxisMo
         } => {
             let (lo, hi) = crate::layout::common::value_domain(spec, &spec.x_axis);
             let (t, value_model) = if spec.x_axis.scale_kind == ScaleKind::Logarithmic {
-                let (nt, _) = crate::scale::log_axis_ticks(lo, hi);
+                // The ticks the layout keeps after Chart.js autoSkip, as drawn.
+                let nt = crate::layout::bar::horizontal_bar_layout(spec, m).value_ticks;
                 let model = logarithmic_axis(&nt);
                 (nt, model)
             } else if matches!(
@@ -1042,7 +1043,14 @@ fn set_model_axes(model: &mut ChartModel, spec: &ChartSpec, m: &TextMeasurer) {
     // spaced on that chart.
     let padded = crate::layout::chartjs_padding::padding(spec)
         .map(|padding| crate::layout::chartjs_padding::inner_spec(spec, padding));
-    if let Some((x, y, y_ticks)) = compute_axes(padded.as_ref().unwrap_or(spec), m) {
+    let chart_spec = padded.as_ref().unwrap_or(spec);
+    // Chart.js titles shrink the area the axes are laid out (and their ticks
+    // auto-skipped) in, as in `compute_geometry`.
+    let base = crate::layout::chart_size_without_titles(chart_spec, m);
+    let titled =
+        crate::layout::chartjs_title::chartjs_title_layout(chart_spec, base.width, base.height)
+            .map(|layout| crate::layout::chartjs_title::chart_view_spec(chart_spec, &layout));
+    if let Some((x, y, y_ticks)) = compute_axes(titled.as_ref().unwrap_or(chart_spec), m) {
         if matches!(
             spec.kind,
             ChartKind::ErrorMark(_) | ChartKind::VegaRule(_) | ChartKind::VegaBoxPlot(_)
@@ -1537,6 +1545,34 @@ mod tests {
         assert_eq!(axes.x.kind, "category");
         assert!(model.counts.y_ticks > 0);
         assert_eq!(model.counts.y_ticks, axes.y.ticks.as_ref().unwrap().len());
+        // The model reports the ticks the layout kept after autoSkip.
+        let drawn = crate::layout::bar::horizontal_bar_layout(&spec, &m).value_ticks;
+        assert_eq!(axes.y.ticks.as_ref().unwrap().len(), drawn.ticks.len());
+    }
+
+    #[test]
+    fn horizontal_log_model_ticks_follow_the_view_beside_a_side_title() {
+        let json = r#"{"type":"bar","data":{"labels":["a","b"],
+          "datasets":[{"data":[5,50000]}]},
+          "options":{"indexAxis":"y","scales":{"x":{"type":"logarithmic"}},
+            "plugins":{"title":{"display":true,"position":"left","text":"A long side title"}}}}"#;
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        // Over a range of small canvases the title's band changes how many ticks autoSkip
+        // keeps; the model must report what is drawn in the view beside the title.
+        for width in (200..=400).step_by(20) {
+            let mut spec = chartjs::parse(json, false).unwrap();
+            spec.width = width as f64;
+            spec.height = 200.0;
+            let model = build_model(&spec, &m);
+            let base = crate::layout::chart_size_without_titles(&spec, &m);
+            let layout =
+                crate::layout::chartjs_title::chartjs_title_layout(&spec, base.width, base.height)
+                    .expect("side title");
+            let view = crate::layout::chartjs_title::chart_view_spec(&spec, &layout);
+            let drawn = crate::layout::bar::horizontal_bar_layout(&view, &m).value_ticks;
+            let axes = model.axes.expect("axes");
+            assert_eq!(axes.y.ticks.unwrap(), drawn.ticks, "width {width}");
+        }
     }
 
     #[test]
