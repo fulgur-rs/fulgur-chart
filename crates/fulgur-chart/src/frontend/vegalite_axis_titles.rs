@@ -15,8 +15,9 @@ enum ChannelTitle {
     /// The view has no such axis.
     #[default]
     Absent,
-    /// Default titles of the channel's fields; layers join the distinct ones.
-    Fields(Vec<String>),
+    /// Default titles of the channel's fields, with the part of the definitions that tells
+    /// them apart; layers join the distinct ones.
+    Fields(Vec<(Value, String)>),
     /// A title from the spec, or `None` for no title. An `explicit` title replaces
     /// those of layers that have none.
     Text {
@@ -152,8 +153,8 @@ impl ChannelTitle {
             Self::Fields(titles) => Some(
                 titles
                     .iter()
-                    .cloned()
-                    .reduce(merge_texts)
+                    .map(|(_, title)| title.clone())
+                    .reduce(join_texts)
                     .unwrap_or_default(),
             ),
             Self::Text { text, .. } => text.clone(),
@@ -181,10 +182,19 @@ impl ChannelTitle {
 /// Vega-Lite's `mergeTitle`: equal or empty titles collapse. A title that would make the
 /// merged one too long to draw is left out.
 fn merge_texts(first: String, second: String) -> String {
+    if first == second {
+        first
+    } else {
+        join_texts(first, second)
+    }
+}
+
+/// The same for different fields, whose titles may be equal.
+fn join_texts(first: String, second: String) -> String {
     let lines = [&first, &second].map(|title| title.matches('\n').count());
     let lines: usize = lines.iter().sum();
     let fits = first.len() + 2 + second.len() + lines <= crate::guard::DEFAULT_MAX_LABEL_BYTES;
-    if first == second || second.is_empty() || !(fits || first.is_empty()) {
+    if second.is_empty() || !(fits || first.is_empty()) {
         first
     } else if first.is_empty() {
         second
@@ -283,8 +293,14 @@ fn channel_title(
                     explicit: false,
                 }
             } else {
-                let mut titles: Vec<String> = main_field.into_iter().collect();
-                if let Some(title) = end.and_then(default_title)
+                // Vega-Lite's `toFieldDefBase`.
+                let named = |definition: &Map<String, Value>, title: Option<String>| {
+                    let parts = ["field", "aggregate", "bin", "timeUnit"]
+                        .map(|key| definition.get(key).cloned().unwrap_or(Value::Null));
+                    Some((Value::Array(parts.to_vec()), title?))
+                };
+                let mut titles: Vec<_> = named(main, main_field).into_iter().collect();
+                if let Some(title) = end.and_then(|end| named(end, default_title(end)))
                     && !titles.contains(&title)
                 {
                     titles.push(title);

@@ -12,6 +12,7 @@
 
 use crate::temporal::bounded_error_fragment;
 use serde_json::{Map, Number, Value};
+use std::collections::BTreeSet;
 
 /// Vega's tolerance when assigning a value to a bin.
 const EPSILON: f64 = 1e-14;
@@ -248,11 +249,11 @@ struct PendingBin {
 }
 
 /// Rewrite every binned `x` / `y` channel of `spec` into a pre-binned channel pair and
-/// add the bin fields to every inline data table.
+/// add the bin fields to every inline data table. Returns the names of the start fields.
 pub(super) fn apply_bins(
     spec: &mut Value,
     limits: &crate::guard::InputLimits,
-) -> Result<(), String> {
+) -> Result<BTreeSet<String>, String> {
     let mut pending = Vec::new();
     // Runs before the composition preflight, so bound the recursion here too.
     collect_bins(spec, &mut Vec::new(), 0, limits, &mut pending)?;
@@ -318,7 +319,9 @@ pub(super) fn apply_bins(
             add_bin_fields(records, field, *bins)?;
         }
     }
+    let mut derived = BTreeSet::new();
     for (bin, range) in pending.into_iter().zip(ranges) {
+        derived.insert(start_name(&bin.field));
         let Some(encoding) = object_at_path_mut(spec, &bin.path) else {
             continue;
         };
@@ -341,7 +344,7 @@ pub(super) fn apply_bins(
             block_inherited_endpoint(view, &bin.channel, &secondary);
         }
     }
-    Ok(())
+    Ok(derived)
 }
 
 fn block_inherited_endpoint(view: &mut Map<String, Value>, channel: &str, secondary: &str) {
@@ -441,6 +444,8 @@ fn collect_bins(
             let Some(channel) = encoding.get_mut(&name).and_then(Value::as_object_mut) else {
                 continue;
             };
+            // Only this step writes it.
+            channel.remove(RANGE_KEY);
             let Some(bin) = channel.get("bin").cloned() else {
                 continue;
             };

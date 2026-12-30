@@ -125,7 +125,8 @@ impl<'a> Source<'a> {
             unit,
         };
         if let Some(field) = field {
-            if bin == "binned"
+            if keys.is_some_and(|keys| keys.binned_fields.contains(field))
+                && bin == "binned"
                 && let Some(source) = super::bin::binned_source(field)
             {
                 return given(true, None, Some(source));

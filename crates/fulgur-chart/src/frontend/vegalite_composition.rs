@@ -3413,15 +3413,23 @@ fn shared_numeric_scale(
                 set: super::vegalite::scale::merge(&first.set, &scale.set),
                 zero: first.zero,
                 nice: first.nice || scale.nice,
-                bin_step: first.bin_step.or(scale.bin_step),
+                // The first view with bins decides on them.
+                given_step: match first.bin_step {
+                    Some(_) => None,
+                    None => first.given_step.or(scale.given_step),
+                },
+                bin_step: match first.given_step {
+                    Some(_) => None,
+                    None => first.bin_step.or(scale.bin_step),
+                },
                 bins: match (first.bins, scale.bins) {
                     // The parts of a facet each know the bins of their own records.
                     (Some(bins), Some(other)) if first.bin_step == scale.bin_step => {
                         Some((bins.0.min(other.0), bins.1.max(other.1)))
                     }
+                    (None, _) if first.given_step.is_some() => None,
                     (bins, other) => bins.or(other),
                 },
-                given_step: first.given_step.or(scale.given_step),
             }),
             (first, scale) => first.or(scale),
         };

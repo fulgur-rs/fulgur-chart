@@ -230,7 +230,7 @@ fn parse_prepared_value(
     let view_defaults = view_size::take_view_defaults(&mut value, strict)?;
     let legends = guides::LegendContext::capture(&value, &legend_config, facets.titles(), None);
     // encoding.<x|y>.bin becomes a pre-binned channel pair (vegalite_bin.rs).
-    bin::apply_bins(&mut value, limits)?;
+    let binned_fields = bin::apply_bins(&mut value, limits)?;
     // The time-unit rewrite would turn the field into display labels, which the dash and
     // shape domains could only rank lexically.
     stroke_dash::reject_time_unit(&value)?;
@@ -238,6 +238,7 @@ fn parse_prepared_value(
     let mut color_time_keys = timeunit::apply_time_units(&mut value, limits)?;
     color_time_keys.axes = axis_config;
     color_time_keys.scales = scale_config;
+    color_time_keys.binned_fields = binned_fields;
     color_time_keys.titles = facets.titles().clone();
     color_time_keys.categories = axis::category_values(&value, &color_time_keys);
     color_time_keys.facets = facet::split(&mut value, facets, limits)?;

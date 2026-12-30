@@ -153,3 +153,61 @@ fn what_given_bins_cannot_have_is_an_error() {
         assert!(error.contains(part), "{error}");
     }
 }
+
+#[test]
+fn different_fields_with_one_name_are_all_named() {
+    let layers = r#""encoding":{"x":{"field":"k","type":"nominal"}},"layer":[{"mark":"bar","encoding":{"y":{"aggregate":"mean","field":"v"}}},{"mark":"point","encoding":{"y":{"aggregate":"max","field":"v"}}},{"mark":"point","encoding":{"y":{"aggregate":"max","field":"v"}}}]"#;
+    assert_titles(layers, r#"{"fieldTitle":"plain"}"#, &["v, v"], &["v, v, v"]);
+}
+
+#[test]
+fn a_field_of_the_data_may_be_called_binned() {
+    let own = r#""mark":"point","encoding":{"x":{"field":"a (binned)","bin":"binned","type":"quantitative"},"y":{"field":"v","type":"quantitative"}}"#;
+    let json = |style: &str| {
+        format!(
+            r#"{{"data":{{"values":[{{"a (binned)":1,"v":2}},{{"a (binned)":3,"v":5}}]}},"config":{{"fieldTitle":"{style}"}},{own}}}"#
+        )
+    };
+    for style in ["plain", "functional", "verbal"] {
+        assert!(texts(&json(style)).contains(&"a (binned)".to_owned()));
+    }
+}
+
+fn bars(start: f64, end: f64, x: &str) -> Vec<String> {
+    texts(&format!(
+        r#"{{"width":4000,"data":{{"values":[{{"s":{start},"e":{end},"v":1}}]}},"mark":"bar","encoding":{{"x":{{"field":"s","title":null,{x}}},"x2":{{"field":"e"}},"y":{{"field":"v","type":"quantitative","title":null,"axis":{{"labels":false}}}}}}}}"#
+    ))
+}
+
+#[test]
+fn ticks_of_given_bins_are_where_vega_has_them() {
+    // Vega finds no bins in a domain that runs downwards.
+    let down = r#""bin":{"binned":true,"step":3},"scale":{"domain":[12,0]}"#;
+    assert!(bars(0.0, 12.0, down).is_empty());
+    // 3 * 0.1 is more than 0.3.
+    let tenths = r#""bin":{"binned":true,"step":0.1}"#;
+    assert_eq!(bars(0.0, 0.3, tenths).len(), 3);
+}
+
+#[test]
+fn too_many_given_bins_have_ticks_at_some_of_them() {
+    let step = r#""bin":{"binned":true,"step":3},"axis":{"labelOverlap":false}"#;
+    let labels = bars(1.0, 3004.0, step);
+    assert!((300..=1001).contains(&labels.len()), "{}", labels.len());
+    assert_eq!(labels[..3], ["1", "7", "13"]);
+    let step = r#""bin":{"binned":true,"step":1},"axis":{"labelOverlap":false}"#;
+    assert_eq!(bars(0.0, 1000.0, step).len(), 1001);
+}
+
+#[test]
+fn the_first_view_with_bins_decides_on_a_shared_scale() {
+    let given = r#"{"mark":"bar","encoding":{"x":{"field":"s","bin":{"binned":true,"step":5},"title":null},"x2":{"field":"e"}}}"#;
+    let derived = r#"{"mark":"bar","encoding":{"x":{"field":"w","bin":true,"title":null}}}"#;
+    let labels = |first: &str, second: &str| {
+        texts(&format!(
+            r#"{{"width":600,"data":{{"values":[{{"s":0,"e":5,"w":1}},{{"s":20,"e":25,"w":60}}]}},"layer":[{first},{second}]}}"#
+        ))
+    };
+    assert_eq!(labels(given, derived)[..3], ["0", "5", "10"]);
+    assert_eq!(labels(derived, given)[..3], ["0", "10", "20"]);
+}
