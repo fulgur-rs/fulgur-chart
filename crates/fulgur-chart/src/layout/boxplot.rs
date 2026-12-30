@@ -114,15 +114,8 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
                 continue;
             }
             let center = super::common::category_center(&frame, i, n);
-            let (left, width) = super::bar::category_bar_bounds(
-                center,
-                center - band_w / 2.0,
-                band_w,
-                sidx,
-                series_count,
-                None,
-                false,
-            );
+            let (left, width) =
+                super::bar::category_bar_bounds(center, band_w, sidx, series_count, None);
             let x = left + width / 2.0;
             let right = left + width;
             let stroke_w = ser.stroke_width;
