@@ -558,6 +558,9 @@ fn joined_domains_start_marks_at_zero_only_if_one_of_them_does() {
     // The scale runs from -20 to 80 each time.
     assert_eq!(heights("[-20,-10]", "[10,80]"), [40.0]);
     assert_eq!(heights("[-20,10]", "[10,80]"), [20.0]);
+    // Also where a bound cuts it off: the scale runs from 10 to 80.
+    let bound = r#"[-20,80],"domainMin":10"#;
+    assert_eq!(heights("[10,60]", bound), [29.0]);
 }
 
 #[test]

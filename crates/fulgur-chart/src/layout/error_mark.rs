@@ -672,8 +672,9 @@ fn map_position_with_clip(
             // The ends stay so far away that the edges of a band keep their slope, but within the
             // coordinates that the rasterizer takes.
             let span = max - min;
+            let (start, end) = frame.full_axis_extent(axis);
             let pad = if span.is_finite() && span > 0.0 {
-                span * 500.0
+                span * (400_000.0 / (end - start).abs().max(1.0)).min(500.0)
             } else {
                 min.abs().max(max.abs()).max(1.0) / 4.0
             };

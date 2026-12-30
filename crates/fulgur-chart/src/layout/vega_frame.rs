@@ -748,19 +748,15 @@ fn prim_bounds(prim: &Prim, strokes: Strokes, m: &TextMeasurer) -> Option<Bounds
         Prim::Group {
             translate_x,
             translate_y,
-            clip: None,
-            children,
-        } if (*translate_x, *translate_y) == (0.0, 0.0)
-            && let Some(bounds) = turned_lines_bounds(children, m) =>
-        {
-            bounds
-        }
-        Prim::Group {
-            translate_x,
-            translate_y,
             clip,
             children,
         } => {
+            if clip.is_none()
+                && (*translate_x, *translate_y) == (0.0, 0.0)
+                && let Some(bounds) = turned_lines_bounds(children, m)
+            {
+                return Some(bounds).filter(Bounds::is_drawn);
+            }
             let mut bounds = Bounds::EMPTY;
             bounds.add_prims(children, strokes, (0.0, 0.0), m);
             if let Some(clip) = clip {

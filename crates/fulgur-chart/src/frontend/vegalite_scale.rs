@@ -161,8 +161,9 @@ pub(in crate::frontend) fn merge(first: &VegaScaleSpec, second: &VegaScaleSpec) 
             )),
             (a, b) => a.or(b),
         },
+        // One domain with zero is enough, even if a bound cuts it off.
         domain_base: match (first.domain, second.domain) {
-            (Some(_), Some(_)) if first.domain_base != second.domain_base => VegaBase::ZeroOrLower,
+            (Some(_), Some(_)) if second.domain_base == VegaBase::Zero => VegaBase::Zero,
             (None, _) => second.domain_base,
             _ => first.domain_base,
         },
