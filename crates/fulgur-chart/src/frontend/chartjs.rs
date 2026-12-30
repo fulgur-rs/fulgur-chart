@@ -3667,8 +3667,8 @@ struct IndexScales {
     dataset_slots: Vec<usize>,
     /// How many scale ids the datasets name.
     slot_count: usize,
-    /// The slot group of the datasets drawn on `primary`, if any.
-    primary_slot: Option<usize>,
+    /// The `stacked` option of each slot group's scale.
+    slot_stacked: Vec<Option<bool>>,
 }
 
 /// What [`extra_index_axes`] reads from the rest of the chart.
@@ -3807,14 +3807,17 @@ fn extra_index_axes(
             labels,
         });
     }
-    Ok((!extra.is_empty() || scales.slot_count > 1).then(|| {
-        Box::new(IndexAxes {
-            extra,
-            primary_rank,
-            dataset_scale_count: scales.slot_count,
-            primary_slot: scales.primary_slot,
-        })
-    }))
+    // A primary scale not named `x` keeps its own `stacked` for the bar slots.
+    Ok(
+        (!extra.is_empty() || scales.slot_count > 1 || scales.primary != "x").then(|| {
+            Box::new(IndexAxes {
+                extra,
+                primary_rank,
+                dataset_scale_count: scales.slot_count,
+                slot_stacked: scales.slot_stacked.clone(),
+            })
+        }),
+    )
 }
 
 /// Chart.js index scales of a vertical bar, line or mixed chart: which scales are declared
@@ -3914,10 +3917,20 @@ fn resolve_index_scales(
     {
         declared.push("x".to_owned());
     }
-    let primary_slot = named.iter().position(|id| *id == primary);
+    let slot_stacked = named
+        .iter()
+        .map(|id| {
+            let scales = raw_scales?;
+            if id == "x" {
+                scales.x.as_ref()?.stacked
+            } else {
+                scales.others.get(id)?.get("stacked")?.as_bool()
+            }
+        })
+        .collect();
     Ok(IndexScales {
         primary,
-        primary_slot,
+        slot_stacked,
         declared,
         dataset_ids,
         default_ids,
@@ -11488,7 +11501,13 @@ mod tests {
             true,
         )
         .expect("named scale");
-        assert!(spec.index_axes.is_none());
+        assert!(
+            spec.index_axes
+                .as_ref()
+                .is_some_and(|axes| axes.extra.is_empty()
+                    && axes.dataset_scale_count == 1
+                    && axes.slot_stacked == [None])
+        );
     }
 
     #[test]

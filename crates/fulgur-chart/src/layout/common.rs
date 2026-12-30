@@ -1921,6 +1921,8 @@ pub(crate) fn chartjs_shared_slots(kind: &crate::ir::ChartKind) -> bool {
 /// datasets last to first, so there the first dataset ends on top.
 pub(crate) fn bars_may_overlap(spec: &ChartSpec) -> bool {
     chartjs_shared_slots(&spec.kind)
+        // Bars on index scales of their own may share slots whatever `x_axis` says.
+        || spec.index_axes.is_some()
         || spec.series.iter().any(|series| {
             series.series_type == crate::ir::SeriesType::Bar
                 && series
@@ -2000,10 +2002,10 @@ fn scale_grouped_slots(spec: &ChartSpec, bars: &[usize], mode: BarSlotMode) -> V
         .index_axes
         .as_ref()
         .map_or(1, |axes| axes.dataset_scale_count.max(1));
-    let primary_slot = spec
+    let slot_stacked = spec
         .index_axes
         .as_ref()
-        .map_or(Some(0), |axes| axes.primary_slot);
+        .map(|axes| axes.slot_stacked.as_slice());
     let mut slots = vec![(0, 1); spec.series.len()];
     let mut scales: Vec<usize> = bars
         .iter()
@@ -2022,11 +2024,12 @@ fn scale_grouped_slots(spec: &ChartSpec, bars: &[usize], mode: BarSlotMode) -> V
                 .iter()
                 .map(|&index| spec.series[index].stack.as_deref()),
             // Chart.js `_getStacks` reads the `stacked` option of the bar's own index
-            // scale, which is unset on every scale besides `x_axis`.
-            if primary_slot == Some(scale) {
-                mode
-            } else {
-                BarSlotMode::ExplicitIds
+            // scale.
+            match slot_stacked.map(|stacked| stacked.get(scale).copied().flatten()) {
+                None => mode,
+                Some(Some(true)) => BarSlotMode::AllIds,
+                Some(Some(false)) => BarSlotMode::Separate,
+                Some(None) => BarSlotMode::ExplicitIds,
             },
         );
         let count = count.max(1) * scale_count;
@@ -2037,11 +2040,10 @@ fn scale_grouped_slots(spec: &ChartSpec, bars: &[usize], mode: BarSlotMode) -> V
     slots
 }
 
-/// Whether bars of several index scales share the categories (Chart.js `_getAxisCount`).
-fn several_index_scales(spec: &ChartSpec) -> bool {
-    spec.index_axes
-        .as_ref()
-        .is_some_and(|axes| axes.dataset_scale_count > 1)
+/// Whether bars take their slots per index scale (Chart.js `_getAxisCount` and the
+/// `stacked` option of each bar's own scale).
+fn slots_per_index_scale(spec: &ChartSpec) -> bool {
+    spec.index_axes.is_some()
 }
 
 /// Each bar's slot within its category band (Chart.js `_calculateBarIndexPixels`).
@@ -2078,7 +2080,7 @@ impl BarSlots {
                 .map(|category| Self::filtered(spec, mode, category))
                 .collect()
         });
-        let by_scale = several_index_scales(spec).then(|| {
+        let by_scale = slots_per_index_scale(spec).then(|| {
             let bars: Vec<usize> = (0..spec.series.len())
                 .filter(|&index| takes_bar_slot(&spec.series[index]))
                 .collect();
@@ -2105,7 +2107,7 @@ impl BarSlots {
                         .is_some_and(|value| !value.is_nan())
             })
             .collect();
-        if several_index_scales(spec) {
+        if slots_per_index_scale(spec) {
             let mut placement = scale_grouped_slots(spec, &bars, mode);
             // A series without a value takes the last slot of its scale's stacks.
             let scale_count = spec
@@ -6331,6 +6333,32 @@ mod tests {
         assert_eq!(slots.at(&spec, 0, 0), (0, 2));
         assert_eq!(slots.at(&spec, 1, 0), (1, 2));
         assert_eq!(slots.at(&spec, 2, 0), (1, 2));
+        // Chart.js paints datasets last to first, so the first `x2` bar ends on top.
+        assert!(bars_may_overlap(&spec));
+
+        // All bars on one scale besides `x`: its own (unset) `stacked` groups them.
+        let spec = crate::frontend::chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["A"],"datasets":[{"data":[2],"xAxisID":"x2","stack":"s"},
+                {"data":[1],"xAxisID":"x2","stack":"s"}]},
+              "options":{"scales":{"x":{"stacked":false},"x2":{}}}}"#,
+            true,
+        )
+        .unwrap();
+        let slots = BarSlots::of(&spec);
+        assert_eq!(slots.at(&spec, 0, 0), (0, 1));
+        assert_eq!(slots.at(&spec, 1, 0), (0, 1));
+
+        // Without a scale `x`, the first declared x scale's `stacked: true` puts bars
+        // without a stack id in one slot.
+        let spec = crate::frontend::chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["A"],"datasets":[{"data":[2]},{"data":[1]}]},
+              "options":{"scales":{"xa":{"axis":"x","stacked":true}}}}"#,
+            true,
+        )
+        .unwrap();
+        let slots = BarSlots::of(&spec);
+        assert_eq!(slots.at(&spec, 0, 0), (0, 1));
+        assert_eq!(slots.at(&spec, 1, 0), (0, 1));
     }
 
     #[test]
