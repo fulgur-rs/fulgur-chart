@@ -1052,8 +1052,9 @@ pub struct AxisOptions {
     /// marks, border or title.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display: Option<bool>,
-    /// Run the scale backwards (minimum at the top or right end). Supported on value
-    /// scales and on scatter / bubble axes, not on a category or time index scale.
+    /// Run the scale backwards (minimum at the top or right end, last category first).
+    /// Supported on value scales, category index scales and scatter / bubble axes, not on a
+    /// time index scale.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reverse: Option<bool>,
     /// Room added past the data range of a linear scale: a value in data units, or a
