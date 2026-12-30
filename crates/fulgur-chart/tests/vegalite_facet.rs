@@ -286,6 +286,22 @@ fn parts_of_marks_with_several_continuous_channels() {
     by_color["color"] = nominal("k");
     assert_eq!(labels(rows, by_color), ["a", "c"]);
 
+    // A sample deviation needs two records.
+    let rows = json!([
+        {"g": "a", "x": 3, "k": 1}, {"g": "a", "x": 1, "k": 1}, {"g": "b", "x": 3, "k": 1},
+        {"g": "b", "x": null, "k": 1}, {"g": "c", "x": 3, "k": 1}, {"g": "c", "x": 1, "k": 2},
+    ]);
+    for (op, parts) in [
+        ("stdev", vec!["a"]),
+        ("variance", vec!["a"]),
+        ("stderr", vec!["a"]),
+        ("stdevp", vec!["a", "b", "c"]),
+    ] {
+        let x = json!({"field": "x", "type": "quantitative", "aggregate": op});
+        let y = json!({"field": "k", "type": "ordinal"});
+        assert_eq!(labels(rows.clone(), json!({"x": x, "y": y})), parts, "{op}");
+    }
+
     // `argmax` takes the value of one record, here without x in the part b.
     let rows = json!([
         {"g": "a", "x": 3, "y": 5, "z": null}, {"g": "a", "x": null, "y": 1, "z": 2},
@@ -343,10 +359,14 @@ fn header_texts_and_fonts_stay_within_the_limits() {
     }
 
     // The font is written on every label, and labels at the side on every view.
-    let few = |bytes| InputLimits {
-        max_total_text_bytes: bytes,
+    let few = |max_total_text_bytes| InputLimits {
+        max_total_text_bytes,
         ..InputLimits::default()
     };
+    // An ellipsis of 3 bytes for each of the 3 labels.
+    let cut = |limit: f64| json!({"title": null, "labelFont": "A", "labelLimit": limit});
+    let size = |limit: f64| (0..2_000).find(|bytes| parse(cut(limit), few(*bytes)).is_ok());
+    assert_eq!(size(0.1), size(0.0).map(|bytes| bytes + 9));
     let font = json!({"title": null, "labelFont": "f".repeat(100)});
     assert_eq!(parse(font.clone(), few(1_000)), Ok(()));
     let error = parse(font, few(150)).unwrap_err();
@@ -534,13 +554,30 @@ fn stacked_areas_stay_within_the_limits_with_the_months_of_all_parts() {
 }
 
 #[test]
-fn points_of_a_facet_can_turn() {
-    let mut spec = facets(json!({"column": nominal("g")}))["spec"].clone();
-    spec["data"] = data();
-    spec["mark"] = json!({"type": "point", "shape": "triangle-up"});
-    spec["encoding"]["angle"] = json!({"field": "v", "type": "quantitative"});
-    spec["encoding"]["column"] = nominal("g");
-    assert!(serde_json::from_value::<fulgur_chart::schema::VegaLiteSpec>(spec).is_ok());
+fn the_schema_takes_facets_and_gives_them_back() {
+    let round_trip = |spec: &Value| {
+        let spec: fulgur_chart::schema::VegaLiteSpec =
+            serde_json::from_value(spec.clone()).unwrap();
+        serde_json::to_value(spec).unwrap()
+    };
+    let mut view = view();
+    view["mark"] = json!({"type": "point", "shape": "triangle-up"});
+    view["encoding"]["angle"] = json!({"field": "v", "type": "quantitative"});
+    let mut unit = view.clone();
+    unit["data"] = data();
+    for column in [
+        json!({"field": "g", "header": null}),
+        json!({"field": "g", "title": null}),
+        json!({"field": "g", "header": {"title": null}}),
+        json!({"field": "g"}),
+    ] {
+        unit["encoding"]["column"] = column.clone();
+        assert_eq!(round_trip(&unit)["encoding"]["column"], column);
+        let operator = json!({"data": data(), "facet": {"column": column}, "spec": view});
+        let given = round_trip(&operator);
+        assert_eq!(given["facet"]["column"], column);
+        assert!(given["spec"]["encoding"]["angle"].is_object());
+    }
 }
 
 /// Areas over months in the parts `a` (1 and 4) and `b` (2), and whether they are zero in the

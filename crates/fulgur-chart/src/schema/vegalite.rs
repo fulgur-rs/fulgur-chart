@@ -186,6 +186,8 @@ pub struct VlCompositionEncoding {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shape: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub angle: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub order: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<serde_json::Value>,
@@ -728,14 +730,22 @@ pub struct VlFacetDefinition {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub time_unit: Option<serde_json::Value>,
     /// The title of the headers. The default names the field.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub title: Option<serde_json::Value>,
     /// The order of the views: a direction, the values in order, or a field to order by.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sort: Option<VlFacetSort>,
     /// `null` for no title and no names of rows and columns.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub header: Option<Box<VlHeader>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub header: Option<Option<Box<VlHeader>>>,
 }
 
 /// A facet channel of a unit view, which also places the grid.
@@ -750,14 +760,22 @@ pub struct VlFacetChannel {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub time_unit: Option<serde_json::Value>,
     /// The title of the headers. The default names the field.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub title: Option<serde_json::Value>,
     /// The order of the views: a direction, the values in order, or a field to order by.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sort: Option<VlFacetSort>,
     /// `null` for no title and no names of rows and columns.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub header: Option<Box<VlHeader>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub header: Option<Option<Box<VlHeader>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub align: Option<VlRowCol<VlGridAlign>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -803,7 +821,11 @@ pub struct VlFacetSortField {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct VlHeader {
     /// A text, or `null` or `""` for none.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub title: Option<serde_json::Value>,
     /// Whether rows and columns have names.
     #[serde(skip_serializing_if = "Option::is_none")]

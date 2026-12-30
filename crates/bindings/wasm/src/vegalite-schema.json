@@ -18227,6 +18227,7 @@
         "text": true,
         "theta": true,
         "shape": true,
+        "angle": true,
         "order": true,
         "url": true,
         "x2": true,
