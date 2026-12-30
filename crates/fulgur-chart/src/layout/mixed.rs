@@ -381,18 +381,24 @@ pub(crate) fn horizontal_line_points(
     let layout = super::bar::horizontal_bar_layout(spec, m);
     let stacked_ranges = horizontal_stacked_ranges(spec, &layout);
     let bands = super::bar::horizontal_category_bands(spec, layout.plot_top, layout.plot_bottom);
+    let is_log = matches!(layout.value_scale, crate::scale::ValueScale::Log { .. });
     let mut points = Vec::new();
     for (series_index, ser) in spec.series.iter().enumerate() {
         if ser.series_type != SeriesType::Line {
             continue;
         }
         for (category, band) in bands.iter().enumerate().take(spec.categories.len()) {
-            let Some(value) = ser.values.get(category).copied().filter(|v| v.is_finite()) else {
+            let Some(value) = ser
+                .values
+                .get(category)
+                .copied()
+                .filter(|v| v.is_finite() && (!is_log || *v > 0.0))
+            else {
                 continue;
             };
             let value = match &stacked_ranges {
                 Some(ranges) => match ranges.get(series_index).and_then(|r| r.get(category)) {
-                    Some(&(_, end)) if end.is_finite() => end,
+                    Some(&(_, end)) if end.is_finite() && (!is_log || end > 0.0) => end,
                     _ => continue,
                 },
                 None => value,
@@ -758,9 +764,12 @@ fn draw_line_dataset(
     span_gap_cache: &super::line::SpanGapCache,
 ) -> Result<(), String> {
     // The value each point is drawn at: the stacked end on a stacked value scale.
+    // A logarithmic scale parses a zero or negative value as missing (Chart.js
+    // `LogarithmicScale.parse`), so the line breaks there.
+    let is_log = matches!(frame.ys, crate::scale::ValueScale::Log { .. });
     let drawn_value = |i: usize| -> Option<f64> {
         let v = ser.values.get(i).copied()?;
-        if !v.is_finite() {
+        if !v.is_finite() || (is_log && v <= 0.0) {
             return None;
         }
         match offsets {
@@ -768,7 +777,7 @@ fn draw_line_dataset(
                 .get(series_index)?
                 .get(i)
                 .map(|&(_, end)| end)
-                .filter(|end| end.is_finite()),
+                .filter(|end| end.is_finite() && (!is_log || *end > 0.0)),
             None => Some(v),
         }
     };
