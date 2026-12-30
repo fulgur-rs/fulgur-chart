@@ -1649,14 +1649,53 @@ pub(crate) fn resolve_temporal_domain(
     {
         data_max = data_max.max(suggested_max);
     }
-    (
+    let (min, max) = (
         axis.min
             .filter(|value| temporal_value_is_valid(*value))
             .unwrap_or(data_min),
         axis.max
             .filter(|value| temporal_value_is_valid(*value))
             .unwrap_or(data_max),
-    )
+    );
+    if axis.ticks.vega_scale.is_none() {
+        return (min, max);
+    }
+    let (min, max) = vega_time_domain(axis, min as i64, max as i64);
+    (min as f64, max as f64)
+}
+
+/// The domain of a Vega-Lite time scale with its `padding` and `nice`, in this order.
+fn vega_time_domain(axis: &AxisSpec, min: i64, max: i64) -> (i64, i64) {
+    let Some(scale) = axis.ticks.vega_scale.as_deref() else {
+        return (min, max);
+    };
+    let extent = axis.ticks.vega.and_then(|vega| vega.extent);
+    let (min, max) = match scale.padding {
+        Some(padding) => {
+            let (min, max) =
+                crate::scale::vega_padded_domain(min as f64, max as f64, padding, extent);
+            let bound = MAX_TEMPORAL_TIMESTAMP_MILLIS;
+            (
+                min.clamp(-bound, bound).trunc() as i64,
+                max.clamp(-bound, bound).trunc() as i64,
+            )
+        }
+        None => (min, max),
+    };
+    match scale.time_nice {
+        Some(nice) => crate::temporal::vega_nice_time(min, max, nice, scale.utc == Some(true)),
+        None => (min, max),
+    }
+}
+
+/// The pixel range of a time scale along the index axis. Other front ends reverse theirs
+/// elsewhere.
+pub(crate) fn vega_time_range(axis: &AxisSpec, start: f64, end: f64) -> (f64, f64) {
+    if axis.ticks.vega_scale.is_some() {
+        oriented(axis, start, end)
+    } else {
+        (start, end)
+    }
 }
 
 pub(crate) fn temporal_value_is_valid(value: f64) -> bool {
@@ -1728,7 +1767,7 @@ pub(crate) fn temporal_index_domain(
             max = (i128::from(max) + half_spacing).min(i128::from(i64::MAX)) as i64;
         }
     }
-    (min, max)
+    vega_time_domain(axis, min, max)
 }
 
 pub(crate) fn x_temporal_domain(spec: &ChartSpec, positions: &[i64]) -> (i64, i64) {
@@ -1751,7 +1790,9 @@ pub(crate) fn temporal_axis_ticks(
         count * crate::scale::VEGA_TICK_SPACING
     });
     if axis.ticks.vega.is_some() {
-        crate::temporal::vega_time_ticks(min, max, pixel_extent)
+        let scale = axis.ticks.vega_scale.as_deref();
+        let utc = scale.is_some_and(|scale| scale.utc == Some(true));
+        crate::temporal::vega_time_ticks(min, max, pixel_extent, utc)
     } else if is_temporal_scale(axis) {
         let default_options = crate::ir::TimeOptions::default();
         temporal_ticks_with_options(
@@ -3398,13 +3439,14 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
             } else {
                 ScaleKind::Time
             };
+            let (start, end) = vega_time_range(&spec.x_axis, plot_left, plot_right);
             Some(TemporalScale::with_domain(
                 kind,
                 unix_millis,
                 min,
                 max,
-                plot_left,
-                plot_right,
+                start,
+                end,
             ))
         }
         XPositions::Category | XPositions::Linear { .. } => None,
@@ -3775,7 +3817,8 @@ pub(crate) fn category_spacing(spec: &ChartSpec, frame: &Frame, n: usize) -> f64
     if supports_x_category_offset(spec) && !spec.x_axis.offset && n > 1 {
         plot_width / (n - 1) as f64
     } else {
-        plot_width / spec.x_axis.band_padding.span(n.max(1))
+        let bands = spec.x_axis.band_padding;
+        bands.position(0, n, frame.plot_left, frame.plot_right).1
     }
 }
 

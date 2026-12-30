@@ -83,6 +83,8 @@ pub(crate) struct ErrorMarkFrame {
     pub(crate) y: ErrorAxisInfo,
     x_mapper: AxisMapper,
     y_mapper: AxisMapper,
+    /// Whether the Vega scales of x and y start on the other side.
+    range_reversed: (bool, bool),
 }
 
 impl ErrorMarkFrame {
@@ -137,6 +139,18 @@ impl ErrorMarkFrame {
     ) -> Result<f64, String> {
         use crate::ir::VegaRulePosition;
         match position {
+            VegaRulePosition::DomainStart => {
+                if let Some(band) = self.band_width(axis) {
+                    let center = self.map_position(axis, ErrorPosition::Category(0))?;
+                    return Ok(center - band / 2.0);
+                }
+                Ok(match (axis, self.range_reversed) {
+                    (ErrorAxis::X, (false, _)) => self.plot_left,
+                    (ErrorAxis::X, (true, _)) => self.plot_right,
+                    (ErrorAxis::Y, (_, false)) => self.plot_bottom,
+                    (ErrorAxis::Y, (_, true)) => self.plot_top,
+                })
+            }
             VegaRulePosition::FullAxisStart => Ok(match axis {
                 ErrorAxis::X => self.plot_left,
                 ErrorAxis::Y => self.plot_top,
@@ -178,11 +192,8 @@ impl ErrorMarkFrame {
         let AxisMapper::Category { count, padding } = self.mapper(axis) else {
             return None;
         };
-        let span = match axis {
-            ErrorAxis::X => self.plot_right - self.plot_left,
-            ErrorAxis::Y => self.plot_bottom - self.plot_top,
-        };
-        Some(span / padding.span((*count).max(1)))
+        let (start, end) = self.full_axis_extent(axis);
+        Some(padding.position(0, *count, start, end).1)
     }
 
     /// The size of a band on a category axis: a step without its inner padding.
@@ -618,7 +629,12 @@ fn compute_frame_for_domains(
         y_info.ticks = ticks.iter().map(|tick| tick.unix_millis as f64).collect();
         y_info.temporal_ticks = ticks;
     }
+    let reversed = |axis: &AxisSpec| {
+        let scale = axis.ticks.vega_scale.as_deref();
+        scale.is_some_and(|scale| scale.reverse == Some(true))
+    };
     ErrorMarkFrame {
+        range_reversed: (reversed(&spec.x_axis), reversed(&spec.y_axis)),
         width: spec.width,
         height: spec.height,
         plot_left,

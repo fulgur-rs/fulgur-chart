@@ -1523,7 +1523,8 @@ pub(crate) fn validate_vega_rule(spec: &ChartSpec, limits: &InputLimits) -> Resu
             ("y2", segment.y2, data.y_categories.as_slice()),
         ] {
             let valid = match position {
-                crate::ir::VegaRulePosition::FullAxisStart
+                crate::ir::VegaRulePosition::DomainStart
+                | crate::ir::VegaRulePosition::FullAxisStart
                 | crate::ir::VegaRulePosition::FullAxisCenter
                 | crate::ir::VegaRulePosition::FullAxisEnd
                 | crate::ir::VegaRulePosition::Baseline => true,

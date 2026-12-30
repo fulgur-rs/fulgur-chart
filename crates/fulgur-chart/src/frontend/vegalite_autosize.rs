@@ -63,7 +63,7 @@ pub(super) fn take_unit_autosize(
     defaults: ViewDefaults,
     strict: bool,
 ) -> Result<Autosize, String> {
-    let (width, height) = view_size::axis_sizing(value, defaults, strict)?;
+    let (width, height) = view_size::axis_sizing(value, &Default::default(), defaults, strict)?;
     let autosize = view_autosize(value, (width.is_stepped(), height.is_stepped()))?;
     remove(value);
     Ok(autosize)

@@ -14,7 +14,7 @@ const MAX_DEPTH: usize = 64;
 /// JSON values that all copies of the repeated views hold together. The data of a repeated
 /// view is not copied, only that of views within it.
 const MAX_COPIED_VALUES: usize = 2_000_000;
-const VIEW_LISTS: [&str; 4] = ["layer", "hconcat", "vconcat", "concat"];
+pub(super) const VIEW_LISTS: [&str; 4] = ["layer", "hconcat", "vconcat", "concat"];
 
 /// What `{"repeat": ...}` stands for in a view.
 #[derive(Clone, Copy, Debug, Default)]

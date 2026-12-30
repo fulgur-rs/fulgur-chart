@@ -1334,6 +1334,8 @@ pub struct AxisTickOptions {
     pub vega_look: Option<Box<VegaAxisLook>>,
     /// The Vega-Lite `scale` properties that the spec sets, for scales that views share.
     pub vega_scale: Option<Box<VegaScaleSpec>>,
+    /// The same for a discrete position scale.
+    pub vega_band: Option<Box<VegaBandSpec>>,
     /// The parts of a Vega axis that the layout has put aside to draw around the view.
     pub(crate) vega_parts: Option<Box<VegaAxisParts>>,
 }
@@ -1541,6 +1543,25 @@ pub struct VegaScaleSpec {
     /// `padding` of a continuous scale, in pixels.
     pub padding: Option<f64>,
     pub reverse: Option<bool>,
+    /// `nice` of a time scale.
+    pub time_nice: Option<VegaTimeNice>,
+    /// Whether a time scale has the type `utc`, not `time`.
+    pub utc: Option<bool>,
+    /// Whether the domain runs downwards once the bounds are in place.
+    pub descending: bool,
+}
+
+/// Vega-Lite `scale.nice` on a time scale.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum VegaTimeNice {
+    Off,
+    /// Round the domain to the intervals of about this many ticks.
+    Count(f64),
+    /// Round it to every `step`th interval.
+    Every {
+        unit: TimeUnit,
+        step: i32,
+    },
 }
 
 /// Vega-Lite `scale.nice`.
@@ -1736,21 +1757,44 @@ pub struct ViewFrame {
 }
 
 /// d3 `scaleBand` paddings, as fractions of the step between two categories.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BandPadding {
     /// Space between two bands.
     pub inner: f64,
     /// Space before the first and after the last band.
     pub outer: f64,
+    /// The share of the unused space that comes before the first band.
+    pub align: f64,
+    /// Whether steps, bands and the start of the first band are whole pixels.
+    pub round: bool,
+    /// Whether the first category comes last.
+    pub reverse: bool,
+    /// The length of the axis whose pixels `round` is about, where the canvas is stretched to
+    /// it afterwards.
+    pub length: Option<f64>,
+}
+
+impl Default for BandPadding {
+    fn default() -> Self {
+        Self::new(0.0, 0.0)
+    }
 }
 
 impl BandPadding {
     /// Vega-Lite's point scale: d3 `scalePoint` with a padding of half a step. The points
     /// stand where the bands of `BandPadding::default()` have their centers.
-    pub const POINT: Self = Self {
-        inner: 1.0,
-        outer: 0.5,
-    };
+    pub const POINT: Self = Self::new(1.0, 0.5);
+
+    pub const fn new(inner: f64, outer: f64) -> Self {
+        Self {
+            inner,
+            outer,
+            align: 0.5,
+            round: false,
+            reverse: false,
+            length: None,
+        }
+    }
 
     /// The number of steps `count` categories span (Vega's `bandspace`).
     pub(crate) fn span(self, count: usize) -> f64 {
@@ -1758,20 +1802,152 @@ impl BandPadding {
         if span.is_finite() && span > 0.0 {
             span
         } else {
-            count.max(1) as f64
+            1.0
         }
     }
 
-    /// The steps from the start of the axis to the center of the first band.
-    pub(crate) fn first_center(self) -> f64 {
-        self.outer + (1.0 - self.inner) / 2.0
+    /// The step, the center of the first band and the size of a band on an axis of `length`
+    /// pixels, before `reverse`.
+    pub(crate) fn bands(self, count: usize, length: f64) -> (f64, f64, f64) {
+        if let Some(final_length) = self.length.filter(|&value| self.round && value > 0.0) {
+            let (step, center, band) = Self {
+                length: None,
+                ..self
+            }
+            .bands(count, final_length);
+            let stretch = length / final_length;
+            return (step * stretch, center * stretch, band * stretch);
+        }
+        let count = count.max(1);
+        let steps = self.span(count);
+        let step = length / steps;
+        if !self.round && self.align == 0.5 && count as f64 - self.inner + 2.0 * self.outer > 0.0 {
+            let center = self.outer + (1.0 - self.inner) / 2.0;
+            return (step, center * step, step * (1.0 - self.inner));
+        }
+        let step = if self.round {
+            // The length may miss a whole number of steps by a rounding error.
+            (step + 1e-9).floor()
+        } else {
+            step
+        };
+        let start = (length - step * (count as f64 - self.inner)) * self.align;
+        let band = step * (1.0 - self.inner);
+        if self.round {
+            let band = band.round();
+            (step, start.round() + band / 2.0, band)
+        } else {
+            (step, start + band / 2.0, band)
+        }
     }
 
     /// The `(center, step)` of category `index` of `count` on an axis from `start` to `end`.
+    /// With rounded bands the step is the one that `1 - inner` gives the size of a band for.
     pub(crate) fn position(self, index: usize, count: usize, start: f64, end: f64) -> (f64, f64) {
-        let step = (end - start) / self.span(count.max(1));
-        (start + (index as f64 + self.first_center()) * step, step)
+        let (step, first, band) = self.bands(count, end - start);
+        let index = if self.reverse {
+            count.max(1) as f64 - 1.0 - index as f64
+        } else {
+            index as f64
+        };
+        let spans = count.max(1) as f64 - self.inner + 2.0 * self.outer > 0.0;
+        let center = if spans && self == Self::new(self.inner, self.outer) {
+            start + (index + self.outer + (1.0 - self.inner) / 2.0) * step
+        } else {
+            start + first + index * step
+        };
+        let spacing = if self.round && self.inner < 1.0 {
+            band / (1.0 - self.inner)
+        } else {
+            step
+        };
+        (center, spacing)
     }
+}
+
+/// The type of a discrete Vega-Lite position scale.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BandKind {
+    Band,
+    Point,
+}
+
+/// The properties of a discrete Vega-Lite position scale that a spec sets, and the padding
+/// the scale has without them.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VegaBandOptions {
+    pub default: BandPadding,
+    pub kind: Option<BandKind>,
+    pub padding: Option<f64>,
+    pub padding_inner: Option<f64>,
+    pub padding_outer: Option<f64>,
+    pub align: Option<f64>,
+    pub round: Option<bool>,
+    pub reverse: Option<bool>,
+}
+
+impl VegaBandOptions {
+    pub fn is_point(&self) -> bool {
+        match self.kind {
+            Some(kind) => kind == BandKind::Point,
+            None => self.default == BandPadding::POINT,
+        }
+    }
+
+    /// The inner and outer padding that size a view by steps: as written, like Vega does.
+    pub(crate) fn sizing(&self) -> BandPadding {
+        if self.is_point() {
+            let outer = self.padding_outer.or(self.padding).unwrap_or(0.5);
+            return BandPadding::new(1.0, outer);
+        }
+        let default = if self.default == BandPadding::POINT {
+            BandPadding::default()
+        } else {
+            self.default
+        };
+        if let Some(padding) = self.padding {
+            return BandPadding::new(
+                self.padding_inner.unwrap_or(padding),
+                self.padding_outer.unwrap_or(padding),
+            );
+        }
+        let inner = self.padding_inner.unwrap_or(default.inner);
+        // Vega-Lite derives the outer padding from the inner one, except on a scale whose
+        // bands an offset channel splits.
+        let outer = self.padding_outer.unwrap_or(match self.padding_inner {
+            Some(inner) if default.outer * 2.0 == default.inner => inner / 2.0,
+            _ => default.outer,
+        });
+        BandPadding::new(inner, outer)
+    }
+
+    /// The paddings of the scale. Vega keeps them within a step.
+    pub(crate) fn resolve(&self) -> BandPadding {
+        let mut padding = self.sizing();
+        if self.is_point() && self.padding.is_none() {
+            // The default `padding` of a point scale overrides a `paddingOuter`, which then
+            // only sizes the view.
+            padding.outer = 0.5;
+        }
+        BandPadding {
+            inner: padding.inner.clamp(0.0, 1.0),
+            outer: padding.outer.clamp(0.0, 1.0),
+            align: self.align.unwrap_or(0.5).clamp(0.0, 1.0),
+            round: self.round.unwrap_or(false),
+            reverse: self.reverse.unwrap_or(false),
+            length: None,
+        }
+    }
+}
+
+/// What a spec sets on a discrete position scale.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct VegaBandSpec {
+    pub options: VegaBandOptions,
+    /// `domain`: all categories of the scale, in order.
+    pub domain: Option<Vec<String>>,
+    /// The width of bars that stand on a point scale, which has no bands to fill.
+    pub point_bar_size: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -2714,6 +2890,9 @@ pub struct ErrorMarkStyle {
 /// width/height-spanning rules; data coordinates retain their axis type for layout mapping.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum VegaRulePosition {
+    /// Where the scale puts the first value of its domain: the start of a band, or one side
+    /// of a time scale. Both ends of the rule have a field on this axis.
+    DomainStart,
     FullAxisStart,
     /// The center of the plot area on an axis without an explicit position channel.
     FullAxisCenter,

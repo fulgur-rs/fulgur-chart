@@ -2028,10 +2028,10 @@
           ]
         },
         "scale": {
-          "description": "Quantitative position scale (see [`VlPositionScale`]).",
+          "description": "Scale of the channel's type (see [`VlAnyPositionScale`]).",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlPositionScale"
+              "$ref": "#/$defs/VlAnyPositionScale"
             },
             {
               "type": "null"
@@ -2771,6 +2771,20 @@
         "end"
       ]
     },
+    "VlAnyPositionScale": {
+      "description": "The scale of a position channel whose type decides what it takes.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlPositionScale"
+        },
+        {
+          "$ref": "#/$defs/VlTimeScale"
+        },
+        {
+          "$ref": "#/$defs/VlCategoryScale"
+        }
+      ]
+    },
     "VlPositionScale": {
       "description": "`encoding.<x|y>.scale` on a quantitative position channel: an explicit `domain`\n(which includes zero only if it says so, as in Vega-Lite), one-sided `domainMin` /\n`domainMax`, `zero`, `nice`, `padding` in pixels, `reverse`, and the default linear\n`type`.",
       "type": "object",
@@ -2857,6 +2871,234 @@
       "type": "string",
       "enum": [
         "linear"
+      ]
+    },
+    "VlTimeScale": {
+      "description": "`encoding.<x|y>.scale` on a temporal position channel.",
+      "type": "object",
+      "properties": {
+        "domain": {
+          "description": "The first and last date; a decreasing domain turns the axis around.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlScaleDate"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "domainMin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlScaleDate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "domainMax": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlScaleDate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nice": {
+          "description": "Round the domain outwards: a boolean, for about how many ticks, or to a time interval.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTimeScaleNice"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "padding": {
+          "description": "Pixels that the domain leaves free at both ends.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "reverse": {
+          "description": "Run from the last date to the first one.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "zero": {
+          "description": "Has no effect on dates.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "type": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTimeScaleType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "VlScaleDate": {
+      "description": "A date: milliseconds or a value of the channel's time unit, a date string, or a\n`DateTime` object.",
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "object",
+          "additionalProperties": true
+        }
+      ]
+    },
+    "VlTimeScaleNice": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/VlTimeScaleStep"
+        }
+      ]
+    },
+    "VlTimeScaleStep": {
+      "type": "object",
+      "properties": {
+        "interval": {
+          "type": "string"
+        },
+        "step": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "interval"
+      ]
+    },
+    "VlTimeScaleType": {
+      "type": "string",
+      "enum": [
+        "time",
+        "utc"
+      ]
+    },
+    "VlCategoryScale": {
+      "description": "`encoding.<x|y>.scale` on a nominal or ordinal position channel. Paddings are shares of\nthe step from one category to the next.",
+      "type": "object",
+      "properties": {
+        "domain": {
+          "description": "The categories in their order, all those of the data among them.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": true
+        },
+        "padding": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "paddingInner": {
+          "description": "Between the bands.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "paddingOuter": {
+          "description": "Before the first and after the last band.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "align": {
+          "description": "The share of the outer padding that goes before the first band.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "round": {
+          "description": "Put the bands on whole pixels.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "reverse": {
+          "description": "Run from the last category to the first one.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "nice": {
+          "description": "Has no effect on categories.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlScaleNice"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "zero": {
+          "description": "Has no effect on categories.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "type": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlCategoryScaleType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "VlCategoryScaleType": {
+      "type": "string",
+      "enum": [
+        "band",
+        "point"
       ]
     },
     "VlErrorRangeChannel": {
@@ -4766,10 +5008,10 @@
           ]
         },
         "scale": {
-          "description": "Quantitative position scale (see [`VlPositionScale`]).",
+          "description": "Scale of the channel's type (see [`VlAnyPositionScale`]).",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlPositionScale"
+              "$ref": "#/$defs/VlAnyPositionScale"
             },
             {
               "type": "null"
@@ -5604,7 +5846,7 @@
         "scale": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlPositionScale"
+              "$ref": "#/$defs/VlAnyPositionScale"
             },
             {
               "type": "null"
@@ -6368,10 +6610,10 @@
           ]
         },
         "scale": {
-          "description": "Quantitative position scale (see [`VlPositionScale`]).",
+          "description": "Scale of the channel's type (see [`VlAnyPositionScale`]).",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlPositionScale"
+              "$ref": "#/$defs/VlAnyPositionScale"
             },
             {
               "type": "null"
@@ -7655,10 +7897,10 @@
           ]
         },
         "scale": {
-          "description": "Quantitative position scale (see [`VlPositionScale`]).",
+          "description": "Position scale (see [`VlContinuousScale`]).",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlPositionScale"
+              "$ref": "#/$defs/VlContinuousScale"
             },
             {
               "type": "null"
@@ -7691,9 +7933,6 @@
       },
       "then": {
         "properties": {
-          "scale": {
-            "type": "null"
-          },
           "bin": {
             "enum": [
               null,
@@ -7715,6 +7954,17 @@
       "enum": [
         "temporal",
         "quantitative"
+      ]
+    },
+    "VlContinuousScale": {
+      "description": "The scale of a channel with numbers or dates.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlPositionScale"
+        },
+        {
+          "$ref": "#/$defs/VlTimeScale"
+        }
       ]
     },
     "VlMeasure2": {
@@ -8416,6 +8666,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scale": {
+          "description": "Position scale (see [`VlCategoryScale`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlCategoryScale"
             },
             {
               "type": "null"
@@ -10759,10 +11020,10 @@
           ]
         },
         "scale": {
-          "description": "Quantitative position scale (see [`VlPositionScale`]).",
+          "description": "Scale of the channel's type (see [`VlAnyPositionScale`]).",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlPositionScale"
+              "$ref": "#/$defs/VlAnyPositionScale"
             },
             {
               "type": "null"
@@ -11468,10 +11729,10 @@
           ]
         },
         "scale": {
-          "description": "Quantitative position scale (see [`VlPositionScale`]).",
+          "description": "Scale of the channel's type (see [`VlAnyPositionScale`]).",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlPositionScale"
+              "$ref": "#/$defs/VlAnyPositionScale"
             },
             {
               "type": "null"
@@ -13947,6 +14208,17 @@
               "type": "null"
             }
           ]
+        },
+        "scale": {
+          "description": "Position scale (see [`VlAnyPositionScale`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAnyPositionScale"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -14519,10 +14791,10 @@
           ]
         },
         "scale": {
-          "description": "Quantitative position scale (see [`VlPositionScale`]).",
+          "description": "Scale of the channel's type (see [`VlAnyPositionScale`]).",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlPositionScale"
+              "$ref": "#/$defs/VlAnyPositionScale"
             },
             {
               "type": "null"
@@ -14909,10 +15181,10 @@
           ]
         },
         "scale": {
-          "description": "Quantitative position scale (see [`VlPositionScale`]).",
+          "description": "Scale of the channel's type (see [`VlAnyPositionScale`]).",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlPositionScale"
+              "$ref": "#/$defs/VlAnyPositionScale"
             },
             {
               "type": "null"

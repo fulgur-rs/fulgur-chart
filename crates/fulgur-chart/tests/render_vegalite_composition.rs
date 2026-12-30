@@ -1288,10 +1288,7 @@ fn bar_band_padding_does_not_cross_independent_x_scales() {
     };
     assert_eq!(
         shared_line.spec.x_axis.band_padding,
-        fulgur_chart::ir::BandPadding {
-            inner: 0.2,
-            outer: 0.2
-        },
+        fulgur_chart::ir::BandPadding::new(0.2, 0.2),
         "shared x sibling follows the bar band"
     );
 }
