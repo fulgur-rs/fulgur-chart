@@ -50,6 +50,9 @@ const RESOLVED_BY_VEGALITE: [&str; 6] = [
 /// The key of the `offset` that the grid lines take from `config`.
 pub(super) const GRID_OFFSET: &str = "gridOffset";
 
+/// The key of the side that Vega-Lite aligns turned labels for, if the axis is elsewhere.
+pub(super) const LABEL_SIDE: &str = "labelSide";
+
 /// The kind of scale that an axis shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ScaleClass {
@@ -128,51 +131,84 @@ impl AxisConfig {
             .flatten()
             .find_map(|properties| properties.get("orient")?.as_str())
             .unwrap_or(sides[0]);
-        let (side, opposite) = match chosen {
-            "top" => ("axisTop", "axisBottom"),
-            "right" => ("axisRight", "axisLeft"),
-            "bottom" => ("axisBottom", "axisTop"),
-            _ => ("axisLeft", "axisRight"),
+        let member_of = |side: &str| match side {
+            "top" => "axisTop",
+            "right" => "axisRight",
+            "bottom" => "axisBottom",
+            _ => "axisLeft",
         };
+        let side = member_of(chosen);
         let classes: &[&str] = match scale {
             ScaleClass::Band => &["Discrete", "Band"],
             ScaleClass::Point => &["Discrete", "Point"],
             ScaleClass::Quantitative => &["Quantitative"],
             ScaleClass::Temporal => &["Temporal"],
         };
-        let names = ["axis", axis, side]
+        let kinds: Vec<String> = ["axis", axis]
             .into_iter()
-            .chain(moved.then_some(opposite))
-            .map(str::to_owned)
-            .chain(classes.iter().map(|class| format!("axis{class}")))
-            .chain(classes.iter().map(|class| format!("{axis}{class}")));
-        // Vega's own `axisBand`, which has a `tickOffset`, comes after these.
-        let early = |name: &str| ["axis", axis, side, opposite].contains(&name);
+            .flat_map(|prefix| classes.iter().map(move |class| format!("{prefix}{class}")))
+            .collect();
+        // Vega-Lite takes its own defaults from the side chosen so far. Vega then draws the
+        // axis where the last `orient` puts it, and takes the others from there.
+        let start = kinds
+            .iter()
+            .rev()
+            .map(String::as_str)
+            .chain([axis, side, "axis"])
+            .filter(|_| !own.contains_key("orient"))
+            .filter_map(|name| self.member(name)?.get("orient")?.as_str())
+            .find(|orient| sides.contains(orient))
+            .unwrap_or(chosen);
+        let end = if moved == (start == sides[0]) {
+            sides[1]
+        } else {
+            sides[0]
+        };
+        let drawn = member_of(end);
         let mut defaults = Map::new();
-        for name in names {
-            for (key, value) in self.member(&name).into_iter().flatten() {
-                let early_property = RESOLVED_BY_VEGALITE.contains(&key.as_str());
-                let kept = if moved && (name == side || name == opposite) {
-                    // Vega sees the side where the axis is, Vega-Lite the one it came from.
-                    let from = early_property || key == "title";
-                    from != (name == side)
-                        || early_property
-                            && self.member(axis).is_some_and(|axis| axis.contains_key(key))
-                } else {
-                    name == side
-                        && early_property
-                        && self.member(axis).is_some_and(|axis| axis.contains_key(key))
-                };
-                // `config.axis.orient` can only be meant for one of the two axes.
-                let fits = key != "orient" || sides.iter().any(|side| value == side);
-                let overruled = key == "tickOffset" && scale == ScaleClass::Band && early(&name);
-                if key == "offset" && early(&name) {
-                    defaults.insert(GRID_OFFSET.to_owned(), value.clone());
-                }
-                if !kept && !overruled && fits {
+        for name in ["axis", axis, side] {
+            for (key, value) in self.member(name).into_iter().flatten() {
+                let kept =
+                    name == side && self.member(axis).is_some_and(|axis| axis.contains_key(key));
+                if RESOLVED_BY_VEGALITE.contains(&key.as_str()) && !kept {
                     defaults.insert(key.clone(), value.clone());
                 }
+                if key == "title" {
+                    // Vega-Lite leaves the title to Vega then, which does not know it.
+                    defaults.insert(key.clone(), Value::Null);
+                }
             }
+        }
+        for name in ["axis", axis, drawn] {
+            for (key, value) in self.member(name).into_iter().flatten() {
+                // Vega's own `axisBand`, which has a `tickOffset`, comes after these.
+                let overruled = key == "tickOffset" && scale == ScaleClass::Band;
+                if overruled || key == "title" || RESOLVED_BY_VEGALITE.contains(&key.as_str()) {
+                    continue;
+                }
+                if key == "offset" {
+                    defaults.insert(GRID_OFFSET.to_owned(), value.clone());
+                }
+                defaults.insert(key.clone(), value.clone());
+            }
+        }
+        for name in &kinds {
+            for (key, value) in self.member(name).into_iter().flatten() {
+                defaults.insert(key.clone(), value.clone());
+            }
+        }
+        // Vega moves the grid lines only by an offset that it reads from the config itself.
+        if own.contains_key("offset")
+            || kinds.iter().any(|name| {
+                self.member(name)
+                    .is_some_and(|kind| kind.contains_key("offset"))
+            })
+        {
+            defaults.remove(GRID_OFFSET);
+        }
+        defaults.insert("orient".to_owned(), Value::from(start));
+        if start != chosen {
+            defaults.insert(LABEL_SIDE.to_owned(), Value::from(chosen));
         }
         // Only the `tickBand` of a channel turns a point scale into bands. Without them,
         // both ends of a category are at its middle.

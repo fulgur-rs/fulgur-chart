@@ -9,7 +9,7 @@
 //! `labelExpr`, date formats, conditional values, and the ones that [`SUPPORTED_KEYS`] and
 //! [`WITHOUT_EFFECT`] do not name.
 
-use super::axis_config::{AxisConfig, GRID_OFFSET, ScaleClass};
+use super::axis_config::{AxisConfig, GRID_OFFSET, LABEL_SIDE, ScaleClass};
 use super::axis_defaults::{self, BLACK, LINE_COLOR};
 use super::axis_titles::AxisTitles;
 use crate::d3format::NumberFormat;
@@ -842,12 +842,15 @@ impl ChannelAxis {
             ["left", "right"]
         };
         let expected = format!("{} or {}", sides[0], sides[1]);
-        let opposite = read.read("orient", &expected, |value| {
+        let is_opposite = |value: &Value| {
             let side = value.as_str()?;
             Some(sides.iter().position(|name| *name == side)? == 1)
-        })?;
+        };
+        let opposite = read.read("orient", &expected, is_opposite)?;
+        let label_side = read.read(LABEL_SIDE, &expected, is_opposite)?;
         let look = axis.ticks.vega_look_mut();
         set_some(&mut look.opposite, opposite);
+        look.labels.opposite = label_side;
         set(&mut look.offset, read.number("offset")?);
         set(&mut look.grid_offset, read.number(GRID_OFFSET)?);
         set(&mut look.position, read.number("position")?);

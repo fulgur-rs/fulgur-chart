@@ -4644,6 +4644,20 @@
       "description": "`config.axis` and the like: the defaults of position axes, which `encoding.<x|y>.axis`\noverrides.",
       "type": "object",
       "properties": {
+        "aria": {
+          "description": "No effect on a static image.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "description": {
+          "description": "No effect on a static image.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "disable": {
           "description": "Leave out the axes of channels without an `axis`.",
           "type": [

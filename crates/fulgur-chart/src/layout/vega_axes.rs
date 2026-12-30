@@ -1195,7 +1195,10 @@ fn place_labels(
         None => (horizontal && continuous).then_some(DEFAULT_FLUSH),
     };
     // Vega-Lite chooses for turned labels before a layer moves the axis, Vega for others.
-    let meant = axis.opposite != (axis.moved && look.angle.is_some());
+    let meant = match look.angle {
+        Some(_) => look.opposite.unwrap_or(axis.opposite != axis.moved),
+        None => axis.opposite,
+    };
     let align = look
         .align
         .or_else(|| default_align(look.angle, horizontal, meant));

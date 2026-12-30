@@ -6591,6 +6591,12 @@ pub struct VlUnitViewConfig {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct VlAxisConfig {
+    /// No effect on a static image.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aria: Option<bool>,
+    /// No effect on a static image.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     /// Leave out the axes of channels without an `axis`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub disable: Option<bool>,

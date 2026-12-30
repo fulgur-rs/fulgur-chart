@@ -117,6 +117,21 @@ fn sides_follow_the_orient_of_the_axis() {
 }
 
 #[test]
+fn a_kind_of_scale_can_move_the_axis() {
+    let hidden = r#"{"labels":false}"#;
+    for (side, y) in [
+        ("axisRight", r#"{"orient":"right","labels":false}"#),
+        ("axisLeft", r#"{"orient":"right"}"#),
+    ] {
+        assert_same(
+            &format!(r#"{{"axisYQuantitative":{{"orient":"right"}},"{side}":{hidden}}}"#),
+            "{}",
+            y,
+        );
+    }
+}
+
+#[test]
 fn config_titles_and_disable_give_way_to_the_axis() {
     let chart = parse_both(&bars(r#"{"axis":{"title":null}}"#, "{}", "{}"));
     assert!(chart.x_axis.title.is_none() && chart.y_axis.title.is_none());
@@ -130,11 +145,39 @@ fn config_titles_and_disable_give_way_to_the_axis() {
     assert!(!out.contains("<text"), "{out}");
 }
 
+/// The left ends of the grid lines of the y axis, in the order they are drawn.
+fn grid_starts(json: &str) -> Vec<f64> {
+    use fulgur_chart::scene::Prim;
+    let measurer = fulgur_chart::text::TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
+    let scene = fulgur_chart::layout::build_scene(&parse_both(json), &measurer);
+    fn visit(items: &[Prim], found: &mut Vec<f64>) {
+        for item in items {
+            match item {
+                Prim::Group { children, .. } => visit(children, found),
+                Prim::Line { x1, x2, .. } if (x2 - x1).abs() > 100.0 => found.push(*x1),
+                _ => {}
+            }
+        }
+    }
+    let mut found = Vec::new();
+    visit(&scene.items, &mut found);
+    found
+}
+
 #[test]
 fn an_offset_of_the_config_moves_the_grid_lines_too() {
-    let config = svg(&bars(r#"{"axisY":{"offset":10}}"#, "{}", "{}"));
-    let axis = svg(&bars("{}", "{}", r#"{"offset":10}"#));
-    assert_ne!(config, axis);
+    let hidden = r#""axisX":{"domain":false}"#;
+    let starts = |config: &str, y: &str| grid_starts(&bars(config, "{}", y));
+    let config = format!(r#"{{"axisY":{{"offset":10}},{hidden}}}"#);
+    let plain = starts(&format!("{{{hidden}}}"), "{}");
+    let moved = starts(&config, "{}");
+    assert!(!plain.is_empty());
+    assert_eq!(moved, plain.iter().map(|x| x - 10.0).collect::<Vec<_>>());
+    // Not if another `offset` overrides it.
+    assert_eq!(starts(&config, r#"{"offset":0}"#), plain);
+    let config =
+        format!(r#"{{"axisY":{{"offset":10}},"axisQuantitative":{{"offset":3}},{hidden}}}"#);
+    assert_eq!(starts(&config, "{}"), plain);
 }
 
 #[test]

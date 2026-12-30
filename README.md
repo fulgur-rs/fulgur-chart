@@ -511,7 +511,8 @@ tick intervals (`tickCount: "month"`) and conditional values are rejected for no
 and `values`. `axisX` and `axisY`, then `axisBottom`, `axisTop`, `axisLeft` and `axisRight`, then
 `axisDiscrete`, `axisBand`, `axisPoint`, `axisQuantitative` and `axisTemporal`, and last those of
 one channel (`axisXBand`, `axisYQuantitative`, ...) each override the ones before. `disable: true`
-leaves out the axes. Only the `config` of the whole spec counts, not one inside a view.
+leaves out the axes. A `title` in `axis`, `axisX`, `axisY` or a side only removes the titles, even
+if it is a text, as in Vega-Lite. Only the `config` of the whole spec counts, not one inside a view.
 
 ### Titles, padding, background, and description
 

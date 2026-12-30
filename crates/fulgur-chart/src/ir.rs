@@ -1495,6 +1495,9 @@ pub enum VegaAxisValue {
 /// How a Vega axis writes its labels.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VegaAxisLabels {
+    /// The side that turned labels are aligned for, if it is not the one the axis starts on:
+    /// `true` for the opposite of the default.
+    pub opposite: Option<bool>,
     /// `labelAngle` in degrees, from 0 up to 360. `None` writes them horizontally.
     pub angle: Option<f64>,
     pub align: Option<VegaTextAlign>,
@@ -1517,6 +1520,7 @@ pub struct VegaAxisLabels {
 impl Default for VegaAxisLabels {
     fn default() -> Self {
         Self {
+            opposite: None,
             angle: None,
             align: None,
             baseline: None,
