@@ -4133,7 +4133,8 @@ fn resolve_value_scales(
             let dataset_axis = dataset_axis_of.get(id.as_str()).copied();
             let axis = chartjs_scale_axis(id, value, dataset_axis);
             // Chart.js `mergeScaleConfig` skips scale entries that aren't objects.
-            if axis == Some('x') && value.is_some_and(|value| value.is_object()) {
+            // `x`, `y` and `r` live outside `others`, so their value is `None` here.
+            if axis == Some('x') && value.is_none_or(|value| value.is_object()) {
                 x_scale_ids.push(id);
             }
             match axis {
@@ -11658,6 +11659,11 @@ mod tests {
         );
         assert_eq!(spec.series[0].value_axis, 0);
         assert_eq!(spec.series[1].value_axis, 1);
+        // A declared `x` is an x scale too.
+        let json = r#"{"type":"line","data":{"labels":["a","b"],"datasets":[{"label":"A","data":[1,2]},
+            {"label":"B","data":[3,4],"yAxisID":"x"}]},"options":{"scales":{"x":{"ticks":{"display":true}}}}}"#;
+        let spec = parse(json, false).unwrap();
+        assert!(spec.series[1].values.iter().all(|value| value.is_nan()));
     }
 
     #[test]
