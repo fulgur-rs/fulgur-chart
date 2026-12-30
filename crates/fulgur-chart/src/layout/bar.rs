@@ -2121,7 +2121,6 @@ fn lay_out_horizontal(
                     HorizontalTickLabels {
                         axis: &axis.view.x_axis,
                         temporal_ticks: None,
-                        vega_overhang: None,
                     },
                 );
                 (
