@@ -3393,7 +3393,8 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
                 });
             let (min, max) = resolve_axis_domain(&spec.x_axis, min, max);
             let ticks = configured_axis_ticks(min, max, &spec.x_axis);
-            let scale = LinearScale::new(ticks.min, ticks.max, plot_left, plot_right);
+            let (start, end) = oriented(&spec.x_axis, plot_left, plot_right);
+            let scale = LinearScale::new(ticks.min, ticks.max, start, end);
             Some((ticks, scale))
         }
         _ => None,

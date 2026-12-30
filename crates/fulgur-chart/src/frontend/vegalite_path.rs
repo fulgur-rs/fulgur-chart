@@ -403,6 +403,34 @@ pub(super) fn path_vertices(
     }
 }
 
+/// Turn the paths of a chart around if its quantitative x axis runs the other way: they are
+/// drawn from left to right, unless they have an order of their own.
+pub(in crate::frontend) fn follow_axis(spec: &mut crate::ir::ChartSpec) {
+    let crate::ir::XPositions::Linear { values } = &mut spec.x_positions else {
+        return;
+    };
+    let descends = values.windows(2).any(|pair| pair[0] > pair[1]);
+    if values.len() < 2 || descends == spec.x_axis.ticks.reverse {
+        return;
+    }
+    values.reverse();
+    spec.categories.reverse();
+    let turned: Vec<Option<usize>> = (0..spec.categories.len()).rev().map(Some).collect();
+    for series in &mut spec.series {
+        if series.row_categories().is_some() {
+            crate::layout::vega_composition::remap_path_rows(series, &turned);
+            continue;
+        }
+        series.values.reverse();
+        if let Some(widths) = series.trail_widths.as_deref_mut() {
+            widths.reverse();
+        }
+        if let Some(style) = series.line_style.as_deref_mut() {
+            style.absent_categories.reverse();
+        }
+    }
+}
+
 /// Record that `series` has several vertices in some category, or an order of its own.
 pub(super) fn set_row_categories(series: &mut crate::ir::Series, rows: Vec<usize>, ordered: bool) {
     if !rows.is_empty() {

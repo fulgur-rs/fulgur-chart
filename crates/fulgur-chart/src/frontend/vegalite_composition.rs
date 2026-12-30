@@ -3264,6 +3264,7 @@ fn set_numeric_scale(
                 if let Some(vega) = axis.ticks.vega.as_mut() {
                     vega.bins = scale.bins;
                 }
+                super::vegalite::path::follow_axis(&mut leaf.spec);
             }
             return Ok(());
         }

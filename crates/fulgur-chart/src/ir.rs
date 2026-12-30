@@ -235,7 +235,8 @@ pub enum XPositions {
         unix_millis: Vec<i64>,
     },
     /// A quantitative position scale of Vega-Lite lines, areas and trails: the value behind
-    /// each category, in ascending order.
+    /// each category, from left to right: in ascending order, or in descending order if the
+    /// axis is reversed.
     Linear {
         values: Vec<f64>,
     },

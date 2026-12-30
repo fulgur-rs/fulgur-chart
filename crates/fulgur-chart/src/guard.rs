@@ -2191,9 +2191,10 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
             return Err("linear x position count does not match the categories".to_string());
         }
         if values.iter().any(|value| !value.is_finite())
-            || values.windows(2).any(|pair| pair[0] >= pair[1])
+            || !(values.windows(2).all(|pair| pair[0] < pair[1])
+                || values.windows(2).all(|pair| pair[0] > pair[1]))
         {
-            return Err("linear x positions must be finite and strictly increasing".to_string());
+            return Err("linear x positions must be finite and in strict order".to_string());
         }
     }
     if matches!(spec.y_positions, XPositions::Linear { .. }) {

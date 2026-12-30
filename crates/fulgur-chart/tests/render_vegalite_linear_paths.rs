@@ -669,3 +669,81 @@ fn a_binned_path_takes_the_scales_of_its_axes() {
     let error = error(unit(json!("line"), json!({"y": y})));
     assert!(error.starts_with("encoding.y.bin "), "{error}");
 }
+
+#[test]
+fn a_reversed_axis_turns_the_path_around() {
+    let spec = |mark: Value, scale: Value| {
+        json!({
+            "width": 100, "height": 100,
+            "data": {"values": [
+                {"a": 0, "b": 4}, {"a": 5, "b": 1}, {"a": 5, "b": 3}, {"a": 10, "b": 2}
+            ]},
+            "mark": mark,
+            "encoding": {
+                "x": {"field": "a", "type": QUANTITATIVE, "scale": scale},
+                "y": {"field": "b", "type": QUANTITATIVE}
+            }
+        })
+    };
+    // From left to right; the records at 5 keep the order of the data.
+    let turned = [(0.0, 50.0), (50.0, 75.0), (50.0, 25.0), (100.0, 0.0)];
+    for scale in [json!({"reverse": true}), json!({"domain": [10, 0]})] {
+        let line = spec(json!("line"), scale.clone());
+        assert_eq!(paths(&parse(line.clone()))[0], turned);
+
+        let mut ordered = line.clone();
+        ordered["encoding"]["order"] = json!({"value": null});
+        assert_eq!(
+            paths(&parse(ordered))[0],
+            [(100.0, 0.0), (50.0, 75.0), (50.0, 25.0), (0.0, 50.0)]
+        );
+
+        // Each value holds up to the next one on the right.
+        let step = json!({"type": "line", "interpolate": "step-after"});
+        let step = parse(spec(step, scale.clone()));
+        let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let scene = layout::build_scene_checked(&step, &measurer).unwrap();
+        let step: Vec<f64> = flatten(&scene.items)
+            .into_iter()
+            .find_map(|item| match item {
+                Prim::Path { d, .. } | Prim::StyledPath { d, .. } | Prim::ClippedPath { d, .. } => {
+                    Some(d)
+                }
+                _ => None,
+            })
+            .expect("a stepped line")
+            .split_whitespace()
+            .filter_map(|token| token.parse().ok())
+            .collect();
+        // Right along the first value, then down to the second.
+        assert_eq!(step[3], step[1], "{step:?}");
+        assert_eq!(step[2] - step[0], 50.0, "{step:?}");
+
+        // Only one of the layers says so.
+        let mut layers = json!({"layer": [spec(json!("line"), json!({})), line]});
+        layers["width"] = json!(100);
+        layers["height"] = json!(100);
+        let layers = paths(&vegalite::parse_value(layers, true).unwrap());
+        assert_eq!(layers[0], turned);
+        assert_eq!(layers[1], turned);
+
+        let views = json!({"hconcat": [line, spec(json!("line"), json!({}))]});
+        let views = paths(&vegalite::parse_value(views, true).unwrap());
+        assert_eq!(views[0], turned);
+        assert_ne!(views[1], turned);
+    }
+}
+
+#[test]
+fn the_ends_of_bins_do_not_stack_an_aggregated_area() {
+    let mut spec = unit(
+        json!("area"),
+        json!({
+            "x": {"field": "a", "type": QUANTITATIVE, "bin": true},
+            "y": {"field": "b", "type": QUANTITATIVE, "aggregate": "mean"}
+        }),
+    );
+    let with_zero = paths(&parse(spec.clone()));
+    spec["encoding"]["y"]["scale"] = json!({"zero": false});
+    assert_ne!(paths(&parse(spec)), with_zero);
+}

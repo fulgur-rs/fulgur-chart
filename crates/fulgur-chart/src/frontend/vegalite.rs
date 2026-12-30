@@ -73,7 +73,7 @@ pub(super) mod mark;
 #[path = "vegalite_missing.rs"]
 pub(super) mod missing;
 #[path = "vegalite_path.rs"]
-mod path;
+pub(in crate::frontend) mod path;
 #[path = "vegalite_point_scale.rs"]
 pub(super) mod point_scale;
 #[path = "vegalite_repeat.rs"]

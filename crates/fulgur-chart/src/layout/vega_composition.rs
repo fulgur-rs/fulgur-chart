@@ -654,7 +654,7 @@ fn apply_axis_domain(
 
 /// Move the vertices of a path with several values per category to the categories of a
 /// shared domain (`positions[old] = new`), in the order of that domain.
-fn remap_path_rows(series: &mut crate::ir::Series, positions: &[Option<usize>]) {
+pub(crate) fn remap_path_rows(series: &mut crate::ir::Series, positions: &[Option<usize>]) {
     let mut rows: Vec<(usize, usize)> = (0..series.values.len())
         .filter_map(|index| {
             let category = positions
