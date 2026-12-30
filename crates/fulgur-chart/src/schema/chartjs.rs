@@ -2206,14 +2206,17 @@ pub struct TreemapData {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schemars(extend("oneOf" = [{"required": ["tree"]}, {"required": ["data"]}]))]
 pub struct TreemapDataset {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     /// Hierarchical data: either a flat array of numbers, or an array of objects
-    /// grouped via `key` + `groups`. chartjs-chart-treemap 5 calls it `data`; both names
-    /// are read.
-    #[serde(alias = "data")]
-    pub tree: TreemapTree,
+    /// grouped via `key` + `groups`. Give exactly one of `tree` and `data`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree: Option<TreemapTree>,
+    /// chartjs-chart-treemap 5's name for `tree`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<TreemapTree>,
     /// Numeric property name to sum. Required when `tree` holds objects (strict
     /// parsing errors without it); ignored for a flat numeric `tree`. Modeled as
     /// optional here because the untagged number/object `tree` cannot express the

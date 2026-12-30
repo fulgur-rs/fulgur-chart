@@ -247,9 +247,15 @@ fn sub_rect(rect: TreemapRect, style: &TreemapStyle, font: f64) -> TreemapRect {
     sub
 }
 
-/// JavaScript `Math.round` (halves up), as `_alignPixel` rounds.
+/// JavaScript `Math.round` (halves up), as `_alignPixel` rounds. Compares the fraction
+/// instead of computing `floor(value + 0.5)`, whose addition rounds up just below 0.5.
 fn js_round(value: f64) -> f64 {
-    (value + 0.5).floor()
+    let floor = value.floor();
+    if value - floor >= 0.5 {
+        floor + 1.0
+    } else {
+        floor
+    }
 }
 
 /// The pixel of a value on one of the plugin's hidden scales: `start + value / range *
@@ -752,6 +758,15 @@ mod tests {
             assert!(!format!("{:?}", scene.items).contains("NaN"), "{tree}");
             assert!(cells(&scene).is_empty(), "{tree}");
         }
+    }
+
+    #[test]
+    fn js_round_matches_math_round() {
+        assert_eq!(js_round(0.49999999999999994), 0.0);
+        assert_eq!(js_round(0.5), 1.0);
+        assert_eq!(js_round(-2.5), -2.0);
+        assert_eq!(js_round(-2.5000000000000004), -3.0);
+        assert_eq!(js_round(66.4), 66.0);
     }
 
     #[test]

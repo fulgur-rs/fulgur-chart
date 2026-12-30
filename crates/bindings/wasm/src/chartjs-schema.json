@@ -7577,8 +7577,26 @@
           ]
         },
         "tree": {
-          "description": "Hierarchical data: either a flat array of numbers, or an array of objects\ngrouped via `key` + `groups`. chartjs-chart-treemap 5 calls it `data`; both names\nare read.",
-          "$ref": "#/$defs/TreemapTree"
+          "description": "Hierarchical data: either a flat array of numbers, or an array of objects\ngrouped via `key` + `groups`. Give exactly one of `tree` and `data`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TreemapTree"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "data": {
+          "description": "chartjs-chart-treemap 5's name for `tree`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TreemapTree"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "key": {
           "description": "Numeric property name to sum. Required when `tree` holds objects (strict\nparsing errors without it); ignored for a flat numeric `tree`. Modeled as\noptional here because the untagged number/object `tree` cannot express the\nconditional requirement in JSON Schema.",
@@ -7651,8 +7669,17 @@
         }
       },
       "additionalProperties": false,
-      "required": [
-        "tree"
+      "oneOf": [
+        {
+          "required": [
+            "tree"
+          ]
+        },
+        {
+          "required": [
+            "data"
+          ]
+        }
       ]
     },
     "TreemapTree": {
