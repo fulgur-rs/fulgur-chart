@@ -327,6 +327,7 @@ mod tests {
                 label_padding: Some(3.0),
                 ..Default::default()
             },
+            top: false,
         }
     }
 

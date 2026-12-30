@@ -1121,6 +1121,7 @@ fn make_axis(domain: Option<(f64, f64)>, grid: AxisGrid) -> AxisSpec {
         scale_kind: ScaleKind::Linear,
         time: None,
         ticks: AxisTickOptions::default(),
+        top: false,
     }
 }
 
