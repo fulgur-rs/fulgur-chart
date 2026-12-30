@@ -264,7 +264,19 @@ fn centered_stacks_beyond_the_largest_number_are_an_error() {
     specs.push(histogram);
     for mut spec in specs {
         spec["data"]["values"] = huge.clone();
-        assert!(error(spec).contains("too large for a centered stack"));
+        assert!(error(spec).contains("too large to stack"));
+    }
+}
+
+#[test]
+fn records_of_one_bar_beyond_the_largest_number_are_an_error() {
+    for stack in ["center", "normalize"] {
+        let mut spec = stacked("bar", stack, false);
+        spec["data"]["values"] = json!([
+            {"k": "P", "s": "a", "v": 1e308}, {"k": "P", "s": "a", "v": -1e308},
+            {"k": "Q", "s": "a", "v": 4}
+        ]);
+        assert!(error(spec).contains("too large to stack"), "{stack}");
     }
 }
 

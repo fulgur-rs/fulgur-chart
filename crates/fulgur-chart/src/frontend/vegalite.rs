@@ -2650,6 +2650,10 @@ fn restack_values(
     };
     for (index, one) in series.iter().enumerate() {
         for (place, value) in one.values.iter().enumerate() {
+            // The records of one bar are summed already.
+            if value.is_infinite() {
+                return Err(STACK_OVERFLOW.into());
+            }
             let stack = stacks.entry(key(index, one, place)).or_default();
             stack.add(*value);
         }
@@ -2673,6 +2677,8 @@ fn restack_values(
     }))
 }
 
+const STACK_OVERFLOW: &str = "the values are too large to stack";
+
 /// The largest total of centered stacks, `whole_total` being the one of the whole view.
 fn largest_total<'a>(
     stacks: impl Iterator<Item = &'a Stack>,
@@ -2684,7 +2690,7 @@ fn largest_total<'a>(
     if total.is_finite() {
         Ok(total)
     } else {
-        Err("the values are too large for a centered stack".into())
+        Err(STACK_OVERFLOW.into())
     }
 }
 
