@@ -16,7 +16,7 @@ use super::vega_composition::{self, PlotRect};
 use super::vega_frame::{
     Bounds, CornerRoom, MIN_TITLED_SHARE, Strokes, side, title_items, titles_run_upright,
 };
-use super::{ChartSize, vega_legend, vega_view};
+use super::{ChartSize, vega_axes, vega_frame, vega_legend, vega_view};
 use crate::guard::InputLimits;
 use crate::ir::{
     AxisSpec, ChartJsTitle, ChartKind, ChartSpec, SizeMode, VegaCompositionNode, VegaConcatNode,
@@ -519,8 +519,8 @@ fn view_span(node: &VegaCompositionNode) -> (f64, f64) {
             leaf.spec.height.max(MIN_VIEW_SIDE),
         ),
         VegaCompositionNode::Layer(layer) => (
-            layer.view_width.max(MIN_VIEW_SIDE),
-            layer.view_height.max(MIN_VIEW_SIDE),
+            layer.width.max(MIN_VIEW_SIDE),
+            layer.height.max(MIN_VIEW_SIDE),
         ),
         VegaCompositionNode::HConcat(concat) => concat
             .children
@@ -544,14 +544,8 @@ fn scale_views(node: &mut VegaCompositionNode, (sx, sy): (f64, f64)) {
             leaf.spec.height = scaled(leaf.spec.height, sy);
         }
         VegaCompositionNode::Layer(layer) => {
-            let gutters = (
-                layer.width - layer.view_width,
-                layer.height - layer.view_height,
-            );
-            layer.view_width = scaled(layer.view_width, sx);
-            layer.view_height = scaled(layer.view_height, sy);
-            layer.width = layer.view_width + gutters.0;
-            layer.height = layer.view_height + gutters.1;
+            layer.width = scaled(layer.width, sx);
+            layer.height = scaled(layer.height, sy);
             for child in &mut layer.children {
                 scale_views(child, (sx, sy));
             }
@@ -796,7 +790,7 @@ impl<'a> AxisTitleNames<'a> {
         fn visit<'a>(node: &'a VegaCompositionNode, names: &mut AxisTitleNames<'a>) {
             match node {
                 VegaCompositionNode::Unit(leaf) => {
-                    let title = |axis: &'a AxisSpec| Some(axis.title.as_ref()?.text.as_str());
+                    let title = |axis: &'a AxisSpec| Some(vega_axes::title(axis)?.text.as_str());
                     names.x.extend(title(&leaf.spec.x_axis));
                     names.y.extend(title(&leaf.spec.y_axis));
                 }
@@ -853,7 +847,8 @@ impl<'a> AxisTitleNames<'a> {
                 children,
             } = item
             {
-                let offset = (dx + translate_x, dy + translate_y);
+                let shift = vega_frame::measured_shift((*translate_x, *translate_y));
+                let offset = (dx + shift.0, dy + shift.1);
                 self.split_bounds(children, strokes, offset, m, bounds, titles);
             } else if let Some(upright) = self.upright(item, (dx, dy)) {
                 let mut title = Bounds::EMPTY;

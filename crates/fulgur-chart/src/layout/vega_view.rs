@@ -2,7 +2,7 @@
 //! size of the view, and the canvas is grown until the plot area has that size.
 
 use super::vega_composition::{self, PlotRect, plot_rect_for_spec};
-use super::{common, pie, vega_legend, vega_outer_axis};
+use super::{common, pie, vega_axes, vega_legend};
 use crate::ir::{ChartKind, ChartSpec, SizeMode, VegaCompositionNode, VegaLayerNode};
 use crate::text::TextMeasurer;
 use std::borrow::Cow;
@@ -22,6 +22,11 @@ pub(crate) fn resolve<'a>(spec: &'a ChartSpec, m: &TextMeasurer) -> Cow<'a, Char
     if matches!(spec.kind, ChartKind::VegaComposition(_)) {
         // The views are resolved with the frame around them (`vega_composition_frame`).
         return Cow::Borrowed(spec);
+    }
+    if vega_axes::has_axes_in_sight(spec) {
+        let mut bare = spec.clone();
+        vega_axes::put_aside(&mut bare);
+        return Cow::Owned(resolve(&bare, m).into_owned());
     }
     if spec.size_mode != SizeMode::VegaView {
         if !unsettled_ticks(spec) {
@@ -47,8 +52,20 @@ pub(crate) fn resolve<'a>(spec: &'a ChartSpec, m: &TextMeasurer) -> Cow<'a, Char
 
 /// Fit every view of a composition to its canvas cell and settle the ticks on it.
 pub(crate) fn resolve_node(node: &mut VegaCompositionNode, m: &TextMeasurer) {
+    put_axes_aside(node);
     fit_node(node, m);
     settle_node(node, m);
+}
+
+fn put_axes_aside(node: &mut VegaCompositionNode) {
+    let children = match node {
+        VegaCompositionNode::Unit(leaf) => return vega_axes::put_aside(&mut leaf.spec),
+        VegaCompositionNode::Layer(layer) => &mut layer.children,
+        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
+            &mut concat.children
+        }
+    };
+    children.iter_mut().for_each(put_axes_aside);
 }
 
 fn set_extents(spec: &mut ChartSpec, extents: Option<(f64, f64)>) {
@@ -67,13 +84,9 @@ pub(crate) fn clear_tick_extents(spec: &mut ChartSpec) {
 
 /// Whether an axis has Vega ticks whose view side is not known yet.
 fn unsettled_ticks(spec: &ChartSpec) -> bool {
-    [&spec.x_axis, &spec.y_axis].into_iter().any(|axis| {
-        let ticks = &axis.ticks;
-        ticks.vega.is_some_and(|vega| vega.extent.is_none())
-            || ticks
-                .label_overlap
-                .is_some_and(|overlap| overlap.extent.is_none())
-    })
+    [&spec.x_axis, &spec.y_axis]
+        .into_iter()
+        .any(|axis| axis.ticks.vega.is_some_and(|vega| vega.extent.is_none()))
 }
 
 fn has_unsettled_ticks(node: &VegaCompositionNode) -> bool {
@@ -151,7 +164,7 @@ fn settle_node(node: &mut VegaCompositionNode, m: &TextMeasurer) {
         }
         VegaCompositionNode::Layer(layer) => {
             let mut probe = VegaCompositionNode::Layer(layer.clone());
-            let extents = settle((layer.view_width, layer.view_height), |extents| {
+            let extents = settle((layer.width, layer.height), |extents| {
                 set_node_extents(&mut probe, Some(extents));
                 match &probe {
                     VegaCompositionNode::Layer(layer) => layer_plot_rect(layer, m),
@@ -273,7 +286,7 @@ fn fit_node(node: &mut VegaCompositionNode, m: &TextMeasurer) {
             }
             // Every layer shares one view: grow one canvas cell for all of them until
             // the common plot rectangle is the view.
-            let view = (layer.view_width, layer.view_height);
+            let view = (layer.width, layer.height);
             for child in &mut layer.children {
                 set_node_extents(child, Some(view));
             }
@@ -283,14 +296,6 @@ fn fit_node(node: &mut VegaCompositionNode, m: &TextMeasurer) {
                 layer_plot_rect(&probe, m)
                     .map(|rect| (rect.right - rect.left, rect.bottom - rect.top))
             });
-            set_layer_cell(layer, width, height);
-            // The decorations around the common plot are settled, so the axes outside it
-            // can be measured.
-            let gutters = vega_outer_axis::gutters(layer, |child| match child {
-                VegaCompositionNode::Unit(leaf) => leaf_plot_rect(&leaf.spec, &leaf.scales, m),
-                _ => None,
-            });
-            (layer.x_axis_gutters, layer.y_axis_gutters) = gutters;
             set_layer_cell(layer, width, height);
         }
         VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
@@ -312,23 +317,12 @@ fn set_layer_cell(layer: &mut VegaLayerNode, width: f64, height: f64) {
                 leaf.spec.width = width;
                 leaf.spec.height = height;
             }
-            // A nested layer keeps its axis gutters inside the shared cell.
-            VegaCompositionNode::Layer(nested) => {
-                let extra_width = nested.width - nested.view_width;
-                let extra_height = nested.height - nested.view_height;
-                set_layer_cell(
-                    nested,
-                    (width - extra_width).max(1.0),
-                    (height - extra_height).max(1.0),
-                );
-            }
+            VegaCompositionNode::Layer(nested) => set_layer_cell(nested, width, height),
             VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_) => {}
         }
     }
-    layer.view_width = width;
-    layer.view_height = height;
-    layer.width = width + layer.y_axis_gutters.iter().sum::<f64>();
-    layer.height = height + layer.x_axis_gutters.iter().sum::<f64>();
+    layer.width = width;
+    layer.height = height;
 }
 
 /// The plot rectangle every chart of a layer shares.
@@ -341,17 +335,7 @@ fn layer_plot_rect(layer: &VegaLayerNode, m: &TextMeasurer) -> Option<PlotRect> 
                 vega_composition::apply_leaf_domains(&mut spec, &leaf.scales);
                 plot_rect_for_spec(&spec, m)?
             }
-            VegaCompositionNode::Layer(nested) => {
-                // The composition layout draws a nested layer's plot below its independent
-                // x-axis gutter: offset it the same way before intersecting.
-                let rect = layer_plot_rect(nested, m)?;
-                let content_y = (nested.height - nested.view_height).max(0.0);
-                PlotRect {
-                    top: rect.top + content_y,
-                    bottom: rect.bottom + content_y,
-                    ..rect
-                }
-            }
+            VegaCompositionNode::Layer(nested) => layer_plot_rect(nested, m)?,
             VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_) => return None,
         };
         common = Some(match common {
@@ -496,9 +480,8 @@ mod tests {
         };
         assert!(layer_plot_rect(layer, &measurer).is_some());
         // The plot the composition layout draws, not the one fitting measured.
-        let layout =
-            vega_composition::build_view(&root, &measurer, &crate::guard::InputLimits::default())
-                .unwrap();
+        let limits = crate::guard::InputLimits::default();
+        let layout = vega_composition::build_view(&root, &measurer, &limits).unwrap();
         let rect = layout.plot_rect.expect("plot");
         assert!(
             (rect.bottom - rect.top - 200.0).abs() < 0.5,

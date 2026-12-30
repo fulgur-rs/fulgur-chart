@@ -34,14 +34,12 @@ pub mod sankey;
 pub mod scatter;
 pub mod sparkline;
 pub mod treemap;
-mod vega_axis;
+pub(crate) mod vega_axes;
 pub(crate) mod vega_boxplot;
 pub(crate) mod vega_composition;
 pub(crate) mod vega_composition_frame;
 pub(crate) mod vega_frame;
-mod vega_labels;
 pub(crate) mod vega_legend;
-pub(crate) mod vega_outer_axis;
 pub mod vega_rect;
 pub(crate) mod vega_rule;
 pub(crate) mod vega_text;
@@ -454,49 +452,18 @@ pub fn build_scene_checked_with_limits(
     Ok(scene)
 }
 
-/// Builds a Vega-Lite unit Scene and reports the trailing top-level mark item count for composite
-/// marks whose axes and data geometry use the same primitive types.
-pub(crate) fn build_scene_checked_with_layer_marks(
+/// The marks of a Vega-Lite view on its canvas, without its axes.
+pub(crate) fn build_marks_checked(
     spec: &ChartSpec,
     m: &TextMeasurer,
     limits: &crate::guard::InputLimits,
-) -> Result<(Scene, Option<usize>), String> {
+) -> Result<Scene, String> {
+    crate::guard::validate_vega_text(spec, limits)?;
     crate::guard::validate_vega_image(spec, limits)?;
-    let parts = match &spec.kind {
-        ChartKind::ErrorMark(_) => Some(error_mark::build_checked_with_layer_parts(
-            spec,
-            m,
-            limits.max_categorical_primitives,
-        )?),
-        ChartKind::VegaBoxPlot(_) => Some(vega_boxplot::build_checked_with_layer_parts(
-            spec, m, limits,
-        )?),
-        ChartKind::VegaRule(_) => Some(vega_rule::build_checked_with_layer_parts(spec, m, limits)?),
-        ChartKind::VegaText(_) => Some(vega_text::build_with_layer_parts(
-            &vega_view::resolve(spec, m),
-            m,
-        )),
-        ChartKind::VegaTick(_) => Some(vega_tick::build_checked_with_layer_parts(spec, m, limits)?),
-        _ => None,
-    };
-    let Some((mut scene, mark_count)) = parts else {
-        return Ok((build_scene_checked_with_limits(spec, m, limits)?, None));
-    };
-    if let Some(fill) = spec.theme.background {
-        scene.items.insert(
-            0,
-            Prim::Rect {
-                x: 0.0,
-                y: 0.0,
-                w: scene.width,
-                h: scene.height,
-                fill,
-            },
-        );
-    }
-    Ok((scene, Some(mark_count)))
+    build_marks_scene(&vega_view::resolve(spec, m), m, limits)
 }
 
+/// A chart on its canvas, with the axes of a Vega-Lite view around its marks.
 fn build_chart_scene(
     spec: &ChartSpec,
     m: &TextMeasurer,
@@ -507,6 +474,17 @@ fn build_chart_scene(
         let scene = build_chart_scene(&frame.inner, m, limits)?;
         return Ok(frame.placement.wrap(scene));
     }
+    let mut scene = build_marks_scene(spec, m, limits)?;
+    scene.items = vega_axes::unit_axes(spec, m).around(scene.items);
+    Ok(scene)
+}
+
+/// [`build_chart_scene`] without the axes of a Vega-Lite view. `spec` is resolved.
+fn build_marks_scene(
+    spec: &ChartSpec,
+    m: &TextMeasurer,
+    limits: &crate::guard::InputLimits,
+) -> Result<Scene, String> {
     let scene = match spec.kind {
         ChartKind::Bar { .. } => bar::build(spec, m),
         ChartKind::Line { .. } | ChartKind::Trail => {
@@ -526,7 +504,7 @@ fn build_chart_scene(
         ChartKind::Radar => radar::build(spec, m),
         ChartKind::Mixed { .. } => mixed::build_checked_with_limits(spec, m, limits)?,
         ChartKind::Matrix { .. } => matrix::build(spec, m),
-        ChartKind::VegaRect { .. } => vega_rect::build(spec, m),
+        ChartKind::VegaRect { .. } => vega_rect::build(spec),
         #[cfg(feature = "geo")]
         ChartKind::GeoShape { .. } => {
             geoshape::build_with_primitive_limit(spec, m, limits.max_geo_primitives)?
@@ -536,7 +514,7 @@ fn build_chart_scene(
         ChartKind::ErrorMark(_) => {
             error_mark::build_checked(spec, m, limits.max_categorical_primitives)?
         }
-        ChartKind::VegaBoxPlot(_) => vega_boxplot::build_checked(spec, m, limits)?,
+        ChartKind::VegaBoxPlot(_) => vega_boxplot::build_checked(spec, limits)?,
         ChartKind::VegaComposition(ref root) => {
             vega_composition_frame::build(spec, root, m, limits)?
         }

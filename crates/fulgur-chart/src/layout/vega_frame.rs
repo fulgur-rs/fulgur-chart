@@ -9,6 +9,7 @@
 //! what the same surroundings leave of it, like `autosize: "fit"` containing the padding.
 //! `ViewSide` asks for the same along one side, or for no room around the view at all.
 
+use super::vega_axes::PIXEL_SHIFT as AXIS_SHIFT;
 use super::vega_composition::PlotRect;
 use crate::guard::InputLimits;
 use crate::ir::{
@@ -552,6 +553,14 @@ impl Bounds {
         bottom: f64::NEG_INFINITY,
     };
 
+    fn is_drawn(&self) -> bool {
+        [self.left, self.top, self.right, self.bottom]
+            .into_iter()
+            .all(f64::is_finite)
+            && self.left <= self.right
+            && self.top <= self.bottom
+    }
+
     pub(super) fn union(&mut self, other: Self) {
         self.left = self.left.min(other.left);
         self.top = self.top.min(other.top);
@@ -724,21 +733,14 @@ fn prim_bounds(prim: &Prim, strokes: Strokes, m: &TextMeasurer) -> Option<Bounds
             f64::from(m.width(content, *size as f32)),
             rotate_deg.unwrap_or(0.0),
         ),
-        Prim::StyledText(text) => {
-            let ratio = if is_bold(text.font_weight.as_deref()) {
-                BOLD_WIDTH_RATIO
-            } else {
-                1.0
-            };
-            text_bounds(
-                (text.x, text.y),
-                text.size,
-                text.anchor,
-                text.baseline,
-                f64::from(m.width(&text.content, text.size as f32)) * ratio,
-                text.rotate_deg.unwrap_or(0.0),
-            )
-        }
+        Prim::StyledText(text) => text_bounds(
+            (text.x, text.y),
+            text.size,
+            text.anchor,
+            text.baseline,
+            styled_width(&text.content, text.size, text.font_weight.as_deref(), m),
+            text.rotate_deg.unwrap_or(0.0),
+        ),
         Prim::Group {
             translate_x,
             translate_y,
@@ -750,7 +752,11 @@ fn prim_bounds(prim: &Prim, strokes: Strokes, m: &TextMeasurer) -> Option<Bounds
             if let Some(clip) = clip {
                 bounds = bounds.intersection(Bounds::of_clip(clip))?;
             }
-            bounds.translated(*translate_x, *translate_y)
+            let (x, y) = match clip {
+                Some(_) => (*translate_x, *translate_y),
+                None => measured_shift((*translate_x, *translate_y)),
+            };
+            bounds.translated(x, y)
         }
         Prim::StrokeStyle { children, join, .. } => {
             let mut bounds = Bounds::EMPTY;
@@ -762,10 +768,53 @@ fn prim_bounds(prim: &Prim, strokes: Strokes, m: &TextMeasurer) -> Option<Bounds
             bounds
         }
     };
-    let finite = [bounds.left, bounds.top, bounds.right, bounds.bottom]
-        .into_iter()
-        .all(f64::is_finite);
-    (finite && bounds.left <= bounds.right && bounds.top <= bounds.bottom).then_some(bounds)
+    Some(bounds).filter(Bounds::is_drawn)
+}
+
+/// How far a group moves the box of its content: Vega bounds its axes without their shift
+/// onto whole pixels.
+pub(super) fn measured_shift(translate: (f64, f64)) -> (f64, f64) {
+    if translate == (AXIS_SHIFT, AXIS_SHIFT) {
+        (0.0, 0.0)
+    } else {
+        translate
+    }
+}
+
+/// The width of text with a font weight.
+pub(super) fn styled_width(
+    content: &str,
+    size: f64,
+    weight: Option<&str>,
+    m: &TextMeasurer,
+) -> f64 {
+    let ratio = if is_bold(weight) {
+        BOLD_WIDTH_RATIO
+    } else {
+        1.0
+    };
+    f64::from(m.width(content, size as f32)) * ratio
+}
+
+/// How far below its point a text's alphabetic baseline lies, as Vega places it.
+pub(super) fn baseline_shift(baseline: TextBaseline, size: f64) -> f64 {
+    match baseline {
+        TextBaseline::Alphabetic => 0.0,
+        TextBaseline::Top => (0.79 * size).round(),
+        TextBaseline::Middle => (0.30 * size).round(),
+        TextBaseline::Bottom => (-0.21 * size).round(),
+    }
+}
+
+/// The sine and cosine of a rotation, exact for quarter turns.
+pub(super) fn sin_cos(degrees: f64) -> (f64, f64) {
+    match degrees {
+        0.0 => (0.0, 1.0),
+        90.0 | -270.0 => (1.0, 0.0),
+        -90.0 | 270.0 => (-1.0, 0.0),
+        180.0 | -180.0 => (0.0, -1.0),
+        degrees => degrees.to_radians().sin_cos(),
+    }
 }
 
 fn is_bold(weight: Option<&str>) -> bool {
@@ -776,7 +825,7 @@ fn is_bold(weight: Option<&str>) -> bool {
 }
 
 /// A text line's box as Vega bounds it: `size` tall, with the baseline 0.8 of it down.
-fn text_bounds(
+pub(super) fn text_bounds(
     (x, y): (f64, f64),
     size: f64,
     anchor: Anchor,
@@ -789,19 +838,8 @@ fn text_bounds(
         Anchor::Middle => -width / 2.0,
         Anchor::End => -width,
     };
-    let shift = match baseline {
-        TextBaseline::Alphabetic => 0.0,
-        TextBaseline::Top => (0.79 * size).round(),
-        TextBaseline::Middle => (0.30 * size).round(),
-        TextBaseline::Bottom => (-0.21 * size).round(),
-    };
-    let top = shift - (0.8 * size).round();
-    let (sin, cos) = match rotate_deg {
-        0.0 => (0.0, 1.0),
-        90.0 => (1.0, 0.0),
-        -90.0 => (-1.0, 0.0),
-        degrees => degrees.to_radians().sin_cos(),
-    };
+    let top = baseline_shift(baseline, size) - (0.8 * size).round();
+    let (sin, cos) = sin_cos(rotate_deg);
     Bounds::of_points(
         [
             (left, top),

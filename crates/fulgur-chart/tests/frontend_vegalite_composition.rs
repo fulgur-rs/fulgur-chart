@@ -93,7 +93,7 @@ fn vegalite_composition_layers_take_the_first_explicit_view_size() {
         panic!("layer expected")
     };
     // Vega-Lite warns about the conflict and uses the first width.
-    assert_eq!((layer.view_width, layer.view_height), (100.0, 300.0));
+    assert_eq!((layer.width, layer.height), (100.0, 300.0));
 }
 
 #[test]
@@ -720,7 +720,7 @@ fn layer_views_count_the_categories_of_the_shared_domain() {
     let fulgur_chart::ir::VegaCompositionNode::Layer(layer) = root.as_ref() else {
         panic!("layer expected")
     };
-    assert_eq!((layer.view_width, layer.view_height), (80.0, 300.0));
+    assert_eq!((layer.width, layer.height), (80.0, 300.0));
 }
 
 #[test]
@@ -758,7 +758,7 @@ fn concat_views_count_the_categories_of_a_shared_domain() {
             panic!("layer expected")
         };
         assert_eq!(
-            (layer.view_width, layer.view_height),
+            (layer.width, layer.height),
             (80.0, 300.0),
             "{kind}"
         );
@@ -793,7 +793,7 @@ fn concat_sharing_reaches_nested_concats_and_respects_nested_resolution() {
         _ => panic!("unit expected"),
     };
     let layer_view = |node: &Node| match node {
-        Node::Layer(layer) => layer.view_width,
+        Node::Layer(layer) => layer.width,
         _ => panic!("layer expected"),
     };
 
@@ -881,7 +881,7 @@ fn nested_layers_keep_their_first_step_request() {
     let fulgur_chart::ir::VegaCompositionNode::Layer(layer) = root.as_ref() else {
         panic!("layer expected")
     };
-    assert_eq!(layer.view_width, 20.0);
+    assert_eq!(layer.width, 20.0);
 }
 
 #[test]
@@ -951,7 +951,7 @@ fn titled_nested_layers_keep_the_view_size_of_their_siblings() {
     assert_eq!((nested.width, nested.height), (300.0, 200.0));
     assert_eq!((line.spec.width, line.spec.height), (300.0, 200.0));
     // Titles stand around the view and take nothing from it.
-    assert_eq!((nested.view_width, nested.view_height), (300.0, 200.0));
+    assert_eq!((nested.width, nested.height), (300.0, 200.0));
 }
 
 #[test]
@@ -979,7 +979,7 @@ fn root_layer_view(source: &str) -> (f64, f64) {
     let VegaCompositionNode::Layer(layer) = root.as_ref() else {
         panic!("layer expected")
     };
-    (layer.view_width, layer.view_height)
+    (layer.width, layer.height)
 }
 
 #[test]

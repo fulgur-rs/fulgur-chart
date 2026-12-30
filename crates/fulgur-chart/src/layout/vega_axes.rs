@@ -1,0 +1,1286 @@
+//! The axes of Vega-Lite views, drawn around the settled plot rectangle whatever the mark
+//! is: the grid lines, and the axis itself (tick marks, labels, axis line, title).
+//!
+//! The layouts of the marks only decide on the scales. [`put_aside`] takes everything an
+//! axis draws out of their sight, so they keep no room for it and the frame around the view
+//! measures what is drawn here. Positions and distances follow Vega's axis marks
+//! (`vega-parser` `guides/axis-*`) and its axis layout (`vega-view-transforms`).
+
+use super::common;
+use super::vega_composition::PlotRect;
+use super::vega_frame::{Bounds, text_bounds};
+use crate::ir::{
+    AxisSpec, AxisTitle, AxisTitleAlign, ChartKind, ChartSpec, ScaleKind, TextBaseline,
+    VegaAxisLabels, VegaAxisLook, VegaAxisParts, VegaAxisValue, VegaCompositionNode,
+    VegaLabelFlush, VegaLabelOverlap, VegaLayerNode, VegaResolutionMode, VegaTextAlign, XPositions,
+};
+use crate::scale::{NiceTicks, ValueScale};
+use crate::scene::{Anchor, Prim, StyledText};
+use crate::temporal::{TemporalScale, TemporalTick};
+use crate::text::TextMeasurer;
+use std::collections::HashMap;
+
+/// Vega moves its axes by half a pixel, which puts lines of 1 px on whole pixels, and does
+/// not count the shift as room of the axis (see `vega_frame`).
+pub(super) const PIXEL_SHIFT: f64 = 0.5;
+/// `config.axisBand.tickOffset`: undoes that shift on band scales.
+const BAND_TICK_OFFSET: f64 = -0.5;
+/// `labelFlush: true`.
+const DEFAULT_FLUSH: f64 = 1.0;
+
+/// Whether the axes of a chart are drawn here.
+pub(crate) fn applies(spec: &ChartSpec) -> bool {
+    match spec.kind {
+        ChartKind::VegaRect { .. }
+        | ChartKind::VegaRule(_)
+        | ChartKind::VegaTick(_)
+        | ChartKind::VegaBoxPlot(_)
+        | ChartKind::ErrorMark(_) => true,
+        ChartKind::Bar { .. }
+        | ChartKind::Line { .. }
+        | ChartKind::Trail
+        | ChartKind::Scatter
+        | ChartKind::Bubble
+        | ChartKind::Square
+        | ChartKind::VegaText(_)
+        | ChartKind::VegaImage(_) => spec.x_axis.ticks.vega_guides || spec.y_axis.ticks.vega_guides,
+        _ => false,
+    }
+}
+
+/// Whether [`put_aside`] has work to do.
+pub(crate) fn has_axes_in_sight(spec: &ChartSpec) -> bool {
+    applies(spec) && spec.x_axis.ticks.vega_parts.is_none()
+}
+
+/// Leave the layouts only the scales of a chart's axes. What the axes draw is kept beside
+/// them for this module.
+pub(crate) fn put_aside(spec: &mut ChartSpec) {
+    if !has_axes_in_sight(spec) {
+        return;
+    }
+    for axis in [&mut spec.x_axis, &mut spec.y_axis] {
+        axis.ticks.vega_parts = Some(Box::new(VegaAxisParts {
+            title: axis.title.take(),
+            grid: axis.grid.clone(),
+            border: axis.border.clone(),
+            hide_labels: axis.ticks.hide_labels,
+        }));
+        axis.grid.display = false;
+        axis.grid.draw_ticks = false;
+        axis.border.display = false;
+        axis.ticks.hide_labels = true;
+    }
+}
+
+/// The title of an axis, whether it has been put aside or not.
+pub(crate) fn title(axis: &AxisSpec) -> Option<&AxisTitle> {
+    match &axis.ticks.vega_parts {
+        Some(parts) => parts.title.as_ref(),
+        None => axis.title.as_ref(),
+    }
+}
+
+/// What an axis needs to know about the scale it stands for.
+pub(crate) enum AxisScale {
+    Categories {
+        labels: Vec<String>,
+        /// The middle of each band.
+        centers: Vec<f64>,
+        /// The size of a band; none on a point scale.
+        band: f64,
+    },
+    Continuous {
+        ticks: NiceTicks,
+        minor: Vec<f64>,
+        temporal: Vec<TemporalTick>,
+        scale: ValueScale,
+    },
+}
+
+/// The scales that the axes of a chart stand for. A channel without a scale has none.
+pub(crate) struct ViewScales {
+    pub(crate) plot: PlotRect,
+    pub(crate) x: Option<AxisScale>,
+    pub(crate) y: Option<AxisScale>,
+}
+
+impl AxisScale {
+    pub(crate) fn temporal(ticks: Vec<TemporalTick>, scale: TemporalScale) -> Self {
+        Self::Continuous {
+            ticks: NiceTicks {
+                min: 0.0,
+                max: 0.0,
+                step: 0.0,
+                ticks: ticks.iter().map(|tick| tick.unix_millis as f64).collect(),
+            },
+            minor: Vec::new(),
+            temporal: ticks,
+            scale: ValueScale::Temporal(scale),
+        }
+    }
+
+    /// A discrete scale whose category positions `position` reports as `(center, step)`.
+    pub(crate) fn categories(
+        labels: &[String],
+        padding: crate::ir::BandPadding,
+        position: impl Fn(usize) -> (f64, f64),
+    ) -> Self {
+        let step = position(0).1;
+        Self::Categories {
+            labels: labels.to_vec(),
+            centers: (0..labels.len()).map(|index| position(index).0).collect(),
+            band: step * (1.0 - padding.inner),
+        }
+    }
+}
+
+/// Lay out the scales of a chart on its canvas.
+pub(crate) fn scales(spec: &ChartSpec, m: &TextMeasurer) -> Option<ViewScales> {
+    let rect = |left, top, right, bottom| PlotRect {
+        left,
+        top,
+        right,
+        bottom,
+    };
+    let view = match &spec.kind {
+        ChartKind::Bar {
+            horizontal: true, ..
+        } => super::bar::horizontal_axis_scales(spec, m),
+        ChartKind::Bar { .. } | ChartKind::Line { .. } | ChartKind::Trail => common_scales(spec, m),
+        ChartKind::Scatter
+        | ChartKind::Bubble
+        | ChartKind::Square
+        | ChartKind::VegaText(_)
+        | ChartKind::VegaImage(_) => {
+            let layout = super::scatter::compute_scatter_layout(spec, m);
+            let point = |axis: &AxisSpec, scale: ValueScale, ticks, minor, temporal| {
+                let labels = &axis.ticks.point_labels;
+                if labels.is_empty() {
+                    return AxisScale::Continuous {
+                        ticks,
+                        minor,
+                        temporal,
+                        scale,
+                    };
+                }
+                AxisScale::Categories {
+                    labels: labels.clone(),
+                    centers: (0..labels.len())
+                        .map(|index| scale.map(index as f64))
+                        .collect(),
+                    band: (scale.map(1.0) - scale.map(0.0)).abs() * (1.0 - axis.band_padding.inner),
+                }
+            };
+            ViewScales {
+                plot: rect(
+                    layout.plot_left,
+                    layout.plot_top,
+                    layout.plot_right,
+                    layout.plot_bottom,
+                ),
+                x: Some(point(
+                    &spec.x_axis,
+                    layout.xs,
+                    layout.x_ticks,
+                    layout.x_minor_ticks,
+                    layout.x_temporal_ticks,
+                )),
+                y: Some(point(
+                    &spec.y_axis,
+                    layout.ys,
+                    layout.y_ticks,
+                    layout.y_minor_ticks,
+                    layout.y_temporal_ticks,
+                )),
+            }
+        }
+        ChartKind::VegaRect {
+            x_labels, y_labels, ..
+        } => {
+            let (left, top, right, bottom) = super::vega_rect::plot_rect(spec);
+            let (x, y) = (spec.x_axis.band_padding, spec.y_axis.band_padding);
+            ViewScales {
+                plot: rect(left, top, right, bottom),
+                x: Some(AxisScale::categories(x_labels, x, |index| {
+                    x.position(index, x_labels.len(), left, right)
+                })),
+                y: Some(AxisScale::categories(y_labels, y, |index| {
+                    y.position(index, y_labels.len(), top, bottom)
+                })),
+            }
+        }
+        ChartKind::VegaRule(_) => super::vega_rule::compute_frame(spec, m).axis_scales(spec),
+        ChartKind::VegaTick(_) => super::vega_tick::compute_frame(spec, m).axis_scales(spec),
+        ChartKind::ErrorMark(_) => super::error_mark::compute_frame(spec, m).axis_scales(spec),
+        ChartKind::VegaBoxPlot(data) => super::vega_boxplot::axis_scales(spec, data),
+        _ => return None,
+    };
+    Some(view)
+}
+
+/// The scales of vertical bars, lines and areas.
+fn common_scales(spec: &ChartSpec, m: &TextMeasurer) -> ViewScales {
+    let frame = common::compute(spec, m);
+    let count = spec.categories.len().max(1);
+    let x = match (&spec.x_positions, &frame.xs) {
+        (XPositions::Temporal { .. }, Some(scale)) => {
+            AxisScale::temporal(frame.temporal_ticks.clone(), scale.clone())
+        }
+        _ if spec.x_axis.offset => {
+            let padding = spec.x_axis.band_padding;
+            AxisScale::categories(&spec.categories, padding, |index| {
+                padding.position(index, count, frame.plot_left, frame.plot_right)
+            })
+        }
+        _ => AxisScale::Categories {
+            labels: spec.categories.clone(),
+            centers: (0..spec.categories.len())
+                .map(|index| common::category_x(spec, &frame, index, count))
+                .collect(),
+            band: 0.0,
+        },
+    };
+    ViewScales {
+        plot: PlotRect {
+            left: frame.plot_left,
+            top: frame.plot_top,
+            right: frame.plot_right,
+            bottom: frame.plot_bottom,
+        },
+        x: Some(x),
+        y: Some(AxisScale::Continuous {
+            ticks: frame.ticks,
+            minor: frame.minor_ticks,
+            temporal: frame.y_temporal_ticks,
+            scale: frame.ys,
+        }),
+    }
+}
+
+/// One of the axes of a view.
+pub(crate) struct ViewAxis<'a> {
+    /// The chart whose axis it is: its theme and its axis properties.
+    pub(crate) spec: &'a ChartSpec,
+    pub(crate) scale: AxisScale,
+    /// Along the x or the y channel.
+    pub(crate) horizontal: bool,
+    /// On the top or right side of the view.
+    pub(crate) opposite: bool,
+    pub(crate) grid: bool,
+    /// Distance from the view, beyond the `offset` of the axis.
+    pub(crate) outwards: f64,
+}
+
+/// Everything the axes of a view draw, under and over its marks.
+#[derive(Default)]
+pub(crate) struct DrawnAxes {
+    pub(crate) below: Vec<Prim>,
+    pub(crate) above: Vec<Prim>,
+}
+
+impl DrawnAxes {
+    /// Put the marks of the view between its axes.
+    pub(crate) fn around(mut self, marks: Vec<Prim>) -> Vec<Prim> {
+        self.below.extend(marks);
+        self.below.extend(self.above);
+        self.below
+    }
+}
+
+/// The axes of a unit view on the canvas of its chart.
+pub(crate) fn unit_axes(spec: &ChartSpec, m: &TextMeasurer) -> DrawnAxes {
+    if !applies(spec) {
+        return DrawnAxes::default();
+    }
+    let Some(scales) = scales(spec, m) else {
+        return DrawnAxes::default();
+    };
+    let plot = scales.plot;
+    let axes = [(true, scales.x), (false, scales.y)]
+        .into_iter()
+        .filter_map(|(horizontal, scale)| {
+            let axis = ViewAxis {
+                spec,
+                scale: scale?,
+                horizontal,
+                opposite: false,
+                grid: true,
+                outwards: 0.0,
+            };
+            (!axis.look().absent && !axis.look().disabled).then_some(axis)
+        })
+        .map(|mut axis| {
+            axis.opposite = axis.look().opposite == Some(true);
+            axis
+        })
+        .collect::<Vec<_>>();
+    draw(&axes, plot, m)
+}
+
+/// The axes of a layer on its `plot`. `spec_of` prepares the chart of a leaf for its canvas.
+pub(crate) fn layer_axes(
+    layer: &VegaLayerNode,
+    plot: PlotRect,
+    m: &TextMeasurer,
+    canvas: &impl Fn(&crate::ir::VegaCompositionLeaf) -> ChartSpec,
+) -> DrawnAxes {
+    let mut leaves = Vec::new();
+    collect_leaves(layer, &mut leaves);
+    let owners = [true, false].map(|horizontal| axis_owners(layer, horizontal));
+    // Every chart is laid out once, on the plot that all of them share.
+    let used: Vec<usize> = (0..leaves.len())
+        .filter(|&index| {
+            owners.iter().any(|owners| {
+                owners
+                    .iter()
+                    .any(|owner| std::ptr::eq(*owner, leaves[index]))
+            })
+        })
+        .collect();
+    let specs: Vec<(usize, ChartSpec)> = used
+        .into_iter()
+        .map(|index| (index, canvas(leaves[index])))
+        .collect();
+    let mut axes: Vec<ViewAxis<'_>> = Vec::new();
+    for (owners, horizontal) in owners.iter().zip([true, false]) {
+        // How many axes there are on the default side and on the other one, and how far
+        // those drawn there reach.
+        let mut counts = [0usize; 2];
+        let mut reach = [0.0_f64; 2];
+        for (order, owner) in owners.iter().enumerate() {
+            let Some((_, spec)) = specs
+                .iter()
+                .find(|(index, _)| std::ptr::eq(leaves[*index], *owner))
+            else {
+                continue;
+            };
+            let Some(scales) = scales(spec, m) else {
+                continue;
+            };
+            let from = scales.plot;
+            let Some(scale) = (if horizontal { scales.x } else { scales.y }) else {
+                continue;
+            };
+            let mut axis = ViewAxis {
+                spec,
+                scale: scale.moved(from, plot, horizontal),
+                horizontal,
+                opposite: false,
+                grid: true,
+                outwards: 0.0,
+            };
+            if axis.look().disabled {
+                // The next ones still are not the first, whose grid shows.
+                continue;
+            }
+            axis.opposite = axis
+                .look()
+                .opposite
+                .unwrap_or(counts[0] > 0 && counts[0] > counts[1]);
+            counts[usize::from(axis.look().opposite == Some(true))] += 1;
+            axis.grid = order == 0 || axis.look().grid_set;
+            if axis.look().offset == 0.0 {
+                // Vega-Lite draws the axes of one side over each other. Here each further
+                // one moves outwards instead.
+                axis.outwards = reach[usize::from(axis.opposite)];
+            }
+            if owners.len() > 1 {
+                let reach = &mut reach[usize::from(axis.opposite)];
+                *reach = reach.max(axis_body(&axis, plot, m).reach);
+            }
+            axes.push(axis);
+        }
+    }
+    draw(&axes, plot, m)
+}
+
+fn collect_leaves<'a>(
+    layer: &'a VegaLayerNode,
+    leaves: &mut Vec<&'a crate::ir::VegaCompositionLeaf>,
+) {
+    for child in &layer.children {
+        match child {
+            VegaCompositionNode::Unit(leaf) => leaves.push(leaf),
+            VegaCompositionNode::Layer(layer) => collect_leaves(layer, leaves),
+            VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_) => {}
+        }
+    }
+}
+
+fn axis_of(spec: &ChartSpec, horizontal: bool) -> &AxisSpec {
+    if horizontal {
+        &spec.x_axis
+    } else {
+        &spec.y_axis
+    }
+}
+
+/// The views of a layer whose `horizontal` axes are drawn: the first one that has the
+/// channel when they share the axis, all of them otherwise. Shared axes that ask for
+/// different sides stay apart.
+fn axis_owners(layer: &VegaLayerNode, horizontal: bool) -> Vec<&crate::ir::VegaCompositionLeaf> {
+    let groups: Vec<Vec<_>> = layer
+        .children
+        .iter()
+        .map(|child| match child {
+            VegaCompositionNode::Unit(leaf) => {
+                let look = axis_of(&leaf.spec, horizontal).ticks.vega_look.as_deref();
+                let drawn = applies(&leaf.spec) && look.is_none_or(|look| !look.absent);
+                if drawn { vec![&**leaf] } else { Vec::new() }
+            }
+            VegaCompositionNode::Layer(nested) => axis_owners(nested, horizontal),
+            VegaCompositionNode::HConcat(_) | VegaCompositionNode::VConcat(_) => Vec::new(),
+        })
+        .collect();
+    let mode = if horizontal {
+        layer.resolve.x_axis
+    } else {
+        layer.resolve.y_axis
+    };
+    let disabled = |leaf: &crate::ir::VegaCompositionLeaf| {
+        let look = axis_of(&leaf.spec, horizontal).ticks.vega_look.as_deref();
+        look.is_some_and(|look| look.disabled)
+    };
+    let side = |leaf: &crate::ir::VegaCompositionLeaf| {
+        let look = axis_of(&leaf.spec, horizontal).ticks.vega_look.as_deref();
+        look.and_then(|look| look.opposite)
+    };
+    let mut sides: Vec<bool> = groups
+        .iter()
+        .flatten()
+        .filter_map(|leaf| side(leaf))
+        .collect();
+    sides.dedup();
+    let shared = mode == VegaResolutionMode::Shared
+        && sides.len() <= 1
+        && groups.iter().all(|group| group.len() <= 1);
+    let owners = groups.into_iter().flatten();
+    if shared {
+        owners.take(1).filter(|leaf| !disabled(leaf)).collect()
+    } else {
+        owners.collect()
+    }
+}
+
+impl AxisScale {
+    /// The same scale on another plot rectangle.
+    fn moved(self, from: PlotRect, to: PlotRect, horizontal: bool) -> Self {
+        let ((a0, a1), (b0, b1)) = if horizontal {
+            ((from.left, from.right), (to.left, to.right))
+        } else {
+            ((from.top, from.bottom), (to.top, to.bottom))
+        };
+        let factor = if a1 > a0 { (b1 - b0) / (a1 - a0) } else { 1.0 };
+        let place = |at: f64| b0 + (at - a0) * factor;
+        match self {
+            Self::Categories {
+                labels,
+                centers,
+                band,
+            } => Self::Categories {
+                labels,
+                centers: centers.into_iter().map(place).collect(),
+                band: band * factor,
+            },
+            Self::Continuous {
+                ticks,
+                minor,
+                temporal,
+                scale,
+            } => Self::Continuous {
+                ticks,
+                minor,
+                temporal,
+                scale: scale.with_moved_range(place),
+            },
+        }
+    }
+}
+
+/// Draw axes in Vega-Lite's order: all grid lines, then the axes themselves.
+fn draw(axes: &[ViewAxis<'_>], plot: PlotRect, m: &TextMeasurer) -> DrawnAxes {
+    let mut drawn = DrawnAxes::default();
+    let mut parts: Vec<(bool, Vec<Prim>)> = axes
+        .iter()
+        .filter(|axis| axis.grid)
+        .map(|axis| (axis.look().above_marks, grid_lines(axis, plot, m)))
+        .collect();
+    parts.extend(
+        axes.iter()
+            .filter(|axis| !axis.look().grid_only)
+            .map(|axis| (axis.look().above_marks, axis_body(axis, plot, m).items)),
+    );
+    for (above, items) in parts {
+        if above {
+            drawn.above.extend(items);
+        } else {
+            drawn.below.extend(items);
+        }
+    }
+    drawn
+}
+
+/// A tick of an axis with its position on the canvas.
+struct Tick {
+    at: f64,
+    label: String,
+}
+
+/// Where the parts of a tick stand.
+struct Ticks {
+    /// Tick marks and grid lines.
+    marks: Vec<f64>,
+    labels: Vec<Tick>,
+    /// How far the labels stand from their ticks. The flush of the outer ones ignores it.
+    label_shift: f64,
+}
+
+impl ViewAxis<'_> {
+    fn axis(&self) -> &AxisSpec {
+        axis_of(self.spec, self.horizontal)
+    }
+
+    fn look(&self) -> std::borrow::Cow<'_, VegaAxisLook> {
+        match self.axis().ticks.vega_look.as_deref() {
+            Some(look) => std::borrow::Cow::Borrowed(look),
+            None => std::borrow::Cow::Owned(VegaAxisLook::default()),
+        }
+    }
+
+    fn parts(&self) -> std::borrow::Cow<'_, VegaAxisParts> {
+        let axis = self.axis();
+        match axis.ticks.vega_parts.as_deref() {
+            Some(parts) => std::borrow::Cow::Borrowed(parts),
+            None => std::borrow::Cow::Owned(VegaAxisParts {
+                title: axis.title.clone(),
+                grid: axis.grid.clone(),
+                border: axis.border.clone(),
+                hide_labels: axis.ticks.hide_labels,
+            }),
+        }
+    }
+
+    /// The two ends of the axis on the canvas: left and right, or top and bottom.
+    fn range(&self, plot: PlotRect) -> (f64, f64) {
+        if self.horizontal {
+            (plot.left, plot.right)
+        } else {
+            (plot.top, plot.bottom)
+        }
+    }
+
+    fn ticks(&self, plot: PlotRect) -> Ticks {
+        let look = self.look();
+        let (start, end) = self.range(plot);
+        let mut ticks = match &self.scale {
+            AxisScale::Categories {
+                labels, centers, ..
+            } => match &look.values {
+                None => labels
+                    .iter()
+                    .zip(centers)
+                    .map(|(label, &at)| Tick {
+                        at,
+                        label: label.clone(),
+                    })
+                    .collect(),
+                Some(values) => {
+                    let positions: HashMap<&str, f64> = labels
+                        .iter()
+                        .map(String::as_str)
+                        .zip(centers.iter().copied())
+                        .collect();
+                    values
+                        .iter()
+                        .filter_map(|value| {
+                            let VegaAxisValue::Category(name) = value else {
+                                return None;
+                            };
+                            Some(Tick {
+                                at: *positions.get(name.as_str())?,
+                                label: name.clone(),
+                            })
+                        })
+                        .collect()
+                }
+            },
+            AxisScale::Continuous {
+                ticks,
+                minor,
+                temporal,
+                scale,
+            } => {
+                let axis = self.axis();
+                let mut placed: Vec<Tick> = match &look.values {
+                    None => ticks
+                        .ticks
+                        .iter()
+                        .enumerate()
+                        .map(|(index, &tick)| Tick {
+                            at: scale.map(tick),
+                            label: temporal.get(index).map_or_else(
+                                || {
+                                    common::axis_temporal_tick_label(
+                                        axis, ticks, temporal, index, tick,
+                                    )
+                                },
+                                |tick| tick.label.clone(),
+                            ),
+                        })
+                        .collect(),
+                    Some(values) => values
+                        .iter()
+                        .filter_map(|value| match value {
+                            VegaAxisValue::Number(value) => Some(*value),
+                            VegaAxisValue::Category(_) => None,
+                        })
+                        .map(|value| Tick {
+                            at: scale.map_unfloored(value),
+                            label: if matches!(scale, ValueScale::Temporal(_)) {
+                                crate::temporal::tick_label(value as i64)
+                            } else {
+                                common::format_axis_tick(axis, ticks, value)
+                            },
+                        })
+                        // Vega leaves out values beyond the scale.
+                        .filter(|tick| tick.at >= start - 1.0 && tick.at <= end + 1.0)
+                        .collect(),
+                };
+                if look.values.is_none() {
+                    placed.extend(minor.iter().map(|&tick| Tick {
+                        at: scale.map(tick),
+                        label: String::new(),
+                    }));
+                }
+                placed
+            }
+        };
+        ticks.retain(|tick| tick.at.is_finite());
+        if look.values.is_some() {
+            ticks.sort_by(|a, b| a.at.total_cmp(&b.at));
+            if !self.horizontal {
+                ticks.reverse();
+            }
+        }
+        // Tick marks stand on whole pixels, which the shift then puts lines of 1 px on.
+        let round = |at: f64| start + (at - start + 0.5).floor();
+        let band = match self.scale {
+            AxisScale::Categories { band, .. } => band,
+            AxisScale::Continuous { .. } => 0.0,
+        };
+        let default_offset = if band > 0.0 { BAND_TICK_OFFSET } else { 0.0 };
+        let offset = if look.tick_extent {
+            0.0
+        } else {
+            look.tick_offset.unwrap_or(default_offset)
+        };
+        let marks = if look.tick_extent {
+            // At the end of every band, and at the start of the first one.
+            let first = ticks.first().map(|tick| tick.at - band / 2.0);
+            first
+                .into_iter()
+                .chain(ticks.iter().map(|tick| tick.at + band / 2.0))
+                .map(round)
+                .collect()
+        } else {
+            let shift = band * (look.band_position - 0.5) + offset;
+            ticks.iter().map(|tick| round(tick.at + shift)).collect()
+        };
+        Ticks {
+            marks,
+            labels: ticks,
+            label_shift: offset + look.labels.offset,
+        }
+    }
+}
+
+fn shifted(children: Vec<Prim>) -> Option<Prim> {
+    (!children.is_empty()).then_some(Prim::Group {
+        translate_x: PIXEL_SHIFT,
+        translate_y: PIXEL_SHIFT,
+        clip: None,
+        children,
+    })
+}
+
+fn line(
+    (x1, y1): (f64, f64),
+    (x2, y2): (f64, f64),
+    stroke: crate::ir::Color,
+    stroke_width: f64,
+    dash: &[f64],
+) -> Prim {
+    Prim::Line {
+        x1,
+        y1,
+        x2,
+        y2,
+        stroke,
+        stroke_width,
+        dash: dash.to_vec(),
+    }
+}
+
+/// The grid lines of an axis across the view.
+pub(crate) fn grid_lines(axis: &ViewAxis<'_>, plot: PlotRect, _m: &TextMeasurer) -> Vec<Prim> {
+    let parts = axis.parts();
+    let grid = &parts.grid;
+    if !grid.display {
+        return Vec::new();
+    }
+    let look = axis.look();
+    let color = grid.color.unwrap_or(axis.spec.theme.grid_color);
+    let lines = axis
+        .ticks(plot)
+        .marks
+        .into_iter()
+        .map(|at| {
+            let (start, end) = if axis.horizontal {
+                ((at, plot.top), (at, plot.bottom))
+            } else {
+                ((plot.left, at), (plot.right, at))
+            };
+            line(start, end, color, grid.line_width, &look.grid_dash)
+        })
+        .collect();
+    shifted(lines).into_iter().collect()
+}
+
+/// An axis without its grid lines.
+pub(crate) struct AxisBody {
+    pub(crate) items: Vec<Prim>,
+    /// How far it reaches from the view.
+    pub(crate) reach: f64,
+}
+
+/// The tick marks, labels, axis line and title of an axis beside a view of the size of
+/// `plot`, whether anything is drawn in the view or not.
+pub(crate) fn axis_body(axis: &ViewAxis<'_>, plot: PlotRect, m: &TextMeasurer) -> AxisBody {
+    let look = axis.look();
+    let parts = axis.parts();
+    let options = axis.axis();
+    let theme = &axis.spec.theme;
+    let horizontal = axis.horizontal;
+    // The axis line, and the direction away from the view.
+    let (edge, out) = match (horizontal, axis.opposite) {
+        (true, false) => (plot.bottom, 1.0),
+        (true, true) => (plot.top, -1.0),
+        (false, false) => (plot.left, -1.0),
+        (false, true) => (plot.right, 1.0),
+    };
+    let distance = look.offset + axis.outwards;
+    let base = edge + out * distance;
+    let point = |along: f64, across: f64| {
+        let along = along + look.position;
+        if horizontal {
+            (along, base + out * across)
+        } else {
+            (base + out * across, along)
+        }
+    };
+    // How far a box reaches away from the axis line.
+    let reach = |bounds: Bounds| match (horizontal, axis.opposite) {
+        (true, false) => bounds.bottom - base,
+        (true, true) => base - bounds.top,
+        (false, false) => base - bounds.left,
+        (false, true) => bounds.right - base,
+    };
+    let ticks = axis.ticks(plot);
+    let range = axis.range(plot);
+
+    let mut extent = 0.0_f64;
+    let mut marks = Vec::new();
+    let grid = &parts.grid;
+    let tick_size = if grid.draws_tick_marks() {
+        grid.tick_length
+    } else {
+        0.0
+    };
+    if grid.draws_tick_marks() {
+        let color = grid.resolved_tick_color(theme.grid_color);
+        let width = grid.resolved_tick_width();
+        marks.extend(ticks.marks.iter().map(|&at| {
+            line(
+                point(at, 0.0),
+                point(at, tick_size),
+                color,
+                width,
+                &look.tick_dash,
+            )
+        }));
+        if !ticks.marks.is_empty() {
+            extent = extent.max(tick_size);
+        }
+    }
+    if !parts.hide_labels {
+        let gap = tick_size + options.ticks.label_padding.unwrap_or(0.0);
+        let font = common::tick_label_font(axis.spec, options);
+        let fill = common::tick_label_ink(axis.spec, options);
+        let labels = place_labels(axis, &look.labels, ticks.labels, range, font, m, |at| {
+            point(at + ticks.label_shift, gap)
+        });
+        for label in labels {
+            extent = extent.max(reach(label.bounds));
+            let text = placed_text(&label.text, font, fill);
+            marks.push(common::tick_label_text(options, text));
+        }
+    }
+    let mut items: Vec<Prim> = shifted(marks).into_iter().collect();
+    let border = &parts.border;
+    if border.display {
+        let shift = |(x, y): (f64, f64)| (x + PIXEL_SHIFT, y + PIXEL_SHIFT);
+        let (start, end) = if horizontal {
+            range
+        } else {
+            (range.1, range.0)
+        };
+        items.push(line(
+            shift(point(start, 0.0)),
+            shift(point(end, 0.0)),
+            border.color.unwrap_or(theme.text_color),
+            border.width,
+            &border.dash,
+        ));
+        extent = extent.max(border.width / 2.0 + out * PIXEL_SHIFT);
+    }
+    // `minExtent` and `maxExtent` place the title, not the labels.
+    let extent = extent.min(look.max_extent).max(look.min_extent);
+    let mut farthest = extent;
+    if let Some(title) = &parts.title {
+        let (text, bounds) = place_title(axis, title, extent, range, m, &point);
+        farthest = farthest.max(reach(bounds));
+        let size = common::axis_title_font(axis.spec, title);
+        let fill = title.color.unwrap_or(theme.text_color);
+        let (x, y) = text.baseline_point(size);
+        items.extend(shifted(vec![Prim::StyledText(Box::new(StyledText {
+            x,
+            y,
+            size,
+            anchor: text.anchor,
+            fill,
+            content: text.content,
+            rotate_deg: rotation(text.angle),
+            baseline: TextBaseline::Alphabetic,
+            font_family: title.font_family.clone(),
+            font_weight: title.font_weight.clone(),
+            font_style: title.font_style.clone(),
+        }))]));
+    }
+    AxisBody {
+        items,
+        reach: distance + farthest,
+    }
+}
+
+/// A line of text with Vega's alignment around its point.
+struct PlacedText {
+    x: f64,
+    y: f64,
+    anchor: Anchor,
+    baseline: TextBaseline,
+    /// Degrees from 0 up to 360.
+    angle: f64,
+    content: String,
+}
+
+impl PlacedText {
+    /// The point of the alphabetic baseline, which every renderer agrees on.
+    fn baseline_point(&self, size: f64) -> (f64, f64) {
+        let shift = super::vega_frame::baseline_shift(self.baseline, size);
+        let (sin, cos) = super::vega_frame::sin_cos(self.angle);
+        (self.x - shift * sin, self.y + shift * cos)
+    }
+
+    fn bounds(&self, size: f64, width: f64) -> Bounds {
+        text_bounds(
+            (self.x, self.y),
+            size,
+            self.anchor,
+            self.baseline,
+            width,
+            self.angle,
+        )
+    }
+}
+
+fn placed_text(text: &PlacedText, size: f64, fill: crate::ir::Color) -> Prim {
+    let (x, y) = text.baseline_point(size);
+    Prim::Text {
+        x,
+        y,
+        size,
+        anchor: text.anchor,
+        fill,
+        content: text.content.clone(),
+        rotate_deg: rotation(text.angle),
+    }
+}
+
+/// The rotation of a text primitive: none for a horizontal line, and -90 for 270 degrees.
+fn rotation(angle: f64) -> Option<f64> {
+    match angle {
+        0.0 => None,
+        angle if angle > 180.0 => Some(angle - 360.0),
+        angle => Some(angle),
+    }
+}
+
+fn anchor_of(align: VegaTextAlign) -> Anchor {
+    match align {
+        VegaTextAlign::Left => Anchor::Start,
+        VegaTextAlign::Center => Anchor::Middle,
+        VegaTextAlign::Right => Anchor::End,
+    }
+}
+
+struct PlacedLabel {
+    text: PlacedText,
+    bounds: Bounds,
+}
+
+/// The labels of an axis that show, from where `point` puts them on the canvas.
+fn place_labels(
+    axis: &ViewAxis<'_>,
+    look: &VegaAxisLabels,
+    ticks: Vec<Tick>,
+    range: (f64, f64),
+    font: f64,
+    m: &TextMeasurer,
+    point: impl Fn(f64) -> (f64, f64),
+) -> Vec<PlacedLabel> {
+    let horizontal = axis.horizontal;
+    let options = &axis.axis().ticks;
+    let continuous = matches!(axis.scale, AxisScale::Continuous { .. });
+    let flush = match look.flush {
+        Some(VegaLabelFlush::Off) => None,
+        Some(VegaLabelFlush::Within(distance)) => Some(distance),
+        None => (horizontal && continuous).then_some(DEFAULT_FLUSH),
+    };
+    let align = look
+        .align
+        .or_else(|| default_align(look.angle, horizontal, axis.opposite));
+    let baseline = look
+        .baseline
+        .or_else(|| default_baseline(look.angle, horizontal, axis.opposite));
+    // -1 at the start of the axis, 1 at its end.
+    let end_of = |at: f64| {
+        let Some(distance) = flush else { return 0 };
+        let (from_start, from_end) = ((at - range.0).abs(), (range.1 - at).abs());
+        if from_start < from_end && from_start <= distance {
+            -1
+        } else if from_end <= distance {
+            1
+        } else {
+            0
+        }
+    };
+    let labels: Vec<PlacedLabel> = ticks
+        .into_iter()
+        .filter(|tick| !tick.label.is_empty())
+        .map(|tick| {
+            let end = end_of(tick.at);
+            let (mut x, mut y) = point(tick.at);
+            let flushed = f64::from(end) * look.flush_offset;
+            if horizontal && look.align.is_none() {
+                x += flushed;
+            } else if !horizontal && look.baseline.is_none() {
+                y += flushed;
+            }
+            let anchor = align.map_or(
+                match end {
+                    _ if !horizontal => Anchor::Middle,
+                    -1 => Anchor::Start,
+                    1 => Anchor::End,
+                    _ => Anchor::Middle,
+                },
+                anchor_of,
+            );
+            let baseline = baseline.unwrap_or(match end {
+                -1 => TextBaseline::Top,
+                1 => TextBaseline::Bottom,
+                _ => TextBaseline::Middle,
+            });
+            let content = super::vega_text::truncate_to(&tick.label, look.limit, None, font, m);
+            let width = f64::from(m.width(&content, font as f32));
+            let text = PlacedText {
+                x,
+                y,
+                anchor,
+                baseline,
+                angle: look.angle.unwrap_or(0.0),
+                content,
+            };
+            let bounds = text.bounds(font, width);
+            PlacedLabel { text, bounds }
+        })
+        .collect();
+    let overlap = look.overlap.unwrap_or(match continuous {
+        true if options.vega.is_none() && axis.axis().scale_kind != ScaleKind::Logarithmic => {
+            VegaLabelOverlap::Off
+        }
+        true if axis.axis().scale_kind == ScaleKind::Logarithmic => VegaLabelOverlap::Greedy,
+        true => VegaLabelOverlap::Parity,
+        false => VegaLabelOverlap::Off,
+    });
+    let bounds: Vec<Bounds> = labels.iter().map(|label| label.bounds).collect();
+    let mut shown = visible(&bounds, overlap, look.separation);
+    if let Some(bound) = look.bound {
+        for (shown, label) in shown.iter_mut().zip(&bounds) {
+            let (start, end) = if horizontal {
+                (label.left, label.right)
+            } else {
+                (label.top, label.bottom)
+            };
+            *shown &= start >= range.0 - bound && end <= range.1 + bound;
+        }
+    }
+    labels
+        .into_iter()
+        .zip(shown)
+        .filter_map(|(label, shown)| shown.then_some(label))
+        .collect()
+}
+
+/// Vega-Lite's `defaultLabelAlign`. `None` leaves it to the flush.
+fn default_align(angle: Option<f64>, horizontal: bool, opposite: bool) -> Option<VegaTextAlign> {
+    let Some(angle) = angle else {
+        return match (horizontal, opposite) {
+            (true, _) => None,
+            (false, false) => Some(VegaTextAlign::Right),
+            (false, true) => Some(VegaTextAlign::Left),
+        };
+    };
+    let start = if horizontal { 0.0 } else { 90.0 };
+    if (angle + start) % 180.0 == 0.0 {
+        return (!horizontal).then_some(VegaTextAlign::Center);
+    }
+    if (start < angle && angle < 180.0 + start) != opposite {
+        Some(VegaTextAlign::Left)
+    } else {
+        Some(VegaTextAlign::Right)
+    }
+}
+
+/// Vega-Lite's `defaultLabelBaseline`. `None` leaves it to the flush.
+fn default_baseline(angle: Option<f64>, horizontal: bool, opposite: bool) -> Option<TextBaseline> {
+    let side = |bottom: bool| {
+        Some(if bottom {
+            TextBaseline::Bottom
+        } else {
+            TextBaseline::Top
+        })
+    };
+    let Some(angle) = angle else {
+        return if horizontal { side(opposite) } else { None };
+    };
+    let level = angle <= 45.0 || 315.0 <= angle;
+    if horizontal {
+        let upright = (45.0 < angle && angle < 135.0) || (225.0 < angle && angle < 315.0);
+        if upright {
+            Some(TextBaseline::Middle)
+        } else {
+            side(level == opposite)
+        }
+    } else if level || (135.0..=225.0).contains(&angle) {
+        None
+    } else {
+        let down = (45.0..=135.0).contains(&angle);
+        side(down == opposite)
+    }
+}
+
+/// Vega's label overlap removal (`Overlap`): which of the boxes stay. At least two do.
+fn visible(boxes: &[Bounds], method: VegaLabelOverlap, separation: f64) -> Vec<bool> {
+    if method == VegaLabelOverlap::Off {
+        return vec![true; boxes.len()];
+    }
+    let near = |a: usize, b: usize| {
+        let (a, b) = (boxes[a], boxes[b]);
+        separation
+            > (b.left - a.right)
+                .max(a.left - b.right)
+                .max(b.top - a.bottom)
+                .max(a.top - b.bottom)
+    };
+    // Vega skips labels without content.
+    let labels: Vec<usize> = (0..boxes.len())
+        .filter(|&index| {
+            let label = boxes[index];
+            label.right - label.left > 1.0 && label.bottom - label.top > 1.0
+        })
+        .collect();
+    let mut kept = labels.clone();
+    while kept.len() >= 3 && kept.windows(2).any(|pair| near(pair[0], pair[1])) {
+        if method == VegaLabelOverlap::Greedy {
+            let mut last: Option<usize> = None;
+            kept.retain(|&index| {
+                let keep = last.is_none_or(|last| !near(last, index));
+                if keep {
+                    last = Some(index);
+                }
+                keep
+            });
+        } else {
+            kept = kept.into_iter().step_by(2).collect();
+        }
+    }
+    if let Some(&last) = labels.last()
+        && kept.len() < 3
+        && kept.last() != Some(&last)
+    {
+        if kept.len() > 1 {
+            kept.pop();
+        }
+        kept.push(last);
+    }
+    let mut shown = vec![false; boxes.len()];
+    for index in kept {
+        shown[index] = true;
+    }
+    shown
+}
+
+/// Place the title of an axis whose labels reach `extent` from the axis line.
+fn place_title(
+    axis: &ViewAxis<'_>,
+    title: &AxisTitle,
+    extent: f64,
+    range: (f64, f64),
+    m: &TextMeasurer,
+    point: &impl Fn(f64, f64) -> (f64, f64),
+) -> (PlacedText, Bounds) {
+    let look = axis.look();
+    let look = &look.title;
+    let horizontal = axis.horizontal;
+    // A title beside the view reads along the y axis from its start at the bottom.
+    let (start, end) = if horizontal {
+        range
+    } else {
+        (range.1, range.0)
+    };
+    let (along, align) = match title.align {
+        AxisTitleAlign::Start => (start, VegaTextAlign::Left),
+        AxisTitleAlign::Center => ((start + end) / 2.0, VegaTextAlign::Center),
+        AxisTitleAlign::End => (end, VegaTextAlign::Right),
+    };
+    let (mut x, mut y) = point(along, extent + look.padding);
+    let origin = point(range.0, 0.0);
+    let (origin_x, origin_y) = if horizontal {
+        origin
+    } else {
+        (origin.0, range.0 + axis.look().position)
+    };
+    if let Some(title_x) = look.x {
+        x = origin_x + title_x;
+    }
+    if let Some(title_y) = look.y {
+        y = origin_y + title_y;
+    }
+    let angle = look.angle.unwrap_or(match (horizontal, axis.opposite) {
+        (true, _) => 0.0,
+        (false, false) => 270.0,
+        (false, true) => 90.0,
+    });
+    let baseline = look.baseline.unwrap_or(if horizontal && !axis.opposite {
+        TextBaseline::Top
+    } else {
+        TextBaseline::Bottom
+    });
+    let size = common::axis_title_font(axis.spec, title);
+    let limit = look.limit.unwrap_or(0.0);
+    let text = PlacedText {
+        x,
+        y,
+        anchor: anchor_of(look.align.unwrap_or(align)),
+        baseline,
+        angle,
+        content: super::vega_text::truncate_to(&title.text, limit, None, size, m),
+    };
+    let width =
+        super::vega_frame::styled_width(&text.content, size, title.font_weight.as_deref(), m);
+    let bounds = text.bounds(size, width);
+    (text, bounds)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn boxes(count: usize, spacing: f64, width: f64) -> Vec<Bounds> {
+        (0..count)
+            .map(|index| {
+                let center = index as f64 * spacing;
+                Bounds {
+                    left: center - width / 2.0,
+                    top: 0.0,
+                    right: center + width / 2.0,
+                    bottom: 10.0,
+                }
+            })
+            .collect()
+    }
+
+    fn kept(boxes: &[Bounds], method: VegaLabelOverlap) -> Vec<usize> {
+        visible(boxes, method, 0.0)
+            .iter()
+            .enumerate()
+            .filter_map(|(index, shown)| shown.then_some(index))
+            .collect()
+    }
+
+    #[test]
+    fn parity_halves_the_labels_until_they_fit() {
+        let parity = |boxes: &[Bounds]| kept(boxes, VegaLabelOverlap::Parity);
+        assert_eq!(parity(&boxes(6, 10.0, 10.0)), [0, 1, 2, 3, 4, 5]);
+        assert_eq!(parity(&boxes(6, 10.0, 11.0)), [0, 2, 4]);
+        assert_eq!(parity(&boxes(12, 10.0, 25.0)), [0, 4, 8]);
+    }
+
+    #[test]
+    fn greedy_keeps_each_label_that_fits_after_the_last() {
+        assert_eq!(
+            kept(&boxes(7, 10.0, 25.0), VegaLabelOverlap::Greedy),
+            [0, 3, 6]
+        );
+    }
+
+    #[test]
+    fn the_first_and_last_labels_stay_when_nothing_fits() {
+        let parity = |boxes: &[Bounds]| kept(boxes, VegaLabelOverlap::Parity);
+        assert_eq!(parity(&boxes(12, 10.0, 100.0)), [0, 11]);
+        assert_eq!(parity(&boxes(2, 10.0, 100.0)), [0, 1]);
+        assert_eq!(parity(&boxes(0, 10.0, 100.0)), [0usize; 0]);
+    }
+
+    #[test]
+    fn labels_align_as_vega_lite_turns_them() {
+        use TextBaseline::{Bottom, Middle, Top};
+        use VegaTextAlign::{Center, Left, Right};
+        for (angle, horizontal, opposite, align, baseline) in [
+            (None, true, false, None, Some(Top)),
+            (None, true, true, None, Some(Bottom)),
+            (Some(0.0), true, false, None, Some(Top)),
+            (Some(270.0), true, false, Some(Right), Some(Middle)),
+            (Some(45.0), true, false, Some(Left), Some(Top)),
+            (Some(315.0), true, false, Some(Right), Some(Top)),
+            (Some(315.0), true, true, Some(Left), Some(Bottom)),
+            (None, false, false, Some(Right), None),
+            (None, false, true, Some(Left), None),
+            (Some(0.0), false, false, Some(Right), None),
+            (Some(90.0), false, false, Some(Center), Some(Top)),
+            (Some(270.0), false, false, Some(Center), Some(Bottom)),
+        ] {
+            assert_eq!(
+                default_align(angle, horizontal, opposite),
+                align,
+                "{angle:?}"
+            );
+            assert_eq!(
+                default_baseline(angle, horizontal, opposite),
+                baseline,
+                "{angle:?}"
+            );
+        }
+    }
+}

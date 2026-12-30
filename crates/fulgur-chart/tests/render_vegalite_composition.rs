@@ -502,8 +502,7 @@ fn layer_independent_axes_get_separate_gutters() {
         scene.height > shared.height + 5.0,
         "the second x axis takes room above the view"
     );
-    assert_eq!(layer.view_width, 40.0);
-    assert_eq!(layer.y_axis_gutters.len(), 2);
+    assert_eq!(layer.width, 40.0);
     let mut groups = Vec::new();
     collect_groups(&scene.items, &mut groups);
     assert_eq!(
@@ -514,7 +513,7 @@ fn layer_independent_axes_get_separate_gutters() {
     let mut y_titles = Vec::new();
     collect_text_positions(&scene.items, "right", &mut y_titles);
     assert!(
-        y_titles.iter().any(|(x, _)| *x > layer.view_width - 8.0),
+        y_titles.iter().any(|(x, _)| *x > layer.width - 8.0),
         "the second y axis lies right of the view: {y_titles:?}"
     );
     let mut x_labels = Vec::new();

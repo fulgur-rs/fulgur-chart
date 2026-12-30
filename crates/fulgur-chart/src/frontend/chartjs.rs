@@ -3107,7 +3107,8 @@ fn axis_ticks_from(opts: Option<&ScaleTicksOptions>) -> AxisTickOptions {
         },
         vega: None,
         vega_guides: false,
-        label_overlap: None,
+        vega_look: None,
+        vega_parts: None,
     }
 }
 

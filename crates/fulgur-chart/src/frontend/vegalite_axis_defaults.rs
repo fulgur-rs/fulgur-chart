@@ -5,27 +5,26 @@
 //! for one tick per 40 px of its view. Binned axes keep the domain of their bins.
 
 use crate::ir::{
-    AxisSpec, AxisTickFormat, AxisTickOptions, AxisTitle, AxisTitleAlign, ChartJsAxisTitleMetrics,
-    ChartKind, ChartSpec, Color, ErrorMarkOrient, ErrorPosition, ScaleKind, TickLabelLayout,
-    VegaBoxPlotOrient, VegaRulePosition, VegaTickPosition, VegaTicks, XPositions,
+    AxisSpec, AxisTickFormat, AxisTitle, AxisTitleAlign, BandPadding, ChartKind, ChartSpec, Color,
+    ErrorMarkOrient, ErrorPosition, ScaleKind, VegaBoxPlotOrient, VegaRulePosition,
+    VegaTickPosition, VegaTicks, XPositions,
 };
 use serde_json::Value;
 
 /// Vega's axis config: `labelFontSize`, `labelPadding`, `tickSize`, `titleFontSize`,
-/// `titlePadding`, and the `gray` of `domainColor` / `tickColor`. Labels and titles are
+/// and the `gray` of `domainColor` / `tickColor`. Labels and titles are
 /// black, titles bold.
 const LABEL_FONT_SIZE: f64 = 10.0;
 const LABEL_PADDING: f64 = 2.0;
 const TICK_SIZE: f64 = 5.0;
 const TITLE_FONT_SIZE: f64 = 11.0;
-const TITLE_PADDING: f64 = 4.0;
-const LINE_COLOR: Color = Color {
+pub(super) const LINE_COLOR: Color = Color {
     r: 0x88,
     g: 0x88,
     b: 0x88,
     a: 1.0,
 };
-const BLACK: Color = Color {
+pub(super) const BLACK: Color = Color {
     r: 0,
     g: 0,
     b: 0,
@@ -59,6 +58,13 @@ pub(super) fn apply_axis_look(spec: &mut ChartSpec, value: &Value) {
     if !is_cartesian(&spec.kind) {
         return;
     }
+    let mark = value.as_object().and_then(super::read_mark_name);
+    let rect = mark == Some("rect");
+    // These marks stand at points, the other ones fill bands.
+    let points = matches!(
+        mark,
+        Some("area" | "circle" | "errorband" | "line" | "point" | "square" | "text" | "trail")
+    );
     let grid_config = value.pointer("/config/axis/grid").and_then(Value::as_bool);
     let (x, y) = quantitative_axes(&spec.kind);
     let normalizes = matches!(spec.kind, ChartKind::Bar { .. } | ChartKind::VegaRule(_));
@@ -108,7 +114,12 @@ pub(super) fn apply_axis_look(spec: &mut ChartSpec, value: &Value) {
             _ if !continuous => axis.grid.display = false,
             _ => {}
         }
+        if points && !continuous && axis.band_padding == BandPadding::default() {
+            axis.band_padding = BandPadding::POINT;
+        }
         axis.grid.draw_ticks = true;
+        // Vega-Lite draws the axes of a heat map over its cells.
+        axis.ticks.vega_look_mut().above_marks = rect && !continuous;
         axis.grid.tick_color = Some(LINE_COLOR);
         axis.grid.tick_length = TICK_SIZE;
         axis.border.color = Some(LINE_COLOR);
@@ -119,7 +130,7 @@ pub(super) fn apply_axis_look(spec: &mut ChartSpec, value: &Value) {
         if let Some(title) = axis.title.take() {
             axis.title = Some(AxisTitle {
                 color: title.color.or(Some(BLACK)),
-                ..axis_title(title.text, channel, &axis.ticks)
+                ..axis_title(title.text)
             });
         }
     }
@@ -135,16 +146,11 @@ pub(super) fn turn_discrete_x_labels(spec: &mut ChartSpec) {
     if !is_cartesian(&spec.kind) || (continuous && spec.x_axis.ticks.point_labels.is_empty()) {
         return;
     }
-    spec.x_axis.ticks.label_layout = Some(TickLabelLayout {
-        min_rotation: 90.0,
-        max_rotation: 90.0,
-        auto_skip: false,
-        auto_skip_padding: 0.0,
-    });
+    spec.x_axis.ticks.vega_look_mut().labels.angle = Some(270.0);
 }
 
 /// An axis title with Vega's font and spacing.
-pub(super) fn axis_title(text: String, channel: &str, ticks: &AxisTickOptions) -> AxisTitle {
+pub(super) fn axis_title(text: String) -> AxisTitle {
     AxisTitle {
         text,
         color: Some(BLACK),
@@ -153,30 +159,7 @@ pub(super) fn axis_title(text: String, channel: &str, ticks: &AxisTickOptions) -
         font_family: None,
         font_weight: Some("bold".to_string()),
         font_style: None,
-        chartjs: Some(title_metrics(TITLE_FONT_SIZE, channel, ticks)),
-    }
-}
-
-/// The title box for a title font. The label band already ends `LABEL_PADDING` past the
-/// labels, and a horizontal x label holds a line height of 1.2 em, which together make
-/// `TITLE_PADDING` there.
-pub(super) fn title_metrics(
-    font_size: f64,
-    channel: &str,
-    ticks: &AxisTickOptions,
-) -> ChartJsAxisTitleMetrics {
-    ChartJsAxisTitleMetrics {
-        line_height: font_size,
-        padding_top: if ticks.has_vertical_labels() {
-            TITLE_PADDING - LABEL_PADDING
-        } else {
-            0.0
-        },
-        padding_bottom: if channel == "y" {
-            TITLE_PADDING - LABEL_PADDING
-        } else {
-            0.0
-        },
+        chartjs: None,
     }
 }
 
@@ -219,6 +202,21 @@ fn apply(axis: &mut AxisSpec) {
 
 /// Whether the x and y channels of a chart are quantitative. Point-like marks may still
 /// carry a temporal or discrete axis, which their `AxisSpec` tells apart.
+/// Whether the x and y axes of a chart stand for a continuous scale.
+pub(super) fn continuous_axes(spec: &ChartSpec) -> (bool, bool) {
+    let (x, y) = quantitative_axes(&spec.kind);
+    let continuous = |axis: &AxisSpec, positions: &XPositions, quantitative: bool| {
+        axis.ticks.point_labels.is_empty()
+            && (quantitative
+                || axis.time.is_some()
+                || matches!(positions, XPositions::Temporal { .. }))
+    };
+    (
+        continuous(&spec.x_axis, &spec.x_positions, x),
+        continuous(&spec.y_axis, &spec.y_positions, y),
+    )
+}
+
 fn quantitative_axes(kind: &ChartKind) -> (bool, bool) {
     match kind {
         ChartKind::Bar { horizontal, .. } => (*horizontal, !*horizontal),

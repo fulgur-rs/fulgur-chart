@@ -1,9 +1,9 @@
 //! Scene composition for recursive Vega-Lite layer and concat views.
 
-use super::vega_outer_axis::{self, AxisParts};
+use super::vega_axes;
 use crate::guard::InputLimits;
-use crate::ir::{ChartKind, ChartSpec, Color, VegaCompositionNode};
-use crate::scene::{Anchor, ClipRect, Prim};
+use crate::ir::{ChartKind, ChartSpec, Color, VegaCompositionLeaf, VegaCompositionNode};
+use crate::scene::{ClipRect, Prim};
 use crate::text::TextMeasurer;
 use std::collections::HashMap;
 
@@ -24,15 +24,6 @@ impl PlotRect {
             bottom: self.bottom.min(other.bottom),
         };
         (rect.right > rect.left && rect.bottom > rect.top).then_some(rect)
-    }
-
-    /// Whether a rectangle, possibly without area, overlaps this one or its edge.
-    fn touches(self, x: f64, y: f64, w: f64, h: f64) -> bool {
-        const SLACK: f64 = 1e-6;
-        x <= self.right + SLACK
-            && x + w >= self.left - SLACK
-            && y <= self.bottom + SLACK
-            && y + h >= self.top - SLACK
     }
 
     fn is_close_to(self, other: Self) -> bool {
@@ -88,7 +79,7 @@ pub(crate) fn plot_rect_for_spec(
                 frame.plot_bottom,
             )
         }
-        ChartKind::VegaRect { .. } => crate::layout::vega_rect::plot_rect(spec, measurer),
+        ChartKind::VegaRect { .. } => crate::layout::vega_rect::plot_rect(spec),
         ChartKind::VegaRule(_) => crate::layout::vega_rule::plot_rect(spec, measurer),
         ChartKind::VegaTick(_) => crate::layout::vega_tick::plot_rect(spec, measurer),
         ChartKind::ErrorMark(_) => {
@@ -101,7 +92,7 @@ pub(crate) fn plot_rect_for_spec(
             )
         }
         ChartKind::VegaBoxPlot(_) => {
-            let frame = crate::layout::vega_boxplot::compute_frame(spec, measurer);
+            let frame = crate::layout::vega_boxplot::compute_frame(spec);
             (
                 frame.plot_left,
                 frame.plot_top,
@@ -128,7 +119,6 @@ pub(super) struct VegaNodeLayout {
     pub(super) height: f64,
     pub(super) items: Vec<Prim>,
     pub(super) plot_rect: Option<PlotRect>,
-    layer_mark_count: Option<usize>,
 }
 
 pub(super) fn background(node: &VegaCompositionNode) -> Option<Color> {
@@ -141,8 +131,20 @@ pub(super) fn background(node: &VegaCompositionNode) -> Option<Color> {
     }
 }
 
-/// Lay out a unit view or a layer on its canvas cell, without the background, the title
-/// and the legends around it.
+/// The chart of a leaf on its canvas cell, with its shared scales in place.
+fn leaf_canvas(leaf: &VegaCompositionLeaf) -> ChartSpec {
+    let mut spec = (*leaf.spec).clone();
+    // Composition dimensions describe the complete view cell. Existing temporal standalone
+    // charts use PlotArea sizing, so normalize composition leaves to the same explicit cell
+    // dimensions before sharing their plot frame.
+    spec.size_mode = crate::ir::SizeMode::Canvas;
+    spec.theme.background = None;
+    apply_leaf_domains(&mut spec, &leaf.scales);
+    spec
+}
+
+/// Lay out a unit view or a layer with its axes on its canvas cell, without the background,
+/// the title and the legends around it.
 pub(super) fn build_view(
     node: &VegaCompositionNode,
     measurer: &TextMeasurer<'_>,
@@ -150,196 +152,130 @@ pub(super) fn build_view(
 ) -> Result<VegaNodeLayout, String> {
     match node {
         VegaCompositionNode::Unit(leaf) => {
-            let mut leaf_spec = (*leaf.spec).clone();
-            // Composition dimensions describe the complete view cell. Existing temporal
-            // standalone charts use PlotArea sizing, so normalize composition leaves to the
-            // same explicit cell dimensions before sharing their plot frame.
-            leaf_spec.size_mode = crate::ir::SizeMode::Canvas;
-            leaf_spec.theme.background = None;
-            apply_leaf_domains(&mut leaf_spec, &leaf.scales);
-            let plot_rect = plot_rect_for_spec(&leaf_spec, measurer);
-            let (scene, layer_mark_count) =
-                crate::layout::build_scene_checked_with_layer_marks(&leaf_spec, measurer, limits)
-                    .map_err(|error| format!("{}: {error}", leaf.path))?;
+            let spec = leaf_canvas(leaf);
+            let scene = crate::layout::build_scene_checked_with_limits(&spec, measurer, limits)
+                .map_err(|error| format!("{}: {error}", leaf.path))?;
             Ok(VegaNodeLayout {
                 width: scene.width,
                 height: scene.height,
                 items: scene.items,
-                plot_rect,
-                layer_mark_count,
+                plot_rect: plot_rect_for_spec(&spec, measurer),
             })
         }
         VegaCompositionNode::Layer(layer) => {
-            let mut children = Vec::with_capacity(layer.children.len());
-            for child in &layer.children {
-                children.push(build_view(child, measurer, limits)?);
+            let mut layout = build_marks(node, measurer, limits)?;
+            if let Some(plot) = layout.plot_rect {
+                let axes = vega_axes::layer_axes(layer, plot, measurer, &leaf_canvas);
+                layout.items = axes.around(layout.items);
             }
-            let width = layer.width;
-            let height = layer.height;
-            let view_width = layer.view_width;
-            let view_height = layer.view_height;
-            for (index, child) in children.iter().enumerate() {
-                if (child.width - view_width).abs() > f64::EPSILON
-                    || (child.height - view_height).abs() > f64::EPSILON
-                {
-                    return Err(format!(
-                        "{}layer child {index} has dimensions {}×{}, expected {}×{}",
-                        path_prefix(&layer.path),
-                        child.width,
-                        child.height,
-                        view_width,
-                        view_height
-                    ));
-                }
+            // A layer child's background fills the view, under the axes.
+            if let (Some(plot), Some(fill)) = (
+                layout.plot_rect,
+                layer.children.first().and_then(background),
+            ) {
+                layout.items.insert(0, view_background(plot, fill));
             }
-            let mut common_plot_rect: Option<PlotRect> = None;
-            for (index, child) in children.iter().enumerate() {
-                let child_rect = child.plot_rect.ok_or_else(|| {
-                    format!(
-                        "{}layer child {index} has no Cartesian plot rectangle",
-                        path_prefix(&layer.path)
-                    )
-                })?;
-                common_plot_rect = Some(match common_plot_rect {
-                    Some(parent) => parent.intersection(child_rect).ok_or_else(|| {
-                        format!(
-                            "{}layer child plot rectangles do not overlap at child {index}",
-                            path_prefix(&layer.path)
-                        )
-                    })?,
-                    None => child_rect,
-                });
-            }
-            let common_plot_rect = common_plot_rect.expect("layer has at least one child");
-            let mut items = Vec::with_capacity(children.len() + 1);
-            let content_y = (height - view_height).max(0.0);
-            let independent_y = layer.resolve.y_axis == crate::ir::VegaResolutionMode::Independent;
-            let independent_x = layer.resolve.x_axis == crate::ir::VegaResolutionMode::Independent;
-            let mut outer_axes = Vec::new();
-            for (index, (child_node, mut child)) in layer.children.iter().zip(children).enumerate()
-            {
-                // A layer child's background fills the view.
-                if let Some(fill) = background(child_node)
-                    && (index == 0 || !matches!(child_node, VegaCompositionNode::Unit(_)))
-                {
-                    items.push(Prim::Rect {
-                        x: common_plot_rect.left,
-                        y: common_plot_rect.top + content_y,
-                        w: common_plot_rect.right - common_plot_rect.left,
-                        h: common_plot_rect.bottom - common_plot_rect.top,
-                        fill,
-                    });
-                }
-                if let VegaCompositionNode::Unit(leaf) = child_node {
-                    let mut frame_spec = (*leaf.spec).clone();
-                    frame_spec.size_mode = crate::ir::SizeMode::Canvas;
-                    apply_leaf_domains(&mut frame_spec, &leaf.scales);
-                    let frame = child.plot_rect.expect("layer unit has a plot rectangle");
-                    transform_layer_scene_to_rect(&mut child.items, frame, common_plot_rect)
-                        .map_err(|error| format!("{}{error}", path_prefix(&layer.path)))?;
-                    let (marks, y_guides, x_guides) = split_layer_scene_items(
-                        &child.items,
-                        &leaf.spec,
-                        child.layer_mark_count,
-                        common_plot_rect,
-                    );
-                    if index == 0 {
-                        // Keep the first child's frame and guides, but defer its marks so all
-                        // layer marks follow source order after the guides.
-                        let guides = layer_guides(
-                            child.items,
-                            &leaf.spec,
-                            child.layer_mark_count,
-                            common_plot_rect,
-                        );
-                        items.push(Prim::Group {
-                            translate_x: 0.0,
-                            translate_y: content_y,
-                            clip: None,
-                            children: guides,
-                        });
-                    } else {
-                        for (independent, horizontal, texts) in [
-                            (independent_y, false, y_guides),
-                            (independent_x, true, x_guides),
-                        ] {
-                            if independent && !texts.is_empty() {
-                                let parts = AxisParts::new(
-                                    texts,
-                                    &child.items,
-                                    common_plot_rect,
-                                    horizontal,
-                                );
-                                outer_axes.push((index, horizontal, &leaf.spec, parts));
-                            }
-                        }
-                    }
-                    items.push(Prim::Group {
-                        translate_x: 0.0,
-                        translate_y: content_y,
-                        clip: None,
-                        children: marks,
-                    });
-                } else {
-                    let mut child_items = child.items;
-                    if let Some(frame) = child.plot_rect
-                        && !frame.is_close_to(common_plot_rect)
-                    {
-                        transform_layer_scene_to_rect(&mut child_items, frame, common_plot_rect)
-                            .map_err(|error| format!("{}{error}", path_prefix(&layer.path)))?;
-                    }
-                    let translate_y = if index == 0 { content_y } else { 0.0 };
-                    items.push(Prim::Group {
-                        translate_x: 0.0,
-                        translate_y,
-                        clip: None,
-                        children: child_items,
-                    });
-                }
-            }
-            for (index, horizontal, spec, parts) in outer_axes {
-                let gutters = if horizontal {
-                    &layer.x_axis_gutters
-                } else {
-                    &layer.y_axis_gutters
-                };
-                let inner: f64 = gutters.iter().take(index).sum();
-                let start = vega_outer_axis::start(layer, common_plot_rect, horizontal);
-                items.push(Prim::Group {
-                    translate_x: 0.0,
-                    translate_y: content_y,
-                    clip: None,
-                    children: vega_outer_axis::draw(
-                        spec,
-                        parts,
-                        common_plot_rect,
-                        if horizontal {
-                            start - inner
-                        } else {
-                            start + inner
-                        },
-                        gutters.get(index).copied().unwrap_or(0.0),
-                        horizontal,
-                    ),
-                });
-            }
-            Ok(VegaNodeLayout {
-                width,
-                height,
-                items,
-                plot_rect: Some(PlotRect {
-                    left: common_plot_rect.left,
-                    top: common_plot_rect.top + content_y,
-                    right: common_plot_rect.right,
-                    bottom: common_plot_rect.bottom + content_y,
-                }),
-                layer_mark_count: None,
-            })
+            Ok(layout)
         }
         VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => Err(
             format!("{}a concatenation is not a view", path_prefix(&concat.path)),
         ),
     }
+}
+
+fn view_background(plot: PlotRect, fill: Color) -> Prim {
+    Prim::Rect {
+        x: plot.left,
+        y: plot.top,
+        w: plot.right - plot.left,
+        h: plot.bottom - plot.top,
+        fill,
+    }
+}
+
+/// The marks of a layer child without any axes.
+fn build_marks(
+    node: &VegaCompositionNode,
+    measurer: &TextMeasurer<'_>,
+    limits: &InputLimits,
+) -> Result<VegaNodeLayout, String> {
+    let layer = match node {
+        VegaCompositionNode::Unit(leaf) => {
+            let spec = leaf_canvas(leaf);
+            let scene = crate::layout::build_marks_checked(&spec, measurer, limits)
+                .map_err(|error| format!("{}: {error}", leaf.path))?;
+            return Ok(VegaNodeLayout {
+                width: scene.width,
+                height: scene.height,
+                items: scene.items,
+                plot_rect: plot_rect_for_spec(&spec, measurer),
+            });
+        }
+        VegaCompositionNode::Layer(layer) => layer,
+        VegaCompositionNode::HConcat(concat) | VegaCompositionNode::VConcat(concat) => {
+            return Err(format!(
+                "{}a concatenation is not a view",
+                path_prefix(&concat.path)
+            ));
+        }
+    };
+    let mut children = Vec::with_capacity(layer.children.len());
+    let mut common: Option<PlotRect> = None;
+    for (index, node) in layer.children.iter().enumerate() {
+        let child = build_marks(node, measurer, limits)?;
+        if (child.width - layer.width).abs() > f64::EPSILON
+            || (child.height - layer.height).abs() > f64::EPSILON
+        {
+            return Err(format!(
+                "{}layer child {index} has dimensions {}×{}, expected {}×{}",
+                path_prefix(&layer.path),
+                child.width,
+                child.height,
+                layer.width,
+                layer.height
+            ));
+        }
+        let rect = child.plot_rect.ok_or_else(|| {
+            format!(
+                "{}layer child {index} has no Cartesian plot rectangle",
+                path_prefix(&layer.path)
+            )
+        })?;
+        common = Some(match common {
+            Some(parent) => parent.intersection(rect).ok_or_else(|| {
+                format!(
+                    "{}layer child plot rectangles do not overlap at child {index}",
+                    path_prefix(&layer.path)
+                )
+            })?,
+            None => rect,
+        });
+        children.push((node, child.items, rect));
+    }
+    let common = common.expect("layer has at least one child");
+    let mut items = Vec::with_capacity(children.len());
+    for (index, (node, mut marks, rect)) in children.into_iter().enumerate() {
+        if let Some(fill) = background(node)
+            && index > 0
+            && !matches!(node, VegaCompositionNode::Unit(_))
+        {
+            items.push(view_background(common, fill));
+        }
+        transform_layer_scene_to_rect(&mut marks, rect, common)
+            .map_err(|error| format!("{}{error}", path_prefix(&layer.path)))?;
+        items.push(Prim::Group {
+            translate_x: 0.0,
+            translate_y: 0.0,
+            clip: None,
+            children: marks,
+        });
+    }
+    Ok(VegaNodeLayout {
+        width: layer.width,
+        height: layer.height,
+        items,
+        plot_rect: Some(common),
+    })
 }
 
 fn transform_layer_scene_to_rect(
@@ -584,133 +520,6 @@ fn transform_path_data(
         }
     }
     Ok(output.join(" "))
-}
-
-fn split_layer_scene_items(
-    items: &[Prim],
-    spec: &ChartSpec,
-    explicit_mark_count: Option<usize>,
-    plot: PlotRect,
-) -> (Vec<Prim>, Vec<Prim>, Vec<Prim>) {
-    let mut marks = Vec::new();
-    let mut y_guides = Vec::new();
-    let mut x_guides = Vec::new();
-    let explicit_mark_start = explicit_mark_count.map(|count| items.len().saturating_sub(count));
-    for (index, item) in items.iter().enumerate() {
-        let is_mark = explicit_mark_start.map_or_else(
-            || is_mark_primitive(item, &spec.kind, plot),
-            |mark_start| index >= mark_start,
-        );
-        if is_mark {
-            marks.push(item.clone());
-        } else if let Some((x, y, rotate_deg)) = guide_text(item) {
-            if x < plot.left - 1.0 {
-                y_guides.push(item.clone());
-            } else if y >= plot.bottom {
-                x_guides.push(item.clone());
-            } else if rotate_deg.is_some_and(|degree| degree.abs() > 45.0) {
-                y_guides.push(item.clone());
-            }
-        }
-    }
-    (marks, y_guides, x_guides)
-}
-
-fn layer_guides(
-    items: Vec<Prim>,
-    spec: &ChartSpec,
-    explicit_mark_count: Option<usize>,
-    plot: PlotRect,
-) -> Vec<Prim> {
-    let explicit_mark_start = explicit_mark_count.map(|count| items.len().saturating_sub(count));
-    items
-        .into_iter()
-        .enumerate()
-        .filter_map(|(index, item)| {
-            let is_mark = explicit_mark_start.map_or_else(
-                || is_mark_primitive(&item, &spec.kind, plot),
-                |mark_start| index >= mark_start,
-            );
-            (!is_mark).then_some(item)
-        })
-        .collect()
-}
-
-/// Position and rotation of a text primitive (tick labels, and axis titles with a font of
-/// their own).
-fn guide_text(prim: &Prim) -> Option<(f64, f64, Option<f64>)> {
-    match prim {
-        Prim::Text {
-            x, y, rotate_deg, ..
-        } => Some((*x, *y, *rotate_deg)),
-        Prim::StyledText(text) => Some((text.x, text.y, text.rotate_deg)),
-        _ => None,
-    }
-}
-
-/// The mutable x, y, anchor and rotation of a text primitive.
-pub(crate) fn guide_text_mut(
-    prim: &mut Prim,
-) -> Option<(&mut f64, &mut f64, &mut Anchor, &mut Option<f64>)> {
-    match prim {
-        Prim::Text {
-            x,
-            y,
-            anchor,
-            rotate_deg,
-            ..
-        } => Some((x, y, anchor, rotate_deg)),
-        Prim::StyledText(text) => {
-            let text = text.as_mut();
-            Some((
-                &mut text.x,
-                &mut text.y,
-                &mut text.anchor,
-                &mut text.rotate_deg,
-            ))
-        }
-        _ => None,
-    }
-}
-
-fn is_mark_primitive(prim: &Prim, kind: &ChartKind, plot: PlotRect) -> bool {
-    match kind {
-        ChartKind::Bar { .. } => match prim {
-            Prim::ClippedPath { fill: Some(_), .. } => true,
-            // Square bars are plain rectangles, like the background and legend swatches
-            // around the plot.
-            Prim::Rect { x, y, w, h, .. } => {
-                plot.touches(*x, *y, *w, *h) && !(*x < plot.left && *y < plot.top)
-            }
-            _ => false,
-        },
-        ChartKind::Line { .. } | ChartKind::Trail => matches!(
-            prim,
-            Prim::Path { fill: Some(_), .. }
-                // Lines with a Vega `interpolate` curve; frames never emit styled paths.
-                | Prim::StyledPath { .. }
-                | Prim::ClippedPath { fill: Some(_), .. }
-                | Prim::Polyline { .. }
-                | Prim::StyledPolyline { .. }
-                | Prim::Circle { .. }
-                | Prim::ClippedCircle { .. }
-        ),
-        ChartKind::Scatter | ChartKind::Bubble | ChartKind::Square => {
-            matches!(
-                prim,
-                Prim::Circle { .. }
-                    | Prim::ClippedCircle { .. }
-                    | Prim::Path { fill: Some(_), .. }
-                    | Prim::ClippedPath { fill: Some(_), .. }
-            )
-        }
-        ChartKind::VegaImage(_) => matches!(prim, Prim::Image { .. }),
-        ChartKind::VegaTick(_) => matches!(prim, Prim::Rect { .. }),
-        ChartKind::VegaRect { .. } => matches!(prim, Prim::Rect { .. }),
-        // These report their own mark count.
-        ChartKind::ErrorMark(_) | ChartKind::VegaBoxPlot(_) | ChartKind::VegaText(_) => false,
-        _ => false,
-    }
 }
 
 /// Moves point, circle, square and text marks on a point-scale axis (their axis carries
@@ -1106,43 +915,6 @@ pub(super) fn path_prefix(path: &str) -> String {
 mod tests {
     use super::*;
     use crate::frontend::vegalite;
-
-    #[test]
-    fn line_marks_exclude_stroked_frame_paths() {
-        let kind = ChartKind::Line {
-            stacked: false,
-            stacked_missing_values_are_gaps: false,
-            layered_overlays: false,
-        };
-        let ink = Color {
-            r: 0,
-            g: 0,
-            b: 0,
-            a: 1.0,
-        };
-        // A categorical grid is a stroked path from the frame, not a data mark.
-        let grid = Prim::Path {
-            d: "M 10 0 L 10 100".into(),
-            fill: None,
-            stroke: Some(ink),
-            stroke_width: 1.0,
-        };
-        let curve = Prim::StyledPath {
-            d: "M 0 0 C 10 10 20 10 30 0".into(),
-            stroke: ink,
-            stroke_width: 2.0,
-            dash: Vec::new(),
-            dash_offset: 0.0,
-        };
-        let plot = PlotRect {
-            left: 0.0,
-            top: 0.0,
-            right: 100.0,
-            bottom: 100.0,
-        };
-        assert!(!is_mark_primitive(&grid, &kind, plot));
-        assert!(is_mark_primitive(&curve, &kind, plot));
-    }
 
     #[test]
     fn category_remap_moves_rect_cells_with_their_labels() {

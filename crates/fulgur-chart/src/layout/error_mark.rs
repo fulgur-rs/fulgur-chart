@@ -1,5 +1,6 @@
 //! Shared axis frame and errorbar Scene geometry for Vega-Lite composite marks.
 
+use super::vega_axes::{AxisScale, ViewScales};
 use crate::ir::{
     AxisSpec, ChartKind, ChartSpec, Color, ErrorBandInterpolation, ErrorMarkData, ErrorMarkKind,
     ErrorPartStyle, ErrorPosition, ErrorRangePoint, LegendPos, ScaleKind,
@@ -78,7 +79,6 @@ pub(crate) struct ErrorMarkFrame {
     pub(crate) plot_right: f64,
     pub(crate) plot_top: f64,
     pub(crate) plot_bottom: f64,
-    legend_left: f64,
     pub(crate) x: ErrorAxisInfo,
     pub(crate) y: ErrorAxisInfo,
     x_mapper: AxisMapper,
@@ -183,6 +183,40 @@ impl ErrorMarkFrame {
             return None;
         };
         Some(self.category_step(axis)? * (1.0 - padding.inner))
+    }
+
+    /// The scales the axes of the frame stand for. A view without a channel has none.
+    pub(crate) fn axis_scales(&self, spec: &ChartSpec) -> ViewScales {
+        let scale = |axis| {
+            let (info, axis_spec) = match axis {
+                ErrorAxis::X => (&self.x, &spec.x_axis),
+                ErrorAxis::Y => (&self.y, &spec.y_axis),
+            };
+            let (start, end) = self.full_axis_extent(axis);
+            match self.mapper(axis) {
+                AxisMapper::FullAxis => None,
+                AxisMapper::Category { count, .. } => {
+                    let padding = axis_spec.band_padding;
+                    Some(AxisScale::categories(&info.labels, padding, |index| {
+                        padding.position(index, *count, start, end)
+                    }))
+                }
+                AxisMapper::Continuous(scale) => Some(AxisScale::Continuous {
+                    ticks: NiceTicks {
+                        ticks: info.ticks.clone(),
+                        ..info.nice_ticks.clone()
+                    },
+                    minor: Vec::new(),
+                    temporal: info.temporal_ticks.clone(),
+                    scale: scale.clone(),
+                }),
+            }
+        };
+        ViewScales {
+            plot: self.plot_rect(),
+            x: scale(ErrorAxis::X),
+            y: scale(ErrorAxis::Y),
+        }
     }
 
     pub(crate) fn plot_rect(&self) -> super::vega_composition::PlotRect {
@@ -450,23 +484,6 @@ fn build_mapper(domain: &AxisDomain, start: f64, end: f64, axis: &AxisSpec) -> A
     }
 }
 
-fn axis_tick_labels(info: &ErrorAxisInfo, axis: &AxisSpec) -> Vec<String> {
-    match info.kind {
-        ErrorAxisKind::Category => info.labels.clone(),
-        ErrorAxisKind::Temporal => info
-            .temporal_ticks
-            .iter()
-            .map(|tick| tick.label.clone())
-            .collect(),
-        ErrorAxisKind::Linear | ErrorAxisKind::Logarithmic => info
-            .ticks
-            .iter()
-            .map(|tick| crate::layout::common::format_axis_tick(axis, &info.nice_ticks, *tick))
-            .collect(),
-        ErrorAxisKind::FullAxis => Vec::new(),
-    }
-}
-
 fn has_legend(spec: &ChartSpec) -> bool {
     matches!(
         spec.legend,
@@ -507,7 +524,6 @@ fn compute_frame_for_domains(
     x_domain: AxisDomain,
     y_domain: AxisDomain,
 ) -> ErrorMarkFrame {
-    let y_labels = axis_tick_labels(&y_domain.info, &spec.y_axis);
     let font = spec.theme.font_size;
     let legend = has_legend(spec);
     let legend_title = crate::layout::common::legend_title(spec);
@@ -559,20 +575,10 @@ fn compute_frame_for_domains(
     } else {
         0.0
     };
-    let x_axis_height = if matches!(x_domain.info.kind, ErrorAxisKind::FullAxis) {
-        0.0
-    } else {
-        super::vega_axis::x_axis_height(spec, m, &x_domain.info.labels)
-    };
-    let y_axis_width = if matches!(y_domain.info.kind, ErrorAxisKind::FullAxis) {
-        0.0
-    } else {
-        super::vega_axis::y_axis_width(spec, m, &y_labels)
-    };
-    let plot_left = (OUTER_PAD + y_axis_width + legend_left).min(spec.width);
+    let plot_left = (OUTER_PAD + legend_left).min(spec.width);
     let plot_right = (spec.width - OUTER_PAD - legend_right).max(plot_left);
     let plot_top = (OUTER_PAD + title_band + legend_top).min(spec.height);
-    let plot_bottom = (spec.height - OUTER_PAD - x_axis_height - legend_bottom).max(plot_top);
+    let plot_bottom = (spec.height - OUTER_PAD - legend_bottom).max(plot_top);
     let x_mapper = build_mapper(&x_domain, plot_left, plot_right, &spec.x_axis);
     let y_mapper = build_mapper(&y_domain, plot_bottom, plot_top, &spec.y_axis);
     let mut x_info = x_domain.info;
@@ -607,7 +613,6 @@ fn compute_frame_for_domains(
         plot_right,
         plot_top,
         plot_bottom,
-        legend_left,
         x: x_info,
         y: y_info,
         x_mapper,
@@ -686,82 +691,6 @@ fn map_position_with_clip(
     } else {
         frame.map_position(axis, position)
     }
-}
-
-fn draw_axis(
-    items: &mut Vec<Prim>,
-    spec: &ChartSpec,
-    frame: &ErrorMarkFrame,
-    m: &TextMeasurer,
-    axis: ErrorAxis,
-) {
-    let (info, axis_spec) = match axis {
-        ErrorAxis::X => (&frame.x, &spec.x_axis),
-        ErrorAxis::Y => (&frame.y, &spec.y_axis),
-    };
-    if info.kind == ErrorAxisKind::FullAxis {
-        return;
-    }
-    let is_x = axis == ErrorAxis::X;
-    let mut tick_positions = Vec::new();
-    match info.kind {
-        ErrorAxisKind::Category => {
-            for (index, label) in info.labels.iter().enumerate() {
-                let (start, end) = match axis {
-                    ErrorAxis::X => (frame.plot_left, frame.plot_right),
-                    ErrorAxis::Y => (frame.plot_top, frame.plot_bottom),
-                };
-                let (position, _) =
-                    axis_spec
-                        .band_padding
-                        .position(index, info.labels.len(), start, end);
-                tick_positions.push((position, label.clone()));
-            }
-        }
-        ErrorAxisKind::Linear | ErrorAxisKind::Logarithmic | ErrorAxisKind::Temporal => {
-            let values = &info.ticks;
-            let labels = axis_tick_labels(info, axis_spec);
-            for (index, value) in values.iter().enumerate() {
-                let position = match axis {
-                    ErrorAxis::X => {
-                        map_continuous(&frame.x_mapper, ErrorPosition::Quantitative(*value))
-                            .or_else(|| {
-                                map_continuous(
-                                    &frame.x_mapper,
-                                    ErrorPosition::Temporal(*value as i64),
-                                )
-                            })
-                    }
-                    ErrorAxis::Y => {
-                        map_continuous(&frame.y_mapper, ErrorPosition::Quantitative(*value))
-                            .or_else(|| {
-                                map_continuous(
-                                    &frame.y_mapper,
-                                    ErrorPosition::Temporal(*value as i64),
-                                )
-                            })
-                    }
-                };
-                if let Some(position) = position
-                    && let Some(label) = labels.get(index)
-                {
-                    tick_positions.push((position, label.clone()));
-                }
-            }
-        }
-        ErrorAxisKind::FullAxis => return,
-    }
-    super::vega_axis::draw_axis(
-        items,
-        spec,
-        m,
-        super::vega_axis::AxisPlacement {
-            plot: frame.plot_rect(),
-            band_left: OUTER_PAD + frame.legend_left,
-            horizontal: is_x,
-        },
-        &tick_positions,
-    );
 }
 
 fn draw_chart_title(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &ErrorMarkFrame) {
@@ -1774,15 +1703,14 @@ fn draw_errorbands(
     Ok(())
 }
 
-pub(crate) fn build_axes_scene(
+/// The title and the legend around the marks of a frame.
+pub(crate) fn build_frame_scene(
     spec: &ChartSpec,
     m: &TextMeasurer,
     frame: &ErrorMarkFrame,
 ) -> Scene {
     let mut items = Vec::new();
     draw_chart_title(&mut items, spec, frame);
-    draw_axis(&mut items, spec, frame, m, ErrorAxis::X);
-    draw_axis(&mut items, spec, frame, m, ErrorAxis::Y);
     draw_legend(&mut items, spec, frame, m);
     Scene {
         width: frame.width,
@@ -1791,27 +1719,16 @@ pub(crate) fn build_axes_scene(
     }
 }
 
-fn build_with_bands_parts(
-    spec: &ChartSpec,
-    m: &TextMeasurer,
-    frame: ErrorMarkFrame,
-    bands: Vec<MappedErrorBand>,
-) -> Result<(Scene, usize), String> {
-    let mut scene = build_axes_scene(spec, m, &frame);
-    let mark_start = scene.items.len();
-    draw_errorbars(&mut scene.items, spec, &frame)?;
-    draw_errorbands(&mut scene.items, spec, &frame, &bands)?;
-    let mark_count = scene.items.len() - mark_start;
-    Ok((scene, mark_count))
-}
-
 fn build_with_bands(
     spec: &ChartSpec,
     m: &TextMeasurer,
     frame: ErrorMarkFrame,
     bands: Vec<MappedErrorBand>,
 ) -> Result<Scene, String> {
-    build_with_bands_parts(spec, m, frame, bands).map(|(scene, _)| scene)
+    let mut scene = build_frame_scene(spec, m, &frame);
+    draw_errorbars(&mut scene.items, spec, &frame)?;
+    draw_errorbands(&mut scene.items, spec, &frame, &bands)?;
+    Ok(scene)
 }
 
 /// Builds one error-mark Scene without applying the shared outer theme background pass.
@@ -1831,17 +1748,6 @@ pub(crate) fn build_checked(
     let frame = compute_frame(spec, m);
     let bands = mapped_errorbands(spec, &frame)?;
     build_with_bands(spec, m, frame, bands)
-}
-
-pub(crate) fn build_checked_with_layer_parts(
-    spec: &ChartSpec,
-    m: &TextMeasurer,
-    primitive_limit: usize,
-) -> Result<(Scene, usize), String> {
-    crate::guard::validate_error_mark(spec, primitive_limit)?;
-    let frame = compute_frame(spec, m);
-    let bands = mapped_errorbands(spec, &frame)?;
-    build_with_bands_parts(spec, m, frame, bands)
 }
 
 #[cfg(test)]

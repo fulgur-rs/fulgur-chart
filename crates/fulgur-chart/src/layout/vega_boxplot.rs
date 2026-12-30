@@ -4,13 +4,12 @@ use crate::ir::{
     AxisSpec, ChartKind, ChartSpec, Color, VegaBoxPlotData, VegaBoxPlotGroup, VegaBoxPlotOrient,
     VegaBoxPlotPartStyle,
 };
-use crate::scale::{LinearScale, NiceTicks};
+use crate::scale::{LinearScale, NiceTicks, ValueScale};
 use crate::scene::{Anchor, ClipRect, Prim, Scene};
-use crate::text::TextMeasurer;
 
-use super::common::OUTER_PAD;
+use super::vega_axes::{AxisScale, ViewScales};
 
-/// Room on the sides without an axis.
+/// Room around the plot on the canvas.
 const EDGE_MARGIN: f64 = 14.0;
 
 #[derive(Clone, Debug)]
@@ -63,7 +62,7 @@ fn data_domain(data: &VegaBoxPlotData) -> (f64, f64) {
         })
 }
 
-pub(crate) fn compute_frame(spec: &ChartSpec, m: &TextMeasurer<'_>) -> VegaBoxPlotFrame {
+pub(crate) fn compute_frame(spec: &ChartSpec) -> VegaBoxPlotFrame {
     let data = data(spec);
     let (data_min, data_max) = data_domain(data);
     let axis = value_axis(spec, data);
@@ -76,33 +75,10 @@ pub(crate) fn compute_frame(spec: &ChartSpec, m: &TextMeasurer<'_>) -> VegaBoxPl
     let top = 14.0
         + if has_title { 20.0 } else { 0.0 }
         + if has_legend { label_font + 10.0 } else { 0.0 };
-    let value_labels: Vec<String> = ticks
-        .ticks
-        .iter()
-        .map(|tick| crate::layout::common::format_axis_tick(axis, &ticks, *tick))
-        .collect();
-    // A chart without a category has no category axis.
-    let (y_labels, x_labels) = match data.orient {
-        VegaBoxPlotOrient::Vertical => (
-            Some(&value_labels),
-            data.has_category.then_some(&data.categories),
-        ),
-        VegaBoxPlotOrient::Horizontal => (
-            data.has_category.then_some(&data.categories),
-            Some(&value_labels),
-        ),
-    };
-    let left = y_labels.map_or(EDGE_MARGIN, |labels| {
-        OUTER_PAD + super::vega_axis::y_axis_width(spec, m, labels)
-    });
-    let bottom = x_labels.map_or(EDGE_MARGIN, |labels| {
-        OUTER_PAD + super::vega_axis::x_axis_height(spec, m, labels)
-    });
-    let right = EDGE_MARGIN;
-    let plot_left = left.min((spec.width - 2.0).max(0.0));
-    let plot_right = (spec.width - right).max(plot_left + 1.0);
+    let plot_left = EDGE_MARGIN.min((spec.width - 2.0).max(0.0));
+    let plot_right = (spec.width - EDGE_MARGIN).max(plot_left + 1.0);
     let plot_top = top.min((spec.height - 2.0).max(0.0));
-    let plot_bottom = (spec.height - bottom).max(plot_top + 1.0);
+    let plot_bottom = (spec.height - EDGE_MARGIN).max(plot_top + 1.0);
     VegaBoxPlotFrame {
         plot_left,
         plot_right,
@@ -179,63 +155,44 @@ fn add_line(
     });
 }
 
-fn draw_axes(
-    items: &mut Vec<Prim>,
-    spec: &ChartSpec,
-    m: &TextMeasurer<'_>,
-    data: &VegaBoxPlotData,
-    frame: &VegaBoxPlotFrame,
-) {
-    let ink = spec.theme.text_color;
-    let axis = value_axis(spec, data);
-    let scale = value_scale(frame, data.orient);
-    let value_ticks: Vec<(f64, String)> = frame
-        .value_ticks
-        .ticks
-        .iter()
-        .map(|tick| {
-            (
-                scale.map(*tick),
-                crate::layout::common::format_axis_tick(axis, &frame.value_ticks, *tick),
-            )
-        })
-        .collect();
-    let vertical = data.orient == VegaBoxPlotOrient::Vertical;
-    let category_ticks: Vec<(f64, String)> = data
-        .categories
-        .iter()
-        .enumerate()
-        .map(|(index, label)| (frame.category_position(data, index).0, label.clone()))
-        .collect();
-    let mut draw = |horizontal: bool, ticks: &[(f64, String)]| {
-        super::vega_axis::draw_axis(
-            items,
-            spec,
-            m,
-            super::vega_axis::AxisPlacement {
-                plot: super::vega_composition::PlotRect {
-                    left: frame.plot_left,
-                    top: frame.plot_top,
-                    right: frame.plot_right,
-                    bottom: frame.plot_bottom,
-                },
-                band_left: OUTER_PAD,
-                horizontal,
-            },
-            ticks,
-        );
+/// The scales the axes stand for. A chart without a category has no category axis.
+pub(crate) fn axis_scales(spec: &ChartSpec, data: &VegaBoxPlotData) -> ViewScales {
+    let frame = compute_frame(spec);
+    let value = AxisScale::Continuous {
+        scale: ValueScale::Linear(value_scale(&frame, data.orient)),
+        ticks: frame.value_ticks.clone(),
+        minor: Vec::new(),
+        temporal: Vec::new(),
     };
-    if data.has_category {
-        draw(vertical, &category_ticks);
+    let category = data.has_category.then(|| {
+        AxisScale::categories(&data.categories, frame.category_padding, |index| {
+            frame.category_position(data, index)
+        })
+    });
+    let (x, y) = match data.orient {
+        VegaBoxPlotOrient::Vertical => (category, Some(value)),
+        VegaBoxPlotOrient::Horizontal => (Some(value), category),
+    };
+    ViewScales {
+        plot: super::vega_composition::PlotRect {
+            left: frame.plot_left,
+            top: frame.plot_top,
+            right: frame.plot_right,
+            bottom: frame.plot_bottom,
+        },
+        x,
+        y,
     }
-    draw(!vertical, &value_ticks);
+}
+
+fn draw_title(items: &mut Vec<Prim>, spec: &ChartSpec) {
     if let Some(title) = spec.title.as_ref().filter(|title| !title.is_empty()) {
         items.push(Prim::Text {
             x: spec.width / 2.0,
             y: 18.0,
             size: 14.0,
             anchor: Anchor::Middle,
-            fill: ink,
+            fill: spec.theme.text_color,
             content: title.clone(),
             rotate_deg: None,
         });
@@ -589,20 +546,11 @@ fn ensure_finite_geometry(items: &[Prim]) -> Result<(), String> {
 
 pub(crate) fn build_checked(
     spec: &ChartSpec,
-    m: &TextMeasurer<'_>,
     limits: &crate::guard::InputLimits,
 ) -> Result<Scene, String> {
-    build_checked_with_layer_parts(spec, m, limits).map(|(scene, _)| scene)
-}
-
-pub(crate) fn build_checked_with_layer_parts(
-    spec: &ChartSpec,
-    m: &TextMeasurer<'_>,
-    limits: &crate::guard::InputLimits,
-) -> Result<(Scene, usize), String> {
     crate::guard::validate_vega_boxplot(spec, limits)?;
     let data = data(spec);
-    let frame = compute_frame(spec, m);
+    let frame = compute_frame(spec);
     if ![
         frame.plot_left,
         frame.plot_right,
@@ -617,10 +565,10 @@ pub(crate) fn build_checked_with_layer_parts(
         return Err("Vega-Lite boxplot frame must be finite".into());
     }
     let mut items = Vec::new();
-    draw_axes(&mut items, spec, m, data, &frame);
+    draw_title(&mut items, spec);
     let mut marks = Vec::new();
     draw_groups(&mut marks, data, &frame);
-    let mark_count = if data.style.clip {
+    if data.style.clip {
         items.push(Prim::Group {
             translate_x: 0.0,
             translate_y: 0.0,
@@ -632,19 +580,13 @@ pub(crate) fn build_checked_with_layer_parts(
             })),
             children: marks,
         });
-        1
     } else {
-        let mark_count = marks.len();
         items.extend(marks);
-        mark_count
-    };
+    }
     ensure_finite_geometry(&items)?;
-    Ok((
-        Scene {
-            width: spec.width,
-            height: spec.height,
-            items,
-        },
-        mark_count,
-    ))
+    Ok(Scene {
+        width: spec.width,
+        height: spec.height,
+        items,
+    })
 }

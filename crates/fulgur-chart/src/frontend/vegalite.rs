@@ -29,11 +29,11 @@ mod arc_text;
 #[path = "vegalite_autosize.rs"]
 pub(super) mod autosize;
 #[path = "vegalite_axis.rs"]
-mod axis;
+pub(super) mod axis;
 #[path = "vegalite_axis_defaults.rs"]
 mod axis_defaults;
 #[path = "vegalite_axis_titles.rs"]
-pub(super) mod axis_titles;
+mod axis_titles;
 #[path = "vegalite_bin.rs"]
 mod bin;
 #[path = "vegalite_color_range.rs"]
@@ -187,7 +187,6 @@ pub fn parse_value_with_limits(
             .any(|key| object.contains_key(*key))
     }) {
         scale::reject_composed_position_scales(&value)?;
-        axis::reject_composed_position_axes(&value)?;
         missing::reject_composed_invalid_config(&value)?;
         return super::vegalite_composition::parse_composition_value(
             value,
@@ -238,10 +237,9 @@ fn parse_preprocessed_unit(
     mark::drop_overridden_color(&mut value);
     // encoding.<x|y>.scale is applied to the parsed axes (vegalite_scale.rs).
     let scales = scale::take_position_scales(&mut value)?;
-    // Axis titles name the fields before aggregates rename them (vegalite_axis_titles.rs).
-    let titles = axis_titles::AxisTitles::take(&mut value, strict)?;
-    // encoding.<x|y>.axis likewise (vegalite_axis.rs).
-    let axes = axis::take_position_axes(&mut value)?;
+    // encoding.<x|y>.axis likewise (vegalite_axis.rs). Axis titles name the fields before
+    // aggregates rename them (vegalite_axis_titles.rs).
+    let axes = axis::PositionAxes::take(&mut value, strict)?;
     // encoding.color.legend likewise (vegalite_legend.rs).
     let color_legend = legend::take_color_legend(&mut value)?;
     // title / background / description (vegalite_view.rs).
@@ -303,9 +301,8 @@ fn parse_preprocessed_unit(
         .iter()
         .map(|series| series.name.clone())
         .collect();
-    titles.apply(&mut spec);
     scale::apply_position_scales(&mut spec, scales)?;
-    axis::apply_position_axes(&mut spec, axes)?;
+    axes.apply(&mut spec)?;
     let color_entries = guides::color_entries(&spec);
     let legend_properties = legend::apply_color_legend(&mut spec, color_legend, &legends)?;
     detail::apply_detail(&mut spec, detail);
@@ -477,7 +474,8 @@ pub(super) fn parse_unit_value_with_overrides(
         scale_overrides.color_numeric_domain,
     );
     if discrete_x && x_time_unit {
-        spec.x_axis.ticks.label_overlap = Some(Default::default());
+        spec.x_axis.ticks.vega_look_mut().labels.overlap =
+            Some(crate::ir::VegaLabelOverlap::Parity);
     } else if discrete_x {
         axis_defaults::turn_discrete_x_labels(&mut spec);
     }

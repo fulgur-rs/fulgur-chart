@@ -945,7 +945,7 @@ fn compute_axes(spec: &ChartSpec, m: &TextMeasurer) -> Option<(AxisModel, AxisMo
             Some((x, y, frame.y.ticks.len()))
         }
         ChartKind::VegaBoxPlot(data) => {
-            let frame = crate::layout::vega_boxplot::compute_frame(spec, m);
+            let frame = crate::layout::vega_boxplot::compute_frame(spec);
             let value = linear_axis(&frame.value_ticks);
             let category = category_axis(&data.categories);
             match data.orient {
