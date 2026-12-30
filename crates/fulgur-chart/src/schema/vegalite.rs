@@ -407,6 +407,16 @@ pub struct VlData {
 pub enum VlTransform {
     Filter(VlFilterTransform),
     Calculate(VlCalculateTransform),
+    Aggregate(VlAggregateTransform),
+    JoinAggregate(VlJoinAggregateTransform),
+    Window(VlWindowTransform),
+    Bin(VlBinTransform),
+    TimeUnit(VlTimeUnitTransform),
+    Stack(VlStackTransform),
+    Fold(VlFoldTransform),
+    Flatten(VlFlattenTransform),
+    Pivot(VlPivotTransform),
+    Impute(VlImputeTransform),
 }
 
 /// Keeps the records that satisfy a predicate.
@@ -423,6 +433,333 @@ pub struct VlCalculateTransform {
     pub calculate: String,
     #[serde(rename = "as")]
     pub field: String,
+}
+
+/// Replaces the records of each group with one of summaries.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlAggregateTransform {
+    pub aggregate: Vec<VlAggregateSummary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub groupby: Option<Vec<String>>,
+}
+
+/// Adds summaries of its group to each record.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlJoinAggregateTransform {
+    pub joinaggregate: Vec<VlTransformSummary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub groupby: Option<Vec<String>>,
+}
+
+/// One summary of `aggregate`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlAggregateSummary {
+    pub op: VlAggregateTransformOp,
+    /// Not needed by `count`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    #[serde(rename = "as")]
+    pub field_as: String,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlAggregateTransformOp {
+    Op(VlTransformOp),
+    Exponential(VlTransformExponential),
+    ExponentialB(VlTransformExponentialB),
+}
+
+/// One summary of `joinaggregate`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlTransformSummary {
+    pub op: VlTransformOp,
+    /// Not needed by `count`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    #[serde(rename = "as")]
+    pub field_as: String,
+}
+
+/// A summary of a group of records.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlTransformOp {
+    Aggregate(VlAggregateOp),
+    Record(VlTransformRecordOp),
+}
+
+/// The record with the smallest or the largest value, or all records.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlTransformRecordOp {
+    Argmin,
+    Argmax,
+    Values,
+}
+
+/// An exponential moving average with this weight.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlTransformExponential {
+    pub exponential: f64,
+}
+
+/// An exponential moving average with this weight and bias correction.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlTransformExponentialB {
+    pub exponentialb: f64,
+}
+
+/// One key of the order of the records.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlTransformSort {
+    pub field: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order: Option<VlTransformOrder>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlTransformOrder {
+    Ascending,
+    Descending,
+}
+
+/// Adds ranks, neighbouring values and moving summaries to each record.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlWindowTransform {
+    pub window: Vec<VlWindowSummary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub groupby: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<Vec<VlTransformSort>>,
+    /// Records before and after the current one; null is no limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame: Option<[Option<i64>; 2]>,
+    /// Whether the frame ignores records with the same order (default false).
+    #[serde(rename = "ignorePeers", skip_serializing_if = "Option::is_none")]
+    pub ignore_peers: Option<bool>,
+}
+
+/// One value of `window`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlWindowSummary {
+    pub op: VlWindowOp,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    /// Of `ntile`, `lag`, `lead` and `nth_value`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub param: Option<f64>,
+    #[serde(rename = "as", skip_serializing_if = "Option::is_none")]
+    pub names: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlWindowOp {
+    Window(VlWindowOnlyOp),
+    Summary(VlTransformOp),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VlWindowOnlyOp {
+    RowNumber,
+    Rank,
+    DenseRank,
+    PercentRank,
+    CumeDist,
+    Ntile,
+    Lag,
+    Lead,
+    FirstValue,
+    LastValue,
+    NthValue,
+    PrevValue,
+    NextValue,
+}
+
+/// Adds the start and the end of the bin of a number.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlBinTransform {
+    pub bin: VlTransformBin,
+    pub field: String,
+    /// A name, or two for the start and the end.
+    #[serde(rename = "as")]
+    pub names: VlTransformNames,
+}
+
+/// `true` or the parameters.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlTransformBin {
+    #[schemars(extend("const" = true))]
+    Enabled(bool),
+    Params(VlTransformBinParams),
+}
+
+/// Parameters of Vega's bin transform, with `anchor`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlTransformBinParams {
+    /// Upper bound on the number of bins (default 10).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub maxbins: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub steps: Option<Vec<f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub minstep: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub divide: Option<Vec<f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extent: Option<[f64; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nice: Option<bool>,
+    /// A value that a bin starts at.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<f64>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlTransformNames {
+    One(String),
+    Two([String; 2]),
+}
+
+/// Adds the start and, as `<as>_end`, the end of the unit of a time.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlTimeUnitTransform {
+    #[serde(rename = "timeUnit")]
+    pub time_unit: VlTimeUnit,
+    pub field: String,
+    #[serde(rename = "as")]
+    pub field_as: String,
+}
+
+/// Adds where each record starts and ends in the stack of its group.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlStackTransform {
+    pub stack: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub groupby: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offset: Option<VlTransformOffset>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<Vec<VlTransformSort>>,
+    #[serde(rename = "as", skip_serializing_if = "Option::is_none")]
+    pub names: Option<VlTransformNames>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlTransformOffset {
+    Zero,
+    Center,
+    Normalize,
+}
+
+/// Makes a record of each of some fields.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlFoldTransform {
+    pub fold: Vec<String>,
+    /// Default `["key", "value"]`.
+    #[serde(rename = "as", skip_serializing_if = "Option::is_none")]
+    pub names: Option<Vec<String>>,
+}
+
+/// Makes a record of each item of some arrays.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlFlattenTransform {
+    pub flatten: Vec<String>,
+    #[serde(rename = "as", skip_serializing_if = "Option::is_none")]
+    pub names: Option<Vec<String>>,
+}
+
+/// Makes a field of each value of a field.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlPivotTransform {
+    pub pivot: String,
+    pub value: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub groupby: Option<Vec<String>>,
+    /// Default `sum`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub op: Option<VlTransformOp>,
+    /// Largest number of fields; 0 is no limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u64>,
+}
+
+/// Fills in missing values and records.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlImputeTransform {
+    pub impute: String,
+    pub key: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keyvals: Option<VlImputeKeys>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub groupby: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub method: Option<VlImputeMethod>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub value: Option<serde_json::Value>,
+    /// Records before and after the current one; null is no limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame: Option<[Option<i64>; 2]>,
+}
+
+/// Keys every group needs a record of.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlImputeKeys {
+    Values(Vec<serde_json::Value>),
+    Sequence(VlImputeSequence),
+}
+
+/// The numbers from `start` to before `stop`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlImputeSequence {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start: Option<f64>,
+    pub stop: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<f64>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlImputeMethod {
+    Value,
+    Mean,
+    Median,
+    Min,
+    Max,
 }
 
 /// A Vega expression, a test of one field, or a combination of predicates.

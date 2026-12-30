@@ -36,7 +36,7 @@ const DEFAULT_MAXBINS: f64 = 10.0;
 
 /// Parameters of `bin: {...}` (Vega's bin transform).
 #[derive(Clone, Debug, PartialEq)]
-struct BinParams {
+pub(super) struct BinParams {
     maxbins: f64,
     base: f64,
     divide: Vec<f64>,
@@ -63,7 +63,7 @@ impl Default for BinParams {
 }
 
 impl BinParams {
-    fn parse(raw: &Map<String, Value>, path: &str) -> Result<Self, String> {
+    pub(super) fn parse(raw: &Map<String, Value>, path: &str) -> Result<Self, String> {
         let mut params = Self::default();
         let number = |key: &str, value: &Value| {
             value
@@ -137,8 +137,12 @@ impl BinParams {
         Ok(params)
     }
 
+    pub(super) fn has_extent(&self) -> bool {
+        self.extent.is_some()
+    }
+
     /// Vega's `bin` (vega-statistics): bin start, stop and step for `[min, max]`.
-    fn bins(&self, min: f64, max: f64) -> Bins {
+    pub(super) fn bins(&self, min: f64, max: f64) -> Bins {
         let (min, max) = self.extent.unwrap_or((min, max));
         let log_base = self.base.ln();
         let span = if max - min != 0.0 {
@@ -205,16 +209,16 @@ impl BinParams {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Bins {
-    start: f64,
-    stop: f64,
-    step: f64,
+pub(super) struct Bins {
+    pub(super) start: f64,
+    pub(super) stop: f64,
+    pub(super) step: f64,
 }
 
 impl Bins {
     /// Vega's bin transform extends `stop` to a whole number of steps from `start`, so
     /// a non-nice extent still gets a final (partial-data) bin.
-    fn aligned(self) -> Self {
+    pub(super) fn aligned(self) -> Self {
         Self {
             stop: self.start + ((self.stop - self.start) / self.step).ceil() * self.step,
             ..self
@@ -224,7 +228,7 @@ impl Bins {
     /// Vega's bin assignment: values inside `[start, stop]` (within a few ulps of
     /// `stop`) are clamped into `[start, stop - step]`; values outside the bins (an
     /// explicit `extent`) get no bin, where Vega yields ±Infinity that never draws.
-    fn bin_start(self, value: f64) -> Option<f64> {
+    pub(super) fn bin_start(self, value: f64) -> Option<f64> {
         let eps = EPSILON * self.start.abs().max(self.stop.abs());
         if value < self.start || value > self.stop + eps {
             return None;

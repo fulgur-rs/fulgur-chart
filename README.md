@@ -283,18 +283,21 @@ value is drawn in place of the field.
 ```
 
 See the [aggregate example](examples/specs/vegalite-aggregate.json). `rect` keeps its own
-`color.aggregate` (`mean` / `sum` / `min` / `max`); `transform.aggregate` is not supported yet.
+`color.aggregate` (`mean` / `sum` / `min` / `max`).
 
-### Filter and calculate transforms
+### Transforms
 
-The `transform` array of a view, a layer or a concat supports `filter` and `calculate`:
+The `transform` array of a view, a layer or a concat supports `filter`, `calculate`, `aggregate`,
+`joinaggregate`, `window`, `bin`, `timeUnit`, `stack`, `fold`, `flatten`, `pivot` and `impute`:
 
 ```json
 {
   "transform": [
     {"filter": {"field": "date", "timeUnit": "year", "range": [2010, 2012]}},
     {"calculate": "datum.price * datum.quantity", "as": "sales"},
-    {"filter": "datum.sales > 100 && isValid(datum.region)"}
+    {"filter": "datum.sales > 100 && isValid(datum.region)"},
+    {"aggregate": [{"op": "sum", "field": "sales", "as": "total"}], "groupby": ["region"]},
+    {"window": [{"op": "rank", "as": "rank"}], "sort": [{"field": "total", "order": "descending"}]}
   ]
 }
 ```
@@ -307,10 +310,12 @@ and most math, date, string, array, type and formatting functions. Regular expre
 parameters, scale, color and data functions, `now()`, `random()` and text that `Date.parse`
 cannot read are errors, and so is every function that is not implemented. So are NaN,
 infinite and invalid date results in categories, text marks and most aggregates. The transforms of
-one chart may allocate 512 MiB in total. The other transforms (`aggregate`, `fold`, `window`, ...)
-are errors too. `data.format.parse: null` turns off the implicit field conversions in all views
+one chart may allocate 512 MiB in total. The other transforms (`lookup`, `density`, `quantile`,
+`regression`, `loess`, `sample`, `extent`) are errors too, and so is a `timeUnit` with a `step`,
+with weeks or with a `binned` unit. `data.format.parse: null` turns off the implicit field conversions in all views
 below the data, while Vega-Lite 6.5.0 resumes them two levels down. See the
-[transform example](examples/specs/vegalite-transform.json).
+[filter and calculate example](examples/specs/vegalite-transform.json) and the
+[table example](examples/specs/vegalite-transform-table.json).
 
 ### Layer and concat composition
 
@@ -771,8 +776,8 @@ The following are not yet implemented (candidates for future support):
 
 - Data labels on scatter / radar
 - Mixing scatter / bubble datasets into bar / line charts
-- Vega-Lite URL data and transforms other than `filter` and `calculate` (encoding-level
-  `aggregate`, `bin`, and `timeUnit` are supported)
+- Vega-Lite URL data and the transforms `lookup`, `density`, `quantile`, `regression`, `loess`,
+  `sample` and `extent`
 - Font subsetting (binary size reduction)
 
 ## License
