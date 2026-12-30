@@ -5123,8 +5123,8 @@ fn parse_chart(
                 );
             }
         }
-        // The mixed layout has no logarithmic value scale yet; rather than silently draw a
-        // log scale linearly once scatter / bubble datasets join the chart, reject it.
+        // Scatter / bubble points in a bar/line chart are not drawn on a logarithmic value
+        // scale yet; rather than place them linearly, reject it.
         if (0..value_scales.ids.len())
             .any(|index| is_logarithmic(value_scales.options(index, raw.options.scales.as_ref())))
         {
@@ -5402,6 +5402,9 @@ fn parse_chart(
         ChartKind::Bar {
             horizontal: true,
             ..
+        } | ChartKind::Mixed {
+            horizontal: true,
+            ..
         } | ChartKind::Scatter
             | ChartKind::Bubble
             | ChartKind::Violin { horizontal: true }
@@ -5409,6 +5412,9 @@ fn parse_chart(
     let y_axis_is_log = matches!(
         kind,
         ChartKind::Bar {
+            horizontal: false,
+            ..
+        } | ChartKind::Mixed {
             horizontal: false,
             ..
         } | ChartKind::Line { .. }
@@ -6046,6 +6052,9 @@ fn parse_chart(
             let scale_kind = if matches!(
                 kind,
                 ChartKind::Bar {
+                    horizontal: false,
+                    ..
+                } | ChartKind::Mixed {
                     horizontal: false,
                     ..
                 } | ChartKind::Line { .. }
@@ -11641,11 +11650,8 @@ mod tests {
     }
 
     #[test]
-    fn scales_y_type_logarithmic_is_ignored_on_mixed() {
-        // v1 スコープ外: Mixed(bar+line 混在)は y_axis_is_log のどちらのアームにも
-        // マッチしないため、type:"logarithmic" を指定しても Linear のまま無視される。
-        // Mixed は基本 type:"bar"/"line" + dataset 別 type 上書きで構築する
-        // (bar_base_with_line_dataset_is_mixed 等、tests/frontend_chartjs.rs の既存例に倣う)。
+    fn scales_y_type_logarithmic_applies_to_mixed() {
+        // Chart.js maps a bar+line chart's value scale logarithmically, in both orientations.
         let json = r##"{
           "type":"bar",
           "data":{"labels":["a","b","c"],
@@ -11654,6 +11660,19 @@ mod tests {
         }"##;
         let spec = parse(json, false).expect("parse ok");
         assert!(matches!(spec.kind, ChartKind::Mixed { .. }));
+        assert!(matches!(spec.y_axis.scale_kind, ScaleKind::Logarithmic));
+        let horizontal = json
+            .replace(r#""y":{"type""#, r#""x":{"type""#)
+            .replace(r#""options":{"#, r#""options":{"indexAxis":"y","#);
+        let spec = parse(&horizontal, false).expect("parse ok");
+        assert!(matches!(
+            spec.kind,
+            ChartKind::Mixed {
+                horizontal: true,
+                ..
+            }
+        ));
+        assert!(matches!(spec.x_axis.scale_kind, ScaleKind::Logarithmic));
         assert!(matches!(spec.y_axis.scale_kind, ScaleKind::Linear));
     }
 

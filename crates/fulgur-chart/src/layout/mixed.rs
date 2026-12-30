@@ -381,18 +381,24 @@ pub(crate) fn horizontal_line_points(
     let layout = super::bar::horizontal_bar_layout(spec, m);
     let stacked_ranges = horizontal_stacked_ranges(spec, &layout);
     let bands = super::bar::horizontal_category_bands(spec, layout.plot_top, layout.plot_bottom);
+    let is_log = matches!(layout.value_scale, crate::scale::ValueScale::Log { .. });
     let mut points = Vec::new();
     for (series_index, ser) in spec.series.iter().enumerate() {
         if ser.series_type != SeriesType::Line {
             continue;
         }
         for (category, band) in bands.iter().enumerate().take(spec.categories.len()) {
-            let Some(value) = ser.values.get(category).copied().filter(|v| v.is_finite()) else {
+            let Some(value) = ser
+                .values
+                .get(category)
+                .copied()
+                .filter(|v| v.is_finite() && (!is_log || *v > 0.0))
+            else {
                 continue;
             };
             let value = match &stacked_ranges {
                 Some(ranges) => match ranges.get(series_index).and_then(|r| r.get(category)) {
-                    Some(&(_, end)) if end.is_finite() => end,
+                    Some(&(_, end)) if end.is_finite() && (!is_log || end > 0.0) => end,
                     _ => continue,
                 },
                 None => value,
@@ -612,13 +618,16 @@ fn draw_bar_dataset(
     let n = spec.categories.len().max(1);
     let base_v = common::clip_base_value(0.0, &frame.ticks);
     let baseline_y = frame.ys.map(base_v);
+    // A logarithmic scale parses a zero or negative value as missing (Chart.js
+    // `LogarithmicScale.parse`): no bar, like on a plain bar chart.
+    let is_log = matches!(frame.ys, crate::scale::ValueScale::Log { .. });
 
     for i in 0..spec.categories.len() {
         // 欠損 / 非有限値はスロットを空けて次系列へ(dodge の色・位置整合を保つ)。
         let Some(&v) = ser.values.get(i) else {
             continue;
         };
-        if !v.is_finite() {
+        if !v.is_finite() || (is_log && v <= 0.0) {
             continue;
         }
         let (center, _, band_w) = common::x_index_band(spec, frame, i, n);
@@ -758,9 +767,12 @@ fn draw_line_dataset(
     span_gap_cache: &super::line::SpanGapCache,
 ) -> Result<(), String> {
     // The value each point is drawn at: the stacked end on a stacked value scale.
+    // A logarithmic scale parses a zero or negative value as missing (Chart.js
+    // `LogarithmicScale.parse`), so the line breaks there.
+    let is_log = matches!(frame.ys, crate::scale::ValueScale::Log { .. });
     let drawn_value = |i: usize| -> Option<f64> {
         let v = ser.values.get(i).copied()?;
-        if !v.is_finite() {
+        if !v.is_finite() || (is_log && v <= 0.0) {
             return None;
         }
         match offsets {
@@ -768,7 +780,7 @@ fn draw_line_dataset(
                 .get(series_index)?
                 .get(i)
                 .map(|&(_, end)| end)
-                .filter(|end| end.is_finite()),
+                .filter(|end| end.is_finite() && (!is_log || *end > 0.0)),
             None => Some(v),
         }
     };

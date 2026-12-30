@@ -355,6 +355,17 @@ fn is_absent(series: &crate::ir::Series, category: usize) -> bool {
     common::absent_categories(series).get(category) == Some(&true)
 }
 
+/// The axis spec of value axis `index`. On a horizontal mixed chart the value scale is
+/// `x` (`ChartSpec::value_axis` gives `y_axis` for index 0).
+fn value_axis_spec(spec: &ChartSpec, index: usize) -> &crate::ir::AxisSpec {
+    match spec.kind {
+        ChartKind::Mixed {
+            horizontal: true, ..
+        } if index == 0 => &spec.x_axis,
+        _ => spec.value_axis(index),
+    }
+}
+
 /// The stack offsets that apply to one dataset: none when its value scale does not stack
 /// it (Chart.js `isStacked` is per scale), so it keeps its own values, gaps and spanGaps.
 fn own_offsets<'a>(
@@ -374,7 +385,8 @@ fn stacked_source_value_is_valid(
     series: &crate::ir::Series,
     category: usize,
 ) -> bool {
-    let is_log = spec.value_axis(series.value_axis).scale_kind == crate::ir::ScaleKind::Logarithmic;
+    let is_log =
+        value_axis_spec(spec, series.value_axis).scale_kind == crate::ir::ScaleKind::Logarithmic;
     // Chart.js skips a missing point of a stacked line (mixed charts included).
     let missing_values_are_gaps = matches!(
         spec.kind,
@@ -410,7 +422,8 @@ fn rendered_line_segments(
 
     let axis_frame = frame.for_value_axis(series.value_axis);
     let frame: &common::Frame = &axis_frame;
-    let is_log = spec.value_axis(series.value_axis).scale_kind == crate::ir::ScaleKind::Logarithmic;
+    let is_log =
+        value_axis_spec(spec, series.value_axis).scale_kind == crate::ir::ScaleKind::Logarithmic;
     let own = own_offsets(spec, series_index, offsets);
     let valid: Vec<(f64, f64, usize)> = (0..spec.categories.len())
         .filter_map(|category| {
@@ -1259,7 +1272,7 @@ fn area_target_y(
         AreaFillTarget::End => Some(frame.plot_top),
         AreaFillTarget::Value(value) => {
             if !value.is_finite()
-                || (spec.value_axis(source.value_axis).scale_kind
+                || (value_axis_spec(spec, source.value_axis).scale_kind
                     == crate::ir::ScaleKind::Logarithmic
                     && value <= 0.0)
             {
@@ -1431,7 +1444,7 @@ fn series_y_at(
     } else {
         series.values.get(category).copied()?
     };
-    let axis = spec.value_axis(series.value_axis);
+    let axis = value_axis_spec(spec, series.value_axis);
     if !value.is_finite() || (axis.scale_kind == crate::ir::ScaleKind::Logarithmic && value <= 0.0)
     {
         return None;

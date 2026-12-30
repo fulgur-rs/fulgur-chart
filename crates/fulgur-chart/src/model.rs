@@ -793,8 +793,7 @@ fn compute_axes(spec: &ChartSpec, m: &TextMeasurer) -> Option<(AxisModel, AxisMo
 
     match &spec.kind {
         // 縦棒・線・mixed: 値軸=y(layout::common::compute と共有)、カテゴリ=x。
-        // Mixed は frontend 側で対数軸をスコープ外にしているため scale_kind は
-        // 常に Linear だが、念のため他アームと同じ分岐を通す。
+        // 対数軸も他アームと同じ分岐を通す。
         ChartKind::Bar {
             horizontal: false, ..
         }
