@@ -403,6 +403,9 @@ fn a_lone_aggregate_keeps_the_percent_labels_of_its_stack() {
         })
     };
     assert!(svg(spec("normalize")).contains(">400%<"));
+    let mut facets = spec("normalize");
+    facets["encoding"]["row"] = json!({"field": "k", "type": "nominal"});
+    assert!(svg(facets).contains(">400%<"));
     assert!(!svg(spec("center")).contains('%'));
 }
 
@@ -417,4 +420,65 @@ fn records_of_one_bar_stack_by_their_magnitudes() {
         extents(spec, false)[..2],
         [vec![(0.0, 70.0)], vec![(70.0, 100.0), (40.0, 60.0)]]
     );
+}
+
+#[test]
+fn picked_colors_share_an_ordered_domain_between_facets() {
+    // Vega-Lite orders 4, 7, 9 over both parts.
+    let spec = json!({
+        "data": {"values": [
+            {"k": "P", "v": 9, "g": 1}, {"k": "Q", "v": 4, "g": 1}, {"k": "R", "v": 7, "g": 2}
+        ]},
+        "mark": "rect",
+        "encoding": {
+            "x": {"field": "k", "type": "nominal"},
+            "y": {"field": "g", "type": "nominal"},
+            "column": {"field": "g", "type": "nominal"},
+            "color": {"aggregate": {"argmax": "g"}, "field": "v"}
+        }
+    });
+    let (blue, orange, red) = ((76, 120, 168), (245, 133, 24), (228, 87, 86));
+    let mut drawn = cells(spec);
+    drawn.truncate(3);
+    assert_eq!(drawn, [red, blue, orange]);
+}
+
+#[test]
+fn time_unit_colors_of_a_histogram_stack_by_their_dates() {
+    // Alphabetically, Feb would come before Jan.
+    for horizontal in [true, false] {
+        let (bin, value) = if horizontal { ("y", "x") } else { ("x", "y") };
+        let spec = json!({
+            "width": 100, "height": 100,
+            "data": {"values": [
+                {"n": 1, "d": "2020-01-05", "v": 2}, {"n": 2, "d": "2020-02-05", "v": 3}
+            ]},
+            "mark": "bar",
+            "encoding": {
+                bin: {"field": "n", "bin": {"step": 10}},
+                value: {"field": "v", "type": "quantitative", "aggregate": "sum"},
+                "color": {"field": "d", "timeUnit": "month", "type": "ordinal", "legend": null}
+            }
+        });
+        let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let scene = layout::build_scene_checked(&parse(spec), &measurer).unwrap();
+        let mut found = Vec::new();
+        marks(&scene.items, &mut found);
+        let mut bars: Vec<(f64, f64)> = found
+            .into_iter()
+            .filter(|(color, _)| *color != (255, 255, 255))
+            .map(|(_, corners)| {
+                let [start, end] = [corners[0], corners[1]];
+                if horizontal {
+                    (start.0, end.0 - start.0)
+                } else {
+                    (start.1, end.1 - start.1)
+                }
+            })
+            .collect();
+        bars.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // January (2 of 5) is on the left, or on the top.
+        let lengths: Vec<f64> = bars.iter().map(|bar| bar.1.round()).collect();
+        assert_eq!(lengths, [40.0, 60.0], "horizontal: {horizontal}");
+    }
 }

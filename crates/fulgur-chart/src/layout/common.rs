@@ -1511,6 +1511,40 @@ pub(crate) fn value_domain_on(spec: &ChartSpec, axis: &AxisSpec, value_axis: usi
                     ..
                 }
         )
+        && axis.ticks.vega.is_none()
+    {
+        // Chart.js `getMinMax` on a stacking scale: every point counts with its stacked
+        // value (`applyStack`: its own value plus the same-signed values of the datasets
+        // before it in its stack), so the range spans the stacked points, not raw values.
+        let (series_groups, group_count) = stack_group_indices(spec);
+        let mut earlier: Vec<Vec<f64>> = vec![Vec::new(); group_count];
+        for i in 0..spec.categories.len() {
+            earlier.iter_mut().for_each(Vec::clear);
+            for (series_index, ser) in spec.series.iter().enumerate() {
+                if ser.value_axis != value_axis {
+                    continue;
+                }
+                let group = series_groups[series_index];
+                for &v in ser.values_in(i).iter().filter(|v| v.is_finite()) {
+                    let stacked = crate::layout::mixed::apply_stack(v, &earlier[group]) + v;
+                    data_min = data_min.min(stacked);
+                    data_max = data_max.max(stacked);
+                    earlier[group].push(v);
+                }
+            }
+        }
+    } else if axis_stacks
+        && matches!(
+            spec.kind,
+            crate::ir::ChartKind::Bar {
+                value_stacked: true,
+                ..
+            } | crate::ir::ChartKind::Line { stacked: true, .. }
+                | crate::ir::ChartKind::Mixed {
+                    value_stacked: true,
+                    ..
+                }
+        )
     {
         // 積み上げ: カテゴリ・stack ID ごとに正値の和(上限)・負値の和(下限)をとる。
         // chart.js 互換: beginAtZero=false のとき 0 ではなく実データの個別値を境界にする。

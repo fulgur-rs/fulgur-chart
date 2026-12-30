@@ -31,7 +31,7 @@ pub(super) mod autosize;
 #[path = "vegalite_axis.rs"]
 pub(super) mod axis;
 #[path = "vegalite_axis_defaults.rs"]
-mod axis_defaults;
+pub(super) mod axis_defaults;
 #[path = "vegalite_axis_titles.rs"]
 mod axis_titles;
 #[path = "vegalite_bin.rs"]
@@ -579,7 +579,17 @@ fn parse_unit_value_without_arc_geometry(
     leaf: &str,
 ) -> Result<(ChartSpec, channels::RecordStyles), String> {
     let mut records = channels::RecordStyles::default();
-    let shares = axis_defaults::share_axes(value);
+    let mut shares = axis_defaults::share_axes(value);
+    for (share, before_aggregates) in shares.iter_mut().zip(scale_overrides.share_axes) {
+        *share |= before_aggregates;
+    }
+    // The dates behind the labels of a time-unit color.
+    let color_field = value
+        .pointer("/encoding/color/field")
+        .and_then(Value::as_str);
+    let color_time_key = color_field
+        .and_then(|field| timeunit::color_time_key(color_time_keys, field, leaf))
+        .filter(|key| key.has_dates());
     if let Some(top) = value.as_object_mut() {
         resolve_drawn_records(top, limits.max_total_data_points, strict, color_time_keys)?;
         // Looks that differ from record to record (vegalite_channels.rs).
@@ -603,6 +613,7 @@ fn parse_unit_value_without_arc_geometry(
         scale_overrides,
         &records,
         point_axes.x_bins.as_ref(),
+        color_time_key,
     )?;
     records.place(&mut spec)?;
     point_axes.apply(&mut spec);
@@ -619,6 +630,7 @@ fn parse_unit_after_aggregate(
     scale_overrides: &super::vegalite_composition::VegaUnitScaleOverrides,
     records: &channels::RecordStyles,
     x_bins: Option<&point_scale::BinFields>,
+    color_time_key: Option<&timeunit::ColorTimeKey>,
 ) -> Result<ChartSpec, String> {
     let object = value
         .as_object()
@@ -628,7 +640,7 @@ fn parse_unit_after_aggregate(
         return tick::parse_tick_spec(object, limits, scale_overrides);
     }
     if read_mark_name(object) == Some("rule") || is_ranged_bar_or_rect(object) {
-        return rule::parse_rule_spec(object, limits, scale_overrides);
+        return rule::parse_rule_spec(object, limits, scale_overrides, color_time_key);
     }
     if read_mark_name(object) == Some("boxplot") {
         let top = value.as_object_mut().expect("object checked above");

@@ -58,6 +58,8 @@ struct ExpandedUnitSpec {
     whole_rows: Option<Rc<Vec<serde_json::Map<String, Value>>>>,
     /// The largest total of the centered stacks in all parts of a facet.
     stack_total: Option<f64>,
+    /// Whether the values on x and y are shares, read before the aggregates.
+    share_axes: [bool; 2],
 }
 
 impl ExpandedUnitSpec {
@@ -118,6 +120,8 @@ pub(super) struct VegaUnitScaleOverrides {
     pub(super) whole_rows: Option<Rc<Vec<serde_json::Map<String, Value>>>>,
     /// The largest total of the centered stacks in those parts.
     pub(super) stack_total: Option<f64>,
+    /// Whether the values on x and y are shares, also where aggregates left one row each.
+    pub(super) share_axes: [bool; 2],
 }
 
 impl VegaUnitScaleOverrides {
@@ -773,14 +777,25 @@ fn shared_domain<'a>(
         None => (leaf_order, None),
     };
     let mut drawn_records = None;
-    // The cells of a heatmap are aggregated later.
+    // Whether the effective spec holds the aggregated rows.
     let resolved = if has_aggregate {
         !has_encoding_aggregate(&unit.effective_spec)
     } else {
         summary.is_none()
     };
     if unit.raw_spec.is_some() && resolved {
-        drawn_records = Some(raw_scale_records(effective_spec, mark));
+        let mut rows = raw_scale_records(effective_spec, mark);
+        // An aggregate such as `argmax` leaves its value under a name of its own.
+        let output = effective_spec
+            .get("encoding")
+            .and_then(|encoding| encoding.get(channel)?.get("field")?.as_str())
+            .filter(|output| *output != field);
+        for row in rows.iter_mut().filter(|_| has_aggregate) {
+            if let Some(value) = output.and_then(|output| row.get(output)).cloned() {
+                row.insert(field.to_owned(), value);
+            }
+        }
+        drawn_records = Some(rows);
     }
     let (mut records, measure, layers) = match summary {
         Some(summary) => (summary.rows, Some(summary.measure), summary.layers),
@@ -1836,6 +1851,7 @@ fn parse_resolved_node(
                     .unwrap_or_else(|| unit.legends.color_range()),
                 whole_rows: unit.whole_rows,
                 stack_total: unit.stack_total,
+                share_axes: unit.share_axes,
                 steps: Some(view.steps),
                 ..VegaUnitScaleOverrides::from_domains(&leaf_scales)
             };
@@ -3794,6 +3810,7 @@ fn expand_node(
                 .as_object()
                 .is_some_and(super::vegalite::missing::has_missing_values))
         .then(|| effective.clone());
+        let share_axes = super::vegalite::axis_defaults::share_axes(&effective);
         let effective_object = effective.as_object_mut().expect("object checked above");
         super::vegalite::mark::write_aggregate_opacity(effective_object);
         super::vegalite::view_size::write_aggregate_types(effective_object);
@@ -3854,6 +3871,7 @@ fn expand_node(
             color_legend,
             whole_rows: None,
             stack_total: None,
+            share_axes,
         })));
     };
 
@@ -4725,6 +4743,7 @@ mod tests {
             }
         });
         let overrides = VegaUnitScaleOverrides {
+            share_axes: [false; 2],
             whole_rows: None,
             stack_total: None,
             color_categories: Some(vec!["red".into(), "blue".into()]),
@@ -4810,6 +4829,7 @@ mod tests {
             }
         });
         let overrides = VegaUnitScaleOverrides {
+            share_axes: [false; 2],
             whole_rows: None,
             stack_total: None,
             color_categories: None,

@@ -68,6 +68,7 @@ pub(super) fn parse_rule_spec(
     top: &Map<String, Value>,
     limits: &crate::guard::InputLimits,
     scale_overrides: &super::super::vegalite_composition::VegaUnitScaleOverrides,
+    color_time_key: Option<&super::timeunit::ColorTimeKey>,
 ) -> Result<ChartSpec, String> {
     let mark_name = super::read_mark_name(top).unwrap_or_default();
     let range_mark = matches!(mark_name, "bar" | "rect");
@@ -486,6 +487,7 @@ pub(super) fn parse_rule_spec(
                 encoding,
                 color_field.as_deref(),
                 &color_categories,
+                color_time_key,
             );
             let ranks: Vec<usize> = series
                 .iter()
@@ -1258,11 +1260,14 @@ fn stack_ranks(
     encoding: &Map<String, Value>,
     field: Option<&str>,
     categories: &[String],
+    time_key: Option<&super::timeunit::ColorTimeKey>,
 ) -> HashMap<String, usize> {
     let mut ascending = categories.to_vec();
     let sort = encoding.get("color").and_then(|color| color.get("sort"));
-    // By default the domain is in this order already, dates by their time.
-    if sort.is_some_and(|sort| sort != "ascending") {
+    if let Some(key) = time_key {
+        // Time units stack by their dates. A missing one has none and comes first.
+        ascending.sort_by_key(|label| key.date(label));
+    } else if sort.is_some_and(|sort| sort != "ascending") {
         let numeric: std::collections::HashSet<String> = records
             .iter()
             .filter(|record| {
@@ -1388,6 +1393,7 @@ mod tests {
             top.as_object_mut().expect("spec object"),
             &limits,
             &overrides,
+            None,
         )
         .expect_err("the full shared color domain must honor max_series");
 

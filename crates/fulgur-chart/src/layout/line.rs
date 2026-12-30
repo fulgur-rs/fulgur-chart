@@ -638,6 +638,9 @@ fn stack_offsets(spec: &ChartSpec) -> Vec<Vec<(f64, f64)>> {
     // Path rows of an IR without categories still need a slot to stack in.
     let mut pos_running = vec![vec![0.0_f64; n.max(1)]; group_count];
     let mut neg_running = vec![vec![0.0_f64; n.max(1)]; group_count];
+    // Sign of the first non-zero value stacked so far: a Chart.js zero (`applyStack`) sits
+    // on the running total of that sign, not on the positive one.
+    let mut first_sign = vec![vec![0.0_f64; n.max(1)]; group_count];
     if spec.y_axis.ticks.vega_stack.is_some() {
         for category in 0..n.max(1) {
             let axis = &spec.y_axis;
@@ -654,16 +657,21 @@ fn stack_offsets(spec: &ChartSpec) -> Vec<Vec<(f64, f64)>> {
         .enumerate()
         .map(|(series_index, ser)| {
             let stack_group = stack_groups[series_index];
+            let chartjs = spec.value_axis(ser.value_axis).ticks.vega.is_none();
             (0..ser.expected_values(n))
                 .map(|i| {
                     // Records of one category stack on each other too.
                     let category = ser.category_of(i).min(n.saturating_sub(1));
-                    let v = ser
-                        .values
-                        .get(i)
-                        .copied()
-                        .filter(|v| v.is_finite())
-                        .unwrap_or(0.0);
+                    let value = ser.values.get(i).copied().filter(|v| v.is_finite());
+                    let v = value.unwrap_or(0.0);
+                    let sign = &mut first_sign[stack_group][category];
+                    if *sign == 0.0 && v != 0.0 {
+                        *sign = v.signum();
+                    }
+                    if chartjs && value == Some(0.0) && *sign < 0.0 {
+                        let near = neg_running[stack_group][category];
+                        return (near, near);
+                    }
                     let running = if v >= 0.0 {
                         &mut pos_running[stack_group][category]
                     } else {
@@ -763,7 +771,7 @@ pub(crate) fn chartjs_area_fill_primitives(
             .get(target_index)
             .and_then(|target| target.step_mode),
         // The stack line is a plain `LineElement` with no options: straight, unstepped.
-        AreaFillTarget::Stack if transposed_stack => None,
+        AreaFillTarget::Stack => None,
         _ => source.step_mode,
     };
     let target_interpolation = match area_fill.target {
@@ -772,26 +780,16 @@ pub(crate) fn chartjs_area_fill_primitives(
             .get(target_index)
             .map(|target| target.interpolation)
             .unwrap_or(source.interpolation),
-        AreaFillTarget::Stack if transposed_stack => LineInterpolation::Linear,
+        AreaFillTarget::Stack => LineInterpolation::Linear,
         _ => source.interpolation,
     };
-    let mixed = matches!(spec.kind, ChartKind::Mixed { .. });
     let style = AreaFillStyle {
-        // A transposed (horizontal line) chart curves its fills like its strokes.
-        source_interpolation: area_fill_interpolation(source.interpolation, mixed && !transposed),
-        target_interpolation: area_fill_interpolation(target_interpolation, mixed && !transposed),
-        // Vertical mixed charts take no line options; a transposed (horizontal line) chart
-        // steps its fills like its strokes.
-        source_step: if mixed && !transposed {
-            None
-        } else {
-            source.step_mode
-        },
-        target_step: if mixed && !transposed {
-            None
-        } else {
-            target_step_mode
-        },
+        // Fills curve like their strokes.
+        source_interpolation: source.interpolation,
+        target_interpolation,
+        // Fills step like their strokes (Chart.js `_steppedLineTo` in the fill path).
+        source_step: source.step_mode,
+        target_step: target_step_mode,
         step_transposed: transposed,
         source_path: if chartjs_fast_path_enabled(source, source_decimated) {
             AreaLinePath::FastForward
@@ -1247,14 +1245,6 @@ fn emit_transposed_stack_fill(
         }
     }
     Ok(fill_work)
-}
-
-fn area_fill_interpolation(interpolation: LineInterpolation, mixed: bool) -> LineInterpolation {
-    if mixed && !matches!(interpolation, LineInterpolation::CatmullRom { .. }) {
-        LineInterpolation::Linear
-    } else {
-        interpolation
-    }
 }
 
 fn area_target_y(

@@ -58,7 +58,7 @@ pub(super) fn apply_axis_defaults(spec: &mut ChartSpec) {
 
 /// Whether x and y ask for shares. Their axes have percent labels even where an aggregate
 /// leaves nothing to stack, so this reads the spec before its aggregates are resolved.
-pub(super) fn share_axes(value: &Value) -> [bool; 2] {
+pub(in crate::frontend) fn share_axes(value: &Value) -> [bool; 2] {
     let mark = value.as_object().and_then(super::read_mark_name);
     let stacks = matches!(mark, Some("bar" | "area"));
     ["x", "y"].map(|channel| {
