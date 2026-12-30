@@ -611,9 +611,24 @@ fn group_by_keys(
             Value::Array(items) => items.iter().collect(),
             other => vec![other],
         };
-        let position_is_temporal = matches!(mark, "point" | "circle" | "square")
-            && matches!(name.as_str(), "x" | "y")
-            && super::channel_type(encoding, name) == Some("temporal");
+        // The far end of a range takes its type from the near one.
+        let axis = match name.as_str() {
+            "x" | "x2" => "x",
+            "y" | "y2" => "y",
+            _ => "",
+        };
+        let is_ranged = match axis {
+            "x" => encoding.contains_key("x2"),
+            _ => encoding.contains_key("y2"),
+        };
+        let has_dates = match mark {
+            "point" | "circle" | "square" | "rect" => true,
+            "bar" => is_ranged,
+            _ => false,
+        };
+        let position_is_temporal = has_dates
+            && !axis.is_empty()
+            && super::channel_type(encoding, axis) == Some("temporal");
         let role = if position_is_temporal {
             KeyRole::Timestamp
         } else {
@@ -1446,6 +1461,27 @@ mod tests {
             spec["data"]["values"],
             json!([{"t": "2026-07-01T19:00:00Z", "c": 2, "mean_v": 2.5}])
         );
+    }
+
+    #[test]
+    fn ranged_marks_group_equal_dates() {
+        let spec = apply(json!({
+            "mark": "rect",
+            "data": {"values": [
+                {"s": "2020-01-01", "e": "2020-01-02", "g": "a"},
+                {"s": "2020-01-01T00:00:00Z", "e": "2020-01-02T00:00:00Z", "g": "a"}
+            ]},
+            "encoding": {
+                "x": {"field": "s", "type": "temporal"},
+                "x2": {"field": "e"},
+                "y": {"field": "g", "type": "nominal"},
+                "color": {"aggregate": "count"}
+            }
+        }))
+        .unwrap();
+        let rows = spec["data"]["values"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["s"], "2020-01-01");
     }
 
     #[test]
