@@ -691,6 +691,8 @@ pub struct VlFacetedEncoding {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shape: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub angle: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub order: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<serde_json::Value>,

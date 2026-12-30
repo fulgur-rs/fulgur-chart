@@ -345,6 +345,18 @@ impl Plan {
             )?;
         }
         if is_unit && let Some(reference) = effective {
+            // Facet channels keep the records of the whole too. They do nothing in a layer.
+            let is_layer = pointer.rsplit('/').nth(1) == Some("layer");
+            let is_facet = !is_layer
+                && ["row", "column", "facet"].iter().any(|channel| {
+                    let definition = node.get("encoding").and_then(|all| all.get(channel));
+                    definition.is_some_and(|definition| !definition.is_null())
+                });
+            let copies = if is_facet {
+                copies.saturating_mul(2)
+            } else {
+                copies
+            };
             let views = &mut self.references[reference].views;
             *views = views.saturating_add(copies);
         }

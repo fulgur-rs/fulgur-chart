@@ -844,12 +844,26 @@ impl Division<'_> {
             records.extend(values.iter().filter_map(Value::as_object));
         }
 
-        let is_drawn = drawn_records(&view, &own, &records);
         let empty = Map::new();
         let channels = facet
             .get("channels")
             .and_then(Value::as_object)
             .unwrap_or(&empty);
+        let is_drawn = drawn_records(&view, &own, &records, || {
+            let mut parts = vec![String::new(); records.len()];
+            for channel in CHANNELS {
+                let Some(definition) = channels.get(channel).and_then(Value::as_object) else {
+                    continue;
+                };
+                let place = facet.get("place").and_then(Value::as_str);
+                let place = channel_place(place.unwrap_or_default(), channel);
+                let keys = self.keys(&records, definition, channel, &place)?;
+                for (part, key) in parts.iter_mut().zip(keys) {
+                    part.push_str(&Value::from(key.text).to_string());
+                }
+            }
+            Ok(parts)
+        })?;
         let mut parts = [None, None, None];
         let mut out = VegaFacet::default();
         for (index, channel) in CHANNELS.into_iter().enumerate() {
@@ -1326,8 +1340,14 @@ fn find_tables(view: &Value, path: &str, own: &[&str], depth: usize, tables: &mu
 /// Which records a unit view draws: Vega-Lite leaves those out that lack the value of a
 /// continuous scale before it divides the data, so parts that only have such ones do not
 /// exist. Lines and areas keep them as gaps by default, and several layers leave them out one
-/// by one later. `own` are the layers whose data is not divided.
-fn drawn_records(view: &Value, own: &[&str], records: &[&Map<String, Value>]) -> Vec<bool> {
+/// by one later. `own` are the layers whose data is not divided, and `parts` names the part
+/// of each record.
+fn drawn_records(
+    view: &Value,
+    own: &[&str],
+    records: &[&Map<String, Value>],
+    parts: impl FnOnce() -> Result<Vec<String>, String>,
+) -> Result<Vec<bool>, String> {
     // A single layer is like the view itself.
     let mut view = view;
     let mut pointer = String::new();
@@ -1348,7 +1368,7 @@ fn drawn_records(view: &Value, own: &[&str], records: &[&Map<String, Value>]) ->
             (!own.contains(&pointer.as_str())).then_some((layer, pointer))
         });
         let (Some((layer, next)), None) = (divided.next(), divided.next()) else {
-            return vec![true; records.len()];
+            return Ok(vec![true; records.len()]);
         };
         (view, pointer) = (layer, next);
     }
@@ -1367,10 +1387,10 @@ fn drawn_records(view: &Value, own: &[&str], records: &[&Map<String, Value>]) ->
             invalid.is_some_and(|invalid| invalid.is_null() || invalid.as_str() == Some("show"))
         }
     };
-    let fields: Vec<(&str, bool)> = encoding
+    let (summaries, fields): (Vec<_>, Vec<_>) = encoding
         .iter()
         .filter(|(channel, _)| {
-            const SCALED: [&str; 12] = [
+            const SCALED: [&str; 15] = [
                 "x",
                 "y",
                 "x2",
@@ -1382,7 +1402,10 @@ fn drawn_records(view: &Value, own: &[&str], records: &[&Map<String, Value>]) ->
                 "stroke",
                 "size",
                 "opacity",
+                "fillOpacity",
+                "strokeOpacity",
                 "strokeWidth",
+                "angle",
             ];
             !keeps && SCALED.contains(&channel.as_str())
         })
@@ -1403,21 +1426,59 @@ fn drawn_records(view: &Value, own: &[&str], records: &[&Map<String, Value>]) ->
                 None if counts.is_some() => false,
                 _ => return None,
             };
-            Some((channel.get("field")?.as_str()?, is_date))
+            let field = channel.get("field")?.as_str()?;
+            Some((counts.is_some(), (field, is_date)))
         })
+        .partition::<Vec<_>, _>(|(is_summary, _)| *is_summary);
+    let has_value =
+        |record: &Map<String, Value>, (field, is_date): (&str, bool)| match record.get(field) {
+            None | Some(Value::Null) => false,
+            Some(Value::String(text)) if !is_date => {
+                text.trim().is_empty() || text.trim().parse::<f64>().is_ok_and(f64::is_finite)
+            }
+            Some(_) => true,
+        };
+    let mut is_drawn: Vec<bool> = records
+        .iter()
+        .map(|record| fields.iter().all(|(_, field)| has_value(record, *field)))
         .collect();
-    let is_valid = |record: &Map<String, Value>| {
-        fields
-            .iter()
-            .all(|(field, is_date)| match record.get(*field) {
-                None | Some(Value::Null) => false,
-                Some(Value::String(text)) if !is_date => {
-                    text.trim().is_empty() || text.trim().parse::<f64>().is_ok_and(f64::is_finite)
-                }
-                Some(_) => true,
+    if let [(_, summary)] = summaries[..] {
+        for (is_drawn, record) in is_drawn.iter_mut().zip(records) {
+            *is_drawn &= has_value(record, summary);
+        }
+    } else if !summaries.is_empty() {
+        // The summaries of one mark can come from different records.
+        let dimensions: Vec<&str> = encoding
+            .values()
+            .flat_map(|channel| match channel {
+                Value::Array(channels) => channels.as_slice(),
+                channel => std::slice::from_ref(channel),
             })
-    };
-    records.iter().map(|record| is_valid(record)).collect()
+            .filter(|channel| channel.get("aggregate").is_none_or(Value::is_null))
+            .filter_map(|channel| channel.get("field")?.as_str())
+            .collect();
+        let mut marks = parts()?;
+        for (mark, record) in marks.iter_mut().zip(records) {
+            for field in &dimensions {
+                let value = record.get(*field).unwrap_or(&Value::Null);
+                mark.push('|');
+                mark.push_str(&value.to_string());
+            }
+        }
+        let mut has_values: HashMap<&str, Vec<bool>> = HashMap::new();
+        for (mark, record) in marks.iter().zip(records) {
+            let has_values = has_values
+                .entry(mark)
+                .or_insert_with(|| vec![false; summaries.len()]);
+            for (known, (_, summary)) in has_values.iter_mut().zip(&summaries) {
+                *known |= has_value(record, *summary);
+            }
+        }
+        for (is_drawn, mark) in is_drawn.iter_mut().zip(&marks) {
+            *is_drawn &= has_values[mark.as_str()].iter().all(|known| *known);
+        }
+    }
+    Ok(is_drawn)
 }
 
 fn count_values(value: &Value) -> usize {

@@ -214,6 +214,37 @@ fn asks_for_the_data_in_and_around_a_facet() {
 }
 
 #[test]
+fn facet_channels_count_the_data_twice() {
+    let limits = DataLimits {
+        max_rows: 3,
+        ..DataLimits::default()
+    };
+    let rows = r#"[{"a": "p", "b": 1}, {"a": "q", "b": 2}]"#;
+    let view = |channel: &str| {
+        let mut view = bar(json!({"url": "d.json"}));
+        view["encoding"][channel] = json!({"field": "a"});
+        view
+    };
+    let resolve = |spec| resolve_data(spec, loaded(&[("d.json", rows)]), &limits);
+    for channel in ["row", "column", "facet"] {
+        let error = resolve(view(channel)).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                DataError::LimitExceeded {
+                    limit: "max_rows",
+                    ..
+                }
+            ),
+            "{error}"
+        );
+    }
+    assert!(resolve(view("detail")).is_ok());
+    // Vega-Lite drops them in a layer.
+    assert!(resolve(json!({"layer": [view("row")]})).is_ok());
+}
+
+#[test]
 fn limits_the_number_of_distinct_urls() {
     let limits = DataLimits {
         max_requests: 2,

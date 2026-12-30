@@ -3713,7 +3713,8 @@ fn expand_node(
             let whole = whole.transpose()?;
             if let Some(whole) = &whole {
                 let own = color_time_keys.facets.own_data(path);
-                share_whole_rows(whole, &mut expanded_children, "", own, true);
+                let parts = expanded_children.iter_mut().collect();
+                share_whole_rows(whole, parts, "", own, true);
             }
             Ok::<_, String>(ExpandedFacet { facet, whole })
         })
@@ -3757,7 +3758,7 @@ fn stacks_before_facet(spec: &Value, is_only: bool) -> bool {
 /// which are not divided. `pointer` leads to the view from the one of the facet.
 fn share_whole_rows(
     whole: &ExpandedCompositionNode,
-    parts: &mut [ExpandedCompositionNode],
+    mut parts: Vec<&mut ExpandedCompositionNode>,
     pointer: &str,
     own: &[String],
     is_only: bool,
@@ -3798,13 +3799,12 @@ fn share_whole_rows(
     let divided = pointers.iter().filter(|pointer| !own.contains(pointer));
     let is_only = is_only && divided.count() == 1;
     for ((index, layer), pointer) in layers.iter().enumerate().zip(&pointers) {
-        for part in &mut *parts {
-            if let ExpandedCompositionNode::Layer(part) = part
-                && let Some(part) = part.children.get_mut(index)
-            {
-                share_whole_rows(layer, std::slice::from_mut(part), pointer, own, is_only);
-            }
-        }
+        // All parts at once, so that they share one copy of the rows.
+        let parts = parts.iter_mut().filter_map(|part| match part {
+            ExpandedCompositionNode::Layer(part) => part.children.get_mut(index),
+            _ => None,
+        });
+        share_whole_rows(layer, parts.collect(), pointer, own, is_only);
     }
 }
 

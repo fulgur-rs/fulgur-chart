@@ -3062,6 +3062,10 @@ fn build_categorical(
     if is_trail {
         preflight_trail_shape(categories.len(), group_names.len(), limits)?;
     }
+    if whole_rows.is_some() && matches!(kind, ChartKind::Line { .. }) {
+        // The areas of one part have a value for each x of all parts.
+        preflight_stacked_area_shape(categories.len(), group_names.len(), limits)?;
+    }
     // Bars add up the records of one category and color. Paths keep a vertex per record.
     let is_bar = !matches!(kind, ChartKind::Line { .. } | ChartKind::Trail);
     let mut categorical_sums = HashMap::<(usize, usize), f64>::new();

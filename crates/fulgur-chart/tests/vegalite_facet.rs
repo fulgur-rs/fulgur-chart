@@ -266,6 +266,40 @@ fn the_default_type_decides_which_parts_exist() {
 }
 
 #[test]
+fn parts_of_marks_with_several_continuous_channels() {
+    let labels = |rows: Value, encoding: Value| {
+        let mut encoding = encoding;
+        encoding["column"] = nominal("g");
+        let spec = json!({"data": {"values": rows}, "mark": "point", "encoding": encoding});
+        facet(&spec).column.unwrap().label.texts
+    };
+    let mean = |field: &str| json!({"field": field, "type": "quantitative", "aggregate": "mean"});
+    // The two means of a point can come from different records, but of the same point.
+    let rows = json!([
+        {"g": "a", "k": 1, "x": 3, "y": null}, {"g": "a", "k": 1, "x": null, "y": 4},
+        {"g": "b", "k": 1, "x": 3, "y": null}, {"g": "b", "k": 2, "x": null, "y": 4},
+        {"g": "c", "k": 1, "x": 1, "y": 2}, {"g": "d", "k": 1, "x": null, "y": null},
+    ]);
+    let means = json!({"x": mean("x"), "y": mean("y")});
+    assert_eq!(labels(rows.clone(), means.clone()), ["a", "b", "c"]);
+    let mut by_color = means;
+    by_color["color"] = nominal("k");
+    assert_eq!(labels(rows, by_color), ["a", "c"]);
+
+    let rows = json!([
+        {"g": "a", "x": 3, "y": 1, "o": 0.5}, {"g": "b", "x": 1, "y": 2, "o": null},
+    ]);
+    for channel in ["opacity", "fillOpacity", "strokeOpacity", "angle"] {
+        let mut encoding = json!({
+            "x": {"field": "x", "type": "quantitative"}, "y": {"field": "y", "type": "quantitative"},
+        });
+        encoding[channel] =
+            json!({"field": "o", "type": "quantitative", "scale": {"domain": [0, 1]}});
+        assert_eq!(labels(rows.clone(), encoding), ["a"], "{channel}");
+    }
+}
+
+#[test]
 fn header_texts_and_fonts_stay_within_the_limits() {
     let parse = |header: Value, limits: InputLimits| {
         let mut column = nominal("g");
@@ -450,6 +484,45 @@ fn stacked_areas_drop_to_zero_where_only_other_parts_have_records() {
         assert_eq!(parts[0][0].values, [5.0, 0.0, 7.0]);
         assert_eq!(parts[1][0].values, [0.0, 3.0, 0.0]);
     }
+}
+
+#[test]
+fn stacked_areas_stay_within_the_limits_with_the_months_of_all_parts() {
+    // Two parts of 4 months and 3 colors: 12 values each by themselves, 24 over all months.
+    let rows: Vec<Value> = (0..24)
+        .map(|i| json!({"p": i / 12, "m": i / 3, "c": i % 3, "v": 1}))
+        .collect();
+    let spec = json!({
+        "data": {"values": rows},
+        "mark": "area",
+        "encoding": {
+            "x": {"field": "m", "type": "ordinal"}, "y": {"field": "v", "type": "quantitative"},
+            "color": nominal("c"), "column": nominal("p"),
+        },
+    });
+    let parse = |max_categorical_primitives| {
+        let limits = InputLimits {
+            max_categorical_primitives,
+            ..InputLimits::default()
+        };
+        vegalite::parse_value_with_limits(spec.clone(), true, &limits)
+    };
+    let error = parse(20).unwrap_err();
+    assert!(
+        error.contains("stacked area series × categories product 24"),
+        "{error}"
+    );
+    assert!(parse(1_000).is_ok());
+}
+
+#[test]
+fn points_of_a_facet_can_turn() {
+    let mut spec = facets(json!({"column": nominal("g")}))["spec"].clone();
+    spec["data"] = data();
+    spec["mark"] = json!({"type": "point", "shape": "triangle-up"});
+    spec["encoding"]["angle"] = json!({"field": "v", "type": "quantitative"});
+    spec["encoding"]["column"] = nominal("g");
+    assert!(serde_json::from_value::<fulgur_chart::schema::VegaLiteSpec>(spec).is_ok());
 }
 
 /// Areas over months in the parts `a` (1 and 4) and `b` (2), and whether they are zero in the
