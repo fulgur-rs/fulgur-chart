@@ -456,3 +456,106 @@ fn radar_overflowing_domain_preserves_hard_bounds_ratio() {
     );
     assert!(!wide.contains("NaN"));
 }
+
+/// The radial scale's tick labels, in drawing order.
+fn tick_labels(svg: &str) -> Vec<String> {
+    svg.split('>')
+        .filter_map(|chunk| chunk.strip_suffix("</text"))
+        .filter(|text| text.parse::<f64>().is_ok())
+        .map(str::to_string)
+        .collect()
+}
+
+fn graced_radar(grace: &str) -> String {
+    render(&format!(
+        r#"{{"type":"radar","data":{{"labels":["a","b","c","d","e"],
+        "datasets":[{{"data":[12,7,3,5,9]}}]}},"options":{{"scales":{{"r":{{"grace":{grace}}}}}}}}}"#
+    ))
+}
+
+#[test]
+fn radial_grace_pads_the_range_before_the_ticks_are_built() {
+    // Chart.js 4.6.2: data 3..12, grace 5 → ticks -2..18 by 2; "20%" → 2..14 by 2 (the
+    // lowest label of a non-negative scale is not drawn); "50%" → 0..16.
+    let labels = |grace: &str| tick_labels(&graced_radar(grace));
+    assert_eq!(
+        labels("5"),
+        ["-2", "0", "2", "4", "6", "8", "10", "12", "14", "16", "18"]
+    );
+    assert_eq!(labels(r#""20%""#), ["4", "6", "8", "10", "12", "14"]);
+    assert_eq!(
+        labels(r#""50%""#),
+        ["2", "4", "6", "8", "10", "12", "14", "16"]
+    );
+    // A numeric grace places the data exactly like the equivalent hard bounds.
+    let bounded = render(
+        r#"{"type":"radar","data":{"labels":["a","b","c","d","e"],
+        "datasets":[{"data":[12,7,3,5,9]}]},"options":{"scales":{"r":{"min":-2,"max":18}}}}"#,
+    );
+    assert_eq!(
+        first_series_vertex(&graced_radar("5")).expect("graced series path"),
+        first_series_vertex(&bounded).expect("bounded series path")
+    );
+}
+
+#[test]
+fn a_negative_radial_grace_keeps_the_data_inside_the_scale() {
+    // Chart.js 4.6.2: data 3..12, grace -3 → ticks 0..9 by 1, but the scale still ends at
+    // the data maximum 12 (`_setMinAndMaxByKey` only widens), so 12 sits on the outer edge.
+    let svg = graced_radar("-3");
+    assert_eq!(
+        tick_labels(&svg),
+        ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
+    );
+    let bounded = render(
+        r#"{"type":"radar","data":{"labels":["a","b","c","d","e"],
+        "datasets":[{"data":[12,7,3,5,9]}]},"options":{"scales":{"r":{"min":0,"max":12}}}}"#,
+    );
+    assert_eq!(
+        first_series_vertex(&svg).expect("graced series path"),
+        first_series_vertex(&bounded).expect("bounded series path")
+    );
+}
+
+#[test]
+fn radial_grace_leaves_a_hard_bound_and_a_zero_begin_alone() {
+    // `min` / `max` keep their side; beginAtZero keeps a zero bottom.
+    let with_bounds = |scale: &str| {
+        render(&format!(
+            r#"{{"type":"radar","data":{{"labels":["a","b","c"],
+            "datasets":[{{"data":[0,6,10]}}]}},"options":{{"scales":{{"r":{scale}}}}}}}"#
+        ))
+    };
+    assert_eq!(
+        with_bounds(r#"{"max":10,"grace":4}"#),
+        with_bounds(r#"{"min":-4,"max":10}"#)
+    );
+    assert_eq!(
+        with_bounds(r#"{"beginAtZero":true,"grace":4}"#),
+        with_bounds(r#"{"min":0,"max":14}"#)
+    );
+}
+
+#[test]
+fn a_radial_grace_of_the_wrong_type_is_a_strict_error_and_ignored_otherwise() {
+    let spec = |grace: &str| {
+        format!(
+            r#"{{"type":"radar","data":{{"labels":["a","b","c"],"datasets":[{{"data":[3,7,12]}}]}},
+            "options":{{"scales":{{"r":{{"grace":{grace}}}}}}}}}"#
+        )
+    };
+    let plain = render(
+        r#"{"type":"radar","data":{"labels":["a","b","c"],"datasets":[{"data":[3,7,12]}]}}"#,
+    );
+    for bad in ["true", r#""wide""#] {
+        assert!(
+            chartjs::parse(&spec(bad), true).is_err(),
+            "strict accepted {bad}"
+        );
+        assert_eq!(
+            render(&spec(bad)),
+            plain,
+            "lenient grace {bad} changed the chart"
+        );
+    }
+}

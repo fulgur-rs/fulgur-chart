@@ -2622,6 +2622,8 @@ pub struct RadialAxis {
     pub suggested_min: Option<f64>,
     pub suggested_max: Option<f64>,
     pub begin_at_zero: bool,
+    /// Chart.js `grace`: room added past the resolved range before ticks are built.
+    pub grace: Option<AxisGrace>,
 }
 
 /// Look of the grid rings or angle lines.
@@ -4468,6 +4470,7 @@ mod radial_axis_tests {
             suggested_min: Some(-5.0),
             suggested_max: Some(120.0),
             begin_at_zero: true,
+            grace: None,
         };
         assert_eq!(a.min, Some(0.0));
         assert_eq!(a.max, Some(100.0));
