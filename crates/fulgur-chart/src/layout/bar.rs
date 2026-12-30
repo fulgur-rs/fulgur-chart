@@ -2623,6 +2623,8 @@ fn lay_out_horizontal(
             let mut visual_sums = vec![(0.0_f64, 0.0_f64); stack_group_count];
             for (series_index, ser) in spec.series.iter().enumerate() {
                 let (xs, ticks, _) = scale_of(ser);
+                // Extra value scales are linear.
+                let is_log = is_log && ser.value_axis == 0;
                 let Some(&v) = ser.values.get(i) else {
                     continue;
                 };
@@ -2838,6 +2840,8 @@ fn lay_out_horizontal(
             // 同じレーンで重なる棒を後ろの dataset から描くため、先頭が手前になる。
             for (series_index, ser) in spec.series.iter().enumerate() {
                 let (xs, ticks, baseline_x) = scale_of(ser);
+                // Extra value scales are linear.
+                let is_log = is_log && ser.value_axis == 0;
                 if !is_bar(ser) {
                     continue;
                 }
@@ -2937,6 +2941,8 @@ fn lay_out_horizontal(
                     continue;
                 }
                 let (xs, ticks, baseline_x) = scale_of(ser);
+                // Extra value scales are linear.
+                let is_log = is_log && ser.value_axis == 0;
                 let sink = if paint_by_series {
                     &mut series_items[sidx]
                 } else {
@@ -3457,6 +3463,20 @@ mod geom_tests {
         let count = text_y(&scene, "count");
         let percent = text_y(&scene, "%");
         assert!((percent[0] - count[0] - 50.8).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_log_x_scale_keeps_negative_bars_of_a_linear_extra_scale() {
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let spec = chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["A","B"],"datasets":[{"data":[10,100]},
+                {"data":[-5,5],"xAxisID":"x2"}]},
+              "options":{"indexAxis":"y","scales":{"x":{"type":"logarithmic"},"x2":{"position":"top"}}}}"#,
+            true,
+        )
+        .unwrap();
+        let layout = super::horizontal_bar_layout(&spec, &m);
+        assert_eq!(layout.bars.iter().filter(|bar| bar.series == 1).count(), 2);
     }
 
     #[test]

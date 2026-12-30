@@ -5452,6 +5452,14 @@ fn parse_chart(
     } else {
         y_time.as_ref().map(|time| ("options.scales.y", time))
     };
+    // Whether dataset `i` is drawn on the first value scale, the only one that can be
+    // temporal.
+    let on_primary_value_scale = |i: usize| {
+        horizontal_values.as_ref().map_or_else(
+            || value_scales.dataset_axes.get(i).copied().unwrap_or(0) == 0,
+            |scales| scales.dataset_axes.get(i).copied().unwrap_or(0) == 0,
+        )
+    };
     let dataset_count = raw.data.datasets.len();
     // Chart.js sorts bar datasets by `order` too: slots, stacking and the legend follow it.
     let sorts_by_order = is_mixed || matches!(kind, ChartKind::Bar { .. });
@@ -5504,9 +5512,7 @@ fn parse_chart(
                         objects,
                         xs,
                         categories.len(),
-                        value_axis_time.filter(|_| {
-                            value_scales.dataset_axes.get(i).copied().unwrap_or(0) == 0
-                        }),
+                        value_axis_time.filter(|_| on_primary_value_scale(i)),
                         value_axis,
                         i,
                     )?),
@@ -5584,9 +5590,7 @@ fn parse_chart(
                     // Only the primary value scale can be temporal; extra scales parse
                     // plain numbers.
                     let (mut values, starts) = ds.data.into_values_with_starts(
-                        value_axis_time.filter(|_| {
-                            value_scales.dataset_axes.get(i).copied().unwrap_or(0) == 0
-                        }),
+                        value_axis_time.filter(|_| on_primary_value_scale(i)),
                         i,
                     )?;
                     if has_category_points || has_object_data {
@@ -11858,6 +11862,16 @@ mod tests {
             spec.series.iter().map(|s| s.value_axis).collect::<Vec<_>>(),
             [0, 1, 2]
         );
+
+        // Only `x` parses dates: an `x2` dataset keeps its plain numbers.
+        let spec = parse(
+            r#"{"type":"bar","data":{"labels":["A"],"datasets":[{"data":["2024-01-02"]},
+                {"data":[1.5],"xAxisID":"x2"}]},
+              "options":{"indexAxis":"y","scales":{"x":{"type":"time"},"x2":{}}}}"#,
+            false,
+        )
+        .unwrap();
+        assert_eq!(spec.series[1].values, [1.5]);
 
         // A scale a dataset names without declaring it: strict refuses it, lenient
         // draws the dataset on `x`.
