@@ -4248,14 +4248,14 @@
           "minimum": 0
         },
         "mirror": {
-          "description": "Draw the tick labels of a vertical axis inside the chart area (default false).",
+          "description": "Draw the tick labels inside the chart area, past the axis line (default false);\nthey then take no room beside the plot.",
           "type": [
             "boolean",
             "null"
           ]
         },
         "crossAlign": {
-          "description": "How the tick labels of a vertical axis line up across their band (default `near`).",
+          "description": "How the tick labels line up across their band (default `near`). On an x axis it\nmoves flat labels only.",
           "anyOf": [
             {
               "$ref": "#/$defs/TickCrossAlignSpec"
