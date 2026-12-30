@@ -505,6 +505,13 @@ pub struct BarGeometryOptions {
     pub ungrouped: bool,
     /// Chart.js `skipNull`: per category, slots skip datasets without a value there.
     pub skip_null: bool,
+    /// Chart.js `borderWidth` of the bars (default 0), drawn inside each bar on the edges
+    /// `borderSkipped` leaves.
+    pub border_width: f64,
+    /// Chart.js `inflateAmount` resolved: `"auto"` is 0.33 px when the bar fills its whole
+    /// slot ratio (`barThickness` set, pixels or `"flex"`, or
+    /// `categoryPercentage * barPercentage == 1`).
+    pub inflate_amount: f64,
 }
 
 /// A chartjs-chart-financial dataset (`candlestick` / `ohlc`), drawn over the floating
