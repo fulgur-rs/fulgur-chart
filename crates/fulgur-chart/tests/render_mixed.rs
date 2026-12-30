@@ -780,3 +780,55 @@ fn stack_fill_in_a_bar_chart_keeps_a_straight_lower_edge() {
     let expected = format!("M {} L {} Z", top.join(" L "), bottom.join(" L "));
     assert_eq!(fill_path(&svg, "#ff0000"), expected);
 }
+
+/// A scatter chart led by a line dataset, with `extra` JSON appended to its root object.
+fn line_led_scatter(extra: &str) -> String {
+    format!(
+        r##"{{"type":"scatter","data":{{"labels":["a","b","c","d"],"datasets":[
+        {{"label":"L","type":"line","data":[{{"x":1,"y":2}},{{"x":3,"y":5}},{{"x":6,"y":3}}]}},
+        {{"label":"S","data":[{{"x":2,"y":4}},{{"x":5,"y":1}}]}}]}}{extra}}}"##
+    )
+}
+
+#[test]
+fn a_scatter_chart_led_by_a_line_dataset_draws_like_a_line_chart() {
+    // Chart.js `mergeScaleConfig`: the first dataset's defaults win, so a line leading a
+    // scatter / bubble chart makes `x` a category scale, as on a line chart.
+    let scatter = line_led_scatter("");
+    let line = scatter
+        .replace(r#""type":"scatter""#, r#""type":"line""#)
+        .replace(r#"{"label":"S","#, r#"{"label":"S","type":"scatter","#);
+    let svg = render(&scatter);
+    assert!(
+        svg.contains(">a</text>") && svg.contains(">d</text>"),
+        "category x"
+    );
+    assert_eq!(svg, render(&line));
+    let bubble = scatter.replace(r#""type":"scatter""#, r#""type":"bubble""#);
+    let bubble_line = line.replace(r#""type":"scatter","#, r#""type":"bubble","#);
+    assert_eq!(render(&bubble), render(&bubble_line));
+    // `xAxisID: "x"` names the same scale; a category `x` keeps the category.
+    let same_id = scatter.replace(r#""type":"line","#, r#""type":"line","xAxisID":"x","#);
+    assert_eq!(render(&same_id), svg);
+    let category = line_led_scatter(r#","options":{"scales":{"x":{"type":"category"}}}"#);
+    assert!(render(&category).contains(">a</text>"));
+}
+
+#[test]
+fn a_configured_x_keeps_a_line_led_scatter_chart_linear() {
+    // A configured `x` takes the scatter chart's linear default before the datasets'
+    // defaults are merged in, whatever else it sets.
+    for scales in [
+        r#"{"x":{"type":"linear"}}"#,
+        r##"{"x":{"grid":{"color":"#ff0000"}}}"##,
+    ] {
+        let svg = render(&line_led_scatter(&format!(
+            r#","options":{{"scales":{scales}}}"#
+        )));
+        assert!(
+            svg.contains(">6.0</text>"),
+            "linear x ticks reach 6: {scales}"
+        );
+        assert!(!svg.contains(">a</text>"), "no category labels: {scales}");
+    }
+}
