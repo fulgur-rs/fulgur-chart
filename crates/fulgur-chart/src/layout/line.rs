@@ -1,5 +1,7 @@
 //! line / area チャート。共有フレーム(common)の上に折れ線・面・マーカーを重ねる。
 
+use super::chartjs_spline::CapArea;
+use super::common::Frame;
 use super::{common, monotone::monotone_path};
 use crate::ir::{AreaFillTarget, ChartKind, ChartSpec, LineInterpolation, StepMode};
 use crate::num::fmt_num;
@@ -238,8 +240,8 @@ struct AreaFillStyle {
     above: crate::ir::Color,
     below: crate::ir::Color,
     preserve_singleton: bool,
-    plot_top: f64,
-    plot_bottom: f64,
+    /// Where `capBezierPoints` keeps tension curves.
+    cap_area: CapArea,
 }
 
 const AREA_CURVE_SAMPLES: usize = 16;
@@ -783,8 +785,12 @@ pub(crate) fn chartjs_area_fill_primitives(
         above,
         below,
         preserve_singleton,
-        plot_top: frame.plot_top,
-        plot_bottom: frame.plot_bottom,
+        cap_area: CapArea::new(
+            frame.plot_left,
+            frame.plot_right,
+            frame.plot_top,
+            frame.plot_bottom,
+        ),
     };
     let dataset_target_shapes = dataset_target_segments.map(|(segments, _)| {
         segments
@@ -799,8 +805,7 @@ pub(crate) fn chartjs_area_fill_primitives(
                     style.target_interpolation,
                     style.target_step,
                     style.step_transposed,
-                    style.plot_top,
-                    style.plot_bottom,
+                    style.cap_area,
                     style.target_path,
                 )))
             })
@@ -826,8 +831,7 @@ pub(crate) fn chartjs_area_fill_primitives(
                 style.source_interpolation,
                 style.source_step,
                 style.step_transposed,
-                style.plot_top,
-                style.plot_bottom,
+                style.cap_area,
                 style.source_path,
             ));
             if let Some((min_x, max_x)) = source_shape.bounds {
@@ -1174,8 +1178,7 @@ fn emit_area_run(
         style.source_interpolation,
         style.source_step,
         style.step_transposed,
-        style.plot_top,
-        style.plot_bottom,
+        style.cap_area,
         style.source_path,
     );
     let target_shape = area_line_points(
@@ -1183,8 +1186,7 @@ fn emit_area_run(
         style.target_interpolation,
         style.target_step,
         style.step_transposed,
-        style.plot_top,
-        style.plot_bottom,
+        style.cap_area,
         style.target_path,
     );
     if style.above == style.below {
@@ -1216,8 +1218,7 @@ fn area_line_points(
     interpolation: LineInterpolation,
     step_mode: Option<StepMode>,
     step_transposed: bool,
-    plot_top: f64,
-    plot_bottom: f64,
+    cap_area: CapArea,
     path: AreaLinePath,
 ) -> Vec<AreaPoint> {
     if let Some(mode) = step_mode {
@@ -1239,9 +1240,7 @@ fn area_line_points(
                 shape
             }
         },
-        LineInterpolation::CatmullRom { tension } => {
-            catmull_rom_samples(points, tension, plot_top, plot_bottom)
-        }
+        LineInterpolation::CatmullRom { tension } => spline_samples(points, tension, cap_area),
         LineInterpolation::Monotone => {
             super::monotone::monotone_samples(points, AREA_CURVE_SAMPLES)
         }
@@ -1249,46 +1248,19 @@ fn area_line_points(
     }
 }
 
-fn catmull_rom_samples(
-    points: &[AreaPoint],
-    tension: f64,
-    min_y: f64,
-    max_y: f64,
-) -> Vec<AreaPoint> {
-    // FCHART-47: 反転した plot 境界でも clamp が panic しないよう正規化する。
-    let (min_y, max_y) = (min_y.min(max_y), min_y.max(max_y));
+fn spline_samples(points: &[AreaPoint], tension: f64, cap_area: CapArea) -> Vec<AreaPoint> {
     if points.len() < 2 {
         return points.to_vec();
     }
     let mut sampled = vec![points[0]];
-    for index in 0..points.len() - 1 {
-        let p0 = points[index.saturating_sub(1)];
-        let p1 = points[index];
-        let p2 = points[index + 1];
-        let p3 = points[(index + 2).min(points.len() - 1)];
-        // Chart.js `capBezierPoints` keeps the control points inside the chart area only
-        // between two points that are themselves inside it (a clipped dataset can leave it).
-        let cap = |y: f64| {
-            if in_cap_range(p1.1, min_y, max_y) && in_cap_range(p2.1, min_y, max_y) {
-                y.clamp(min_y, max_y)
-            } else {
-                y
-            }
-        };
-        let cp1 = (
-            p1.0 + (p2.0 - p0.0) / 6.0 * tension,
-            cap(p1.1 + (p2.1 - p0.1) / 6.0 * tension),
-        );
-        let cp2 = (
-            p2.0 - (p3.0 - p1.0) / 6.0 * tension,
-            cap(p2.1 - (p3.1 - p1.1) / 6.0 * tension),
-        );
+    let controls = super::chartjs_spline::spline_controls(points, tension, Some(cap_area));
+    for (index, &(cp1, cp2)) in controls.iter().enumerate() {
         for step in 1..=AREA_CURVE_SAMPLES {
             sampled.push(cubic_point(
-                p1,
+                points[index],
                 cp1,
                 cp2,
-                p2,
+                points[index + 1],
                 step as f64 / AREA_CURVE_SAMPLES as f64,
             ));
         }
@@ -2024,7 +1996,7 @@ pub(crate) fn build_checked_with_limits(
                     }
                     crate::ir::LineInterpolation::CatmullRom { tension } => {
                         items.push(Prim::StyledPath {
-                            d: catmull_rom_path(&xy, tension, frame.plot_top, frame.plot_bottom),
+                            d: spline_path(&xy, tension, &frame),
                             stroke: ser.stroke_at(0),
                             stroke_width: ser.stroke_width,
                             dash: border_dash.to_vec(),
@@ -2068,7 +2040,7 @@ pub(crate) fn build_checked_with_limits(
                     });
                 }
                 crate::ir::LineInterpolation::CatmullRom { tension } => {
-                    let d = catmull_rom_path(&xy, tension, frame.plot_top, frame.plot_bottom);
+                    let d = spline_path(&xy, tension, &frame);
                     items.push(Prim::Path {
                         d,
                         fill: None,
@@ -2540,55 +2512,18 @@ fn chartjs_line_width(series: &crate::ir::Series) -> f64 {
         .max(0.0)
 }
 
-/// Chart.js `_isPointInArea` on the value axis (half a pixel of slack).
-fn in_cap_range(y: f64, min_y: f64, max_y: f64) -> bool {
-    y > min_y - 0.5 && y < max_y + 0.5
-}
-
-/// Catmull-Rom スプラインを 3 次ベジエの SVG path data へ変換する。
-/// 端点は自身を複製して扱う。`pts.len() >= 2` を前提とする。
-fn catmull_rom_path(pts: &[(f64, f64)], tension: f64, min_y: f64, max_y: f64) -> String {
-    // 極小キャンバスでは plot_top > plot_bottom になり得る。f64::clamp は
-    // min > max で panic するため境界を正規化する(FCHART-47)。
-    let (min_y, max_y) = (min_y.min(max_y), min_y.max(max_y));
-    let k = pts.len();
-    let mut d = String::new();
-    write!(d, "M {} {} ", fmt_num(pts[0].0), fmt_num(pts[0].1)).unwrap();
-    for i in 0..k - 1 {
-        let p0 = pts[i.saturating_sub(1)];
-        let p1 = pts[i];
-        let p2 = pts[i + 1];
-        let p3 = pts[(i + 2).min(k - 1)];
-        // Chart.js `capBezierPoints` keeps the control points inside the chart area only
-        // between two points that are themselves inside it (a clipped dataset can leave it).
-        let cap = |y: f64| {
-            if in_cap_range(p1.1, min_y, max_y) && in_cap_range(p2.1, min_y, max_y) {
-                y.clamp(min_y, max_y)
-            } else {
-                y
-            }
-        };
-        let cp1 = (
-            p1.0 + (p2.0 - p0.0) / 6.0 * tension,
-            cap(p1.1 + (p2.1 - p0.1) / 6.0 * tension),
-        );
-        let cp2 = (
-            p2.0 - (p3.0 - p1.0) / 6.0 * tension,
-            cap(p2.1 - (p3.1 - p1.1) / 6.0 * tension),
-        );
-        write!(
-            d,
-            "C {} {} {} {} {} {} ",
-            fmt_num(cp1.0),
-            fmt_num(cp1.1),
-            fmt_num(cp2.0),
-            fmt_num(cp2.1),
-            fmt_num(p2.0),
-            fmt_num(p2.1)
-        )
-        .unwrap();
-    }
-    d
+/// A Chart.js `tension` curve, its control points capped to the plot area.
+fn spline_path(xy: &[(f64, f64)], tension: f64, frame: &Frame) -> String {
+    super::chartjs_spline::spline_path(
+        xy,
+        tension,
+        Some(CapArea::new(
+            frame.plot_left,
+            frame.plot_right,
+            frame.plot_top,
+            frame.plot_bottom,
+        )),
+    )
 }
 
 #[cfg(test)]
