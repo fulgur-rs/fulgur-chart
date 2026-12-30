@@ -3175,13 +3175,34 @@ fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     T::deserialize(deserializer).map(Some)
 }
 
-/// Adds the members that set the defaults of position axes to a `config`: all axes, those
-/// of a channel or a side, and those of a kind of scale.
+/// `Mean of price`, `MEAN(price)` or `price`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlFieldTitle {
+    Verbal,
+    Functional,
+    Plain,
+}
+
+/// Adds the members that every `config` takes: how default titles name the fields, and the
+/// defaults of position axes (all axes, those of a channel or a side, and those of a kind
+/// of scale).
 macro_rules! config_with_axes {
     ($(#[$meta:meta])* pub struct $name:ident { $($members:tt)* }) => {
         $(#[$meta])*
         pub struct $name {
             $($members)*
+            /// The default title of counts, "Count of Records" if absent.
+            #[serde(
+                rename = "countTitle",
+                default,
+                deserialize_with = "present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            pub count_title: Option<Option<String>>,
+            /// How the default titles name fields.
+            #[serde(rename = "fieldTitle", skip_serializing_if = "Option::is_none")]
+            pub field_title: Option<VlFieldTitle>,
             #[serde(skip_serializing_if = "Option::is_none")]
             pub axis: Option<Box<VlAxisConfig>>,
             #[serde(rename = "axisBand", skip_serializing_if = "Option::is_none")]

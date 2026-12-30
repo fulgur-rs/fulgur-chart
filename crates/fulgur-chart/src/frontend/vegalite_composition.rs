@@ -3397,6 +3397,7 @@ struct SharedNumericScale {
     nice: bool,
     bin_step: Option<f64>,
     bins: Option<(f64, f64)>,
+    given_step: Option<f64>,
 }
 
 /// Merge the default scale properties of the views sharing a numeric scale as Vega-Lite
@@ -3425,12 +3426,21 @@ fn shared_numeric_scale(
                 set: super::vegalite::scale::merge(&first.set, &scale.set),
                 zero: first.zero,
                 nice: first.nice || scale.nice,
-                bin_step: first.bin_step.or(scale.bin_step),
+                // The first view with bins decides on them.
+                given_step: match first.bin_step {
+                    Some(_) => None,
+                    None => first.given_step.or(scale.given_step),
+                },
+                bin_step: match first.given_step {
+                    Some(_) => None,
+                    None => first.bin_step.or(scale.bin_step),
+                },
                 bins: match (first.bins, scale.bins) {
                     // The parts of a facet each know the bins of their own records.
                     (Some(bins), Some(other)) if first.bin_step == scale.bin_step => {
                         Some((bins.0.min(other.0), bins.1.max(other.1)))
                     }
+                    (None, _) if first.given_step.is_some() => None,
                     (bins, other) => bins.or(other),
                 },
             }),
@@ -3466,6 +3476,7 @@ fn numeric_scale(
         nice: vega.nice,
         bin_step: axis.ticks.step_size,
         bins: vega.bins,
+        given_step: vega.given_step,
     })
 }
 
@@ -3493,9 +3504,12 @@ fn set_numeric_scale(
                 axis.ticks.step_size = scale.bin_step;
                 if let Some(vega) = axis.ticks.vega.as_mut() {
                     vega.bins = scale.bins;
+                    vega.given_step = scale.given_step;
                 }
-                if scale.bin_step.is_some()
-                    && scale.set.curve() != crate::ir::VegaScaleCurve::Linear
+                let curve = scale.set.curve();
+                let is_log = matches!(curve, crate::ir::VegaScaleCurve::Log { .. });
+                if scale.bin_step.is_some() && curve != crate::ir::VegaScaleCurve::Linear
+                    || is_log && scale.given_step.is_some()
                 {
                     return Err(format!(
                         "{}.encoding.{channel}.scale.type is not supported on a binned channel yet",
@@ -3878,7 +3892,12 @@ fn expand_node(
         if let Some(encoding) = encoding {
             effective_object.insert("encoding".into(), encoding);
         }
-        let legends = LegendContext::capture(&effective, &Default::default());
+        let legends = LegendContext::capture(
+            &effective,
+            &Default::default(),
+            &color_time_keys.titles,
+            Some(color_time_keys),
+        );
         super::vegalite::detail::reject_composed_detail(&effective)?;
         super::vegalite::stroke_dash::reject_composed_line_stroke(&effective)?;
         super::vegalite::shape::reject_composed_shape(&effective)?;

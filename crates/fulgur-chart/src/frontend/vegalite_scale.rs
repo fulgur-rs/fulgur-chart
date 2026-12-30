@@ -106,6 +106,10 @@ struct ChannelDefaults {
     keeps_zero: bool,
     /// The ends of the bins that `bin` cut the data into. A part of a facet may lack some.
     bins: Option<(f64, f64)>,
+    /// The size of bins that came with the data.
+    given_step: Option<f64>,
+    /// Whether the channel only has the start of such bins.
+    starts_of_bins: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -221,6 +225,13 @@ impl PositionScales {
                 continue;
             };
             sides.given = true;
+            sides.given_step = super::bin::take_given_step(channel);
+            sides.starts_of_bins = !ranged && channel.get("bin").is_some_and(|bin| bin == "binned");
+            if sides.starts_of_bins && sides.given_step.is_some() && scales.fills_bands {
+                return Err(format!(
+                    "encoding.{name}.bin with binned: true needs encoding.{name}2 on bar and rect marks"
+                ));
+            }
             sides.keeps_zero = fills && !ranged;
             // Vega cannot sort the domain of a continuous scale, so Vega-Lite turns it.
             if is_continuous(channel)
@@ -262,6 +273,12 @@ impl PositionScales {
             let axis = position_axis(spec, channel);
             if let Some(vega) = axis.ticks.vega.as_mut() {
                 vega.from_zero = numeric && self.stacked == Some(channel);
+                vega.given_step = defaults.given_step;
+                if numeric && defaults.starts_of_bins {
+                    // Vega-Lite neither rounds the domain of bins nor extends it to zero.
+                    vega.nice = false;
+                    axis.begin_at_zero = false;
+                }
                 // Vega has ticks at the bins only, however far a scale reaches.
                 if vega.binned && axis.ticks.step_size.is_some() && vega.bins.is_none() {
                     if let Some((low, high)) = defaults.bins {
@@ -379,7 +396,10 @@ impl PositionScales {
                 scale.domain.is_some() || scale.domain_min.is_some() || scale.domain_max.is_some();
             // The bins of a binned channel take the place of its data.
             let bins = axis.min.zip(axis.max).filter(|_| scale.domain.is_none());
-            if scale.curve() != VegaScaleCurve::Linear && (vega.binned || bins.is_some()) {
+            let is_log = matches!(scale.curve(), VegaScaleCurve::Log { .. });
+            if scale.curve() != VegaScaleCurve::Linear && (vega.binned || bins.is_some())
+                || is_log && vega.given_step.is_some()
+            {
                 return Err(format!(
                     "encoding.{channel}.scale.type is not supported on a binned channel yet"
                 ));
