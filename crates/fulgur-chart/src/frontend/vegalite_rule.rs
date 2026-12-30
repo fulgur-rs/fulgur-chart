@@ -162,6 +162,30 @@ pub(super) fn parse_rule_spec(
         && x_field.is_some()
         && y_kind == Some(PositionKind::Quantitative);
     check_bar_orient(mark, has_x2, has_y2, x_baseline, y_baseline)?;
+    // A rule with both positions and no range runs along its orientation, from the baseline
+    // of a number or the start of any other axis.
+    let base = |baseline: bool| baseline.then_some(VegaRulePosition::Baseline);
+    let (mut x_from, mut y_from) = (base(x_baseline), base(y_baseline));
+    if mark_name == "rule"
+        && !has_x2
+        && !has_y2
+        && let (Some(x_kind), Some(y_kind)) = (x_kind, y_kind)
+    {
+        let numeric = |kind| kind == PositionKind::Quantitative;
+        let vertical = rule_is_vertical(mark, encoding, x_kind, y_kind)?;
+        if vertical != Some(false) {
+            // Categories run downwards.
+            let start = if y_kind == PositionKind::Category {
+                VegaRulePosition::FullAxisStart
+            } else {
+                VegaRulePosition::FullAxisEnd
+            };
+            y_from = base(numeric(y_kind)).or(Some(start));
+        }
+        if vertical != Some(true) {
+            x_from = base(numeric(x_kind)).or(Some(VegaRulePosition::FullAxisStart));
+        }
+    }
 
     let mut x_categories = CategoryDomain::default();
     let mut y_categories = CategoryDomain::default();
@@ -252,10 +276,8 @@ pub(super) fn parse_rule_spec(
                         index,
                         "x2",
                     )?
-                } else if x_baseline {
-                    VegaRulePosition::Quantitative(0.0)
                 } else {
-                    x1
+                    x_from.unwrap_or(x1)
                 };
                 let y2 = if let Some(field) = y2_field.as_deref() {
                     position(
@@ -266,10 +288,8 @@ pub(super) fn parse_rule_spec(
                         index,
                         "y2",
                     )?
-                } else if y_baseline {
-                    VegaRulePosition::Quantitative(0.0)
                 } else {
-                    y1
+                    y_from.unwrap_or(y1)
                 };
                 (x1, y1, x2, y2)
             }
@@ -587,6 +607,7 @@ pub(super) fn parse_rule_spec(
         height,
         size_mode: SizeMode::Canvas,
         view_frame: None,
+        clip_marks: false,
         data_labels: false,
         theme,
         decimation: Decimation::default(),
@@ -637,6 +658,36 @@ pub(super) fn ranged_stacked_channel(
     } else {
         Ok(None)
     }
+}
+
+/// Vega-Lite's `orient` of a rule with both positions and no range. `None` where neither
+/// direction fits: Vega-Lite then runs it along both.
+fn rule_is_vertical(
+    mark: Option<&Map<String, Value>>,
+    encoding: &Map<String, Value>,
+    x: PositionKind,
+    y: PositionKind,
+) -> Result<Option<bool>, String> {
+    let measure =
+        |channel, kind| kind == PositionKind::Quantitative && !is_binned(encoding, channel);
+    let (x_measure, y_measure) = (measure("x", x), measure("y", y));
+    let specified = match mark
+        .and_then(|mark| mark.get("orient"))
+        .filter(|orient| !orient.is_null())
+        .map(Value::as_str)
+    {
+        None => None,
+        Some(Some("vertical")) => Some(true),
+        Some(Some("horizontal")) => Some(false),
+        Some(_) => return Err("mark.orient must be \"horizontal\" or \"vertical\"".into()),
+    };
+    let temporal = |kind| kind == PositionKind::Temporal;
+    Ok(specified.or(match (x_measure, y_measure) {
+        (_, true) => Some(true),
+        (true, false) => Some(false),
+        (false, false) if temporal(x) == temporal(y) => None,
+        (false, false) => Some(temporal(x)),
+    }))
 }
 
 /// A ranged bar's `mark.orient` must match the orientation its channels imply:
@@ -751,6 +802,7 @@ fn check_unknown_keys(top: &Map<String, Value>) -> Result<(), String> {
             "strokeWidth",
             "strokeDash",
             "clip",
+            "orient",
         ],
         Some("bar") => &["type", "color", "opacity", "clip", "orient"],
         Some("rect") => &["type", "color", "opacity", "clip"],

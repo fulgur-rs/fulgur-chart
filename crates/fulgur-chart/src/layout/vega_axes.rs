@@ -25,6 +25,8 @@ use std::collections::HashMap;
 pub(super) const PIXEL_SHIFT: f64 = 0.5;
 /// `config.axisBand.tickOffset`: undoes that shift on band scales.
 const BAND_TICK_OFFSET: f64 = -0.5;
+/// Vega's line height is the font size and this much more.
+const TITLE_LINE_GAP: f64 = 2.0;
 /// `labelFlush: true`.
 const DEFAULT_FLUSH: f64 = 1.0;
 
@@ -113,6 +115,7 @@ impl AxisScale {
                 max: 0.0,
                 step: 0.0,
                 ticks: ticks.iter().map(|tick| tick.unix_millis as f64).collect(),
+                overflow: Default::default(),
             },
             minor: Vec::new(),
             temporal: ticks,
@@ -966,24 +969,41 @@ pub(crate) fn axis_body(axis: &ViewAxis<'_>, plot: PlotRect, m: &TextMeasurer) -
     let extent = extent.min(look.max_extent).max(look.min_extent);
     let mut farthest = extent;
     if let Some(title) = &parts.title {
-        let (text, bounds) = place_title(axis, title, extent, range, m, &point);
-        farthest = farthest.max(reach(bounds));
         let size = common::axis_title_font(axis.spec, title);
         let fill = title.color.unwrap_or(theme.text_color);
-        let (x, y) = text.baseline_point(size);
-        items.extend(shifted(vec![Prim::StyledText(Box::new(StyledText {
-            x,
-            y,
-            size,
-            anchor: text.anchor,
-            fill,
-            content: text.content,
-            rotate_deg: rotation(text.angle),
-            baseline: TextBaseline::Alphabetic,
-            font_family: title.font_family.clone(),
-            font_weight: title.font_weight.clone(),
-            font_style: title.font_style.clone(),
-        }))]));
+        let mut lines = Vec::new();
+        let (texts, bounds) = place_title(axis, title, extent, range, m, &point);
+        farthest = farthest.max(reach(bounds));
+        let several = texts.len() > 1;
+        let mut block = Vec::with_capacity(texts.len());
+        for text in texts {
+            let (x, y) = text.baseline_point(size);
+            block.push(Prim::StyledText(Box::new(StyledText {
+                x,
+                y,
+                size,
+                anchor: text.anchor,
+                fill,
+                content: text.content,
+                rotate_deg: rotation(text.angle),
+                baseline: TextBaseline::Alphabetic,
+                font_family: title.font_family.clone(),
+                font_weight: title.font_weight.clone(),
+                font_style: title.font_style.clone(),
+            })));
+        }
+        // The lines of a title take the room of one box.
+        if several {
+            lines.push(Prim::Group {
+                translate_x: 0.0,
+                translate_y: 0.0,
+                clip: None,
+                children: block,
+            });
+        } else {
+            lines.extend(block);
+        }
+        items.extend(shifted(lines));
     }
     AxisBody {
         items,
@@ -1144,12 +1164,15 @@ fn place_labels(
     let bounds: Vec<Bounds> = labels.iter().map(|label| label.bounds).collect();
     let mut shown = visible(&bounds, overlap, look.separation);
     if let Some(bound) = look.bound {
+        let position = axis.look().position;
         for (shown, label) in shown.iter_mut().zip(&bounds) {
             let (start, end) = if horizontal {
                 (label.left, label.right)
             } else {
                 (label.top, label.bottom)
             };
+            // Vega compares them before `position` moves the axis.
+            let range = (range.0 + position, range.1 + position);
             *shown &= start >= range.0 - bound && end <= range.1 + bound;
         }
     }
@@ -1259,7 +1282,7 @@ fn visible(boxes: &[Bounds], method: VegaLabelOverlap, separation: f64) -> Vec<b
     shown
 }
 
-/// Place the title of an axis whose labels reach `extent` from the axis line.
+/// Place the lines of the title of an axis whose labels reach `extent` from the axis line.
 fn place_title(
     axis: &ViewAxis<'_>,
     title: &AxisTitle,
@@ -1267,7 +1290,7 @@ fn place_title(
     range: (f64, f64),
     m: &TextMeasurer,
     point: &impl Fn(f64, f64) -> (f64, f64),
-) -> (PlacedText, Bounds) {
+) -> (Vec<PlacedText>, Bounds) {
     let look = axis.look();
     let look = &look.title;
     let horizontal = axis.horizontal;
@@ -1283,7 +1306,16 @@ fn place_title(
         AxisTitleAlign::Center => ((start + end) / 2.0, VegaTextAlign::Center),
         AxisTitleAlign::End => (end, VegaTextAlign::Right),
     };
-    let (mut x, mut y) = point(along, extent + look.padding);
+    let size = common::axis_title_font(axis.spec, title);
+    let line_height = size + TITLE_LINE_GAP;
+    let lines: Vec<&str> = title.text.split('\n').collect();
+    // The last line is the nearest one, except below the view.
+    let lead = if horizontal && !axis.opposite {
+        0.0
+    } else {
+        (lines.len() - 1) as f64 * line_height
+    };
+    let (mut x, mut y) = point(along, extent + look.padding + lead);
     let origin = point(range.0, 0.0);
     let (origin_x, origin_y) = if horizontal {
         origin
@@ -1306,20 +1338,36 @@ fn place_title(
     } else {
         TextBaseline::Bottom
     });
-    let size = common::axis_title_font(axis.spec, title);
     let limit = look.limit.unwrap_or(0.0);
-    let text = PlacedText {
-        x,
-        y,
-        anchor: anchor_of(look.align.unwrap_or(align)),
-        baseline,
-        angle,
-        content: super::vega_text::truncate_to(&title.text, limit, None, size, m),
+    let (sin, cos) = super::vega_frame::sin_cos(angle);
+    let anchor = anchor_of(look.align.unwrap_or(align));
+    let place = |(index, line): (usize, &&str)| {
+        let down = index as f64 * line_height;
+        PlacedText {
+            x: x - down * sin,
+            y: y + down * cos,
+            anchor,
+            baseline,
+            angle,
+            content: super::vega_text::truncate_to(line, limit, None, size, m),
+        }
     };
-    let width =
-        super::vega_frame::styled_width(&text.content, size, title.font_weight.as_deref(), m);
-    let bounds = text.bounds(size, width);
-    (text, bounds)
+    let texts: Vec<PlacedText> = lines.iter().enumerate().map(place).collect();
+    let weight = title.font_weight.as_deref();
+    let width = texts
+        .iter()
+        .map(|text| super::vega_frame::styled_width(&text.content, size, weight, m))
+        .fold(0.0, f64::max);
+    let height = size + (lines.len() - 1) as f64 * line_height;
+    let bounds = super::vega_frame::text_block_bounds(
+        (x, y),
+        size,
+        anchor,
+        baseline,
+        (width, height),
+        angle,
+    );
+    (texts, bounds)
 }
 
 #[cfg(test)]

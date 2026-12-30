@@ -464,6 +464,7 @@ pub(super) fn parse_text_spec(
         height,
         size_mode: SizeMode::Canvas,
         view_frame: None,
+        clip_marks: false,
         data_labels: false,
         theme,
         decimation: Decimation::default(),

@@ -17,7 +17,6 @@ const DEFAULT_OUTLIER_AREA: f64 = 30.0;
 struct PositionField {
     field: String,
     field_type: Option<String>,
-    scale_domain: Option<(f64, f64)>,
 }
 
 struct GroupBuilder {
@@ -163,9 +162,6 @@ fn parse_boxplot(
     validate_measurement_field(measurement, &records)?;
     if let Some(field) = category {
         validate_categorical_field(&field.field, &records)?;
-        if field.scale_domain.is_some() {
-            return Err("boxplot categorical position does not support scale.domain".into());
-        }
     }
     let expected_orient = match orient {
         VegaBoxPlotOrient::Horizontal => "horizontal",
@@ -181,7 +177,6 @@ fn parse_boxplot(
             ));
         }
     }
-    let hard_domain = measurement.scale_domain;
 
     let color = parse_color_channel(encoding)?;
     if let Some(field) = color.field.as_deref() {
@@ -400,8 +395,8 @@ fn parse_boxplot(
         display: false,
         ..AxisGrid::default()
     };
-    let value_axis = make_axis(hard_domain, value_axis_grid);
-    let category_axis = make_axis(None, category_axis_grid);
+    let value_axis = make_axis(value_axis_grid);
+    let category_axis = make_axis(category_axis_grid);
     let (x_axis, y_axis) = if orient == VegaBoxPlotOrient::Vertical {
         (category_axis, value_axis)
     } else {
@@ -429,6 +424,7 @@ fn parse_boxplot(
         height,
         size_mode: SizeMode::Canvas,
         view_frame: None,
+        clip_marks: false,
         data_labels: false,
         theme,
         decimation: Decimation::default(),
@@ -596,49 +592,7 @@ fn parse_position(
         .get("type")
         .and_then(Value::as_str)
         .map(str::to_string);
-    let scale_domain = match optional_value(object, "scale") {
-        None => None,
-        Some(Value::Object(scale)) => match optional_value(scale, "domain") {
-            None => None,
-            Some(domain) => {
-                let pair = domain
-                    .as_array()
-                    .filter(|pair| pair.len() == 2)
-                    .ok_or_else(|| {
-                        "boxplot scale.domain must contain exactly two numbers".to_string()
-                    })?;
-                let low = pair[0]
-                    .as_f64()
-                    .filter(|number| number.is_finite())
-                    .ok_or_else(|| {
-                        "boxplot scale.domain endpoints must be finite numbers".to_string()
-                    })?;
-                let high = pair[1]
-                    .as_f64()
-                    .filter(|number| number.is_finite())
-                    .ok_or_else(|| {
-                        "boxplot scale.domain endpoints must be finite numbers".to_string()
-                    })?;
-                if low >= high {
-                    return Err("boxplot scale.domain must be in ascending order".into());
-                }
-                if !(high - low).is_finite() {
-                    return Err("boxplot scale.domain span must be finite".into());
-                }
-                Some((low, high))
-            }
-        },
-        Some(_) => {
-            return Err(format!(
-                "boxplot encoding.{channel}.scale must be an object"
-            ));
-        }
-    };
-    Ok(Some(PositionField {
-        field,
-        field_type,
-        scale_domain,
-    }))
+    Ok(Some(PositionField { field, field_type }))
 }
 
 fn is_quantitative(field: &PositionField, records: &[&Map<String, Value>]) -> bool {
@@ -1109,11 +1063,11 @@ fn parse_optional_nonnegative(
         .transpose()
 }
 
-fn make_axis(domain: Option<(f64, f64)>, grid: AxisGrid) -> AxisSpec {
+fn make_axis(grid: AxisGrid) -> AxisSpec {
     AxisSpec {
         title: None,
-        min: domain.map(|(low, _)| low),
-        max: domain.map(|(_, high)| high),
+        min: None,
+        max: None,
         suggested_min: None,
         suggested_max: None,
         begin_at_zero: false,

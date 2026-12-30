@@ -1874,8 +1874,7 @@ fn colors_without_a_record_draw_no_bar() {
             .matches("<rect")
             .count()
     };
-    // `zero: false` keeps a bar of zero length for each of the three absent ones.
-    assert_eq!(rects("") + 3, rects(r#","scale":{"zero":false}"#));
+    assert_eq!(rects(""), rects(r#","scale":{"zero":false}"#));
 }
 
 #[test]
@@ -1886,14 +1885,13 @@ fn normalized_stacks_ignore_colors_without_a_record() {
 }
 
 #[test]
-fn absent_bars_keep_zero_in_a_domain_that_fits_the_data() {
+fn absent_bars_stay_absent_with_a_scale() {
     for scale in [r#"{"zero":false}"#, r#"{"zero":false,"domainMax":9}"#] {
         let spec = sparse_bar(&format!(r#","scale":{scale}"#));
-        assert_eq!(spec.series[1].values, [3.0, 0.0, 2.0], "{scale}");
+        assert_same_values(&spec.series[1].values, &[3.0, f64::NAN, 2.0]);
+        // The stacks keep zero in the domain.
+        assert!(spec.y_axis.ticks.vega.unwrap().from_zero, "{scale}");
     }
-    // A fixed domain does not depend on the bars.
-    let spec = sparse_bar(r#","scale":{"domain":[1,9]}"#);
-    assert_same_values(&spec.series[1].values, &[3.0, f64::NAN, 2.0]);
 }
 
 #[test]
@@ -5070,9 +5068,11 @@ fn vegalite_boxplot_rejects_nonfinite_statistical_results() {
 }
 
 #[test]
-fn vegalite_boxplot_schema_accepts_hard_domain_and_rejects_other_scale_extensions() {
+fn vegalite_boxplot_schema_accepts_position_scales() {
     let valid = r#"{"mark":"boxplot","data":{"values":[{"value":1}]},"encoding":{"y":{"field":"value","type":"quantitative","scale":{"domain":[0,10]}}}}"#;
-    let invalid = valid.replace("\"domain\":[0,10]", "\"zero\":true");
+    let zero = valid.replace("\"domain\":[0,10]", "\"zero\":true");
+    let invalid = valid.replace("\"domain\":[0,10]", "\"clamp\":true");
+    assert!(serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&zero).is_ok());
     assert!(serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(valid).is_ok());
     assert!(serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&invalid).is_err());
 }
@@ -5105,7 +5105,7 @@ fn vegalite_boxplot_rejects_unsupported_data_keys_in_both_modes() {
 
 #[test]
 fn vegalite_boxplot_treats_schema_null_options_as_omitted_in_both_modes() {
-    for scale in [serde_json::Value::Null, serde_json::json!({"domain": null})] {
+    for scale in [serde_json::json!({}), serde_json::json!({"domain": null})] {
         let spec = serde_json::json!({
             "mark": {
                 "type": "boxplot",

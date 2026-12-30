@@ -606,7 +606,7 @@ fn draw_bar_dataset(
 ) {
     let stacked = stack.as_ref().map(|stack| stack.ranges);
     let n = spec.categories.len().max(1);
-    let base_v = 0.0_f64.clamp(frame.ticks.min, frame.ticks.max);
+    let base_v = common::clip_base_value(0.0, &frame.ticks);
     let baseline_y = frame.ys.map(base_v);
 
     for i in 0..spec.categories.len() {
@@ -813,9 +813,7 @@ fn draw_line_dataset(
                 },
             )?);
         } else {
-            let baseline_y = frame
-                .ys
-                .map(0.0_f64.clamp(frame.ticks.min, frame.ticks.max));
+            let baseline_y = frame.ys.map(common::clip_base_value(0.0, &frame.ticks));
             for seg in &segments {
                 if seg.is_empty() {
                     continue;

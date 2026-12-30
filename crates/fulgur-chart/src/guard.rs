@@ -14,6 +14,7 @@
 
 use crate::ir::{ChartKind, ChartSpec, SeriesType, XPositions};
 use crate::num::fmt_num;
+use crate::scene::Prim;
 
 /// tiny-skia の AA scan converter に渡せる円・クリップ device 座標絶対値上限。
 ///
@@ -839,6 +840,58 @@ pub(crate) fn validate_axis_dashes(pieces: f64) -> Result<(), String> {
     Ok(())
 }
 
+/// Marks that `mark.clip` cuts off at the view may still be far longer than it: limit the
+/// dashes of the long ones. The canvas limits the others.
+pub(crate) fn validate_clipped_dashes(items: &[Prim], view: (f64, f64)) -> Result<(), String> {
+    let long = 4.0 * (view.0 + view.1);
+    let distance = |a: (f64, f64), b: (f64, f64)| (b.0 - a.0).hypot(b.1 - a.1);
+    let along = |points: &[(f64, f64)]| -> f64 {
+        points
+            .windows(2)
+            .map(|pair| distance(pair[0], pair[1]))
+            .sum()
+    };
+    let mut pieces = 0.0;
+    for item in items {
+        let (length, dash) = match item {
+            Prim::Line {
+                x1,
+                y1,
+                x2,
+                y2,
+                dash,
+                ..
+            } => (distance((*x1, *y1), (*x2, *y2)), dash),
+            Prim::StyledPolyline { points, dash, .. } => (along(points), dash),
+            Prim::StyledPath { d, dash, .. } if !dash.is_empty() => {
+                // Absolute coordinates: their polygon is at least as long as the curve.
+                let numbers: Vec<f64> = d
+                    .split(|c: char| c.is_ascii_uppercase() || c == ' ' || c == ',')
+                    .filter_map(|number| number.parse().ok())
+                    .collect();
+                let points: Vec<(f64, f64)> = numbers
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|&[x, y]| (x, y))
+                    .collect();
+                (along(&points), dash)
+            }
+            _ => continue,
+        };
+        let period: f64 = dash.iter().sum();
+        if length > long && period > 0.0 {
+            pieces += length / period * dash.len() as f64;
+        }
+    }
+    if pieces > MAX_STROKE_DASH_EXPANSION_ELEMENTS as f64 {
+        return Err(format!(
+            "the dash patterns of the marks outside of the view cut them into more than {MAX_STROKE_DASH_EXPANSION_ELEMENTS} pieces"
+        ));
+    }
+    Ok(())
+}
+
 fn vega_stroke_dash_expansion(spec: &ChartSpec) -> usize {
     match &spec.kind {
         ChartKind::ErrorMark(data) => error_mark_stroke_dash_expansion(data),
@@ -1379,7 +1432,8 @@ pub(crate) fn validate_vega_rule(spec: &ChartSpec, limits: &InputLimits) -> Resu
             let valid = match position {
                 crate::ir::VegaRulePosition::FullAxisStart
                 | crate::ir::VegaRulePosition::FullAxisCenter
-                | crate::ir::VegaRulePosition::FullAxisEnd => true,
+                | crate::ir::VegaRulePosition::FullAxisEnd
+                | crate::ir::VegaRulePosition::Baseline => true,
                 crate::ir::VegaRulePosition::Category(category) => category < categories.len(),
                 crate::ir::VegaRulePosition::Quantitative(value) => value.is_finite(),
                 crate::ir::VegaRulePosition::Temporal(value) => {

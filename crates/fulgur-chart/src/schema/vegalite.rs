@@ -1300,7 +1300,7 @@ pub struct VlChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
 }
 
 /// Position channel of a text mark: [`VlChannel`] plus an `axis`.
@@ -1330,7 +1330,7 @@ pub struct VlTextPositionChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
     /// The axis: `null` for none (see [`VlPositionAxis`]).
     #[serde(
         default,
@@ -1338,6 +1338,9 @@ pub struct VlTextPositionChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub axis: Option<Option<Box<VlPositionAxis>>>,
+    /// Quantitative position scale (see [`VlPositionScale`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale: Option<VlPositionScale>,
 }
 
 /// `encoding.<channel>.timeUnit`: a unit name such as `"yearmonth"`, `"month"` or
@@ -1531,7 +1534,7 @@ pub struct VlPositionCountChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
 }
 
 /// Field-less count on a temporal line / trail `y`, which also accepts `title`.
@@ -1603,7 +1606,7 @@ pub struct VlCategoricalAreaCountChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
 }
 
 /// A field channel that may carry an encoding-level aggregate.
@@ -1672,17 +1675,18 @@ pub struct VlPointMeasureChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
 }
 
-/// `encoding.<x|y>.scale` on a quantitative position channel: an explicit
-/// `domain` (which turns `zero` off, as in Vega-Lite), one-sided `domainMin` /
-/// `domainMax`, `zero`, and the default linear `type`.
+/// `encoding.<x|y>.scale` on a quantitative position channel: an explicit `domain`
+/// (which includes zero only if it says so, as in Vega-Lite), one-sided `domainMin` /
+/// `domainMax`, `zero`, `nice`, `padding` in pixels, `reverse`, and the default linear
+/// `type`.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlPositionScale {
-    /// `[min, max]`, increasing. Numbers are kept as JSON numbers so integers
-    /// round-trip as integers.
+    /// The first and last value; a decreasing domain turns the axis around. Numbers are
+    /// kept as JSON numbers so integers round-trip as integers.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub domain: Option<[serde_json::Number; 2]>,
     #[serde(rename = "domainMin", skip_serializing_if = "Option::is_none")]
@@ -1691,8 +1695,24 @@ pub struct VlPositionScale {
     pub domain_max: Option<serde_json::Number>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub zero: Option<bool>,
+    /// Round the domain outwards: a boolean, or for about how many ticks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nice: Option<VlScaleNice>,
+    /// Pixels that the domain leaves free at both ends.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<serde_json::Number>,
+    /// Run from the high end to the low one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reverse: Option<bool>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub scale_type: Option<VlLinearScaleType>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlScaleNice {
+    Flag(bool),
+    Count(serde_json::Number),
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2003,7 +2023,7 @@ pub struct VlLegend {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title_color: Option<String>,
     /// Positive; kept as a JSON number so integers round-trip as integers.
@@ -2574,6 +2594,9 @@ pub struct MarkBarObject {
     /// Interactive tooltip; accepted and ignored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tooltip: Option<serde_json::Value>,
+    /// Cut the marks off at the edges of the view.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clip: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2666,6 +2689,9 @@ pub struct MarkLineObject {
     /// Interactive tooltip; accepted and ignored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tooltip: Option<serde_json::Value>,
+    /// Cut the marks off at the edges of the view.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clip: Option<bool>,
 }
 
 // Schema-only type: the object variant is never built at runtime.
@@ -2713,6 +2739,9 @@ pub struct MarkTrailObject {
     /// Interactive tooltip; accepted and ignored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tooltip: Option<serde_json::Value>,
+    /// Cut the marks off at the edges of the view.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clip: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2772,6 +2801,9 @@ pub struct MarkCategoricalLineObject {
     /// Interactive tooltip; accepted and ignored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tooltip: Option<serde_json::Value>,
+    /// Cut the marks off at the edges of the view.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clip: Option<bool>,
 }
 
 // Schema-only type: the object variant is never built at runtime.
@@ -2848,6 +2880,9 @@ pub struct MarkPointObject {
     /// Interactive tooltip; accepted and ignored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tooltip: Option<serde_json::Value>,
+    /// Cut the marks off at the edges of the view.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clip: Option<bool>,
     /// Area of the symbol in square pixels, 30 by default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0.0, max = 100000000.0))]
@@ -2926,6 +2961,9 @@ pub struct MarkCircleObject {
     /// Interactive tooltip; accepted and ignored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tooltip: Option<serde_json::Value>,
+    /// Cut the marks off at the edges of the view.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clip: Option<bool>,
     /// Area of the symbol in square pixels, 30 by default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0.0, max = 100000000.0))]
@@ -3004,6 +3042,9 @@ pub struct MarkSquareObject {
     /// Interactive tooltip; accepted and ignored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tooltip: Option<serde_json::Value>,
+    /// Cut the marks off at the edges of the view.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clip: Option<bool>,
     /// Area of the symbol in square pixels, 30 by default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0.0, max = 100000000.0))]
@@ -3069,6 +3110,9 @@ pub struct MarkTextObject {
     /// Closes a truncated line (default "…").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ellipsis: Option<String>,
+    /// Cut the marks off at the edges of the view.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clip: Option<bool>,
 }
 
 /// A literal text-mark label: one string, or one line per array element.
@@ -3101,6 +3145,9 @@ pub struct MarkImageObject {
     pub width: f64,
     #[schemars(schema_with = "positive_image_dimension_schema")]
     pub height: f64,
+    /// Cut the marks off at the edges of the view.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clip: Option<bool>,
 }
 
 fn positive_image_dimension_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -3262,6 +3309,9 @@ pub struct MarkAreaObject {
     /// Interactive tooltip; accepted and ignored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tooltip: Option<serde_json::Value>,
+    /// Cut the marks off at the edges of the view.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clip: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -3471,6 +3521,9 @@ pub struct MarkRuleObject {
     pub stroke_dash: Option<Vec<f64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clip: Option<bool>,
+    /// Direction of a rule with both `x` and `y` and no range.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub orient: Option<VlErrorOrient>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -3630,7 +3683,7 @@ pub struct VlRangedAxisChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
     /// The axis: `null` for none (see [`VlPositionAxis`]).
     #[serde(
         default,
@@ -3638,6 +3691,9 @@ pub struct VlRangedAxisChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub axis: Option<Option<Box<VlPositionAxis>>>,
+    /// Quantitative position scale (see [`VlPositionScale`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale: Option<VlPositionScale>,
 }
 
 /// The other axis of a ranged bar / rect: a plain or binned field, or (for a
@@ -3671,7 +3727,7 @@ pub struct VlRangedMeasureChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
     /// The axis: `null` for none (see [`VlPositionAxis`]).
     #[serde(
         default,
@@ -3679,6 +3735,9 @@ pub struct VlRangedMeasureChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub axis: Option<Option<Box<VlPositionAxis>>>,
+    /// Quantitative position scale (see [`VlPositionScale`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale: Option<VlPositionScale>,
 }
 
 /// A field-less record count on a ranged bar's value axis (`{"aggregate": "count"}`).
@@ -3701,7 +3760,7 @@ pub struct VlRangedCountChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
     /// The axis: `null` for none (see [`VlPositionAxis`]).
     #[serde(
         default,
@@ -3709,6 +3768,9 @@ pub struct VlRangedCountChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub axis: Option<Option<Box<VlPositionAxis>>>,
+    /// Quantitative position scale (see [`VlPositionScale`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale: Option<VlPositionScale>,
 }
 
 /// `encoding.<x|y>.bin`: `true` (Vega-Lite defaults: `maxbins` 10), `"binned"` /
@@ -3785,7 +3847,7 @@ pub struct VlBinnedAxisChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
     /// The axis: `null` for none (see [`VlPositionAxis`]).
     #[serde(
         default,
@@ -3793,6 +3855,9 @@ pub struct VlBinnedAxisChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub axis: Option<Option<Box<VlPositionAxis>>>,
+    /// Quantitative position scale (see [`VlPositionScale`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale: Option<VlPositionScale>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -3944,6 +4009,9 @@ pub struct MarkTickObject {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0.0))]
     pub size: Option<f64>,
+    /// Cut the marks off at the edges of the view.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clip: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -4034,6 +4102,9 @@ pub struct VlTickPositionChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub axis: Option<Option<Box<VlPositionAxis>>>,
+    /// Quantitative position scale (see [`VlPositionScale`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale: Option<VlPositionScale>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -4105,7 +4176,7 @@ pub struct VlErrorAxisChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
 }
 
 /// Primary position channel: [`VlErrorAxisChannel`] plus a discrete `sort`.
@@ -4132,7 +4203,7 @@ pub struct VlSortedAxisChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
     /// The axis: `null` for none (see [`VlPositionAxis`]).
     #[serde(
         default,
@@ -4140,6 +4211,9 @@ pub struct VlSortedAxisChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub axis: Option<Option<Box<VlPositionAxis>>>,
+    /// Quantitative position scale (see [`VlPositionScale`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale: Option<VlPositionScale>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -4163,7 +4237,7 @@ pub struct VlErrorRangeChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
     /// The axis: `null` for none (see [`VlPositionAxis`]).
     #[serde(
         default,
@@ -4171,6 +4245,9 @@ pub struct VlErrorRangeChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub axis: Option<Option<Box<VlPositionAxis>>>,
+    /// Quantitative position scale (see [`VlPositionScale`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale: Option<VlPositionScale>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -4515,7 +4592,7 @@ pub struct VlBoxPlotPositionChannel {
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlBoxPlotPositionType>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub scale: Option<VlBoxPlotScale>,
+    pub scale: Option<VlPositionScale>,
     /// Discrete sort: "ascending" (default) / "descending", null (data order), an
     /// array of values, "x" / "-y" (by another channel) or `{field, op, order}`.
     #[serde(
@@ -4530,7 +4607,7 @@ pub struct VlBoxPlotPositionChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
     /// The axis: `null` for none (see [`VlPositionAxis`]).
     #[serde(
         default,
@@ -4538,13 +4615,6 @@ pub struct VlBoxPlotPositionChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub axis: Option<Option<Box<VlPositionAxis>>>,
-}
-
-#[derive(Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct VlBoxPlotScale {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub domain: Option<Vec<f64>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -4875,7 +4945,7 @@ pub struct VlBarMeasureChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
 }
 
 /// Field-less count on a bar `y`, which also accepts `stack`.
@@ -4908,7 +4978,7 @@ pub struct VlBarCountChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
 }
 
 fn deserialize_bar_stack<'de, D>(deserializer: D) -> Result<Option<VlBarStack>, D::Error>
@@ -5437,7 +5507,7 @@ pub struct VlCategoricalXChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -5473,7 +5543,7 @@ pub struct VlCategoricalYChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -5693,7 +5763,7 @@ pub struct VlCategoricalAreaYChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -6561,7 +6631,7 @@ pub struct VlImagePositionChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
     /// The axis: `null` for none (see [`VlPositionAxis`]).
     #[serde(
         default,
@@ -6569,6 +6639,9 @@ pub struct VlImagePositionChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub axis: Option<Option<Box<VlPositionAxis>>>,
+    /// Quantitative position scale (see [`VlPositionScale`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale: Option<VlPositionScale>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -7034,7 +7107,7 @@ pub struct VlRectAxisChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
     /// The axis: `null` for none (see [`VlPositionAxis`]).
     #[serde(
         default,
@@ -7198,7 +7271,7 @@ pub struct VlGeoColorFieldChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
     /// Color legend: `null` hides it (see [`VlLegend`]).
     #[serde(
         default,

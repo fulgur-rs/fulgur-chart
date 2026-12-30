@@ -81,7 +81,7 @@ mod repeat;
 #[path = "vegalite_rule.rs"]
 mod rule;
 #[path = "vegalite_scale.rs"]
-mod scale;
+pub(super) mod scale;
 #[path = "vegalite_shape.rs"]
 pub(super) mod shape;
 #[path = "vegalite_sort.rs"]
@@ -211,7 +211,6 @@ pub fn parse_value_with_limits(
             .iter()
             .any(|key| object.contains_key(*key))
     }) {
-        scale::reject_composed_position_scales(&value)?;
         missing::reject_composed_invalid_config(&value)?;
         return super::vegalite_composition::parse_composition_value(
             value,
@@ -271,7 +270,7 @@ fn parse_preprocessed_unit(
     // An arc under text layers comes here directly.
     mark::drop_overridden_color(&mut value);
     // encoding.<x|y>.scale is applied to the parsed axes (vegalite_scale.rs).
-    let scales = scale::take_position_scales(&mut value)?;
+    let scales = scale::PositionScales::take(&mut value)?;
     // encoding.<x|y>.axis likewise (vegalite_axis.rs). Axis titles name the fields before
     // aggregates rename them (vegalite_axis_titles.rs).
     let axes = axis::PositionAxes::take(&mut value, strict)?;
@@ -320,7 +319,6 @@ fn parse_preprocessed_unit(
     let overrides = super::vegalite_composition::VegaUnitScaleOverrides {
         color_range: legends.color_range(),
         steps: Some(steps),
-        absent_bars_are_zero: scales.fit_nonzero_data(),
         ..Default::default()
     };
     let (mut spec, records) = parse_unit_value_with_overrides(
@@ -338,7 +336,7 @@ fn parse_preprocessed_unit(
         .iter()
         .map(|series| series.name.clone())
         .collect();
-    scale::apply_position_scales(&mut spec, scales)?;
+    scales.apply(&mut spec)?;
     axes.apply(&mut spec)?;
     let color_entries = guides::color_entries(&spec);
     let legend_properties = legend::apply_color_legend(&mut spec, color_legend, &legends)?;
@@ -1063,7 +1061,6 @@ fn parse_unit_after_aggregate(
                     limits,
                     scale_overrides.color_categories.as_deref(),
                     scale_overrides.size_numeric_domain,
-                    scale_overrides.absent_bars_are_zero,
                 )?;
                 trail_size_domain = size_domain;
                 (
@@ -1293,6 +1290,7 @@ fn parse_unit_after_aggregate(
             SizeMode::Canvas
         },
         view_frame: None,
+        clip_marks: false,
         data_labels: false,
         theme,
         decimation: Decimation::default(),
@@ -1473,6 +1471,7 @@ fn parse_geoshape_spec(
         height,
         size_mode: SizeMode::Canvas,
         view_frame: None,
+        clip_marks: false,
         data_labels: false,
         theme,
         decimation: Decimation::default(),
@@ -2943,7 +2942,7 @@ type CategoricalData = (Vec<Series>, Option<(f64, f64)>);
 /// bar/line（カテゴリ系）の系列を組む。
 /// color.field があれば色値ごとに 1 系列、なければ単一系列。
 /// bar の `series.values[k]` は x==categories[k] かつ color が一致するレコードの y 合計。
-/// 該当レコードが無ければ NaN(棒なし)。`absent_bars_are_zero` なら 0。
+/// 該当レコードが無ければ NaN(棒なし)。
 /// line/area/trail は集約せず、レコードごとに 1 頂点とする(`vegalite_path.rs`)。
 #[allow(clippy::too_many_arguments)]
 fn build_categorical(
@@ -2958,7 +2957,6 @@ fn build_categorical(
     limits: &crate::guard::InputLimits,
     color_palette_domain: Option<&[String]>,
     size_domain_override: Option<(f64, f64)>,
-    absent_bars_are_zero: bool,
 ) -> Result<CategoricalData, String> {
     let categories = orders.channel_categories(category_channel(kind), records, x_field.as_deref());
     let is_trail = matches!(kind, ChartKind::Trail);
@@ -3031,7 +3029,6 @@ fn build_categorical(
     let mut size_values = Vec::new();
     // Vega-Lite imputes a zero where a stacked area has no record.
     let fill_absent = matches!(kind, ChartKind::Line { stacked: true, .. });
-    let absent_bar = if absent_bars_are_zero { 0.0 } else { f64::NAN };
 
     for (series_index, group) in group_names.iter().enumerate() {
         let vertices = if is_bar {
@@ -3041,7 +3038,7 @@ fn build_categorical(
                         categorical_sums
                             .get(&(series_index, category_index))
                             .copied()
-                            .unwrap_or(absent_bar)
+                            .unwrap_or(f64::NAN)
                     })
                     .collect(),
                 ..Default::default()

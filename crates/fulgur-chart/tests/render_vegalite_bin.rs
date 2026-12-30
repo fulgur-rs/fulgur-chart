@@ -70,7 +70,7 @@ fn bars(spec: &ChartSpec, horizontal: bool) -> Vec<(f64, f64, f64)> {
                 other => panic!("expected a quantitative position, got {other:?}"),
             };
             // The measure spans the zero baseline to the value.
-            assert_eq!(number(value[1]), 0.0);
+            assert_eq!(value[1], VegaRulePosition::Baseline);
             (number(bin[0]), number(bin[1]), number(value[0]))
         })
         .collect()
@@ -247,7 +247,13 @@ fn histogram_stack_option_overlays_or_normalizes() {
             .collect::<Vec<_>>()
     };
     let q = VegaRulePosition::Quantitative;
-    assert_eq!(spans("null"), [(q(0.0), q(2.0)), (q(0.0), q(1.0))]);
+    assert_eq!(
+        spans("null"),
+        [
+            (VegaRulePosition::Baseline, q(2.0)),
+            (VegaRulePosition::Baseline, q(1.0))
+        ]
+    );
     let normalized = spans("\"normalize\"");
     let close = |position: VegaRulePosition, expected: f64| matches!(position, VegaRulePosition::Quantitative(v) if (v - expected).abs() < 1e-12);
     assert!(
@@ -292,7 +298,10 @@ fn uncolored_binned_bars_overlay_by_default_and_stack_when_asked() {
             r#"{"x":{"field":"v","bin":{"step":10}},"y":{"field":"n"}}"#,
             values
         ),
-        [(q(0.0), q(2.0)), (q(0.0), q(3.0))]
+        [
+            (VegaRulePosition::Baseline, q(2.0)),
+            (VegaRulePosition::Baseline, q(3.0))
+        ]
     );
     assert_eq!(
         histogram_spans(
@@ -383,13 +392,13 @@ fn records_without_a_bin_leave_aggregates_alone() {
         r#"{"x":{"field":"v","bin":{"step":10}},"y":{"field":"n","aggregate":"mean"}}"#,
         r#"[{"v":1,"n":2},{"v":null,"n":null}]"#,
     );
-    assert_eq!(spans, [(q(0.0), q(2.0))]);
+    assert_eq!(spans, [(VegaRulePosition::Baseline, q(2.0))]);
     // Likewise for values outside an explicit extent.
     let spans = histogram_spans(
         r#"{"x":{"field":"v","bin":{"step":10,"extent":[0,10]}},"y":{"field":"n","aggregate":"mean"}}"#,
         r#"[{"v":1,"n":2},{"v":50,"n":null}]"#,
     );
-    assert_eq!(spans, [(q(0.0), q(2.0))]);
+    assert_eq!(spans, [(VegaRulePosition::Baseline, q(2.0))]);
 }
 
 #[test]
@@ -453,11 +462,17 @@ fn pre_binned_bars_aggregate_their_value_axis() {
     for (value, expected) in [
         (
             r#"{"aggregate":"count"}"#,
-            [(q(0.0), q(2.0)), (q(0.0), q(1.0))],
+            [
+                (VegaRulePosition::Baseline, q(2.0)),
+                (VegaRulePosition::Baseline, q(1.0)),
+            ],
         ),
         (
             r#"{"field":"n","aggregate":"sum"}"#,
-            [(q(0.0), q(5.0)), (q(0.0), q(4.0))],
+            [
+                (VegaRulePosition::Baseline, q(5.0)),
+                (VegaRulePosition::Baseline, q(4.0)),
+            ],
         ),
     ] {
         let spans = histogram_spans(

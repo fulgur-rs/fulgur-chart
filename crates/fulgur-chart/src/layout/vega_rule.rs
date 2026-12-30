@@ -26,13 +26,14 @@ fn axis_positions(data: &VegaRuleData, x_axis: bool) -> Vec<ErrorPosition> {
                 [segment.y1, segment.y2]
             }
         })
-        .map(|position| match position {
+        .filter_map(|position| match position {
             VegaRulePosition::FullAxisStart
             | VegaRulePosition::FullAxisCenter
-            | VegaRulePosition::FullAxisEnd => ErrorPosition::FullAxis,
-            VegaRulePosition::Category(index) => ErrorPosition::Category(index),
-            VegaRulePosition::Quantitative(value) => ErrorPosition::Quantitative(value),
-            VegaRulePosition::Temporal(millis) => ErrorPosition::Temporal(millis),
+            | VegaRulePosition::FullAxisEnd => Some(ErrorPosition::FullAxis),
+            VegaRulePosition::Baseline => None,
+            VegaRulePosition::Category(index) => Some(ErrorPosition::Category(index)),
+            VegaRulePosition::Quantitative(value) => Some(ErrorPosition::Quantitative(value)),
+            VegaRulePosition::Temporal(millis) => Some(ErrorPosition::Temporal(millis)),
         })
         .collect()
 }
@@ -193,7 +194,9 @@ impl RectAxis {
                 let half = frame.band_width(self.axis).unwrap_or(0.0) / 2.0;
                 (center - half, center + half)
             }
-            VegaRulePosition::Quantitative(_) | VegaRulePosition::Temporal(_) => {
+            VegaRulePosition::Baseline
+            | VegaRulePosition::Quantitative(_)
+            | VegaRulePosition::Temporal(_) => {
                 let pixel = frame
                     .map_rule_position(self.axis, position)
                     .map_err(|error| format!("rect {index} {:?}: {error}", self.axis))?;
