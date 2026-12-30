@@ -510,3 +510,45 @@ fn an_order_along_x_groups_like_x() {
     assert_eq!(plain[0].len(), 2);
     assert_eq!(spec(json!({"field": "x", "type": "temporal"})), plain);
 }
+
+#[test]
+fn an_order_along_the_time_unit_of_x_changes_nothing() {
+    let order = json!({"field": "d", "type": "ordinal", "timeUnit": "month"});
+    let x = order.clone();
+    let spec = |mark: &str, aggregate: bool| {
+        let mut spec = json!({
+            "width": 100, "height": 100,
+            "data": {"values": [
+                {"d": "2020-01-01", "b": 1}, {"d": "2020-02-05", "b": 2},
+                {"d": "2020-03-05", "b": 5}
+            ]},
+            "mark": mark,
+            "encoding": {"x": x, "y": {"field": "b", "type": QUANTITATIVE}}
+        });
+        if aggregate {
+            spec["encoding"]["y"]["aggregate"] = json!("mean");
+        }
+        spec
+    };
+    let scene = |spec: &Value, strict: bool| {
+        let spec = vegalite::parse_value(spec.clone(), strict).unwrap();
+        format!("{:?}", paths(&spec))
+    };
+    for aggregate in [false, true] {
+        for (mark, strict) in [("line", false), ("line", true), ("trail", false)] {
+            let plain = spec(mark, aggregate);
+            let expected = scene(&plain, strict);
+            let mut ordered = plain.clone();
+            ordered["encoding"]["order"] = order.clone();
+            assert_eq!(scene(&ordered, strict), expected);
+        }
+        // Shared by the layers.
+        let plain = spec("line", aggregate);
+        let mut shared = plain.clone();
+        shared.as_object_mut().unwrap().remove("mark");
+        shared["layer"] = json!([{"mark": "line"}]);
+        let expected = scene(&shared, false);
+        shared["encoding"]["order"] = order.clone();
+        assert_eq!(scene(&shared, false), expected);
+    }
+}

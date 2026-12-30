@@ -7,6 +7,9 @@ use crate::temporal::bounded_error_fragment;
 use serde_json::{Map, Value};
 use std::cmp::Ordering;
 
+/// Nested views deeper than this are rejected by the parsers behind this pass.
+const MAX_DEPTH: usize = 64;
+
 /// The continuous x scale of a path. Without one its x values are categories.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PathScale {
@@ -71,6 +74,43 @@ pub(super) struct PathOrder {
     ranks: Vec<usize>,
 }
 
+/// Drops each `order` with a `timeUnit` of the lines and trails of `view`. The only one that
+/// `vegalite_ignored.rs` lets through is the one along x, which they are drawn in anyway.
+/// `inherited` says whether an enclosing view has such an order.
+pub(super) fn drop_time_unit_orders(view: &mut Value, inherited: bool, depth: usize) {
+    let Some(object) = view.as_object_mut() else {
+        return;
+    };
+    if depth > MAX_DEPTH {
+        return;
+    }
+    let own = object
+        .get("encoding")
+        .and_then(|encoding| encoding.get("order"));
+    let has_unit = own.map_or(inherited, |order| {
+        order.get("timeUnit").is_some_and(|unit| !unit.is_null())
+    });
+    if has_unit && matches!(super::read_mark_name(object), Some("line" | "trail")) {
+        let encoding = object
+            .entry("encoding")
+            .or_insert_with(|| Value::Object(Map::new()));
+        if let Some(encoding) = encoding.as_object_mut() {
+            if inherited {
+                encoding.insert("order".into(), Value::Null);
+            } else {
+                encoding.remove("order");
+            }
+        }
+    }
+    for operator in ["layer", "hconcat", "vconcat", "concat"] {
+        if let Some(children) = object.get_mut(operator).and_then(Value::as_array_mut) {
+            for child in children {
+                drop_time_unit_orders(child, has_unit, depth + 1);
+            }
+        }
+    }
+}
+
 /// The field of an `encoding.order`: a value per record. A missing value comes first.
 enum OrderKeys<'a> {
     Numbers(Vec<Option<f64>>),
@@ -99,13 +139,6 @@ impl PathOrder {
             return Ok(data_order.then(|| Self {
                 ranks: (0..records.len()).collect(),
             }));
-        }
-        // Only an order along x gets here with one (`vegalite_ignored.rs`).
-        if definition
-            .get("timeUnit")
-            .is_some_and(|unit| !unit.is_null())
-        {
-            return Ok(None);
         }
         super::check_object(
             definition,

@@ -184,6 +184,8 @@ pub fn parse_value_with_limits(
     } else {
         ignored::reject_ignored_data(&value)?;
     }
+    // Before the time units turn its values into labels.
+    path::drop_time_unit_orders(&mut value, false, 0);
     // config.legend sets the defaults of every legend (vegalite_legend.rs).
     let legend_config = legend::take_legend_config(&mut value, strict)?;
     legend::check_legend_values(&value)?;
