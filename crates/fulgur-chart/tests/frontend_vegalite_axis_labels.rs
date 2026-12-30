@@ -288,3 +288,12 @@ fn layers_with_their_own_data_keep_the_type_of_categories() {
     let svg = drawn(&format!(r#"{{"layer":[{first},{}]}}"#, layer(22, "")));
     assert!(svg.contains(">12<") && svg.contains(">23<"), "{svg}");
 }
+
+#[test]
+fn unknown_intervals_take_the_default_ticks() {
+    // Vega reads no shortest distance without a number of ticks.
+    assert_eq!(
+        time(r#"{"tickCount":"hour","tickMinStep":4e10}"#),
+        time("{}")
+    );
+}

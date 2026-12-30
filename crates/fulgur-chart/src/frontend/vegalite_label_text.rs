@@ -30,10 +30,12 @@ impl TickValue<'_> {
         match self {
             Self::Number(number) => V::Num(number),
             Self::Date(millis) => V::Date(millis as f64),
-            Self::Category(name) => match text.values.get(name) {
-                Some(value) => from_label_value(*value),
-                None => V::string(name),
-            },
+            Self::Category(name) => {
+                match text.own_values.get(name).or_else(|| text.values.get(name)) {
+                    Some(value) => from_label_value(*value),
+                    None => V::string(name),
+                }
+            }
         }
     }
 }

@@ -128,7 +128,9 @@ pub(super) struct ChannelAxis {
     /// Whether all layers have a time unit for which Vega chooses the number of ticks, once
     /// there is a layer.
     ten_ticks: Option<bool>,
-    /// What the categories stand for that are no strings in the data, if the labels need it.
+    /// What the categories stand for that are no strings in the data, if the labels need it:
+    /// where that is not what the whole spec says, and what that says.
+    own_values: Arc<BTreeMap<String, VegaLabelValue>>,
     values: Arc<BTreeMap<String, VegaLabelValue>>,
 }
 
@@ -434,8 +436,10 @@ struct LabelValues {
     names: Vec<String>,
     /// Its other ones with their label.
     others: Vec<(VegaLabelValue, String)>,
-    /// These and what the other views show, by label.
-    all: Arc<BTreeMap<String, VegaLabelValue>>,
+    /// These by label, without those that `shared` has.
+    own: BTreeMap<String, VegaLabelValue>,
+    /// What all views show, by label.
+    shared: Arc<BTreeMap<String, VegaLabelValue>>,
 }
 
 impl LabelValues {
@@ -470,10 +474,13 @@ fn label_values(
         values.others = others
             .map(|(label, value)| (*value, label.clone()))
             .collect();
-        values.all = Arc::new(dates);
+        values.own = dates;
         return values;
     }
-    let mut all = keys.categories.clone();
+    // It holds no numbers of continuous scales.
+    if kind != Some("quantitative") {
+        values.shared = keys.categories.clone();
+    }
     let mut seen = HashSet::new();
     for record in records.unwrap_or_default() {
         let Some(value) = field.and_then(|field| record.get(field)) else {
@@ -485,7 +492,7 @@ fn label_values(
         }
         // Missing values have become names by now.
         let typed = label_value(value, kind).or_else(|| {
-            let known = all.get(&label).copied();
+            let known = values.shared.get(&label).copied();
             known.filter(|known| *known == VegaLabelValue::Null)
         });
         let Some(typed) = typed else {
@@ -494,8 +501,8 @@ fn label_values(
             }
             continue;
         };
-        if all.get(&label) != Some(&typed) {
-            Arc::make_mut(&mut all).insert(label.clone(), typed);
+        if values.shared.get(&label) != Some(&typed) {
+            values.own.insert(label.clone(), typed);
         }
         values.others.push((typed, label));
     }
@@ -504,7 +511,6 @@ fn label_values(
         let one = (VegaLabelValue::Number(1.0), "1".to_owned());
         values.others.push(one);
     }
-    values.all = all;
     values
 }
 
@@ -724,7 +730,8 @@ impl ChannelAxis {
             unit,
             properties,
             expression,
-            values: values.all,
+            own_values: Arc::new(values.own),
+            values: values.shared,
             apart: false,
         })
     }
@@ -749,11 +756,15 @@ impl ChannelAxis {
             (Some(first), Some(second)) => Some(first && second),
             (first, second) => first.or(second),
         };
+        // Not empty is the same map, the one of the whole spec.
         if self.values.is_empty() {
             self.values = other.values;
-        } else if !Arc::ptr_eq(&self.values, &other.values) {
-            let values = Arc::make_mut(&mut self.values);
-            for (label, value) in &*other.values {
+        }
+        if self.own_values.is_empty() {
+            self.own_values = other.own_values;
+        } else if !other.own_values.is_empty() {
+            let values = Arc::make_mut(&mut self.own_values);
+            for (label, value) in &*other.own_values {
                 values.entry(label.clone()).or_insert(*value);
             }
         }
@@ -982,6 +993,7 @@ impl ChannelAxis {
             }
         }
         if text != VegaLabelText::default() {
+            text.own_values = self.own_values.clone();
             text.values = self.values.clone();
             axis.ticks.vega_look_mut().labels.text = Some(Arc::new(text));
         }
@@ -1034,6 +1046,10 @@ impl ChannelAxis {
             let ten = self.ten_ticks == Some(true) && temporal;
             // Another layer can take back what a time unit asked for.
             vega.count = count.or(ten.then_some(10.0));
+            // Vega only knows the shortest distance between a number of ticks.
+            let min_step = min_step.filter(
+                |_| !matches!(read.properties.get("tickCount"), Some(count) if !count.is_number()),
+            );
             set_some(&mut vega.every, every);
             set_some(&mut vega.min_step, min_step);
         }

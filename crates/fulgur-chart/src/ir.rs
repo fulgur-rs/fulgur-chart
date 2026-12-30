@@ -1559,7 +1559,10 @@ pub struct VegaLabelText {
     /// The format of categories that are numbers.
     pub number: Option<crate::d3format::NumberFormat>,
     pub expr: Option<VegaLabelExpr>,
-    /// What the categories stand for that are no strings in the data.
+    /// What the categories stand for that are no strings in the data, where that is not
+    /// what `values` say.
+    pub own_values: Arc<BTreeMap<String, VegaLabelValue>>,
+    /// The same for the whole spec, which its views share.
     pub values: Arc<BTreeMap<String, VegaLabelValue>>,
 }
 
