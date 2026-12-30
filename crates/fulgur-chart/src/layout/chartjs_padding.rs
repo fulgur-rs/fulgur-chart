@@ -26,11 +26,17 @@ pub(crate) fn inner_spec(spec: &ChartSpec, padding: LayoutPadding) -> ChartSpec 
     let mut child = spec.clone();
     child.layout_padding = None;
     // The padding counts toward the room `autoPadding` keeps from the canvas edges.
-    child.chartjs_auto_padding = spec.chartjs_auto_padding.map(|outside| LayoutPadding {
-        top: outside.top + padding.top,
-        right: outside.right + padding.right,
-        bottom: outside.bottom + padding.bottom,
-        left: outside.left + padding.left,
+    child.chartjs_auto_padding = spec.chartjs_auto_padding.map(|auto| {
+        let outside = auto.outside;
+        crate::ir::ChartJsAutoPadding {
+            outside: LayoutPadding {
+                top: outside.top + padding.top,
+                right: outside.right + padding.right,
+                bottom: outside.bottom + padding.bottom,
+                left: outside.left + padding.left,
+            },
+            ..auto
+        }
     });
     child.theme.background = None;
     if matches!(spec.size_mode, SizeMode::Canvas) {

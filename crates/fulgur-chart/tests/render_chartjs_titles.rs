@@ -226,10 +226,13 @@ fn chartjs_title_and_subtitle_render_for_every_chart_kind() {
         // The title bands count toward the room `autoPadding` keeps from the canvas edges.
         child_spec.chartjs_auto_padding =
             spec.chartjs_auto_padding
-                .map(|outside| fulgur_chart::ir::LayoutPadding {
-                    top: outside.top + expected_title_height,
-                    right: outside.right + expected_subtitle_width,
-                    ..outside
+                .map(|auto| fulgur_chart::ir::ChartJsAutoPadding {
+                    outside: fulgur_chart::ir::LayoutPadding {
+                        top: auto.outside.top + expected_title_height,
+                        right: auto.outside.right + expected_subtitle_width,
+                        ..auto.outside
+                    },
+                    ..auto
                 });
         // A full-size Chart.js legend still spans the whole canvas, titles included.
         if let Some(legend) = child_spec.legend_options.chartjs.as_deref_mut() {

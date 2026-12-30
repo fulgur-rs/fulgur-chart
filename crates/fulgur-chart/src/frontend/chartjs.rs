@@ -5300,6 +5300,11 @@ fn parse_chart(
         (series, hidden)
     };
     let (mut series, hidden_series) = drop_hidden_datasets(series, &hidden);
+    // Chart.js `autoPadding` counts hidden datasets too.
+    let hidden_overflow = crate::layout::common::chartjs_series_max_overflow(
+        &kind,
+        hidden_series.iter().map(|(_, series)| series),
+    );
     // Pie geometry options are indexed by dataset like the series: keep them aligned.
     if let ChartKind::Pie {
         dataset_options, ..
@@ -5702,7 +5707,7 @@ fn parse_chart(
         radial_scale,
         value_axes,
         layout_padding: layout_padding(raw.options.layout.as_ref()),
-        chartjs_auto_padding: auto_padding(raw.options.layout.as_ref()),
+        chartjs_auto_padding: auto_padding(raw.options.layout.as_ref(), hidden_overflow),
         chartjs_canvas_fit: None,
         chartjs_annotations: Vec::new(),
     };
@@ -8850,13 +8855,13 @@ fn parse_wordcloud(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
     })
 }
 
-/// Chart.js `options.layout.padding` (`toPadding`): a number for every side, or an
-/// object whose sides fall back to `x` (left, right) and `y` (top, bottom). A side that is
-/// not a number reads as 0, as `+value || 0` does. Sides are bounded so that a padded
-/// chart stays within the layout limits.
 /// Chart.js `options.layout.autoPadding` (default `true`), read as JavaScript truthiness
-/// as Chart.js does (`autoPadding ? minPadding : 0`).
-fn auto_padding(layout: Option<&serde_json::Value>) -> Option<crate::ir::LayoutPadding> {
+/// as Chart.js does (`autoPadding ? minPadding : 0`). `hidden_overflow` is the widest
+/// overflow of the hidden datasets, which Chart.js counts too.
+fn auto_padding(
+    layout: Option<&serde_json::Value>,
+    hidden_overflow: f64,
+) -> Option<crate::ir::ChartJsAutoPadding> {
     use serde_json::Value;
     let on = match layout.and_then(|layout| layout.get("autoPadding")) {
         None => true,
@@ -8865,9 +8870,16 @@ fn auto_padding(layout: Option<&serde_json::Value>) -> Option<crate::ir::LayoutP
         Some(Value::String(text)) => !text.is_empty(),
         Some(_) => true,
     };
-    on.then(crate::ir::LayoutPadding::default)
+    on.then_some(crate::ir::ChartJsAutoPadding {
+        outside: crate::ir::LayoutPadding::default(),
+        hidden_overflow,
+    })
 }
 
+/// Chart.js `options.layout.padding` (`toPadding`): a number for every side, or an
+/// object whose sides fall back to `x` (left, right) and `y` (top, bottom). A side that is
+/// not a number reads as 0, as `+value || 0` does. Sides are bounded so that a padded
+/// chart stays within the layout limits.
 fn layout_padding(layout: Option<&serde_json::Value>) -> Option<crate::ir::LayoutPadding> {
     use serde_json::Value;
     const LIMIT: f64 = crate::guard::DEFAULT_MAX_DIMENSION_PX;

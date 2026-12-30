@@ -8,7 +8,7 @@
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::chartjs;
-use fulgur_chart::ir::LayoutPadding;
+use fulgur_chart::ir::{ChartJsAutoPadding, LayoutPadding};
 use fulgur_chart::layout::build_scene;
 use fulgur_chart::model::build_model;
 use fulgur_chart::scene::Prim;
@@ -101,7 +101,13 @@ fn auto_padding_false_keeps_no_room() {
     .unwrap();
     assert_eq!(spec.chartjs_auto_padding, None);
     let spec = chartjs::parse(&bubbles(json!({})).to_string(), true).unwrap();
-    assert_eq!(spec.chartjs_auto_padding, Some(LayoutPadding::default()));
+    assert_eq!(
+        spec.chartjs_auto_padding,
+        Some(ChartJsAutoPadding {
+            outside: LayoutPadding::default(),
+            hidden_overflow: 0.0
+        })
+    );
 }
 
 #[test]
@@ -137,4 +143,63 @@ fn lines_and_scatter_points_overflow_like_their_controllers() {
         }, "options": {"indexAxis": index_axis}}));
         assert!(close(right, 781.0), "{index_axis}: {right}");
     }
+}
+
+fn hidden_scales_line(datasets: Value) -> Value {
+    json!({"type": "line", "data": {"labels": ["a", "b", "c"], "datasets": datasets},
+    "options": {
+        "scales": {"x": {"display": false}, "y": {"display": false}},
+        "plugins": {"legend": {"display": false}}
+    }})
+}
+
+#[test]
+fn hidden_datasets_count_toward_the_room() {
+    let (_, top, right, _) = chart_area(hidden_scales_line(json!([
+        {"label": "A", "data": [1, 2, 3], "pointRadius": 20, "hidden": true},
+        {"label": "B", "data": [3, 2, 1]}
+    ])));
+    assert!(close(top, 21.0), "{top}");
+    assert!(close(right, 779.0), "{right}");
+}
+
+#[test]
+fn the_first_render_counts_no_line_border() {
+    // `getMaxOverflow()` runs before the line options resolve: `borderWidth` reads as 0.
+    let unpadded = |datasets: Value| {
+        let mut spec = hidden_scales_line(datasets);
+        spec["options"]["layout"] = json!({"autoPadding": false});
+        chart_area(spec)
+    };
+    let thick = json!([{"label": "A", "data": [1, 2, 3], "pointRadius": 0, "borderWidth": 40}]);
+    assert_eq!(
+        chart_area(hidden_scales_line(thick.clone())),
+        unpadded(thick)
+    );
+    let empty = json!([
+        {"label": "A", "data": [], "borderWidth": 40},
+        {"label": "B", "data": [1, 2, 3]}
+    ]);
+    assert_eq!(
+        chart_area(hidden_scales_line(empty.clone())),
+        unpadded(empty)
+    );
+}
+
+#[test]
+fn negative_radii_count_the_hover_radius() {
+    // `PointElement.size()`: a negative radius is truthy, so max(-2, 4) + 20.
+    let (_, _, right, _) = chart_area(hidden_scales_line(json!([
+        {"label": "A", "data": [1, 2, 3], "pointRadius": -2, "pointBorderWidth": 20}
+    ])));
+    assert!(close(right, 776.0), "{right}");
+    // Bubbles take `r` as given: 0 counts nothing, -30 counts max(-30, 4) + 15.
+    let (_, _, right, _) = chart_area(json!({"type": "bubble", "data": {"datasets": [{
+        "label": "A", "borderWidth": 15,
+        "data": [{"x": 0, "y": 0, "r": 0}, {"x": 10, "y": 10, "r": -30}]
+    }]}, "options": {
+        "scales": {"x": {"display": false}, "y": {"display": false}},
+        "plugins": {"legend": {"display": false}}
+    }}));
+    assert!(close(right, 781.0), "{right}");
 }
