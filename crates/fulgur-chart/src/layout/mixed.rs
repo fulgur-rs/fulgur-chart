@@ -436,7 +436,11 @@ fn stacked_value_ranges(
         .iter()
         .map(|_| vec![(f64::NAN, f64::NAN); spec.categories.len()])
         .collect();
-    let mut earlier: Vec<Vec<f64>> = vec![Vec::new(); group_count];
+    // Earlier `(series, raw, visual)` values per stack group. Chart.js updates controllers
+    // in declaration order, so a dataset sees the visual value only of datasets declared
+    // before it, and the raw value of the rest.
+    let mut earlier: Vec<Vec<(usize, f64, f64)>> = vec![Vec::new(); group_count];
+    let mut seen: Vec<f64> = Vec::new();
     for category in 0..spec.categories.len() {
         earlier.iter_mut().for_each(Vec::clear);
         for (series_index, ser) in spec.series.iter().enumerate() {
@@ -447,10 +451,19 @@ fn stacked_value_ranges(
                 continue;
             }
             let group = groups[series_index];
-            let start = apply_stack(value, &earlier[group]);
+            seen.clear();
+            seen.extend(earlier[group].iter().map(|&(other, raw, visual)| {
+                if spec.declared_before(other, series_index) {
+                    visual
+                } else {
+                    raw
+                }
+            }));
+            let start = apply_stack(value, &seen);
             let range = (start, start + value);
             ranges[series_index][category] = range;
-            earlier[group].push(visual_value(series_index, category, range.0, range.1));
+            let visual = visual_value(series_index, category, range.0, range.1);
+            earlier[group].push((series_index, value, visual));
         }
     }
     ranges
@@ -1650,6 +1663,64 @@ mod tests {
             })
             .expect("line marker");
         assert!((marker - expected).abs() < 1e-6, "{marker} vs {expected}");
+    }
+
+    /// Dataset 0 (`order: 2`, value 1) is declared before dataset 1 (`order: 1`, value 1,
+    /// `minBarLength: 40`), so it stacks after the enlarged bar but on its raw value.
+    fn declared_before_enlarged_bar(first_type: &str, horizontal: bool) -> ChartSpec {
+        let (index_axis, value_scale) = if horizontal { ("y", "x") } else { ("x", "y") };
+        chartjs::parse(
+            &format!(
+                r#"{{"type":"bar","data":{{"labels":["a"],"datasets":[
+              {{"type":"{first_type}","data":[1],"order":2,"stack":"s"}},
+              {{"data":[1],"order":1,"minBarLength":40,"stack":"s"}}]}},
+              "options":{{"indexAxis":"{index_axis}","scales":{{"{value_scale}":{{"stacked":true,"min":0,"max":100}}}}}}}}"#
+            ),
+            true,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn stacked_datasets_see_visual_values_only_of_bars_declared_before_them() {
+        // Chart.js 4.6.2 updates controllers in declaration order: the dataset declared
+        // first stacks on the bar's raw value 1 (ending at 2), not on its 40px visual length.
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-6;
+        let circle = |scene: &Scene, vertical: bool| {
+            scene
+                .items
+                .iter()
+                .find_map(|prim| match prim {
+                    Prim::Circle { cx, cy, .. } => Some(if vertical { *cy } else { *cx }),
+                    _ => None,
+                })
+                .expect("line marker")
+        };
+        // Vertical mixed: the line sits at 2.
+        let spec = declared_before_enlarged_bar("line", false);
+        assert_eq!(spec.chartjs_declaration_indices, [1, 0]);
+        let frame = common::compute(&spec, &m);
+        let cy = circle(&build(&spec, &m), true);
+        assert!(near(cy, frame.ys.map(2.0)), "{cy} vs {}", frame.ys.map(2.0));
+        // Horizontal mixed: the line sits at 2.
+        let spec = declared_before_enlarged_bar("line", true);
+        let (_, layout) = super::super::bar::build_horizontal_with_geometry(&spec, &m);
+        let cx = circle(&build(&spec, &m), false);
+        assert!(near(cx, layout.value_scale.map(2.0)), "{cx}");
+        // Horizontal bars: the first bar spans 1..2.
+        let spec = declared_before_enlarged_bar("bar", true);
+        let (_, layout) = super::super::bar::build_horizontal_with_geometry(&spec, &m);
+        let bar = layout.bars.iter().find(|bar| bar.series == 1).unwrap();
+        assert!(near(bar.x, layout.value_scale.map(1.0)), "{}", bar.x);
+        assert!(near(bar.x + bar.w, layout.value_scale.map(2.0)));
+        // Vertical bars: the first bar spans 1..2.
+        let spec = declared_before_enlarged_bar("bar", false);
+        let frame = common::compute(&spec, &m);
+        let boxes = super::super::bar::vertical_bar_boxes(&spec, &frame);
+        let bar = boxes.iter().find(|bar| bar.series == 1).unwrap();
+        assert!(near(bar.y + bar.h, frame.ys.map(1.0)), "{}", bar.y + bar.h);
+        assert!(near(bar.y, frame.ys.map(2.0)));
     }
 
     #[test]

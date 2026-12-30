@@ -437,6 +437,7 @@ fn parse_boxplot(
         value_axes: None,
         layout_padding: None,
         chartjs_auto_padding: None,
+        chartjs_declaration_indices: Vec::new(),
         chartjs_canvas_fit: None,
         index_axes: None,
         chartjs_annotations: Vec::new(),

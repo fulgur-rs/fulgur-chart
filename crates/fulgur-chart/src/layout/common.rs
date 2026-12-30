@@ -3502,6 +3502,7 @@ pub(crate) fn x_axis_view(spec: &ChartSpec, axis: &AxisSpec, categories: Vec<Str
         index_axes: None,
         layout_padding: spec.layout_padding,
         chartjs_auto_padding: spec.chartjs_auto_padding,
+        chartjs_declaration_indices: Vec::new(),
         chartjs_canvas_fit: spec.chartjs_canvas_fit,
         chartjs_annotations: Vec::new(),
     }
@@ -6571,6 +6572,7 @@ mod tests {
             value_axes: None,
             layout_padding: None,
             chartjs_auto_padding: None,
+            chartjs_declaration_indices: Vec::new(),
             chartjs_canvas_fit: None,
             index_axes: None,
             chartjs_annotations: Vec::new(),
