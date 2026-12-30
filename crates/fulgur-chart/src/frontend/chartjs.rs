@@ -5441,7 +5441,8 @@ fn parse_chart(
         | ChartKind::Mixed {
             horizontal: false, ..
         }
-        | ChartKind::Violin { horizontal: false } => Some("x"),
+        | ChartKind::Violin { horizontal: false }
+        | ChartKind::BoxPlot => Some("x"),
         ChartKind::Violin { horizontal: true } => Some("y"),
         _ => None,
     };
