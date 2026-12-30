@@ -396,10 +396,8 @@ mod tests {
 
     fn from_unit(value: &Value, strict: bool) -> Result<AxisTitles, String> {
         // As if the bins of `v` were derived.
-        let keys = ColorTimeKeys {
-            binned_fields: ["v (binned)".to_owned()].into(),
-            ..ColorTimeKeys::default()
-        };
+        let mut keys = ColorTimeKeys::default();
+        keys.binned_fields = ["v (binned)".to_owned()].into();
         AxisTitles::from_unit(value, &keys, strict)
     }
 
