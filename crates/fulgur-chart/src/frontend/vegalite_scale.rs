@@ -496,6 +496,17 @@ fn is_horizontal_bar(top: &Map<String, Value>, encoding: &Map<String, Value>) ->
         .map_or(&[][..], Vec::as_slice)
         .iter()
         .filter_map(Value::as_object);
+    let has = |channel: &str, key: &str| {
+        let value = encoding.get(channel).and_then(|channel| channel.get(key));
+        value.is_some_and(|value| !matches!(value, Value::Null | Value::Bool(false)))
+    };
+    let oriented = top
+        .get("mark")
+        .and_then(|mark| mark.get("orient"))
+        .is_some();
+    if !oriented && has("y", "bin") && !has("x", "bin") {
+        return Some(has("x", "field") || has("x", "aggregate"));
+    }
     // The bar parser reports an invalid `orient`.
     super::bar_is_horizontal(top.get("mark"), encoding, records).ok()
 }
@@ -520,8 +531,9 @@ fn stacked_from_zero(top: &Map<String, Value>) -> Option<&'static str> {
         ("y", "x", "xOffset")
     };
     let given = |name: &str| encoding.get(name).is_some_and(|channel| !channel.is_null());
-    // The `x2` of an area only ends the bins that it goes through the middle of.
-    if given("y2") || mark != "area" && given("x2") {
+    // Bins have an `x2` or `y2` of their own.
+    let binned = |name: &str| set(name, "bin").is_some_and(|bin| *bin != Value::Bool(false));
+    if given("y2") && !binned("y") || mark != "area" && given("x2") && !binned("x") {
         return None;
     }
     if let Some(stack) = encoding.get(channel)?.get("stack")
@@ -533,7 +545,7 @@ fn stacked_from_zero(top: &Map<String, Value>) -> Option<&'static str> {
     let series = encoding.keys().any(|name| {
         !matches!(
             name.as_str(),
-            "x" | "x2" | "y" | "xOffset" | "yOffset" | "tooltip"
+            "x" | "x2" | "y" | "y2" | "xOffset" | "yOffset" | "tooltip"
         ) && set(name, "aggregate").is_none()
             && set(name, "field").is_some_and(|field| {
                 // Vega-Lite groups the stacks by these.

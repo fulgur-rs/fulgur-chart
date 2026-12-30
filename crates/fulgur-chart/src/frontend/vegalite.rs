@@ -38,6 +38,8 @@ pub(super) mod axis_config;
 pub(super) mod axis_defaults;
 #[path = "vegalite_axis_titles.rs"]
 mod axis_titles;
+#[path = "vegalite_bar_look.rs"]
+mod bar_look;
 #[path = "vegalite_bin.rs"]
 pub(super) mod bin;
 #[path = "vegalite_channels.rs"]
@@ -427,7 +429,7 @@ fn parse_preprocessed_unit(
     stroke_dash::apply_line_stroke(&mut spec, line_stroke.as_ref(), &series_names);
     shape::apply_shape(&mut spec, shape, &series_names);
     stack_order::apply_stack_order(&mut spec, order);
-    mark::apply_mark_style(&mut spec, mark_style, &records);
+    mark::apply_mark_style(&mut spec, mark_style, &records)?;
     // The styles of single records are in the order of the data until here.
     scale::order_categories(&mut spec, limits)?;
     stroke_dash::apply_line_stroke_width(&mut spec, line_stroke.as_ref(), &series_names);
@@ -703,7 +705,7 @@ fn parse_unit_after_aggregate(
         return tick::parse_tick_spec(object, limits, scale_overrides);
     }
     if read_mark_name(object) == Some("rule") || is_ranged_bar_or_rect(object) {
-        return rule::parse_rule_spec(object, limits, scale_overrides, color_time_key);
+        return rule::parse_rule_spec(object, limits, scale_overrides, color_time_key, records);
     }
     if read_mark_name(object) == Some("boxplot") {
         let top = value.as_object_mut().expect("object checked above");

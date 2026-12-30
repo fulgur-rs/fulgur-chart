@@ -1,5 +1,6 @@
 //! Parser for Vega-Lite's Cartesian `rule` mark subset.
 
+use super::channels::{Number, Paint, RecordColor, RecordStyles};
 use super::*;
 use crate::ir::{
     AxisBorder, AxisGrid, AxisSpec, ChartKind, ChartSpec, Color, Decimation, LegendOptions,
@@ -8,6 +9,14 @@ use crate::ir::{
 };
 use serde_json::{Map, Value};
 use std::collections::HashMap;
+
+/// `config.rule.color`.
+const DEFAULT_RULE_COLOR: Color = Color {
+    r: 0,
+    g: 0,
+    b: 0,
+    a: 1.0,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PositionKind {
@@ -69,6 +78,7 @@ pub(super) fn parse_rule_spec(
     limits: &crate::guard::InputLimits,
     scale_overrides: &super::super::vegalite_composition::VegaUnitScaleOverrides,
     color_time_key: Option<&super::timeunit::ColorTimeKey>,
+    looks: &RecordStyles,
 ) -> Result<ChartSpec, String> {
     let mark_name = super::read_mark_name(top).unwrap_or_default();
     let range_mark = matches!(mark_name, "bar" | "rect");
@@ -237,10 +247,11 @@ pub(super) fn parse_rule_spec(
                     let center = VegaRulePosition::FullAxisCenter;
                     (center, y, center, y2)
                 } else {
+                    // Vega draws it from the right, where its dashes begin.
                     (
-                        VegaRulePosition::FullAxisStart,
-                        y,
                         VegaRulePosition::FullAxisEnd,
+                        y,
+                        VegaRulePosition::FullAxisStart,
                         y,
                     )
                 }
@@ -396,7 +407,11 @@ pub(super) fn parse_rule_spec(
         .filter(|value| !value.is_null())
         .map(|value| parse_color_value(value, "mark.color"))
         .transpose()?
-        .unwrap_or(VEGALITE_PALETTE[0]);
+        .unwrap_or(if range_mark {
+            VEGALITE_PALETTE[0]
+        } else {
+            DEFAULT_RULE_COLOR
+        });
     let color_constant = color_value
         .map(|value| {
             super::parse_color(&value)
@@ -428,7 +443,7 @@ pub(super) fn parse_rule_spec(
                 })
         })
         .transpose()?
-        .unwrap_or(1.5);
+        .unwrap_or(1.0);
     let stroke_dash = parse_stroke_dash(mark)?;
     let clip = mark
         .and_then(|mark| mark.get("clip"))
@@ -456,6 +471,23 @@ pub(super) fn parse_rule_spec(
         } else {
             mark_color
         };
+        let look = looks.row(index);
+        let own_side = if range_mark {
+            Paint::Fill
+        } else {
+            Paint::Stroke
+        };
+        for paint in [Paint::Color, own_side] {
+            match look.and_then(|look| look.paint(paint)) {
+                Some(RecordColor::Set(set)) => color = set,
+                Some(RecordColor::Default) => color = mark_color,
+                Some(RecordColor::Nothing) => color.a = 0.0,
+                None => {}
+            }
+        }
+        let opacity = look
+            .and_then(|look| look.number(Number::Opacity))
+            .unwrap_or(opacity);
         color.a = (color.a * opacity as f32).clamp(0.0, 1.0);
         segments.push(VegaRuleSegment {
             x1,
@@ -463,6 +495,7 @@ pub(super) fn parse_rule_spec(
             x2,
             y2,
             color,
+            stroke: color,
         });
     }
 
@@ -572,15 +605,11 @@ pub(super) fn parse_rule_spec(
             }
         }
         // config.bar.binSpacing: 1px between adjacent bins (rect has none).
-        let bin_spacing = |binned: bool| {
-            if binned && mark_name == "bar" {
-                1.0
-            } else {
-                0.0
-            }
-        };
+        let bin_spacing =
+            |binned: bool| binned.then_some(if mark_name == "bar" { 1.0 } else { 0.0 });
         VegaRuleShape::Rect {
             continuous_size: 5.0,
+            whole_share: if mark_name == "bar" { 0.9 } else { 1.0 },
             x_ranged: has_x2 || x_baseline,
             y_ranged: has_y2 || y_baseline,
             x_spacing: bin_spacing(x_binned),
@@ -610,6 +639,7 @@ pub(super) fn parse_rule_spec(
         stroke_dash,
         clip,
         shape,
+        look: crate::ir::VegaBarLook::default(),
     };
 
     Ok(ChartSpec {

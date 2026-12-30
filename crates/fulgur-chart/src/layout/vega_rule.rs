@@ -2,12 +2,16 @@
 
 use crate::guard::{InputLimits, validate_vega_rule};
 use crate::ir::{
-    ChartKind, ChartSpec, ErrorPosition, VegaRuleData, VegaRulePosition, VegaRuleSegment,
-    VegaRuleShape,
+    ChartKind, ChartSpec, ErrorPosition, VegaBarLook, VegaBarSize, VegaRuleData, VegaRulePosition,
+    VegaRuleSegment, VegaRuleShape,
 };
+use crate::layout::bar::{BarBounds, BarSide};
 use crate::layout::error_mark::{self, ErrorAxis, ErrorMarkFrame};
+use crate::layout::vega_bar::StackShape;
 use crate::scene::{ClipRect, Prim, Scene};
 use crate::text::TextMeasurer;
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
 fn rule_data(spec: &ChartSpec) -> &VegaRuleData {
     let ChartKind::VegaRule(data) = &spec.kind else {
@@ -70,33 +74,42 @@ fn build_with_frame(
     let data = rule_data(spec);
     let mut scene = error_mark::build_frame_scene(spec, measurer, frame);
     let mut lines = Vec::with_capacity(data.segments.len());
+    let mut bars = Vec::new();
+    let mut stacks: HashMap<String, StackShape> = HashMap::new();
+    let mut stack_keys = Vec::new();
     for (index, segment) in data.segments.iter().enumerate() {
         if let VegaRuleShape::Rect {
             continuous_size,
+            whole_share,
             x_ranged,
             y_ranged,
             x_spacing,
             y_spacing,
         } = data.shape
         {
-            let rect_axis = |axis, ranged| RectAxis {
+            let rect_axis = |axis, ranged, spacing| RectAxis {
                 axis,
                 continuous_size,
+                whole_share,
                 ranged,
+                spacing,
+                look: &data.look,
             };
-            let (mut x0, x1) = rect_axis(ErrorAxis::X, x_ranged).extent(frame, segment, index)?;
-            let (y0, mut y1) = rect_axis(ErrorAxis::Y, y_ranged).extent(frame, segment, index)?;
-            // Bin spacing trims the bin's start side (left on x, bottom on y), as in
-            // Vega-Lite, but never more than the bar's own size.
-            x0 += x_spacing.min((x1 - x0).max(0.0));
-            y1 -= y_spacing.min((y1 - y0).max(0.0));
-            lines.push(Prim::Rect {
-                x: x0,
-                y: y0,
-                w: x1 - x0,
-                h: y1 - y0,
-                fill: segment.color,
-            });
+            let x = rect_axis(ErrorAxis::X, x_ranged, x_spacing).extent(frame, segment, index)?;
+            let y = rect_axis(ErrorAxis::Y, y_ranged, y_spacing).extent(frame, segment, index)?;
+            let shape = bar_shape(x, y, &data.look);
+            if data.look.rounds_stacks() {
+                // The stack is known once all of its bars are. An offset moves only the bars.
+                let shape = shape.without_offset(&data.look);
+                match stacks.entry(stack_key(segment, &data.look)) {
+                    Entry::Occupied(mut stack) => stack.get_mut().join(shape),
+                    Entry::Vacant(stack) => {
+                        stack_keys.push(stack.key().clone());
+                        stack.insert(shape);
+                    }
+                }
+            }
+            bars.push(shape);
             continue;
         }
         let x1 = frame
@@ -111,6 +124,9 @@ fn build_with_frame(
         let y2 = frame
             .map_rule_position(ErrorAxis::Y, segment.y2)
             .map_err(|error| format!("rule segment {index} end y: {error}"))?;
+        let [x_offset, y_offset, x2_offset, y2_offset] = data.look.offset;
+        let (x1, y1) = (x1 + x_offset, y1 + y_offset);
+        let (x2, y2) = (x2 + x2_offset, y2 + y2_offset);
         lines.push(Prim::Line {
             x1,
             y1,
@@ -121,6 +137,18 @@ fn build_with_frame(
             dash: data.stroke_dash.clone(),
         });
     }
+    for (shape, segment) in bars.into_iter().zip(&data.segments) {
+        let stack = stacks.get(&stack_key(segment, &data.look)).copied();
+        lines.push(super::vega_bar::primitive(
+            shape.bounds,
+            stack.unwrap_or(shape),
+            &data.look,
+            segment.color,
+            segment.stroke,
+        ));
+    }
+    let outlines = stack_keys.iter().filter_map(|key| stacks.get(key));
+    lines.extend(outlines.filter_map(|stack| super::vega_bar::outline(stack, &data.look)));
     if data.clip {
         scene.items.push(Prim::Group {
             translate_x: 0.0,
@@ -139,38 +167,128 @@ fn build_with_frame(
     Ok(scene)
 }
 
-/// One axis of a [`VegaRuleShape::Rect`] segment.
-struct RectAxis {
-    axis: ErrorAxis,
-    continuous_size: f64,
-    ranged: bool,
+/// The position that the bars of a stack share: the ends they have across their values.
+fn stack_key(segment: &VegaRuleSegment, look: &VegaBarLook) -> String {
+    match look.upright {
+        Some(false) => format!("{:?}", (segment.y1, segment.y2)),
+        _ => format!("{:?}", (segment.x1, segment.x2)),
+    }
 }
 
-impl RectAxis {
-    /// Pixel interval `(low, high)` that the rectangle covers on this axis.
+/// The rectangle between `x` and `y`, each from its first to its second end.
+fn bar_shape(x: (f64, f64), y: (f64, f64), look: &VegaBarLook) -> StackShape {
+    let bounds = BarBounds {
+        x: x.0.min(x.1),
+        y: y.0.min(y.1),
+        w: (x.1 - x.0).abs(),
+        h: (y.1 - y.0).abs(),
+    };
+    // The first end shows the value of a bar that starts at zero.
+    let base = match look.upright {
+        None => return StackShape::without_end(bounds),
+        Some(true) if y.0 <= y.1 => BarSide::Bottom,
+        Some(true) => BarSide::Top,
+        Some(false) if x.0 >= x.1 => BarSide::Left,
+        Some(false) => BarSide::Right,
+    };
+    StackShape::of(bounds, base)
+}
+
+/// One axis of a [`VegaRuleShape::Rect`] segment.
+struct RectAxis<'a> {
+    axis: ErrorAxis,
+    continuous_size: f64,
+    whole_share: f64,
+    ranged: bool,
+    /// The gap between bins, on an axis that has them.
+    spacing: Option<f64>,
+    look: &'a VegaBarLook,
+}
+
+impl RectAxis<'_> {
+    /// Pixels where the rectangle starts (`x`, `y`) and ends (`x2`, `y2`) on this axis.
     fn extent(
         &self,
         frame: &ErrorMarkFrame,
         segment: &VegaRuleSegment,
         index: usize,
     ) -> Result<(f64, f64), String> {
-        let (start, end) = match self.axis {
-            ErrorAxis::X => (segment.x1, segment.x2),
-            ErrorAxis::Y => (segment.y1, segment.y2),
+        let (start, end, side) = match self.axis {
+            ErrorAxis::X => (segment.x1, segment.x2, 0),
+            ErrorAxis::Y => (segment.y1, segment.y2, 1),
         };
-        let (a0, a1) = self.position_extent(frame, start, index)?;
-        let (b0, b1) = self.position_extent(frame, end, index)?;
-        let (mut low, mut high) = (a0.min(b0), a1.max(b1));
+        let (offset, offset2) = (self.look.offset[side], self.look.offset[side + 2]);
+        let start_extent = self.position_extent(frame, start, index)?;
+        let end_extent = self.position_extent(frame, end, index)?;
         let continuous = matches!(
             start,
             VegaRulePosition::Quantitative(_) | VegaRulePosition::Temporal(_)
         );
-        if continuous && !self.ranged {
-            let center = (low + high) / 2.0;
-            low = center - self.continuous_size / 2.0;
-            high = center + self.continuous_size / 2.0;
+        let centered = |center: f64, size: f64| {
+            let center = center + offset;
+            (center - size / 2.0, center + size / 2.0)
+        };
+        if matches!(
+            start,
+            VegaRulePosition::FullAxisStart
+                | VegaRulePosition::FullAxisCenter
+                | VegaRulePosition::FullAxisEnd
+        ) {
+            let (low, high) = start_extent;
+            let size = match self.look.thickness {
+                Some(VegaBarSize::Pixels(size)) => size,
+                Some(VegaBarSize::Band(share)) => share * (high - low),
+                None if self.whole_share < 1.0 => self.whole_share * (high - low),
+                // An offset moves the right or the top side.
+                None if self.axis == ErrorAxis::X => return Ok((low, high + offset)),
+                None => return Ok((low + offset, high)),
+            };
+            return Ok(centered((low + high) / 2.0, size));
         }
-        Ok((low, high))
+        if let Some(spacing) = self.spacing {
+            let (low, high) = (start_extent.0, end_extent.0);
+            return Ok(match self.look.thickness {
+                Some(VegaBarSize::Pixels(size)) => centered((low + high) / 2.0, size),
+                size => {
+                    let share = match size {
+                        Some(VegaBarSize::Band(share)) => share,
+                        _ => 1.0,
+                    };
+                    let trim = (high - low) * (1.0 - share) / 2.0;
+                    // Vega draws `x2` on the first edge of a bin and `x` on the second. Half
+                    // a pixel puts them on the pixels of the ticks.
+                    let away = if self.axis == ErrorAxis::X { 1.0 } else { -1.0 };
+                    let gap = away * spacing / 2.0;
+                    let (first, second) = (low + trim, high - trim);
+                    let (first, second) = if spacing.abs() > (second - first).abs() {
+                        (second, second)
+                    } else {
+                        (first + 0.5 + gap, second + 0.5 - gap)
+                    };
+                    (first + offset2, second + offset)
+                }
+            });
+        }
+        if self.ranged {
+            // A band covers the whole of its categories.
+            if start_extent.0 == start_extent.1 && end_extent.0 == end_extent.1 {
+                return Ok((start_extent.0 + offset, end_extent.0 + offset2));
+            }
+            return Ok((
+                start_extent.0.min(end_extent.0) + offset,
+                start_extent.1.max(end_extent.1) + offset2,
+            ));
+        }
+        let (low, high) = (
+            start_extent.0.min(end_extent.0),
+            start_extent.1.max(end_extent.1),
+        );
+        let band = (!continuous).then_some(high - low);
+        let size = match self.look.thickness {
+            Some(size) => super::vega_bar::thickness(size, band),
+            None => band.unwrap_or(self.continuous_size),
+        };
+        Ok(centered((low + high) / 2.0, size))
     }
 
     fn position_extent(

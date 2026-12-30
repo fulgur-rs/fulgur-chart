@@ -57,6 +57,7 @@ fn ranged_bar_with_temporal_x2_draws_gantt_rows() {
         data.shape,
         VegaRuleShape::Rect {
             continuous_size: 5.0,
+            whole_share: 0.9,
             x_ranged: true,
             y_ranged: false,
             x_spacing: 0.0,

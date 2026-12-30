@@ -191,8 +191,28 @@ pub(super) fn takes_condition(mark: &str, channel: &str) -> bool {
         "bar" => matches!(channel, "color" | "fill" | "opacity" | "fillOpacity"),
         "text" => matches!(channel, "color" | "size" | "opacity"),
         "rect" => channel == "color",
+        "rule" => matches!(channel, "color" | "stroke" | "opacity" | "strokeOpacity"),
+        RANGED => matches!(channel, "color" | "fill" | "opacity" | "fillOpacity"),
         _ => false,
     }
+}
+
+/// Stands for a bar or a rect between ends of its own.
+const RANGED: &str = "ranged";
+
+fn drawn_mark(top: &Map<String, Value>) -> Option<&str> {
+    if super::is_ranged_bar_or_rect(top) {
+        return Some(RANGED);
+    }
+    super::read_mark_name(top)
+}
+
+/// Whether `paint` colors the side of a ranged mark or a rule that `color` paints as well.
+fn is_own_side(mark: Option<&str>, paint: Paint) -> bool {
+    matches!(
+        (mark, paint),
+        (Some(RANGED), Paint::Fill) | (Some("rule"), Paint::Stroke)
+    )
 }
 
 /// Whether `mark` draws `channel` from a field here.
@@ -338,10 +358,7 @@ fn fill_hollow_point(object: &mut Map<String, Value>) {
 /// and their strict checks see only what is left.
 fn take_definitions(top: &mut Map<String, Value>, strict: bool) -> Result<Definitions, String> {
     let mut taken = Definitions::default();
-    if super::is_ranged_bar_or_rect(top) {
-        return Ok(taken);
-    }
-    let Some(mark) = super::read_mark_name(top).map(str::to_owned) else {
+    let Some(mark) = drawn_mark(top).map(str::to_owned) else {
         return Ok(taken);
     };
     let Some(encoding) = top.get_mut("encoding").and_then(Value::as_object_mut) else {
@@ -489,10 +506,7 @@ pub(super) fn evaluate_conditions(
     strict: bool,
     keys: &super::timeunit::ColorTimeKeys,
 ) -> Result<(), String> {
-    if super::is_ranged_bar_or_rect(top) {
-        return Ok(());
-    }
-    let Some(mark) = super::read_mark_name(top).map(str::to_owned) else {
+    let Some(mark) = drawn_mark(top).map(str::to_owned) else {
         return Ok(());
     };
     let Some(encoding) = top.get("encoding").and_then(Value::as_object) else {
@@ -662,6 +676,8 @@ pub(super) fn take_channels(
         };
         let base = match &definition.source {
             Source::Constant(value) => Some(color(value, "value")?),
+            // Vega-Lite falls back to the mark, not to `color`.
+            Source::Nothing if is_own_side(drawn_mark(top), *paint) => Some(RecordColor::Default),
             Source::Nothing | Source::Field(..) => None,
         };
         let switched = definition
@@ -1005,7 +1021,7 @@ fn bin_step(top: &Map<String, Value>, channel: &str, secondary: &str, side: &str
 
 /// Where the records are drawn, for the marks that sort them into series or cells.
 fn keys(top: &Map<String, Value>, records: &[&Map<String, Value>]) -> Result<Vec<Key>, String> {
-    let mark = super::read_mark_name(top).unwrap_or_default();
+    let mark = drawn_mark(top).unwrap_or_default();
     let Some(encoding) = top.get("encoding").and_then(Value::as_object) else {
         return Ok(Vec::new());
     };

@@ -1906,7 +1906,8 @@ fn parse_resolved_node(
                 &unit.legends,
             )
             .map_err(|error| prefix_path(&unit.path, error))?;
-            super::vegalite::mark::apply_mark_style(&mut spec, mark_style, &records);
+            super::vegalite::mark::apply_mark_style(&mut spec, mark_style, &records)
+                .map_err(|error| prefix_path(&unit.path, error))?;
             super::vegalite::stack_order::apply_stack_order(&mut spec, order);
             let listed = overrides.color_range.listed_values();
             let color_domain = match &leaf_scales.color {

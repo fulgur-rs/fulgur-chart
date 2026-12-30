@@ -2,8 +2,9 @@
 //! `square` marks.
 //!
 //! - `color` colors the mark (fill for filled marks, stroke for lines), and `fill` /
-//!   `stroke` set one side. A `color` field in `encoding` wins over `color` and `fill`, as in
-//!   Vega-Lite.
+//!   `stroke` set one side. A `color` field in `encoding` wins over `color`, and the `fill`
+//!   or `stroke` that it paints wins over the field, as in Vega-Lite. Legends keep the
+//!   colors of the field.
 //! - `opacity`, `fillOpacity` and `strokeOpacity` (0 to 1) scale the alpha.
 //! - `strokeWidth` sets the line or symbol outline width.
 //! - `filled: false` draws `point`, `circle` and `square` symbols as outlines, which is the
@@ -17,6 +18,7 @@
 //! The properties are taken out of the mark before it is parsed and applied to the parsed
 //! chart. Ranged (`x2` / `y2`) specs keep their own mark handling.
 
+use super::bar_look::{BarLook, take_bar_look};
 use super::channels::{Number, Paint, RecordColor, RecordStyle, RecordStyles};
 use crate::color::parse_color;
 use crate::ir::{ChartKind, ChartSpec, Color, DatasetLineStyle, PointMarkerOptions};
@@ -152,6 +154,7 @@ pub(in crate::frontend) struct MarkStyle {
     encoding_color: Option<Color>,
     /// `mark.clip`, on the marks that do not read it themselves.
     clip: bool,
+    bar: Option<BarLook>,
 }
 
 impl MarkStyle {
@@ -229,6 +232,7 @@ pub(in crate::frontend) fn take_mark_style(value: &mut Value) -> Result<MarkStyl
         return Ok(style);
     };
     write_aggregate_opacity(top);
+    style.bar = take_bar_look(top)?;
     let name = match top.get("mark") {
         Some(Value::String(name)) => name.as_str(),
         Some(Value::Object(mark)) => match mark.get("type").and_then(Value::as_str) {
@@ -430,7 +434,7 @@ pub(in crate::frontend) fn apply_mark_style(
     spec: &mut ChartSpec,
     style: MarkStyle,
     records: &RecordStyles,
-) {
+) -> Result<(), String> {
     spec.clip_marks |= style.clip;
     // The series are tagged with their place at parsing.
     let tagged = !records.is_empty() && matches!(spec.kind, ChartKind::Bar { .. });
@@ -446,25 +450,33 @@ pub(in crate::frontend) fn apply_mark_style(
             }
         })
         .collect();
+    let places = parsed_as.clone();
+    apply_paint(spec, &style, records, parsed_as);
+    match &style.bar {
+        Some(bar) => bar.apply(spec, records, &places),
+        None => Ok(()),
+    }
+}
+
+fn apply_paint(
+    spec: &mut ChartSpec,
+    style: &MarkStyle,
+    records: &RecordStyles,
+    parsed_as: Vec<usize>,
+) {
     if style.mark.is_empty() {
         return;
     }
     let line = style.mark == "line";
     let symbol = matches!(style.mark, "point" | "circle" | "square");
     // As in Vega-Lite, `filled` picks the channel `color` drives: the fill of filled marks,
-    // the stroke of lines and hollow symbols. A color field owns that channel, so only an
-    // explicit encoding value overrides it there; the other channel keeps its mark property.
+    // the stroke of lines and hollow symbols. A color field takes the place of `color`, not
+    // of `fill` and `stroke`.
     let filled = style.is_filled();
     let color = (!style.has_color_field).then_some(style.color).flatten();
-    let owned_by_field = |value: Option<Color>, encoded: bool, null: bool| {
-        if style.has_color_field {
-            value.filter(|_| encoded)
-        } else {
-            value.or(if null { None } else { color })
-        }
-    };
+    let painted = |value: Option<Color>, null: bool| value.or(if null { None } else { color });
     let fill = if filled {
-        owned_by_field(style.fill, style.fill_encoded, style.fill_null)
+        painted(style.fill, style.fill_null)
     } else if line {
         // A line has no fill; an encoded one is for its point overlay only.
         None
@@ -479,7 +491,7 @@ pub(in crate::frontend) fn apply_mark_style(
             None
         })
     } else {
-        owned_by_field(style.stroke, style.stroke_encoded, style.stroke_null)
+        painted(style.stroke, style.stroke_null)
     };
     // Vega-Lite's pathoverlay normalizer reduces the area only when neither mark opacity is set.
     let default_opacity = if style.area_overlay && !style.mark_fill_opacity {
