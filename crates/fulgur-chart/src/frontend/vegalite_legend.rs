@@ -258,16 +258,25 @@ pub(in crate::frontend) fn take_color_legend(value: &mut Value) -> Result<ColorL
         return Ok(legend);
     }
     legend.handled = true;
-    let sized = matches!(mark, Some("point" | "circle" | "square" | "trail"));
+    let symbols = matches!(mark, Some("point" | "circle" | "square"));
+    let sized = symbols || mark == Some("trail");
     let Some(Value::Object(encoding)) = top.get_mut("encoding") else {
         return Ok(legend);
     };
-    if let Some(size) = encoding.get_mut("size").and_then(Value::as_object_mut)
-        && sized
-        && size.get("field").is_some_and(|field| !field.is_null())
-        && let Some(raw) = size.remove("legend")
-    {
-        parse_legend(&raw, "encoding.size.legend")?;
+    for (channel, path) in [
+        ("size", "encoding.size.legend"),
+        ("strokeWidth", "encoding.strokeWidth.legend"),
+        ("opacity", "encoding.opacity.legend"),
+    ] {
+        if let Some(definition) = encoding.get_mut(channel).and_then(Value::as_object_mut)
+            && (symbols || (channel == "size" && sized))
+            && ["field", "aggregate"]
+                .iter()
+                .any(|key| definition.get(*key).is_some_and(|field| !field.is_null()))
+            && let Some(raw) = definition.remove("legend")
+        {
+            parse_legend(&raw, path)?;
+        }
     }
     let Some(color) = encoding.get_mut("color").and_then(Value::as_object_mut) else {
         return Ok(legend);

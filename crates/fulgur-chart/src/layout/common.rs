@@ -3420,8 +3420,9 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
         let mut offsets = (0.0_f64, 0.0_f64);
         let mut place = |side: crate::ir::AxisSide, width: f64| {
             let offset = match side {
-                crate::ir::AxisSide::Left => &mut offsets.0,
-                crate::ir::AxisSide::Right => &mut offsets.1,
+                // A vertical chart's value axes are only on the left or the right.
+                crate::ir::AxisSide::Left | crate::ir::AxisSide::Bottom => &mut offsets.0,
+                crate::ir::AxisSide::Right | crate::ir::AxisSide::Top => &mut offsets.1,
             };
             let at = *offset;
             *offset += width;
@@ -3491,13 +3492,19 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
 /// The view leaves out the series and annotations, which the axis helpers never read, so
 /// it costs no copy of the data.
 pub(crate) fn index_axis_view(spec: &ChartSpec, extra: &crate::ir::ExtraIndexAxis) -> ChartSpec {
+    x_axis_view(spec, &extra.axis, extra.labels.clone())
+}
+
+/// `spec` without its data, with `axis` as its x axis showing `categories`: the view an
+/// extra x axis box is measured and drawn from.
+pub(crate) fn x_axis_view(spec: &ChartSpec, axis: &AxisSpec, categories: Vec<String>) -> ChartSpec {
     ChartSpec {
         kind: spec.kind.clone(),
         series: Vec::new(),
-        categories: extra.labels.clone(),
+        categories,
         x_positions: XPositions::Category,
         y_positions: spec.y_positions.clone(),
-        x_axis: extra.axis.clone(),
+        x_axis: axis.clone(),
         y_axis: spec.y_axis.clone(),
         legend: spec.legend,
         legend_options: spec.legend_options.clone(),
@@ -4436,6 +4443,124 @@ fn draw_extra_index_axis(
             None => x_axis_title_baseline(edge, band, axis_title_font(view, title), f64::INFINITY),
         };
         items.push(axis_title_prim(view, title, cx, y, anchor, None, ink));
+    }
+}
+
+/// An x value axis box beyond the first of a horizontal bar chart (`view.x_axis`), `offset`
+/// px out from the plot's bottom edge (top edge for an axis on top). With `grid`, its grid
+/// lines and tick marks (Chart.js draws every scale's grid before any border); otherwise
+/// its border, the labels of `ticks` (pixel x and text) and its title.
+pub(crate) fn draw_x_value_axis(
+    items: &mut Vec<Prim>,
+    view: &ChartSpec,
+    plot: (f64, f64, f64, f64),
+    offset: f64,
+    ticks: &[(f64, String)],
+    grid: bool,
+) {
+    let (plot_left, plot_top, plot_right, plot_bottom) = plot;
+    let axis = &view.x_axis;
+    let (edge, out) = if axis.top {
+        (plot_top - offset, -1.0)
+    } else {
+        (plot_bottom + offset, 1.0)
+    };
+    if grid {
+        draw_x_value_axis_grid(items, view, (plot_top, plot_bottom), edge, out, ticks);
+        return;
+    }
+    let ink = view.theme.text_color;
+    if axis.border.display {
+        items.push(Prim::Line {
+            x1: plot_left,
+            y1: edge,
+            x2: plot_right,
+            y2: edge,
+            stroke: axis.border.color.unwrap_or(ink),
+            stroke_width: axis.border.width,
+            dash: axis.border.dash.clone(),
+        });
+    }
+    if !axis.ticks.hide_labels {
+        let font = tick_label_font(view, axis);
+        let fill = tick_label_ink(view, axis);
+        let label_y = x_tick_label_baseline(view, edge);
+        let count = ticks.len();
+        for (index, (x, label)) in ticks.iter().enumerate() {
+            let visual = if axis.ticks.reverse {
+                count - 1 - index
+            } else {
+                index
+            };
+            items.push(tick_label_text(
+                axis,
+                Prim::Text {
+                    x: *x,
+                    y: label_y,
+                    size: font,
+                    anchor: x_tick_label_anchor(axis, visual, count),
+                    fill,
+                    content: label.clone(),
+                    rotate_deg: None,
+                },
+            ));
+        }
+    }
+    if let Some(title) = &axis.title {
+        let (cx, anchor) = match title.align {
+            crate::ir::AxisTitleAlign::Start => (plot_left, Anchor::Start),
+            crate::ir::AxisTitleAlign::End => (plot_right, Anchor::End),
+            crate::ir::AxisTitleAlign::Center => ((plot_left + plot_right) / 2.0, Anchor::Middle),
+        };
+        let band = x_label_band(view);
+        let y = match title.chartjs {
+            Some(metrics) if axis.top => {
+                edge - band - metrics.padding_bottom - metrics.line_height / 2.0
+            }
+            Some(metrics) => edge + band + metrics.padding_top + metrics.line_height / 2.0,
+            None => x_axis_title_baseline(edge, band, axis_title_font(view, title), f64::INFINITY),
+        };
+        items.push(axis_title_prim(view, title, cx, y, anchor, None, ink));
+    }
+}
+
+/// The grid lines and tick marks of [`draw_x_value_axis`].
+fn draw_x_value_axis_grid(
+    items: &mut Vec<Prim>,
+    view: &ChartSpec,
+    (plot_top, plot_bottom): (f64, f64),
+    edge: f64,
+    out: f64,
+    ticks: &[(f64, String)],
+) {
+    let axis = &view.x_axis;
+    if axis.grid.display {
+        for &(x, _) in ticks {
+            items.push(Prim::Line {
+                x1: x,
+                y1: plot_top,
+                x2: x,
+                y2: plot_bottom,
+                stroke: axis.grid.color.unwrap_or(view.theme.grid_color),
+                stroke_width: axis.grid.line_width,
+                dash: Vec::new(),
+            });
+        }
+    }
+    if axis.grid.draws_tick_marks() {
+        let tick_color = axis.grid.resolved_tick_color(view.theme.grid_color);
+        let tick_width = axis.grid.resolved_tick_width();
+        for &(x, _) in ticks {
+            items.push(Prim::Line {
+                x1: x,
+                y1: edge,
+                x2: x,
+                y2: edge + out * axis.grid.tick_length,
+                stroke: tick_color,
+                stroke_width: tick_width,
+                dash: Vec::new(),
+            });
+        }
     }
 }
 
@@ -5398,6 +5523,53 @@ pub fn chartjs_point_marker(
             stroke_width,
         });
     }
+}
+
+/// Turn the primitives of a point marker by `degrees` around its center.
+///
+/// Markers are circles, lines and paths of absolute `M`, `L`, `C` and `Z` commands.
+pub(super) fn rotate_marker(items: &mut [Prim], cx: f64, cy: f64, degrees: f64) {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let turn = |x: f64, y: f64| {
+        let (dx, dy) = (x - cx, y - cy);
+        (cx + dx * cos - dy * sin, cy + dx * sin + dy * cos)
+    };
+    for item in items {
+        match item {
+            Prim::Line { x1, y1, x2, y2, .. } => {
+                (*x1, *y1) = turn(*x1, *y1);
+                (*x2, *y2) = turn(*x2, *y2);
+            }
+            Prim::Path { d, .. } => {
+                let mut turned = String::with_capacity(d.len());
+                let mut x = None;
+                for token in d.split(' ') {
+                    let number = token.parse::<f64>().ok();
+                    match (number, x.take()) {
+                        (Some(number), None) => {
+                            x = Some(number);
+                            continue;
+                        }
+                        (Some(y), Some(known_x)) => {
+                            let (x, y) = turn(known_x, y);
+                            push_token(&mut turned, &fmt_num(x));
+                            push_token(&mut turned, &fmt_num(y));
+                        }
+                        (None, _) => push_token(&mut turned, token),
+                    }
+                }
+                *d = turned;
+            }
+            _ => {}
+        }
+    }
+}
+
+fn push_token(path: &mut String, token: &str) {
+    if !path.is_empty() {
+        path.push(' ');
+    }
+    path.push_str(token);
 }
 
 /// Add one Chart.js dataset marker centered at `(cx, cy)` with radius `r`.

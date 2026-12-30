@@ -1230,6 +1230,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
                     ser.marker_rotation_at(b.index),
                 );
             } else {
+                let first = items.len();
                 super::common::dataset_point_marker(
                     &mut items,
                     cx,
@@ -1240,6 +1241,10 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
                     width,
                     point_style,
                 );
+                let rotation = ser.marker_rotation_at(b.index);
+                if rotation != 0.0 {
+                    super::common::rotate_marker(&mut items[first..], cx, cy, rotation);
+                }
             }
         }
     }

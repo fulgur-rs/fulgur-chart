@@ -259,6 +259,7 @@ pub(super) fn apply_bins(
     // (data table owner, field, bins): each bin only reads and extends the tables its
     // view draws from, so independent concat views keep their own data and bins.
     let mut resolved: Vec<(Vec<String>, String, Bins)> = Vec::new();
+    let mut ranges = Vec::with_capacity(pending.len());
     for bin in &pending {
         let owners = view_tables(spec, &bin.path[..bin.path.len() - 1], &bin.channel);
         let bins = match bin.params.extent {
@@ -281,6 +282,7 @@ pub(super) fn apply_bins(
                 bounded_error_fragment(&bin.field)
             ));
         }
+        ranges.push(bins);
         for owner in owners {
             match resolved
                 .iter()
@@ -316,7 +318,7 @@ pub(super) fn apply_bins(
             add_bin_fields(records, field, *bins)?;
         }
     }
-    for bin in pending {
+    for (bin, range) in pending.into_iter().zip(ranges) {
         let Some(encoding) = object_at_path_mut(spec, &bin.path) else {
             continue;
         };
@@ -330,6 +332,8 @@ pub(super) fn apply_bins(
         let secondary = format!("{}2", bin.channel);
         let mut end = Map::new();
         end.insert("field".into(), Value::String(end_name(&bin.field)));
+        let numbers = [range.start, range.stop, range.step].map(number);
+        end.insert(RANGE_KEY.into(), Value::Array(numbers.into()));
         encoding.insert(secondary.clone(), Value::Object(end));
         // The generated endpoint must not leak into layer children that override the
         // binned channel: a null secondary drops the inherited one when merging.
@@ -357,6 +361,32 @@ fn block_inherited_endpoint(view: &mut Map<String, Value>, channel: &str, second
             block_inherited_endpoint(child, channel, secondary);
         }
     }
+}
+
+/// Holds the first bin's start, the last one's end and the step in a derived end channel:
+/// the scale covers the bins without a record too.
+pub(super) const RANGE_KEY: &str = "\u{0}bins";
+
+/// The range that [`apply_bins`] wrote into the end channel `end`, and the step.
+pub(super) fn derived_range(end: &Map<String, Value>) -> Option<((f64, f64), f64)> {
+    let numbers = end.get(RANGE_KEY)?.as_array()?;
+    let number = |index: usize| numbers.get(index).and_then(Value::as_f64);
+    Some(((number(0)?, number(1)?), number(2)?))
+}
+
+/// Remove those ranges, which the typed schema does not know.
+pub(in crate::frontend) fn forget_ranges(top: &mut Map<String, Value>) {
+    let encoding = top.get_mut("encoding").and_then(Value::as_object_mut);
+    for definition in encoding.into_iter().flat_map(Map::values_mut) {
+        if let Some(definition) = definition.as_object_mut() {
+            definition.remove(RANGE_KEY);
+        }
+    }
+}
+
+/// The field behind a derived start field.
+pub(super) fn binned_source(field: &str) -> Option<&str> {
+    field.strip_suffix(" (binned)")
 }
 
 /// Whether `end` is the end channel that [`apply_bins`] derived for `start`.
@@ -749,7 +779,7 @@ mod tests {
             spec["encoding"],
             json!({
                 "x": {"field": "v (binned)", "bin": "binned", "type": "quantitative"},
-                "x2": {"field": "v (binned end)"},
+                "x2": {"field": "v (binned end)", RANGE_KEY: [0.0, 25.0, 5.0]},
                 "y": {"aggregate": "count"}
             })
         );

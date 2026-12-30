@@ -193,6 +193,14 @@ pub(in crate::frontend) fn take_shape(
             let mut color = Map::new();
             color.insert("field".into(), Value::String(field));
             color.insert("type".into(), Value::from("nominal"));
+            // A constant color with conditions still colors the single points.
+            if let Some(Value::Object(constant)) = encoding.get_mut("color")
+                && constant.contains_key("condition")
+            {
+                for key in ["condition", "value"] {
+                    color.extend(constant.remove(key).map(|value| (key.to_owned(), value)));
+                }
+            }
             encoding.insert("color".into(), Value::Object(color));
             Ok((
                 Some(Shape::Field {

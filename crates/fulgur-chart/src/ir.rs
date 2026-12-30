@@ -357,6 +357,26 @@ pub struct DatasetLineStyle {
     pub clip: Option<DatasetClip>,
 }
 
+impl DatasetLineStyle {
+    /// Points without a line, for a Vega-Lite mark whose points differ from each other.
+    pub(crate) fn markers_only() -> Self {
+        Self {
+            show_line: false,
+            point_style: None,
+            border_dash: Vec::new(),
+            border_dash_offset: 0.0,
+            chartjs: false,
+            line_width: None,
+            absent_categories: Vec::new(),
+            row_categories: Vec::new(),
+            points: PointMarkerOptions::default(),
+            cap: LineCap::default(),
+            join: LineJoin::default(),
+            clip: None,
+        }
+    }
+}
+
 /// How far a Chart.js dataset may draw past each side of the chart area (`options.clip`).
 /// With a clip, values outside the axis range are drawn at their own position and cut at the
 /// clip rectangle instead of being clamped to the axis edge.
@@ -756,8 +776,10 @@ pub struct Series {
     pub tree: Vec<TreeNode>,
     /// sankey のリンク(フロー)配列。sankey 種別のみ使用、他は空。
     pub links: Vec<SankeyLink>,
-    /// The value (y) axis this series is drawn against: 0 is `ChartSpec::y_axis`, `k > 0` is
-    /// `ChartSpec::value_axes.extra[k - 1]` (Chart.js `yAxisID`).
+    /// The value axis this series is drawn against: 0 is the chart's value axis
+    /// (`ChartSpec::y_axis`, or `ChartSpec::x_axis` for a horizontal bar chart), `k > 0` is
+    /// `ChartSpec::value_axes.extra[k - 1]` (Chart.js `yAxisID`, or `xAxisID` for a
+    /// horizontal bar chart).
     pub value_axis: usize,
     /// The bar slot group of this series' index scale (Chart.js `_getAxis`): the position of
     /// its `xAxisID` among the index scale ids the datasets name, in dataset order. 0 when
@@ -1827,11 +1849,94 @@ pub struct LegendOptions {
     pub vega_color_domain: Vec<(String, Color)>,
     /// The color scale of a Vega-Lite field of numbers.
     pub vega_color_ramp: Option<VegaColorRamp>,
-    /// The values a Vega-Lite `size` field spans.
-    pub vega_size_domain: Option<(f64, f64)>,
+    /// The scale of a Vega-Lite `size` field.
+    pub vega_size_scale: Option<VegaNumberScale>,
+    /// The scale of a Vega-Lite `strokeWidth` field of numbers.
+    pub vega_stroke_width_scale: Option<VegaNumberScale>,
+    /// The scale of a Vega-Lite `opacity` field.
+    pub vega_opacity_scale: Option<VegaNumberScale>,
     /// The canvas the chart takes without `vega_legends`, for the sides fitted to a
     /// Vega-Lite view size. `None` shrinks the chart until the legends fit the canvas.
     pub vega_inner_size: (Option<f64>, Option<f64>),
+}
+
+/// How a [`VegaNumberScale`] bends its domain.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum VegaNumberScaleKind {
+    #[default]
+    Linear,
+    /// `pow`, with its exponent; `sqrt` has 0.5.
+    Pow(f64),
+}
+
+/// A Vega scale from numbers to numbers: the sizes, opacities, widths and angles of marks.
+/// The ends of `domain` and `range` belong together, and so do the points between them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VegaNumberScale {
+    pub domain: Vec<f64>,
+    pub range: Vec<f64>,
+    pub kind: VegaNumberScaleKind,
+    pub clamp: bool,
+}
+
+impl VegaNumberScale {
+    pub fn linear(domain: (f64, f64), range: (f64, f64)) -> Self {
+        Self {
+            domain: vec![domain.0, domain.1],
+            range: vec![range.0, range.1],
+            kind: VegaNumberScaleKind::Linear,
+            clamp: false,
+        }
+    }
+
+    /// The first and the last value of the domain, the smaller one first.
+    pub fn extent(&self) -> (f64, f64) {
+        let first = self.domain.first().copied().unwrap_or_default();
+        let last = self.domain.last().copied().unwrap_or_default();
+        (first.min(last), first.max(last))
+    }
+
+    fn bend(&self, value: f64) -> f64 {
+        match self.kind {
+            VegaNumberScaleKind::Linear => value,
+            VegaNumberScaleKind::Pow(exponent) => value.abs().powf(exponent).copysign(value),
+        }
+    }
+
+    /// The value of the range for `value`, like d3's continuous scales: values outside the
+    /// domain go on along its first or last piece unless the scale clamps, and a domain of a
+    /// single value gives the middle of the range.
+    pub fn map(&self, value: f64) -> f64 {
+        let pieces = self.domain.len().min(self.range.len());
+        if value.is_nan() || pieces < 2 {
+            return f64::NAN;
+        }
+        let descending = self.domain[pieces - 1] < self.domain[0];
+        // The piece whose end is the first one past the value.
+        let inner = &self.domain[1..pieces - 1];
+        let piece = 1 + inner.partition_point(|&end| {
+            if descending {
+                value <= end
+            } else {
+                value >= end
+            }
+        });
+        let [start, end, value] =
+            [self.domain[piece - 1], self.domain[piece], value].map(|value| self.bend(value));
+        // Scaling before the subtraction keeps large finite domains from overflowing.
+        let unit = start.abs().max(end.abs()).max(1.0);
+        let span = end / unit - start / unit;
+        let mut position = if span == 0.0 {
+            0.5
+        } else {
+            (value / unit - start / unit) / span
+        };
+        if self.clamp {
+            position = position.clamp(0.0, 1.0);
+        }
+        let [low, high] = [self.range[piece - 1], self.range[piece]];
+        low * (1.0 - position) + high * position
+    }
 }
 
 /// The legends around one node of a Vega-Lite composition.
@@ -3381,15 +3486,20 @@ impl LayoutPadding {
     }
 }
 
-/// Which side of the plot a vertical value axis is drawn on.
+/// Which side of the plot a value axis is drawn on: left or right for the vertical value
+/// axes of a vertical chart, bottom or top for the horizontal ones of a horizontal bar
+/// chart.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AxisSide {
     #[default]
     Left,
     Right,
+    Bottom,
+    Top,
 }
 
-/// A value (y) scale beyond the first, such as Chart.js `scales.y1`.
+/// A value scale beyond the first, such as Chart.js `scales.y1` (or `scales.x2` of a
+/// horizontal bar chart).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExtraValueAxis {
     /// The scale id, as datasets name it in `yAxisID`.

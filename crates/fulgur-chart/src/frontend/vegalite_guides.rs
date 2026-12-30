@@ -14,7 +14,7 @@ use super::legend::{ExplicitLegend, LegendProperties, parse_legend};
 use crate::color::parse_color;
 use crate::ir::{
     ChartKind, ChartSpec, Color, DatasetPointStyle, LegendPos, VegaColorRamp, VegaLegend,
-    VegaLegendEntry, VegaLegendGradient, VegaLegendShape, VegaLegendSymbol,
+    VegaLegendEntry, VegaLegendGradient, VegaLegendShape, VegaLegendSymbol, VegaNumberScale,
 };
 use crate::layout::vega_legend::single_value_label;
 use serde_json::{Map, Value};
@@ -303,19 +303,8 @@ impl SymbolOverrides {
         symbol.stroke_width = self.stroke_width.unwrap_or(symbol.stroke_width);
     }
 
-    /// Change the symbols of a size legend, whose scale sets the size of the symbols, or
-    /// their width in a legend of lines.
-    fn apply_to_sizes(&self, entries: &mut Vec<VegaLegendEntry>) {
-        for VegaLegendEntry { symbol, .. } in entries.iter_mut() {
-            let (radius, stroke_width) = (symbol.radius, symbol.stroke_width);
-            let sizes_width = symbol.shape == VegaLegendShape::Stroke;
-            self.apply(symbol);
-            if sizes_width {
-                symbol.stroke_width = stroke_width;
-            } else {
-                symbol.radius = radius;
-            }
-        }
+    /// Drop the entries past the limit of a legend of numbers.
+    fn cut(&self, entries: &mut Vec<VegaLegendEntry>) {
         let shown = self.shown(entries.len());
         let hidden = entries.len() - shown;
         entries.truncate(shown);
@@ -367,12 +356,8 @@ pub(in crate::frontend) struct LegendContext {
     base_fill: Option<Color>,
     /// The outline a filled symbol gets.
     base_stroke: Option<Color>,
-    /// The title of the size legend, when there is one.
-    size: Option<Option<String>>,
-    /// Whether the size channel sets that title itself.
-    size_title_is_explicit: bool,
-    /// `encoding.size.legend`, when it is set.
-    size_legend: Option<LegendProperties>,
+    /// The channels of numbers with a legend of symbols, in the order Vega-Lite draws them.
+    numbers: Vec<NumberChannel>,
     /// The default title of the legend of a shape field.
     shape_title: Option<String>,
     /// The legend of a shape field beside the gradient of its color.
@@ -381,14 +366,57 @@ pub(in crate::frontend) struct LegendContext {
     config: LegendProperties,
 }
 
-/// The size scale a legend shows, and how its symbols look.
+/// A `size`, `strokeWidth` or `opacity` channel with a legend.
+#[derive(Clone, Debug, PartialEq)]
+struct NumberChannel {
+    channel: Channel,
+    /// The field with what is done to it and the domain of its scale. Channels that agree
+    /// on it share a legend.
+    source: Value,
+    title: Option<String>,
+    /// Whether the channel sets that title itself.
+    title_is_explicit: bool,
+    /// The `legend` of the channel, when it is set.
+    legend: Option<LegendProperties>,
+}
+
+impl NumberChannel {
+    fn capture(channel: Channel, path: &str, definition: &Value) -> Option<Self> {
+        let set = |key: &str| definition.get(key).is_some_and(|value| !value.is_null());
+        // `scale: null` takes the numbers as they are.
+        let unscaled = definition.get("scale").is_some_and(Value::is_null);
+        if !(set("field") || set("aggregate")) || unscaled {
+            return None;
+        }
+        // vegalite_legend.rs reports what is wrong with it.
+        let legend = definition
+            .get("legend")
+            .and_then(|legend| parse_legend(legend, path).ok());
+        let title = legend.as_ref().and_then(|legend| legend.title.clone());
+        Some(Self {
+            channel,
+            source: serde_json::json!([
+                definition.get("field"),
+                definition.get("aggregate"),
+                definition
+                    .get("scale")
+                    .and_then(|scale| scale.get("domain")),
+            ]),
+            title_is_explicit: definition.get("title").is_some() || title.is_some(),
+            title: title.unwrap_or_else(|| channel_title(definition)),
+            legend,
+        })
+    }
+}
+
+/// The scales of numbers that a legend shows, and how its symbols look.
 #[derive(Clone, Debug)]
 pub(super) struct SizeScale {
     context: LegendContext,
     shape: DatasetPointStyle,
     encoding: SymbolEncoding,
-    min: f64,
-    max: f64,
+    /// The first one names the values.
+    scales: Vec<(Channel, VegaNumberScale)>,
 }
 
 impl SizeScale {
@@ -406,28 +434,35 @@ impl SizeScale {
 
     /// The entries of the legend with the properties it is drawn with.
     pub(super) fn entries(&self, properties: &LegendProperties) -> Vec<VegaLegendEntry> {
-        let Self { min, max, .. } = *self;
-        let style = self
-            .context
-            .style(self.shape, LegendKind::Other, &self.encoding);
-        let mark = &self.context.mark;
+        let Some((_, first)) = self.scales.first() else {
+            return Vec::new();
+        };
+        let (min, max) = first.extent();
         let mut entries = properties
             .entries
             .labeled(min, max, SYMBOL_TICKS)
             .into_iter()
             .map(|(value, label)| {
-                let size = if (min..=max).contains(&value) {
-                    super::scaled_size(mark, value, min, max)
-                } else {
-                    // The legend goes on outside the domain, where the marks stop.
-                    let [low, high] = [min, max].map(|end| super::scaled_size(mark, end, min, max));
-                    low + (high - low) * crate::layout::vega_legend::fraction(value, min, max)
+                let scaled = |channel| {
+                    let (_, scale) = self.scales.iter().find(|(known, _)| *known == channel)?;
+                    Some(scale.map(value).max(0.0))
                 };
+                let mut encoding = self.encoding.clone();
+                if let Some(opacity) = scaled(Channel::Opacity) {
+                    encoding.opacity = Some(opacity.min(1.0));
+                }
+                let style = self.context.style(self.shape, LegendKind::Other, &encoding);
                 let mut symbol = style.symbol(None, &properties.symbols);
-                if self.context.paint == SymbolPaint::Line {
-                    symbol.stroke_width = size.max(0.0);
-                } else {
-                    symbol.radius = size.max(0.0).sqrt() / 2.0;
+                properties.symbols.apply(&mut symbol);
+                if let Some(width) = scaled(Channel::StrokeWidth) {
+                    symbol.stroke_width = width;
+                }
+                match scaled(Channel::Size) {
+                    Some(size) if self.context.paint == SymbolPaint::Line => {
+                        symbol.stroke_width = size;
+                    }
+                    Some(size) => symbol.radius = size.sqrt() / 2.0,
+                    None => {}
                 }
                 VegaLegendEntry {
                     label,
@@ -436,7 +471,7 @@ impl SizeScale {
                 }
             })
             .collect();
-        properties.symbols.apply_to_sizes(&mut entries);
+        properties.symbols.cut(&mut entries);
         entries
     }
 }
@@ -575,6 +610,9 @@ impl LegendContext {
         } else {
             ["shape", "strokeDash", "strokeWidth"]
                 .into_iter()
+                .filter(|channel| {
+                    *channel != "strokeWidth" || !matches!(name, "point" | "circle" | "square")
+                })
                 .find(|channel| has_field(channel))
         };
         let title = title_channel.and_then(|channel| channel_title(&encoding[channel]));
@@ -598,14 +636,22 @@ impl LegendContext {
         // Lines and composite marks keep their stroke to themselves.
         let base_stroke = as_color(constant("stroke")).filter(|_| paint == SymbolPaint::Fill);
 
-        let size = encoding.get("size").filter(|size| field_of(size).is_some());
-        // vegalite_legend.rs reports what is wrong with it.
-        let size_legend = size
-            .and_then(|size| size.get("legend"))
-            .and_then(|legend| parse_legend(legend, "encoding.size.legend").ok());
-        let size_title = size_legend.as_ref().and_then(|legend| legend.title.clone());
-        let size_title_is_explicit = titled("size") || size_title.is_some();
-        let size = size.map(|size| size_title.unwrap_or_else(|| channel_title(size)));
+        let symbols = matches!(name, "point" | "circle" | "square");
+        let numbers = [
+            (Channel::Size, "size", "encoding.size.legend"),
+            (
+                Channel::StrokeWidth,
+                "strokeWidth",
+                "encoding.strokeWidth.legend",
+            ),
+            (Channel::Opacity, "opacity", "encoding.opacity.legend"),
+        ]
+        .into_iter()
+        .filter(|(channel, ..)| symbols || *channel == Channel::Size)
+        .filter_map(|(channel, name, path)| {
+            NumberChannel::capture(channel, path, encoding.get(name)?)
+        })
+        .collect();
         Self {
             mark: name.to_string(),
             paint,
@@ -614,7 +660,7 @@ impl LegendContext {
             opacity_is_explicit: explicit_opacity.is_some(),
             color_field,
             shape_field: has_field("shape"),
-            stroke_width_field: has_field("strokeWidth"),
+            stroke_width_field: has_field("strokeWidth") && !symbols,
             color_range,
             color_hidden,
             title,
@@ -622,9 +668,7 @@ impl LegendContext {
             mark_color,
             base_fill,
             base_stroke,
-            size,
-            size_title_is_explicit,
-            size_legend,
+            numbers,
             shape_title: encoding.get("shape").and_then(|shape| {
                 match shape.get("title") {
                     Some(Value::Null) => None,
@@ -655,11 +699,6 @@ impl LegendContext {
 
     pub(in crate::frontend) fn color_range(&self) -> ColorRange {
         self.color_range
-    }
-
-    /// Whether `encoding.size.legend`, or `config.legend` without it, hides the size legend.
-    fn hides_size(&self) -> bool {
-        self.size_legend.as_ref().unwrap_or(&self.config).hidden
     }
 
     pub(super) fn hides_color(&self) -> bool {
@@ -839,22 +878,30 @@ pub(super) fn apply_legends(
             gradient: None,
         });
     }
-    let properties = context.size_legend.clone().unwrap_or_default();
-    let properties = properties.or_config(&context.config);
-    let size = size_legend(spec, context, &properties.symbols);
-    if let Some((title, scale)) = size.filter(|_| !(context.hides_size() || properties.hidden)) {
-        let kept = context.size_title_is_explicit || !context.config.removes_titles();
-        legends.push(VegaLegend {
+    // Vega-Lite puts the legend of a shape or a line style after the size legend.
+    for (index, (channel, scales)) in number_scales(spec, context).into_iter().enumerate() {
+        let properties = channel.legend.clone().unwrap_or_default();
+        let properties = properties.or_config(&context.config);
+        let hidden = channel.legend.as_ref().unwrap_or(&context.config).hidden;
+        if hidden || properties.hidden {
+            continue;
+        }
+        let kept = channel.title_is_explicit || !context.config.removes_titles();
+        let legend = VegaLegend {
             orient: properties.orient.unwrap_or_default(),
-            title: title.filter(|title| kept && !title.is_empty()),
-            entries: scale.entries(&properties),
+            title: channel
+                .title
+                .clone()
+                .filter(|title| kept && !title.is_empty()),
+            entries: size_scale(spec, context, &properties.symbols, scales).entries(&properties),
             style: properties.style,
             gradient: None,
-        });
-    }
-    if !context.color_field {
-        // Vega-Lite puts a shape legend after the size legend.
-        legends.reverse();
+        };
+        if index == 0 && channel.channel == Channel::Size && !context.color_field {
+            legends.insert(0, legend);
+        } else {
+            legends.push(legend);
+        }
     }
     spec.legend_options.vega_legends = legends;
 }
@@ -996,19 +1043,20 @@ pub(in crate::frontend) fn take_composed_legends(
             },
         });
     }
-    let options = context.size_legend.clone().unwrap_or_default();
-    if let Some((title, scale)) = size_legend(spec, context, &symbols_of(&options)) {
+    for (channel, scales) in number_scales(spec, context) {
+        let options = channel.legend.clone().unwrap_or_default();
+        let scale = size_scale(spec, context, &symbols_of(&options), scales);
         legends.push(ComposedLegend {
-            channel: Channel::Size,
-            disabled: context
-                .size_legend
+            channel: channel.channel,
+            disabled: channel
+                .legend
                 .as_ref()
                 .map_or(config.hidden, |own| own.is_null),
-            hidden: context.size_legend.is_some().then_some(options.is_null),
+            hidden: channel.legend.is_some().then_some(options.is_null),
             off_chart: options.is_off_chart(),
             orient: options.orient,
-            title,
-            title_is_explicit: context.size_title_is_explicit,
+            title: channel.title.clone(),
+            title_is_explicit: channel.title_is_explicit,
             style: options.style,
             symbols: options.symbols,
             options: options.entries,
@@ -1019,23 +1067,48 @@ pub(in crate::frontend) fn take_composed_legends(
     legends
 }
 
-/// The title and scale of the size legend, with the symbol options of the view.
-fn size_legend(
+/// The channels of numbers with a legend of their own, each with the scales it shows:
+/// channels of the same field share the legend of the first.
+fn number_scales<'a>(
+    spec: &ChartSpec,
+    context: &'a LegendContext,
+) -> Vec<(&'a NumberChannel, Vec<(Channel, VegaNumberScale)>)> {
+    let mut legends: Vec<(&NumberChannel, Vec<_>)> = Vec::new();
+    for channel in &context.numbers {
+        let options = &spec.legend_options;
+        let scale = match channel.channel {
+            Channel::StrokeWidth => &options.vega_stroke_width_scale,
+            Channel::Opacity => &options.vega_opacity_scale,
+            Channel::Size | Channel::Color => &options.vega_size_scale,
+        };
+        let Some(scale) = scale.clone() else {
+            continue;
+        };
+        let scale = (channel.channel, scale);
+        match legends
+            .iter_mut()
+            .find(|(known, _)| known.source == channel.source)
+        {
+            Some((_, scales)) => scales.push(scale),
+            None => legends.push((channel, vec![scale])),
+        }
+    }
+    legends
+}
+
+/// The look of a legend of numbers, with the symbol options of the view.
+fn size_scale(
     spec: &ChartSpec,
     context: &LegendContext,
     overrides: &SymbolOverrides,
-) -> Option<(Option<String>, SizeScale)> {
-    let title = context.size.as_ref()?;
-    let (min, max) = spec.legend_options.vega_size_domain?;
-    let scale = SizeScale {
+    scales: Vec<(Channel, VegaNumberScale)>,
+) -> SizeScale {
+    SizeScale {
         context: context.clone(),
         shape: plotted_shape(spec, 0).unwrap_or(context.shape),
         encoding: context.encoding(LegendKind::Other, mark_color(spec, context), overrides),
-        // Vega-Lite size scales include zero.
-        min: min.min(0.0),
-        max: max.max(0.0),
-    };
-    Some((title.clone(), scale))
+        scales,
+    }
 }
 
 /// The symbol a point series is plotted with.

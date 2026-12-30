@@ -58,7 +58,10 @@ fn apply_within(spec: &mut Value, strict: bool, meter: Meter) -> Result<(), Stri
         return Ok(());
     }
     check_self_lookups(spec, &meter)?;
-    let context = Context { strict, meter };
+    let context = Context {
+        strict,
+        meter: Rc::new(meter),
+    };
     context.visit(spec, None, &mut Vec::new(), "", 0)
 }
 
@@ -203,7 +206,58 @@ impl Table {
 
 struct Context {
     strict: bool,
-    meter: Meter,
+    meter: Rc<Meter>,
+}
+
+/// The tests of `condition`s, which are the predicates of `filter`.
+pub(super) struct Tests {
+    context: Context,
+    compiled: Vec<Predicate>,
+}
+
+impl Tests {
+    /// `meter` bounds the tests of the whole spec.
+    pub(super) fn new(strict: bool, meter: &Rc<Meter>) -> Self {
+        Self {
+            context: Context {
+                strict,
+                meter: Rc::clone(meter),
+            },
+            compiled: Vec::new(),
+        }
+    }
+
+    /// Add a test, and return the index to run it by.
+    pub(super) fn add(&mut self, test: &Value, path: &str) -> Result<usize, String> {
+        self.compiled
+            .push(self.context.compile_predicate(test, path, 0)?);
+        Ok(self.compiled.len() - 1)
+    }
+
+    /// The results of every test on `record`, whose `dates` are fields that Vega-Lite reads
+    /// as dates.
+    pub(super) fn run(
+        &self,
+        record: &Map<String, Value>,
+        dates: &[Rc<str>],
+    ) -> Result<Vec<bool>, String> {
+        let meter = &self.context.meter;
+        meter.charge(record.len())?;
+        meter.allocate(object_bytes(record))?;
+        let mut datum = Record {
+            base: Rc::new(record.clone()),
+            changes: Vec::new(),
+        };
+        for field in dates {
+            let value = datum.get(field, meter)?;
+            let date = Parse::Date { encoded: true }.convert(&value, meter)?;
+            datum.set(field, date, true, meter)?;
+        }
+        self.compiled
+            .iter()
+            .map(|test| test.test(&datum, meter))
+            .collect()
+    }
 }
 
 type Encodings = Vec<Map<String, Value>>;

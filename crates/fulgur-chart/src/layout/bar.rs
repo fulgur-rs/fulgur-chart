@@ -1854,6 +1854,22 @@ pub(crate) fn build_horizontal_with_geometry(
     lay_out_horizontal(spec, m, None, true)
 }
 
+/// Tick pixel positions and their labels.
+type TickPixels = Vec<(f64, String)>;
+
+/// A value scale besides `x` of a horizontal bar chart, measured for its axis box.
+struct HorizontalValueAxis {
+    /// Its value axis index ([`crate::ir::Series::value_axis`]).
+    index: usize,
+    top: bool,
+    /// The chart with this scale as its x axis.
+    view: ChartSpec,
+    ticks: crate::scale::NiceTicks,
+    labels: Vec<String>,
+    /// The axis box's height: labels band and title band.
+    height: f64,
+}
+
 /// Lays out horizontal bars. Without `draw`, the scene and the layout's bars stay empty.
 fn lay_out_horizontal(
     spec: &ChartSpec,
@@ -1911,6 +1927,53 @@ fn lay_out_horizontal(
             Vec::new(),
         )
     };
+
+    // Value scales besides `x` (Chart.js `xAxisID`): axis boxes of their own below or above
+    // the plot, in declaration order from the plot outwards.
+    let extra_value_axes: Vec<HorizontalValueAxis> = spec
+        .value_axes
+        .iter()
+        .flat_map(|axes| axes.extra.iter())
+        .enumerate()
+        .filter(|(_, extra)| {
+            matches!(
+                extra.side,
+                crate::ir::AxisSide::Bottom | crate::ir::AxisSide::Top
+            )
+        })
+        .map(|(position, extra)| {
+            let index = position + 1;
+            let view = x_axis_view(spec, &extra.axis, Vec::new());
+            let (min, max) = value_domain_on(spec, &extra.axis, index);
+            let ticks = span_ungraced_range(
+                configured_axis_ticks(min, max, &extra.axis),
+                &extra.axis,
+                |plain| value_domain_on(spec, plain, index),
+            );
+            let labels = ticks
+                .ticks
+                .iter()
+                .map(|&tick| format_axis_tick(&extra.axis, &ticks, tick))
+                .collect();
+            let height = x_label_band(&view) + x_axis_title_band(&view);
+            HorizontalValueAxis {
+                index,
+                top: extra.side == crate::ir::AxisSide::Top,
+                view,
+                ticks,
+                labels,
+                height,
+            }
+        })
+        .collect();
+    let extra_band = |top: bool| -> f64 {
+        extra_value_axes
+            .iter()
+            .filter(|axis| axis.top == top)
+            .map(|axis| axis.height)
+            .sum()
+    };
+    let (extra_top, extra_bottom) = (extra_band(true), extra_band(false));
 
     let y_temporal_positions = match &spec.y_positions {
         XPositions::Temporal { unix_millis } => Some(unix_millis.as_slice()),
@@ -2044,11 +2107,33 @@ fn lay_out_horizontal(
             temporal_ticks: is_temporal_x.then_some(x_temporal_ticks.as_slice()),
         },
     );
+    // Chart.js pads the plot for the widest edge labels of any x scale.
+    let (plot_left, plot_right) =
+        extra_value_axes
+            .iter()
+            .fold((plot_left, plot_right), |(left, right), axis| {
+                let (axis_left, axis_right) = horizontal_plot_bounds(
+                    base_left,
+                    spec.width - OUTER_PAD - legend_right,
+                    spec.width,
+                    &axis.ticks,
+                    m,
+                    tick_label_font(&axis.view, &axis.view.x_axis),
+                    HorizontalTickLabels {
+                        axis: &axis.view.x_axis,
+                        temporal_ticks: None,
+                    },
+                );
+                (
+                    left.max(axis_left),
+                    right.min(axis_right).max(left.max(axis_left)),
+                )
+            });
     // The category (or temporal) labels nearest the ends stay inside the canvas too.
     let (plot_top, plot_bottom) = crate::layout::common::plot_vertical_edges(
         spec,
-        OUTER_PAD + title_band + legend_top,
-        OUTER_PAD + x_band + legend_bottom + x_tick_margin,
+        OUTER_PAD + title_band + legend_top + extra_top,
+        OUTER_PAD + x_band + legend_bottom + x_tick_margin + extra_bottom,
         legend_bottom,
         x_title_h,
     );
@@ -2110,6 +2195,7 @@ fn lay_out_horizontal(
             || {
                 spec.series
                     .iter()
+                    .filter(|series| series.value_axis == 0)
                     .flat_map(|series| &series.values)
                     .filter(|value| value.is_finite() && value.abs() <= 8.64e15)
                     .map(|value| value.trunc() as i64)
@@ -2133,6 +2219,17 @@ fn lay_out_horizontal(
     } else {
         ValueScale::Linear(LinearScale::new(ticks.min, ticks.max, x_start, x_end))
     };
+    // Each extra value scale's pixel scale, ticks and zero line.
+    let extra_scales: Vec<(usize, ValueScale, NiceTicks, f64)> = extra_value_axes
+        .iter()
+        .map(|axis| {
+            let (start, end) = oriented(&axis.view.x_axis, plot_left, plot_right);
+            let scale =
+                ValueScale::Linear(LinearScale::new(axis.ticks.min, axis.ticks.max, start, end));
+            let base = scale.map(0.0_f64.clamp(axis.ticks.min, axis.ticks.max));
+            (axis.index, scale, axis.ticks.clone(), base)
+        })
+        .collect();
 
     let mut layout = HorizontalBarLayout {
         plot_left,
@@ -2345,6 +2442,37 @@ fn lay_out_horizontal(
         }
     }
 
+    // 3b. The other value scales' axis boxes, below the primary box or above the plot:
+    // their grid lines and tick marks under every border, the rest after the borders.
+    let extra_axis_boxes: Vec<(&HorizontalValueAxis, f64, TickPixels)> = {
+        let mut offsets = (x_band + x_title_h + x_tick_margin, 0.0_f64);
+        extra_value_axes
+            .iter()
+            .zip(&extra_scales)
+            .map(|(axis, (_, scale, ..))| {
+                let offset = if axis.top {
+                    &mut offsets.1
+                } else {
+                    &mut offsets.0
+                };
+                let at = *offset;
+                *offset += axis.height;
+                let ticks_px = axis
+                    .ticks
+                    .ticks
+                    .iter()
+                    .zip(&axis.labels)
+                    .map(|(&tick, label)| (scale.map(tick), label.clone()))
+                    .collect();
+                (axis, at, ticks_px)
+            })
+            .collect()
+    };
+    let plot_box = (plot_left, plot_top, plot_right, plot_bottom);
+    for (axis, offset, ticks_px) in &extra_axis_boxes {
+        draw_x_value_axis(&mut items, &axis.view, plot_box, *offset, ticks_px, true);
+    }
+
     // 3. Axis borders over the grid lines and tick marks, as Chart.js draws them.
     // 底辺の値軸線(X のボーダー)。x_axis.border が水平線を支配する。
     let x_border = &spec.x_axis.border;
@@ -2376,6 +2504,10 @@ fn lay_out_horizontal(
         });
     }
 
+    for (axis, offset, ticks_px) in &extra_axis_boxes {
+        draw_x_value_axis(&mut items, &axis.view, plot_box, *offset, ticks_px, false);
+    }
+
     // 4. カテゴリ band と 横棒。
     layout.datasets_start = items.len();
     let n = spec.categories.len().max(1);
@@ -2392,6 +2524,15 @@ fn lay_out_horizontal(
 
     let base_v = super::common::clip_base_value(0.0, &ticks);
     let baseline_x = xs.map(base_v);
+    // The scale a series is drawn against (Chart.js `xAxisID`).
+    let scale_of = |series: &crate::ir::Series| -> (&ValueScale, &NiceTicks, f64) {
+        extra_scales
+            .iter()
+            .find(|(index, ..)| *index == series.value_axis)
+            .map_or((&xs, &ticks, baseline_x), |(_, scale, ticks, base)| {
+                (scale, ticks, *base)
+            })
+    };
 
     let value_stacked = matches!(
         spec.kind,
@@ -2482,6 +2623,9 @@ fn lay_out_horizontal(
             let mut zero_visual = vec![0.0_f64; stack_group_count];
             let mut visual_sums = vec![(0.0_f64, 0.0_f64); stack_group_count];
             for (series_index, ser) in spec.series.iter().enumerate() {
+                let (xs, ticks, _) = scale_of(ser);
+                // Extra value scales are linear.
+                let is_log = is_log && ser.value_axis == 0;
                 let Some(&v) = ser.values.get(i) else {
                     continue;
                 };
@@ -2527,8 +2671,8 @@ fn lay_out_horizontal(
                         BarSpan::floating(start, start_v, end_v, actual_base(ser)),
                         ser.bar_geometry
                             .and_then(|geometry| geometry.min_bar_length),
-                        &xs,
-                        &ticks,
+                        xs,
+                        ticks,
                         true,
                         (plot_left, plot_right),
                     );
@@ -2581,8 +2725,8 @@ fn lay_out_horizontal(
                 };
                 base_v += visual_offset;
                 head_v += visual_offset;
-                let base = xs.map(super::common::clip_base_value(base_v, &ticks));
-                let head = xs.map(super::common::clip_axis_value(head_v, &ticks));
+                let base = xs.map(super::common::clip_base_value(base_v, ticks));
+                let head = xs.map(super::common::clip_axis_value(head_v, ticks));
                 let based = ser.bar_geometry.and_then(|geometry| geometry.base);
                 let (base, head, visual_value) = if let Some(base_value) = based {
                     // Chart.js draws the bar from `base` to its stacked end.
@@ -2590,8 +2734,8 @@ fn lay_out_horizontal(
                         ser,
                         base_value,
                         (head_v, v),
-                        &xs,
-                        &ticks,
+                        xs,
+                        ticks,
                         true,
                         (plot_left, plot_right),
                     )
@@ -2606,13 +2750,13 @@ fn lay_out_horizontal(
                                     .and_then(|geometry| geometry.min_bar_length),
                                 visible_start,
                                 visible_end,
-                                &ticks,
+                                ticks,
                             ),
-                            positive_direction: value_pixel_direction(&xs, &ticks, 1.0),
+                            positive_direction: value_pixel_direction(xs, ticks, 1.0),
                             zero_direction: if ticks.min >= 0.0 { 1.0 } else { -1.0 },
                             pixel_start: plot_left,
                             pixel_end: plot_right,
-                            scale: &xs,
+                            scale: xs,
                         },
                     )
                 };
@@ -2696,6 +2840,9 @@ fn lay_out_horizontal(
             // stack ID ごとのレーンへ配置し、各系列を baseline から描画する。Chart.js では
             // 同じレーンで重なる棒を後ろの dataset から描くため、先頭が手前になる。
             for (series_index, ser) in spec.series.iter().enumerate() {
+                let (xs, ticks, baseline_x) = scale_of(ser);
+                // Extra value scales are linear.
+                let is_log = is_log && ser.value_axis == 0;
                 if !is_bar(ser) {
                     continue;
                 }
@@ -2718,8 +2865,8 @@ fn lay_out_horizontal(
                         BarSpan::floating(start, start, v, actual_base(ser)),
                         ser.bar_geometry
                             .and_then(|geometry| geometry.min_bar_length),
-                        &xs,
-                        &ticks,
+                        xs,
+                        ticks,
                         true,
                         (plot_left, plot_right),
                     )
@@ -2729,14 +2876,14 @@ fn lay_out_horizontal(
                         ser,
                         base_value,
                         (v, v),
-                        &xs,
-                        &ticks,
+                        xs,
+                        ticks,
                         true,
                         (plot_left, plot_right),
                     );
                     (base, head)
                 } else {
-                    let vx = xs.map(super::common::clip_axis_value(v, &ticks));
+                    let vx = xs.map(super::common::clip_axis_value(v, ticks));
                     enforce_min_bar_length(
                         baseline_x,
                         vx,
@@ -2746,9 +2893,9 @@ fn lay_out_horizontal(
                                 .and_then(|geometry| geometry.min_bar_length),
                             0.0,
                             v,
-                            &ticks,
+                            ticks,
                         ),
-                        min_bar_direction(v, &xs, &ticks, true),
+                        min_bar_direction(v, xs, ticks, true),
                         plot_left,
                         plot_right,
                     )
@@ -2794,6 +2941,9 @@ fn lay_out_horizontal(
                 if !is_bar(ser) {
                     continue;
                 }
+                let (xs, ticks, baseline_x) = scale_of(ser);
+                // Extra value scales are linear.
+                let is_log = is_log && ser.value_axis == 0;
                 let sink = if paint_by_series {
                     &mut series_items[sidx]
                 } else {
@@ -2813,8 +2963,8 @@ fn lay_out_horizontal(
                         BarSpan::floating(start, start, v, actual_base(ser)),
                         ser.bar_geometry
                             .and_then(|geometry| geometry.min_bar_length),
-                        &xs,
-                        &ticks,
+                        xs,
+                        ticks,
                         true,
                         (plot_left, plot_right),
                     )
@@ -2824,14 +2974,14 @@ fn lay_out_horizontal(
                         ser,
                         base_value,
                         (v, v),
-                        &xs,
-                        &ticks,
+                        xs,
+                        ticks,
                         true,
                         (plot_left, plot_right),
                     );
                     (base, head)
                 } else {
-                    let vx = xs.map(super::common::clip_axis_value(v, &ticks));
+                    let vx = xs.map(super::common::clip_axis_value(v, ticks));
                     enforce_min_bar_length(
                         baseline_x,
                         vx,
@@ -2841,9 +2991,9 @@ fn lay_out_horizontal(
                                 .and_then(|geometry| geometry.min_bar_length),
                             0.0,
                             v,
-                            &ticks,
+                            ticks,
                         ),
-                        min_bar_direction(v, &xs, &ticks, true),
+                        min_bar_direction(v, xs, ticks, true),
                         plot_left,
                         plot_right,
                     )
@@ -3245,12 +3395,99 @@ mod geom_tests {
     }
 
     #[test]
+    fn horizontal_bars_draw_extra_value_scales_as_their_own_axis_boxes() {
+        // Chart.js 4.6.2 (800x450): `x2` on top takes a 50.8 px box (labels 28.4 +
+        // title 22.4) above the plot, and its dataset is measured on it (0..60).
+        // Chart.js chartArea: top 82.8 = 32 + 50.8, bottom 399.2; with `x2` at the
+        // bottom instead, its box sits below `x`'s (x 348.4..399.2, x2 399.2..450).
+        let chart = |position: &str| {
+            format!(
+                r#"{{"type":"bar","data":{{"labels":["A","B","C"],"datasets":[{{"label":"Count","data":[3,7,5]}},
+                {{"label":"Share","data":[20,55,25],"xAxisID":"x2"}}]}},
+                "options":{{"indexAxis":"y","scales":{{"x":{{"title":{{"display":true,"text":"count"}}}},
+                "x2":{{"position":"{position}","title":{{"display":true,"text":"%"}},"grid":{{"drawOnChartArea":false}}}}}}}}}}"#
+            )
+        };
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let single = chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["A","B","C"],"datasets":[{"label":"Count","data":[3,7,5]},
+            {"label":"Share","data":[20,55,25]}]},
+            "options":{"indexAxis":"y","scales":{"x":{"title":{"display":true,"text":"count"}}}}}"#,
+            true,
+        )
+        .unwrap();
+        let base = super::horizontal_bar_layout(&single, &m);
+        let text_y = |scene: &Scene, wanted: &str| -> Vec<f64> {
+            scene
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    crate::scene::Prim::Text { content, y, .. } if content == wanted => Some(*y),
+                    crate::scene::Prim::StyledText(text) if text.content == wanted => Some(text.y),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        let spec = chartjs::parse(&chart("top"), true).unwrap();
+        let layout = super::horizontal_bar_layout(&spec, &m);
+        assert!((layout.plot_top - base.plot_top - 50.8).abs() < 1e-9);
+        assert!((layout.plot_bottom - base.plot_bottom).abs() < 1e-9);
+        assert_eq!(spec.series[1].value_axis, 1);
+        let width = |series: usize, category: usize| {
+            layout
+                .bars
+                .iter()
+                .find(|bar| bar.series == series && bar.index == category)
+                .map(|bar| bar.w)
+                .unwrap()
+        };
+        let plot_width = layout.plot_right - layout.plot_left;
+        // Count 7 on x (0..7) spans the plot; Share 55 on x2 (0..60) spans 55/60.
+        assert!((width(0, 1) - plot_width).abs() < 1e-6);
+        assert!((width(1, 1) - plot_width * 55.0 / 60.0).abs() < 1e-6);
+        let (_, scene) = scene_for(&chart("top"));
+        // The top title sits 4 + 7.2 below the canvas side of its box.
+        let title = text_y(&scene, "%");
+        assert_eq!(title.len(), 1);
+        assert!((title[0] - (layout.plot_top - 50.8 + 11.2)).abs() < 1e-9);
+        // `x2` labels its ticks 0..60 by 10 above the plot.
+        let sixty = text_y(&scene, "60");
+        assert_eq!(sixty.len(), 1);
+        assert!(sixty[0] < layout.plot_top);
+
+        let spec = chartjs::parse(&chart("bottom"), true).unwrap();
+        let layout = super::horizontal_bar_layout(&spec, &m);
+        assert!((layout.plot_top - base.plot_top).abs() < 1e-9);
+        assert!((base.plot_bottom - layout.plot_bottom - 50.8).abs() < 1e-9);
+        let (_, scene) = scene_for(&chart("bottom"));
+        let count = text_y(&scene, "count");
+        let percent = text_y(&scene, "%");
+        assert!((percent[0] - count[0] - 50.8).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_log_x_scale_keeps_negative_bars_of_a_linear_extra_scale() {
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let spec = chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["A","B"],"datasets":[{"data":[10,100]},
+                {"data":[-5,5],"xAxisID":"x2"}]},
+              "options":{"indexAxis":"y","scales":{"x":{"type":"logarithmic"},"x2":{"position":"top"}}}}"#,
+            true,
+        )
+        .unwrap();
+        let layout = super::horizontal_bar_layout(&spec, &m);
+        assert_eq!(layout.bars.iter().filter(|bar| bar.series == 1).count(), 2);
+    }
+
+    #[test]
     fn horizontal_bar_frame_matches_the_drawn_layout() {
         let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
         for options in [
             r#""indexAxis":"y""#,
             r#""indexAxis":"y","scales":{"x":{"stacked":true},"y":{"stacked":true}},"plugins":{"legend":{"position":"right"}}"#,
             r#""indexAxis":"y","scales":{"x":{"type":"logarithmic","title":{"display":true,"text":"value"}}}"#,
+            r#""indexAxis":"y","scales":{"x2":{"position":"top","title":{"display":true,"text":"%"}}}"#,
         ] {
             let json = format!(
                 r#"{{"type":"bar","data":{{"labels":["a","long label"],"datasets":[{{"label":"s","data":[3,40]}},{{"label":"t","data":[null,7]}}]}},"options":{{{options}}}}}"#

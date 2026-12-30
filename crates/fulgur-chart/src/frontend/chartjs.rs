@@ -3644,6 +3644,150 @@ impl ValueScales {
     }
 }
 
+/// The value (x) scales of a horizontal bar chart (`indexAxis: "y"`): the declared x scales
+/// in declaration order, `x` first, and the one each dataset is drawn on (its `xAxisID`,
+/// else `x`). `None` keeps the single scale `x`.
+struct HorizontalValueScales {
+    ids: Vec<String>,
+    /// Typed options of the scales other than `x`.
+    options: HashMap<String, AxisOptions>,
+    dataset_axes: Vec<usize>,
+    sides: Vec<AxisSide>,
+}
+
+impl HorizontalValueScales {
+    fn options<'a>(
+        &'a self,
+        index: usize,
+        scales: Option<&'a RawScales>,
+    ) -> Option<&'a AxisOptions> {
+        match self.ids.get(index).map(String::as_str) {
+            None | Some("x") => scales.and_then(|scales| scales.x.as_ref()),
+            Some(id) => self.options.get(id),
+        }
+    }
+}
+
+/// Strict: annotations are placed on the scale `x` only, so one that names another x
+/// scale of a horizontal bar chart (`scaleID`, `xScaleID`, `yScaleID`) is refused.
+fn refuse_annotations_on_scales(
+    annotation: Option<&serde_json::Value>,
+    ids: &[String],
+) -> Result<(), String> {
+    let Some(items) = annotation.and_then(|options| options.get("annotations")) else {
+        return Ok(());
+    };
+    let items: Vec<&serde_json::Value> = match items {
+        serde_json::Value::Object(map) => map.values().collect(),
+        serde_json::Value::Array(list) => list.iter().collect(),
+        _ => return Ok(()),
+    };
+    for item in items {
+        for key in ["scaleID", "xScaleID", "yScaleID"] {
+            if let Some(id) = item.get(key).and_then(serde_json::Value::as_str)
+                && ids.iter().any(|known| known == id)
+            {
+                return Err(format!(
+                    "options.plugins.annotation: {key} `{id}`: annotations on x scales besides `x` are not supported"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn resolve_horizontal_value_scales(
+    raw_scales: Option<&RawScales>,
+    datasets: &[RawDataset],
+    strict: bool,
+) -> Result<Option<HorizontalValueScales>, String> {
+    let mut ids = vec!["x".to_owned()];
+    let mut options = HashMap::new();
+    if let Some(scales) = raw_scales {
+        let mut dataset_axis_of: HashMap<&str, char> = HashMap::new();
+        for dataset in datasets {
+            for (id, axis) in [(&dataset.y_axis_id, 'y'), (&dataset.x_axis_id, 'x')] {
+                if let Some(id) = id {
+                    dataset_axis_of.entry(id).or_insert(axis);
+                }
+            }
+        }
+        let mut seen_x = false;
+        for id in &scales.order {
+            if id == "x" {
+                seen_x = true;
+                continue;
+            }
+            let value = scales.others.get(id);
+            if chartjs_scale_axis(id, value, dataset_axis_of.get(id.as_str()).copied()) != Some('x')
+            {
+                continue;
+            }
+            // Chart.js `mergeScaleConfig` skips a scale whose options are not an object.
+            let Some(value) = value.filter(|value| value.is_object()) else {
+                if strict {
+                    return Err(format!(
+                        "options.scales.{id}: a scale's options must be an object"
+                    ));
+                }
+                continue;
+            };
+            // The scale `x` is the first value scale here; Chart.js draws datasets without
+            // an `xAxisID` on the first declared x scale (`getFirstScaleId`) and stacks
+            // the axis boxes in declaration order.
+            if strict && !seen_x {
+                return Err(format!(
+                    "options.scales.{id}: declare the value scale `x` before other x scales"
+                ));
+            }
+            let parsed = AxisOptions::deserialize(value)
+                .map_err(|error| format!("options.scales.{id}: {error}"))?;
+            options.insert(id.clone(), parsed);
+            ids.push(id.clone());
+        }
+    }
+    let mut dataset_axes = Vec::with_capacity(datasets.len());
+    for dataset in datasets {
+        let id = dataset.x_axis_id.as_deref().unwrap_or("x");
+        match ids.iter().position(|known| known == id) {
+            Some(index) => dataset_axes.push(index),
+            None if strict => {
+                return Err(format!(
+                    "data.datasets xAxisID `{id}`: declare the scale in options.scales"
+                ));
+            }
+            None => dataset_axes.push(0),
+        }
+    }
+    if ids.len() == 1 {
+        return Ok(None);
+    }
+    let mut sides = vec![AxisSide::Bottom];
+    for id in &ids[1..] {
+        let position = options
+            .get(id)
+            .and_then(|axis: &AxisOptions| axis.position.as_deref());
+        sides.push(match position {
+            None | Some("bottom") => AxisSide::Bottom,
+            Some("top") => AxisSide::Top,
+            Some(other) => {
+                if strict {
+                    return Err(format!(
+                        "options.scales.{id}.position `{other}` is not supported for a value scale of a horizontal bar chart"
+                    ));
+                }
+                AxisSide::Bottom
+            }
+        });
+    }
+    Ok(Some(HorizontalValueScales {
+        ids,
+        options,
+        dataset_axes,
+        sides,
+    }))
+}
+
 /// Resolves `options.scales` and the datasets' `yAxisID` / `xAxisID` as Chart.js does.
 ///
 /// Several value scales are drawn for vertical bar, line and mixed charts. Elsewhere strict
@@ -3958,6 +4102,14 @@ fn resolve_value_scales(
                 ..
             }
     );
+    // A horizontal bar chart's value scales are x scales ([`resolve_horizontal_value_scales`]).
+    let horizontal_bar = matches!(
+        kind,
+        ChartKind::Bar {
+            horizontal: true,
+            ..
+        }
+    );
     let mut ids: Vec<String> = Vec::new();
     let mut options: HashMap<String, AxisOptions> = HashMap::new();
     if let Some(scales) = raw_scales {
@@ -3991,7 +4143,7 @@ fn resolve_value_scales(
                         "options.scales.{id}: a radial scale needs a radar or polarArea chart"
                     ));
                 }
-                Some('x') if id != "x" && strict && !multi_axis_kind => {
+                Some('x') if id != "x" && strict && !multi_axis_kind && !horizontal_bar => {
                     return Err(format!(
                         "options.scales.{id}: only the x scale `x` is supported"
                     ));
@@ -4018,6 +4170,7 @@ fn resolve_value_scales(
         }
         if strict
             && !multi_axis_kind
+            && !horizontal_bar
             && let Some(x_id) = dataset.x_axis_id.as_deref()
             && x_id != "x"
         {
@@ -4967,6 +5120,45 @@ fn parse_chart(
         }
     }
 
+    // A horizontal bar chart's value scales are x scales, each stacking on its own.
+    let horizontal_values = if matches!(
+        kind,
+        ChartKind::Bar {
+            horizontal: true,
+            ..
+        }
+    ) {
+        resolve_horizontal_value_scales(raw.options.scales.as_ref(), &raw.data.datasets, strict)?
+    } else {
+        None
+    };
+    let horizontal_value_stacked: Vec<Option<bool>> = horizontal_values
+        .as_ref()
+        .map(|scales| {
+            (0..scales.ids.len())
+                .map(|index| {
+                    scales
+                        .options(index, raw.options.scales.as_ref())
+                        .and_then(|axis| axis.stacked)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(scales) = &horizontal_values {
+        let any_stacks =
+            raw.data
+                .datasets
+                .iter()
+                .zip(&scales.dataset_axes)
+                .any(|(dataset, &index)| match horizontal_value_stacked[index] {
+                    Some(flag) => flag,
+                    None => dataset.stack.is_some(),
+                });
+        if let ChartKind::Bar { value_stacked, .. } = &mut kind {
+            *value_stacked = any_stacks;
+        }
+    }
+
     let x_is_temporal = axis_is_temporal(x_opts);
     let y_is_temporal = axis_is_temporal(y_opts);
     if has_category_points && (x_is_temporal || y_is_temporal) {
@@ -5261,6 +5453,14 @@ fn parse_chart(
     } else {
         y_time.as_ref().map(|time| ("options.scales.y", time))
     };
+    // Whether dataset `i` is drawn on the first value scale, the only one that can be
+    // temporal.
+    let on_primary_value_scale = |i: usize| {
+        horizontal_values.as_ref().map_or_else(
+            || value_scales.dataset_axes.get(i).copied().unwrap_or(0) == 0,
+            |scales| scales.dataset_axes.get(i).copied().unwrap_or(0) == 0,
+        )
+    };
     let dataset_count = raw.data.datasets.len();
     // Chart.js sorts bar datasets by `order` too: slots, stacking and the legend follow it.
     let sorts_by_order = is_mixed || matches!(kind, ChartKind::Bar { .. });
@@ -5313,9 +5513,7 @@ fn parse_chart(
                         objects,
                         xs,
                         categories.len(),
-                        value_axis_time.filter(|_| {
-                            value_scales.dataset_axes.get(i).copied().unwrap_or(0) == 0
-                        }),
+                        value_axis_time.filter(|_| on_primary_value_scale(i)),
                         value_axis,
                         i,
                     )?),
@@ -5393,9 +5591,7 @@ fn parse_chart(
                     // Only the primary value scale can be temporal; extra scales parse
                     // plain numbers.
                     let (mut values, starts) = ds.data.into_values_with_starts(
-                        value_axis_time.filter(|_| {
-                            value_scales.dataset_axes.get(i).copied().unwrap_or(0) == 0
-                        }),
+                        value_axis_time.filter(|_| on_primary_value_scale(i)),
                         i,
                     )?;
                     if has_category_points || has_object_data {
@@ -5595,7 +5791,12 @@ fn parse_chart(
                     box_points,
                     tree: vec![],
                     links: vec![],
-                    value_axis: value_scales.dataset_axes.get(i).copied().unwrap_or(0),
+                    value_axis: horizontal_values
+                        .as_ref()
+                        .map_or(&value_scales.dataset_axes, |scales| &scales.dataset_axes)
+                        .get(i)
+                        .copied()
+                        .unwrap_or(0),
                     index_scale: index_scales.dataset_slots.get(i).copied().unwrap_or(0),
                     color_index_offset,
                     data_label,
@@ -5807,6 +6008,57 @@ fn parse_chart(
             extra,
             stacked: value_scale_stacked,
         }))
+    } else if let Some(scales) = &horizontal_values {
+        let mut extra = Vec::with_capacity(scales.ids.len() - 1);
+        for index in 1..scales.ids.len() {
+            let id = &scales.ids[index];
+            let opts = scales.options(index, raw.options.scales.as_ref());
+            if strict
+                && (axis_is_temporal(opts)
+                    || opts.is_some_and(|axis| axis.time.is_some())
+                    || opts
+                        .and_then(|axis| axis.r#type.as_deref())
+                        .is_some_and(|kind| kind != "linear"))
+            {
+                return Err(format!(
+                    "options.scales.{id}: only linear scales are supported besides the value scale `x`"
+                ));
+            }
+            extra.push(ExtraValueAxis {
+                id: id.clone(),
+                side: scales.sides[index],
+                axis: AxisSpec {
+                    title: axis_title_from(opts.and_then(|a| a.title.as_ref()), &theme),
+                    min: opts
+                        .and_then(|a| a.min.as_ref())
+                        .and_then(ScaleBound::number),
+                    max: opts
+                        .and_then(|a| a.max.as_ref())
+                        .and_then(ScaleBound::number),
+                    suggested_min: opts.and_then(|a| a.suggested_min),
+                    suggested_max: opts.and_then(|a| a.suggested_max),
+                    // Chart.js `mergeScaleConfig` gives every value scale of a bar chart
+                    // the bar defaults.
+                    begin_at_zero: opts.and_then(|a| a.begin_at_zero).unwrap_or(true),
+                    offset: opts.and_then(|a| a.offset).unwrap_or(false),
+                    band_padding: crate::ir::BandPadding::default(),
+                    grid: axis_grid_from(opts.and_then(|a| a.grid.as_ref()), false),
+                    border: axis_border_from(opts.and_then(|a| a.border.as_ref())),
+                    scale_kind: ScaleKind::Linear,
+                    time: None,
+                    ticks: axis_ticks_from(opts.and_then(|a| a.ticks.as_ref())),
+                    top: scales.sides[index] == AxisSide::Top,
+                }
+                .hidden_unless_displayed(opts)
+                .reversed_if(opts, true)
+                .graced(opts),
+            });
+        }
+        Some(Box::new(ValueAxes {
+            primary_side: AxisSide::Bottom,
+            extra,
+            stacked: horizontal_value_stacked,
+        }))
     } else {
         None
     };
@@ -5983,6 +6235,9 @@ fn parse_chart(
             value_ids,
             values,
         };
+        if strict && let Some(extra) = &horizontal_values {
+            refuse_annotations_on_scales(raw.options.plugins.annotation.as_ref(), &extra.ids[1..])?;
+        }
         Some(annotation::parse(
             raw.options.plugins.annotation.as_ref(),
             &scales,
@@ -11586,6 +11841,94 @@ mod tests {
         let spec = parse(case, false).expect("lenient");
         assert!(spec.index_axes.is_none());
         assert!(parse(case, true).is_err());
+    }
+
+    #[test]
+    fn horizontal_bars_put_datasets_on_extra_x_value_scales() {
+        let spec = parse(
+            r#"{"type":"bar","data":{"labels":["A"],"datasets":[{"data":[3]},
+                {"data":[20],"xAxisID":"x2"},{"data":[5],"xAxisID":"x3"}]},
+              "options":{"indexAxis":"y","scales":{"x":{},"x2":{"position":"top","max":80},
+                "x3":{"axis":"x","beginAtZero":false}}}}"#,
+            true,
+        )
+        .unwrap();
+        let axes = spec.value_axes.as_deref().unwrap();
+        assert_eq!(axes.primary_side, AxisSide::Bottom);
+        assert_eq!(
+            axes.extra
+                .iter()
+                .map(|extra| (extra.id.as_str(), extra.side, extra.axis.top))
+                .collect::<Vec<_>>(),
+            [("x2", AxisSide::Top, true), ("x3", AxisSide::Bottom, false)]
+        );
+        assert_eq!(axes.extra[0].axis.max, Some(80.0));
+        assert!(axes.extra[0].axis.begin_at_zero);
+        assert!(!axes.extra[1].axis.begin_at_zero);
+        assert_eq!(
+            spec.series.iter().map(|s| s.value_axis).collect::<Vec<_>>(),
+            [0, 1, 2]
+        );
+
+        // Only `x` parses dates: an `x2` dataset keeps its plain numbers.
+        let spec = parse(
+            r#"{"type":"bar","data":{"labels":["A"],"datasets":[{"data":["2024-01-02"]},
+                {"data":[1.5],"xAxisID":"x2"}]},
+              "options":{"indexAxis":"y","scales":{"x":{"type":"time"},"x2":{}}}}"#,
+            false,
+        )
+        .unwrap();
+        assert_eq!(spec.series[1].values, [1.5]);
+
+        // A scale a dataset names without declaring it: strict refuses it, lenient
+        // draws the dataset on `x`.
+        let undeclared = r#"{"type":"bar","data":{"labels":["A"],"datasets":[{"data":[3]},{"data":[2],"xAxisID":"x2"}]},
+              "options":{"indexAxis":"y","scales":{"x":{}}}}"#;
+        assert!(
+            parse(undeclared, true)
+                .unwrap_err()
+                .to_string()
+                .contains("xAxisID `x2`: declare the scale")
+        );
+        let spec = parse(undeclared, false).unwrap();
+        assert!(spec.value_axes.is_none());
+        assert_eq!(spec.series[1].value_axis, 0);
+
+        for (case, message) in [
+            (
+                r#"{"scales":{"x":{},"x2":{"axis":"x","position":"right"}}}"#,
+                "options.scales.x2.position `right`",
+            ),
+            (
+                r#"{"scales":{"x":{},"x2":{"type":"logarithmic"}}}"#,
+                "only linear scales",
+            ),
+            (
+                r#"{"scales":{"x":{},"x2":{"type":"time"}}}"#,
+                "only linear scales",
+            ),
+            (
+                r#"{"scales":{"x":{},"x2":{"type":"category"}}}"#,
+                "only linear scales",
+            ),
+            (
+                r#"{"scales":{"x":{},"x2":{}},"plugins":{"annotation":{"annotations":{"a":{"type":"line","scaleID":"x2","value":3}}}}}"#,
+                "scaleID `x2`",
+            ),
+            (
+                r#"{"scales":{"x2":{},"x":{}}}"#,
+                "declare the value scale `x` before",
+            ),
+        ] {
+            let json = format!(
+                r#"{{"type":"bar","data":{{"labels":["A"],"datasets":[{{"data":[3]}},{{"data":[2],"xAxisID":"x2"}}]}},
+                  "options":{{"indexAxis":"y",{}}}}}"#,
+                &case[1..case.len() - 1]
+            );
+            let error = parse(&json, true).unwrap_err().to_string();
+            assert!(error.contains(message), "{case}: {error}");
+            parse(&json, false).expect(case);
+        }
     }
 
     #[test]

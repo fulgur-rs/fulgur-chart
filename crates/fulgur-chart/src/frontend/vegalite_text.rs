@@ -1,5 +1,6 @@
 //! Parsing for the bounded Vega-Lite text mark subset.
 
+use super::channels::{Number, Paint, RecordColor};
 use super::*;
 use serde_json::{Map, Value};
 
@@ -19,6 +20,7 @@ pub(super) fn parse_text_spec(
     strict: bool,
     limits: &crate::guard::InputLimits,
     scale_overrides: &super::super::vegalite_composition::VegaUnitScaleOverrides,
+    styles: &super::channels::RecordStyles,
 ) -> Result<ChartSpec, String> {
     check_text_spec_keys(top, strict)?;
 
@@ -346,7 +348,19 @@ pub(super) fn parse_text_spec(
         .into_iter()
         .enumerate()
         .map(|(index, (point, text))| {
-            let mut fill = if let Some(color) = color_constant {
+            // The conditions of the channels win over what they hold otherwise.
+            let style = styles.row(index);
+            let switched = style.and_then(|style| style.paint(Paint::Color));
+            let mut fill = if let Some(switched) = switched {
+                match switched {
+                    RecordColor::Set(color) => color,
+                    RecordColor::Default => mark_color,
+                    RecordColor::Nothing => Color {
+                        a: 0.0,
+                        ..mark_color
+                    },
+                }
+            } else if let Some(color) = color_constant {
                 color
             } else if let Some(field) = color_field.as_deref() {
                 let category = super::field_category(&records[index], Some(field));
@@ -361,7 +375,13 @@ pub(super) fn parse_text_spec(
             } else {
                 mark_color
             };
-            let opacity = if let Some(value) = encoding_opacity_value {
+            let switched = |number| style.and_then(|style| style.number(number));
+            let is_default = |number| style.is_some_and(|style| style.is_default(number));
+            let opacity = if let Some(opacity) = switched(Number::Opacity) {
+                opacity
+            } else if is_default(Number::Opacity) {
+                mark_opacity
+            } else if let Some(value) = encoding_opacity_value {
                 parse_opacity_value(value, "encoding.opacity.value")?
             } else if let Some(field) = opacity_field.as_deref() {
                 map_domain(
@@ -374,7 +394,11 @@ pub(super) fn parse_text_spec(
             };
             fill.a = (fill.a * opacity as f32).clamp(0.0, 1.0);
 
-            let size = if let Some(value) = encoding_size_value {
+            let size = if let Some(size) = switched(Number::Size) {
+                parse_positive_number(&Value::from(size), "encoding.size.condition.value", limits)?
+            } else if is_default(Number::Size) {
+                mark_size
+            } else if let Some(value) = encoding_size_value {
                 parse_positive_number(value, "encoding.size.value", limits)?
             } else if let Some(field) = size_field.as_deref() {
                 let value = finite_field(&records[index], field, "size", index)?;
@@ -427,7 +451,9 @@ pub(super) fn parse_text_spec(
         legend: LegendPos::None,
         legend_options: LegendOptions {
             vega_color_domain,
-            vega_size_domain: size_field.is_some().then_some(size_domain),
+            vega_size_scale: size_field
+                .is_some()
+                .then(|| crate::ir::VegaNumberScale::linear(size_domain, TEXT_SIZE_RANGE)),
             ..Default::default()
         },
         legend_title: None,
@@ -959,11 +985,6 @@ fn numeric_domain(values: &[f64]) -> Option<(f64, f64)> {
     Some(tail.iter().fold((first, first), |(min, max), value| {
         (min.min(*value), max.max(*value))
     }))
-}
-
-/// The font size Vega-Lite's default `size` scale gives `value`.
-pub(super) fn text_size(value: f64, domain_min: f64, domain_max: f64) -> f64 {
-    map_domain(value, (domain_min, domain_max), TEXT_SIZE_RANGE)
 }
 
 fn map_domain(value: f64, domain: (f64, f64), range: (f64, f64)) -> f64 {
