@@ -610,6 +610,9 @@ pub struct VegaRadiusRange {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PieGeometryOptions {
     pub spacing: f64,
+    /// Chart.js `borderWidth` of the dataset's arcs (default 2), which the doughnut layout
+    /// keeps room for around the circle.
+    pub border_width: Option<f64>,
     /// Scalar values are stored as a one-item vector; empty means the default zero offset.
     pub offsets: Vec<f64>,
     /// Scalar values are stored as a one-item vector; empty means square corners.

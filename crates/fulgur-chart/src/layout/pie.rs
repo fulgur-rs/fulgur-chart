@@ -60,6 +60,13 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     };
 
     let series = spec.series.first();
+    // Chart.js lays the doughnut out in the chart area left by its boxes, with no outer
+    // padding (`layout.padding` defaults to 0).
+    let pad = if vega.is_none() {
+        0.0
+    } else {
+        common::OUTER_PAD
+    };
 
     // 1. タイトル。
     let PieBands {
@@ -91,10 +98,10 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             &placed,
             title_band,
             (
-                common::OUTER_PAD + legend_left,
-                common::OUTER_PAD + title_band + legend_top,
-                spec.width - common::OUTER_PAD - legend_right,
-                spec.height - common::OUTER_PAD - legend_bottom,
+                pad + legend_left,
+                pad + title_band + legend_top,
+                spec.width - pad - legend_right,
+                spec.height - pad - legend_bottom,
             ),
             ink,
             m,
@@ -174,10 +181,10 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     }
 
     // 3. 円の領域。
-    let area_top = common::OUTER_PAD + title_band + legend_top;
-    let area_bottom = spec.height - common::OUTER_PAD - legend_bottom;
-    let area_left = common::OUTER_PAD + legend_left;
-    let area_right = spec.width - common::OUTER_PAD - legend_right;
+    let area_top = pad + title_band + legend_top;
+    let area_bottom = spec.height - pad - legend_bottom;
+    let area_left = pad + legend_left;
+    let area_right = spec.width - pad - legend_right;
     let cx = (area_left + area_right) / 2.0;
     let cy = (area_top + area_bottom) / 2.0;
     if let Some(geometry) = vega {
@@ -189,47 +196,29 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             items,
         };
     }
-    let spacing_reserve = dataset_options
-        .iter()
-        .map(|options| {
-            if options.spacing.is_finite() {
-                options.spacing.max(0.0)
-            } else {
-                0.0
-            }
-        })
-        .fold(0.0_f64, f64::max)
-        / 2.0;
-    let max_offset = spec
-        .series
-        .iter()
-        .enumerate()
-        .flat_map(|(dataset_index, dataset)| {
-            let options = dataset_options.get(dataset_index);
-            (0..dataset.values.len())
-                .filter_map(move |index| options.map(|options| options.offset_at(index)))
-        })
-        .filter(|offset| offset.is_finite())
-        .map(|offset| offset.abs())
-        .fold(0.0_f64, f64::max);
-    let offset_reserve = max_offset / 2.0;
-    let radius = ((area_right - area_left).min(area_bottom - area_top) / 2.0 * 0.9
-        - spacing_reserve
-        - offset_reserve)
-        .max(0.0);
-    let inner = cutout.inner_radius(radius);
+    let rings = chartjs_rings(
+        spec,
+        dataset_options,
+        cutout,
+        rotation_rad,
+        circumference_rad,
+        (area_right - area_left).max(0.0),
+        (area_bottom - area_top).max(0.0),
+    );
 
     // 4. データセットごとの同心円リング。dataset[0] が最外周。
     let mut labels: Vec<Prim> = Vec::new();
-    if radius > inner && !spec.series.is_empty() {
-        let ring_thickness = (radius - inner) / spec.series.len() as f64;
+    {
         for (dataset_index, dataset) in spec.series.iter().enumerate() {
-            let ring_outer = radius - ring_thickness * dataset_index as f64;
-            let ring_inner = if dataset_index + 1 == spec.series.len() {
-                inner
-            } else {
-                radius - ring_thickness * (dataset_index + 1) as f64
+            let Some(ring) = rings.get(dataset_index) else {
+                continue;
             };
+            let (ring_outer, ring_inner) = (ring.outer, ring.inner);
+            if ring_outer <= ring_inner {
+                continue;
+            }
+            // `getRatioAndOffset` moves a partial circle's center to fill the area.
+            let (cx, cy) = (cx + ring.offset_x, cy + ring.offset_y);
             let total: f64 = dataset
                 .values
                 .iter()
@@ -789,6 +778,151 @@ struct PieBands<'a> {
     legend_right: f64,
 }
 
+/// One dataset's ring in Chart.js `DoughnutController.update`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ChartJsRing {
+    outer: f64,
+    inner: f64,
+    offset_x: f64,
+    offset_y: f64,
+}
+
+/// Chart.js `_normalizeAngle`.
+fn chartjs_normalize_angle(angle: f64) -> f64 {
+    (angle % TAU + TAU) % TAU
+}
+
+/// Chart.js `_angleBetween(angle, start, end, true)`.
+fn chartjs_angle_between(angle: f64, start: f64, end: f64) -> bool {
+    let a = chartjs_normalize_angle(angle);
+    let s = chartjs_normalize_angle(start);
+    let e = chartjs_normalize_angle(end);
+    let angle_to_start = chartjs_normalize_angle(s - a);
+    let angle_to_end = chartjs_normalize_angle(e - a);
+    let start_to_angle = chartjs_normalize_angle(a - s);
+    let end_to_angle = chartjs_normalize_angle(a - e);
+    a == s || a == e || s == e || (angle_to_start > angle_to_end && start_to_angle < end_to_angle)
+}
+
+/// Chart.js `getRatioAndOffset`: how much of a unit circle's box a partial circle (from
+/// `rotation`, over `circumference`, with the cutout ratio) fills, and the center shift
+/// that centers it, both in radii.
+fn chartjs_ratio_and_offset(
+    rotation: f64,
+    circumference: f64,
+    cutout: f64,
+) -> (f64, f64, f64, f64) {
+    if circumference >= TAU {
+        return (1.0, 1.0, 0.0, 0.0);
+    }
+    let start = rotation;
+    let end = start + circumference;
+    let (start_x, start_y) = (start.cos(), start.sin());
+    let (end_x, end_y) = (end.cos(), end.sin());
+    let calc_max = |angle: f64, a: f64, b: f64| {
+        if chartjs_angle_between(angle, start, end) {
+            1.0
+        } else {
+            a.max(a * cutout).max(b).max(b * cutout)
+        }
+    };
+    let calc_min = |angle: f64, a: f64, b: f64| {
+        if chartjs_angle_between(angle, start, end) {
+            -1.0
+        } else {
+            a.min(a * cutout).min(b).min(b * cutout)
+        }
+    };
+    let max_x = calc_max(0.0, start_x, end_x);
+    let max_y = calc_max(PI / 2.0, start_y, end_y);
+    let min_x = calc_min(PI, start_x, end_x);
+    let min_y = calc_min(PI + PI / 2.0, start_y, end_y);
+    (
+        (max_x - min_x) / 2.0,
+        (max_y - min_y) / 2.0,
+        -(max_x + min_x) / 2.0,
+        -(max_y + min_y) / 2.0,
+    )
+}
+
+fn finite_non_negative(value: f64) -> f64 {
+    if value.is_finite() {
+        value.max(0.0)
+    } else {
+        0.0
+    }
+}
+
+/// Chart.js `DoughnutController.update` for every dataset in an area of `width` ×
+/// `height`: each keeps room for the widest border of the first dataset, its own largest
+/// offset and its spacing, then takes its equal-weight share of the ring between the
+/// outer radius and the cutout.
+fn chartjs_rings(
+    spec: &ChartSpec,
+    dataset_options: &[crate::ir::PieGeometryOptions],
+    cutout: PieCutout,
+    rotation_rad: f64,
+    circumference_rad: f64,
+    width: f64,
+    height: f64,
+) -> Vec<ChartJsRing> {
+    // `getMaxBorderWidth()` reads the first visible dataset (arc default `borderWidth` 2).
+    let border_width = finite_non_negative(
+        dataset_options
+            .first()
+            .and_then(|options| options.border_width)
+            .unwrap_or(2.0),
+    );
+    let count = spec.series.len().max(1) as f64;
+    // `_getRotation()` is `rotation - 90°`.
+    let rotation = rotation_rad - PI / 2.0;
+    spec.series
+        .iter()
+        .enumerate()
+        .map(|(index, dataset)| {
+            let options = dataset_options.get(index);
+            let max_offset = options.map_or(0.0, |options| {
+                (0..dataset.values.len())
+                    .map(|i| finite_non_negative(options.offset_at(i)))
+                    .fold(0.0, f64::max)
+            });
+            let spacing_option =
+                options.map_or(0.0, |options| finite_non_negative(options.spacing));
+            let spacing = border_width + max_offset + spacing_option;
+            let max_size = ((width.min(height) - spacing) / 2.0).max(0.0);
+            let cutout_ratio = match cutout {
+                PieCutout::Percent(percent) => percent / 100.0,
+                PieCutout::Pixels(pixels) => pixels / max_size,
+            };
+            let cutout_ratio = if cutout_ratio.is_finite() {
+                cutout_ratio.min(1.0)
+            } else if cutout_ratio > 0.0 {
+                1.0
+            } else {
+                0.0
+            };
+            let (ratio_x, ratio_y, offset_x, offset_y) =
+                chartjs_ratio_and_offset(rotation, circumference_rad, cutout_ratio);
+            let max_width = (width - spacing) / ratio_x;
+            let max_height = (height - spacing) / ratio_y;
+            let outer_radius = finite_non_negative(max_width.min(max_height) / 2.0);
+            let inner_radius = (outer_radius * cutout_ratio).max(0.0);
+            let radius_length = (outer_radius - inner_radius) / count;
+            let outer = outer_radius - radius_length * index as f64;
+            ChartJsRing {
+                outer,
+                inner: (outer - radius_length).max(0.0),
+                offset_x: finite_or_zero(offset_x * outer_radius),
+                offset_y: finite_or_zero(offset_y * outer_radius),
+            }
+        })
+        .collect()
+}
+
+fn finite_or_zero(value: f64) -> f64 {
+    if value.is_finite() { value } else { 0.0 }
+}
+
 fn pie_bands<'a>(spec: &'a ChartSpec, m: &TextMeasurer, label_font: f64) -> PieBands<'a> {
     let title_band = if spec.title.is_some() {
         common::TITLE_BAND
@@ -920,6 +1054,79 @@ mod tests {
     use super::*;
     use crate::font::TEST_FONT as DEFAULT_FONT;
     use crate::frontend::chartjs;
+
+    fn rings_of(json: &str, width: f64, height: f64) -> Vec<ChartJsRing> {
+        let spec = chartjs::parse(json, false).unwrap();
+        let ChartKind::Pie {
+            cutout,
+            dataset_options,
+            rotation_rad,
+            circumference_rad,
+            ..
+        } = &spec.kind
+        else {
+            panic!("pie expected");
+        };
+        chartjs_rings(
+            &spec,
+            dataset_options,
+            *cutout,
+            *rotation_rad,
+            *circumference_rad,
+            width,
+            height,
+        )
+    }
+
+    fn close(a: f64, b: f64) -> bool {
+        (a - b).abs() < 0.01
+    }
+
+    #[test]
+    fn chartjs_rings_fill_the_chart_area_like_doughnut_controller() {
+        // Chart.js 4.6.2, 450 × 383.6 area: (383.6 - borderWidth 2) / 2 = 190.8.
+        let pie = rings_of(
+            r#"{"type":"pie","data":{"labels":["a","b"],"datasets":[{"data":[1,2]}]}}"#,
+            450.0,
+            383.6,
+        );
+        assert!(close(pie[0].outer, 190.8) && pie[0].inner == 0.0, "{pie:?}");
+        assert_eq!((pie[0].offset_x, pie[0].offset_y), (0.0, 0.0));
+        // Half doughnut over 450 × 418: dataset 0 keeps room for borderWidth 6 + spacing 4
+        // (outer 220, center 110 px below the area's middle); dataset 1 for borderWidth 6 +
+        // offset 10, so its own outer radius is 217 and its ring the inner half of that.
+        let half = rings_of(
+            r#"{"type":"doughnut","data":{"labels":["a","b","c"],"datasets":[
+              {"data":[1,2,3],"borderWidth":6,"spacing":4},{"data":[2,2,2],"offset":10}]},
+              "options":{"rotation":-90,"circumference":180}}"#,
+            450.0,
+            418.0,
+        );
+        assert!(
+            close(half[0].outer, 220.0) && close(half[0].inner, 165.0),
+            "{half:?}"
+        );
+        assert!(
+            close(half[0].offset_y, 110.0) && close(half[0].offset_x, 0.0),
+            "{half:?}"
+        );
+        assert!(
+            close(half[1].outer, 162.75) && close(half[1].inner, 108.5),
+            "{half:?}"
+        );
+        // A pixel cutout is a share of maxSize; a 270° doughnut from 45° grows to 224 px.
+        let partial = rings_of(
+            r#"{"type":"doughnut","data":{"labels":["a","b"],"datasets":[{"data":[1,2]}]},
+              "options":{"cutout":60,"circumference":270,"rotation":45}}"#,
+            450.0,
+            450.0,
+        );
+        assert!(
+            close(partial[0].outer, 224.0) && close(partial[0].inner, 60.0),
+            "{partial:?}"
+        );
+        assert!(close(partial[0].offset_y, -32.8), "{partial:?}");
+    }
 
     #[test]
     fn non_pie_spec_uses_default_pie_layout_fallback() {
