@@ -3606,7 +3606,6 @@ fn tick_font_expansion_bytes(
         .max(spec.categories.len())
         .max(crate::temporal::MAX_TEMPORAL_TICKS + 1);
     let mut expanded = 0usize;
-    let axes = axes.flat_map(|(id, axis, shared)| axis.sides().map(move |axis| (id, axis, shared)));
     for (id, axis, shared) in axes {
         // An axis draws one title, so its font only needs the per-string limit.
         if let Some(title) = &axis.title {
@@ -3625,40 +3624,36 @@ fn tick_font_expansion_bytes(
                 }
             }
         }
-        let ticks = &axis.ticks;
+        // Only one side of the axis is drawn.
         let mut per_label = 0usize;
-        for (name, value) in [
-            ("family", ticks.label_font_family.as_deref()),
-            ("weight", ticks.label_font_weight.as_deref()),
-            ("style", ticks.label_font_style.as_deref()),
-        ] {
-            let Some(value) = value else { continue };
-            if value.len() > limits.max_label_bytes {
-                return Err(format!(
-                    "scales.{id}.ticks.font.{name} length {} bytes exceeds limit {}",
-                    value.len(),
-                    limits.max_label_bytes
-                ));
+        for axis in axis.sides() {
+            let ticks = &axis.ticks;
+            let own = [
+                (0, "family", ticks.label_font_family.as_deref()),
+                (1, "weight", ticks.label_font_weight.as_deref()),
+                (2, "style", ticks.label_font_style.as_deref()),
+            ];
+            let own = own
+                .into_iter()
+                .filter_map(|(part, name, value)| Some((part, name, value?)));
+            let changes = axis.tick_changes().filter_map(|change| change.font());
+            let mut longest = [0usize; 3];
+            for (part, name, value) in own.chain(changes) {
+                if value.len() > limits.max_label_bytes {
+                    return Err(format!(
+                        "scales.{id}.ticks.font.{name} length {} bytes exceeds limit {}",
+                        value.len(),
+                        limits.max_label_bytes
+                    ));
+                }
+                longest[part] = longest[part].max(crate::svg::xml_escape_attr_len(value));
             }
-            per_label = per_label.saturating_add(crate::svg::xml_escape_attr_len(value));
-        }
-        // A tick can have one of these instead.
-        let mut longest = [0usize; 3];
-        for (part, name, value) in axis.tick_changes().filter_map(|change| change.font()) {
-            if value.len() > limits.max_label_bytes {
-                return Err(format!(
-                    "scales.{id}.ticks.font.{name} length {} bytes exceeds limit {}",
-                    value.len(),
-                    limits.max_label_bytes
-                ));
-            }
-            longest[part] = longest[part].max(crate::svg::xml_escape_attr_len(value));
-        }
-        for length in longest {
-            per_label = per_label.saturating_add(length);
+            per_label = per_label.max(longest.into_iter().fold(0, usize::saturating_add));
         }
         // A Vega-Lite point scale labels each of its positions.
-        let axis_labels = labels_per_axis.max(ticks.point_labels.len()).max(shared);
+        let axis_labels = labels_per_axis
+            .max(axis.ticks.point_labels.len())
+            .max(shared);
         expanded = expanded.saturating_add(per_label.saturating_mul(axis_labels));
     }
     Ok(expanded)

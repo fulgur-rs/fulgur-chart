@@ -2493,26 +2493,24 @@ pub struct VlTickCondition<T> {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(transparent)]
-pub struct VlTickOpacity(
-    #[schemars(schema_with = "opacity_schema")] pub Option<serde_json::Number>,
-);
+pub struct VlTickOpacity(#[schemars(schema_with = "tick_opacity_schema")] pub serde_json::Number);
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(transparent)]
 pub struct VlTickLength(
-    #[schemars(schema_with = "axis_length_schema")] pub Option<serde_json::Number>,
+    #[schemars(schema_with = "tick_axis_length_schema")] pub serde_json::Number,
 );
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(transparent)]
 pub struct VlTickFontSize(
-    #[schemars(schema_with = "positive_font_size_schema")] pub Option<serde_json::Number>,
+    #[schemars(schema_with = "tick_positive_font_size_schema")] pub serde_json::Number,
 );
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(transparent)]
 pub struct VlTickNumber(
-    #[schemars(schema_with = "axis_number_schema")] pub Option<serde_json::Number>,
+    #[schemars(schema_with = "tick_axis_number_schema")] pub serde_json::Number,
 );
 
 /// `encoding.<x|y>.axis` on a position channel: the title (`null` for none), the axis line
@@ -2812,6 +2810,22 @@ fn axis_length_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
 
 fn opacity_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({"type": ["number", "null"], "minimum": 0, "maximum": 1})
+}
+
+fn tick_opacity_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type": "number", "minimum": 0, "maximum": 1})
+}
+
+fn tick_axis_length_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type": "number", "minimum": 0})
+}
+
+fn tick_positive_font_size_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type": "number", "exclusiveMinimum": 0.0})
+}
+
+fn tick_axis_number_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type": "number"})
 }
 
 /// `encoding.color` of bar, point, circle and square marks: a field channel with an

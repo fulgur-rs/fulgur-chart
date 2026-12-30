@@ -137,6 +137,29 @@ fn config_sets_conditions() {
 }
 
 #[test]
+fn config_only_tries_conditions_that_can_apply() {
+    // The y axis of numbers has nothing that these could read.
+    let color = r##"{"condition":{"test":"datum.value[0].length > 0","value":"#ff0000"},"value":"#0000ff"}"##;
+    let y = r#""y":{"field":"n","type":"quantitative""#;
+    let chart = |member: &str, axis: &str| {
+        format!(
+            r#"{{"mark":"point","data":{{"values":[{{"c":"a","n":1}}]}},"encoding":{{"x":{{"field":"c","type":"nominal"}},{y}{axis}}}}},"config":{{"{member}":{{"labelColor":{color}}}}}}}"#
+        )
+    };
+    for member in ["axisX", "axisBottom", "axisPoint", "axisXDiscrete"] {
+        assert_eq!(labels_with(&draw(&chart(member, "")), "#ff0000"), ["a"]);
+    }
+    for axis in [r#","axis":null"#, r#","axis":{"labelColor":"black"}"#] {
+        assert_eq!(labels_with(&draw(&chart("axis", axis)), "#ff0000"), ["a"]);
+    }
+    let error = vegalite::parse(&chart("axis", ""), false).unwrap_err();
+    assert!(
+        error.contains("config.axis.labelColor.condition.test"),
+        "{error}"
+    );
+}
+
+#[test]
 fn a_channel_of_config_beats_its_side() {
     let red = r##"{"condition":{"test":"datum.value === 2","value":"#ff0000"},"value":"#0000ff"}"##;
     let green = r##""#00ff00""##;
@@ -150,6 +173,36 @@ fn a_channel_of_config_beats_its_side() {
     assert_eq!(labels(red, green, "#0000ff"), ["1", "10"]);
     // Vega reads the side then, but knows no conditions.
     assert_eq!(labels(green, red, "#0000ff"), ["1", "2", "10"]);
+}
+
+#[test]
+fn a_side_of_config_can_draw_nothing() {
+    let nothing = |property: &str, usual: &str| {
+        format!(
+            r#""{property}":{{"condition":{{"test":"datum.index < 0.5","value":{usual}}},"value":null}}"#
+        )
+    };
+    let properties = [
+        nothing("gridColor", r#""red""#),
+        nothing("tickColor", r#""red""#),
+        nothing("labelColor", r##""#ff0000""##),
+        nothing("gridDash", "[2,2]"),
+        nothing("tickDash", "[2,2]"),
+    ]
+    .join(",");
+    let y = r#"{"field":"v","type":"quantitative","axis":{"title":null}}"#;
+    let layer = format!(r#"{{"mark":"point","encoding":{{"y":{y}}}}}"#);
+    for (side, red) in [("axisLeft", true), ("axisRight", false), ("axisTop", false)] {
+        let config = format!(r#","config":{{"{side}":{{{properties}}}}}"#);
+        let unit = draw(&format!(
+            r#"{{"mark":"point","data":{DATA},"encoding":{{"y":{y}}}{config}}}"#
+        ));
+        assert_eq!(!labels_with(&unit, "#ff0000").is_empty(), red, "{side}");
+        let moved = draw(&format!(
+            r#"{{"data":{DATA},"layer":[{layer},{layer}],"resolve":{{"scale":{{"y":"independent"}}}}{config}}}"#
+        ));
+        assert_eq!(!labels_with(&moved, "#ff0000").is_empty(), red, "{side}");
+    }
 }
 
 #[test]
@@ -202,6 +255,11 @@ fn invisible_ticks_take_no_room() {
     );
     assert_ne!(hidden, width(r#","tickWidth":20"#));
     assert_eq!(hidden, width(r#","tickWidth":0"#));
+    // Vega counts lines that only have a transparent color.
+    assert_eq!(
+        width(r#","tickWidth":20,"tickColor":"transparent""#),
+        width(r#","tickWidth":20"#)
+    );
 }
 
 #[test]

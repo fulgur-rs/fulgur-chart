@@ -74,13 +74,15 @@ fn branch_path(property: &str, index: usize, count: usize) -> String {
     }
 }
 
-/// The tests of all properties, with their paths.
+/// The tests of all properties but those that `set` has, with their paths.
 pub(super) fn tests<'a>(
     properties: &'a Map<String, Value>,
     path: &'a str,
+    set: Option<&'a Map<String, Value>>,
 ) -> impl Iterator<Item = (String, &'a Value)> {
     properties
         .iter()
+        .filter(move |(key, _)| set.is_none_or(|set| !set.contains_key(*key)))
         .filter_map(|(key, value)| Some((key, conditions(key, value)?)))
         .flat_map(move |(key, condition)| {
             let branches = branches(condition);
@@ -172,20 +174,12 @@ fn read_change(
     read: &Reader<'_>,
     plain: &Reader<'_>,
 ) -> Result<VegaTickChange, String> {
-    let color = || -> Result<Color, String> {
+    let color = || -> Result<Option<Color>, String> {
         let part = key.trim_end_matches("Color");
         // An opacity for all ticks belongs to the color of each.
         let opacity = plain.opacity(part)?.unwrap_or(1.0);
         let color = if none { None } else { read.color(key)? };
-        Ok(color.map_or(
-            Color {
-                r: 0,
-                g: 0,
-                b: 0,
-                a: 0.0,
-            },
-            |color| color.faded(opacity),
-        ))
+        Ok(color.map(|color| color.faded(opacity)))
     };
     let opacity = || {
         Ok::<_, String>(
@@ -204,7 +198,12 @@ fn read_change(
     Ok(match key {
         "gridColor" => VegaTickChange::GridColor(color()?),
         "tickColor" => VegaTickChange::TickColor(color()?),
-        "labelColor" => VegaTickChange::LabelColor(color()?),
+        "labelColor" => VegaTickChange::LabelColor(color()?.unwrap_or(Color {
+            r: 0,
+            g: 0,
+            b: 0,
+            a: 0.0,
+        })),
         "gridDash" => VegaTickChange::GridDash(dash()?),
         "tickDash" => VegaTickChange::TickDash(dash()?),
         "gridOpacity" => VegaTickChange::GridOpacity(opacity()?),
@@ -233,7 +232,7 @@ pub(super) fn check_tests(
     strict: bool,
 ) -> Result<(), String> {
     let mut compiled = Tests::new(strict, &Rc::new(Meter::new()));
-    for (path, test) in tests(properties, path) {
+    for (path, test) in tests(properties, path, None) {
         compiled.add(test, &path)?;
     }
     Ok(())

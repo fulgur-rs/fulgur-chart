@@ -2961,10 +2961,7 @@
       ]
     },
     "VlTickOpacity": {
-      "type": [
-        "number",
-        "null"
-      ],
+      "type": "number",
       "minimum": 0,
       "maximum": 1
     },
@@ -3029,10 +3026,7 @@
       ]
     },
     "VlTickLength": {
-      "type": [
-        "number",
-        "null"
-      ],
+      "type": "number",
       "minimum": 0
     },
     "VlConditionalTickValue4": {
@@ -3304,10 +3298,7 @@
       ]
     },
     "VlTickFontSize": {
-      "type": [
-        "number",
-        "null"
-      ],
+      "type": "number",
       "exclusiveMinimum": 0.0
     },
     "VlConditionalTickValue8": {
@@ -3461,10 +3452,7 @@
       ]
     },
     "VlTickNumber": {
-      "type": [
-        "number",
-        "null"
-      ]
+      "type": "number"
     },
     "VlConditionalTickValue10": {
       "description": "The value for the ticks that pass a test, and the one for the others.",

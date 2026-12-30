@@ -1636,12 +1636,13 @@ pub struct VegaTickRule {
 /// How one tick differs from what the axis says.
 #[derive(Clone, Debug, PartialEq)]
 pub enum VegaTickChange {
-    GridColor(Color),
+    /// None draws no line.
+    GridColor(Option<Color>),
     /// Works on the color, like the other opacities.
     GridOpacity(f64),
     GridDash(Vec<f64>),
     GridWidth(f64),
-    TickColor(Color),
+    TickColor(Option<Color>),
     TickOpacity(f64),
     TickDash(Vec<f64>),
     TickSize(f64),

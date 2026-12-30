@@ -717,25 +717,35 @@ impl Mark {
     /// The grid line, or the tick mark, which is `line` unless this tick differs.
     fn line(&self, line: &LineLook, is_grid: bool) -> LineLook {
         let mut line = line.clone();
+        // A line that is not there takes no room, but one of a transparent color does.
+        let mut hidden = false;
         for change in &self.changes {
             match change {
-                VegaTickChange::GridColor(color) if is_grid => line.color = *color,
+                VegaTickChange::GridColor(color) if is_grid => match color {
+                    Some(color) => line.color = *color,
+                    None => hidden = true,
+                },
                 VegaTickChange::GridOpacity(opacity) if is_grid => {
                     line.color = line.color.faded(*opacity);
+                    hidden |= *opacity == 0.0;
                 }
                 VegaTickChange::GridDash(dash) if is_grid => line.dash.clone_from(dash),
                 VegaTickChange::GridWidth(width) if is_grid => line.width = *width,
-                VegaTickChange::TickColor(color) if !is_grid => line.color = *color,
+                VegaTickChange::TickColor(color) if !is_grid => match color {
+                    Some(color) => line.color = *color,
+                    None => hidden = true,
+                },
                 VegaTickChange::TickOpacity(opacity) if !is_grid => {
                     line.color = line.color.faded(*opacity);
+                    hidden |= *opacity == 0.0;
                 }
                 VegaTickChange::TickDash(dash) if !is_grid => line.dash.clone_from(dash),
                 VegaTickChange::TickWidth(width) if !is_grid => line.width = *width,
                 _ => {}
             }
         }
-        if line.color.a == 0.0 {
-            // An invisible line takes no room.
+        if hidden {
+            line.color = line.color.faded(0.0);
             line.width = 0.0;
         }
         line

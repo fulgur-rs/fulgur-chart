@@ -575,7 +575,7 @@ impl CategoryValues {
 /// unless the field or the view itself knows better.
 pub(super) fn category_values(spec: &Value, keys: &ColorTimeKeys) -> CategoryValues {
     let mut sources = CategorySources {
-        needed: keys.axes.conditional().next().is_some(),
+        needed: keys.axes.has_conditions(),
         ..CategorySources::default()
     };
     sources.visit(spec, keys);
@@ -763,7 +763,14 @@ impl ChannelAxis {
             }
             Some(_) => return Err(format!("encoding.{channel}.axis must be an object or null")),
         }
-        let depends = condition::any(&properties) || keys.axes.conditional().next().is_some();
+        let disabled = properties.get(DISABLE) == Some(&Value::Bool(true));
+        let defaults = || {
+            let members = keys
+                .axes
+                .conditional(channel, kind.as_deref(), unit.is_some());
+            members.filter(|_| !disabled)
+        };
+        let depends = condition::any(&properties) || defaults().next().is_some();
         let values = if expression.is_some()
             || depends
             || (unit.is_some() && kind.as_deref() == Some("temporal"))
@@ -807,26 +814,24 @@ impl ChannelAxis {
             let samples = values.samples(kind.as_deref());
             let path = format!("encoding.{channel}.axis");
             rule_work = super::label_text::try_tests(
-                condition::tests(&properties, &path),
+                condition::tests(&properties, &path, None),
                 samples,
                 &values.names,
                 strict,
                 &keys.test_meter,
             )?;
-            // Those that apply here are only known later.
-            let mut config = 0;
-            for properties in keys.axes.conditional() {
-                config += super::label_text::try_tests(
-                    condition::tests(properties, "config"),
+            // Which of these apply is only known with the scale and the other layers.
+            for (name, member) in defaults() {
+                rule_work += super::label_text::try_tests(
+                    condition::tests(member, &format!("config.{name}"), Some(&properties)),
                     samples,
                     &values.names,
                     false,
                     &keys.test_meter,
                 )?;
             }
-            rule_work += config;
         }
-        let orients = if properties.get(DISABLE) == Some(&Value::Bool(true)) {
+        let orients = if disabled {
             Vec::new()
         } else {
             let orient = properties.get("orient").and_then(Value::as_str);

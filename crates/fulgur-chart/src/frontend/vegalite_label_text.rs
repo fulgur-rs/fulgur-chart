@@ -14,6 +14,8 @@ const MAX_LABEL_WORK: u64 = 100_000;
 const MAX_LABEL_BYTES: u64 = 1 << 16;
 /// How often an axis is laid out while a composed view finds its place, at most.
 const LAYOUTS: usize = 32;
+/// The length of a text whose branches cost next to nothing.
+const USUAL_LENGTH: usize = 4_000;
 /// Expressions are tried at the first tick, in the middle, at the last one and at an only one.
 const INDICES: [f64; 4] = [0.0, 0.5, 1.0, -1.0];
 /// The ticks that a continuous axis is expected to have at most.
@@ -272,10 +274,10 @@ fn charge_layouts(most: u64, length: usize, ticks: usize, budget: &Meter) -> Res
 
 /// What was tried can have left out branches that cost as much as they are long.
 fn with_other_branches(most: u64, length: usize) -> u64 {
-    most.max(length as u64 / 8)
+    most.max(length.saturating_sub(USUAL_LENGTH) as u64 / 8)
 }
 
 /// Other values can cost more than those that were tried.
 fn allowed_work(most: u64) -> u64 {
-    (most * 4 + 1_000).min(MAX_LABEL_WORK)
+    (most * 4 + 3_000).min(MAX_LABEL_WORK)
 }

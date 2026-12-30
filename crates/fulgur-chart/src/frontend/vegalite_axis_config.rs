@@ -103,10 +103,39 @@ impl AxisConfig {
         self.members.is_empty()
     }
 
-    /// The members, if properties of theirs depend on the tick.
-    pub(super) fn conditional(&self) -> impl Iterator<Item = &Map<String, Value>> {
-        let members = self.members.values().filter_map(Value::as_object);
-        members.filter(|properties| super::axis_condition::any(properties))
+    /// Whether properties depend on the tick.
+    pub(super) fn has_conditions(&self) -> bool {
+        let mut members = self.members.values().filter_map(Value::as_object);
+        members.any(super::axis_condition::any)
+    }
+
+    /// The members with properties that depend on the tick, if they can apply to a channel
+    /// of this type.
+    pub(super) fn conditional<'a>(
+        &'a self,
+        channel: &'a str,
+        kind: Option<&'a str>,
+        has_unit: bool,
+    ) -> impl Iterator<Item = (&'a str, &'a Map<String, Value>)> {
+        let others: &[&str] = if channel == "x" {
+            &["axisY", "axisLeft", "axisRight"]
+        } else {
+            &["axisX", "axisBottom", "axisTop"]
+        };
+        let other_scales: &[&str] = match kind {
+            Some("quantitative") => &["Discrete", "Band", "Point", "Temporal"],
+            Some("temporal") => &["Discrete", "Band", "Point", "Quantitative"],
+            Some("nominal" | "ordinal") if !has_unit => &["Quantitative", "Temporal"],
+            _ => &[],
+        };
+        self.members
+            .iter()
+            .filter(|(name, _)| {
+                !others.iter().any(|other| name.starts_with(other))
+                    && !other_scales.iter().any(|scale| name.ends_with(scale))
+            })
+            .filter_map(|(name, properties)| Some((name.as_str(), properties.as_object()?)))
+            .filter(|(_, properties)| super::axis_condition::any(properties))
     }
 
     /// Whether the two sides of the channel can look different.
@@ -195,12 +224,24 @@ impl AxisConfig {
         }
         for name in ["axis", axis, drawn] {
             for (key, value) in self.member(name).into_iter().flatten() {
+                let none;
                 let value = match conditions(key, value) {
                     None => value,
                     // Vega-Lite does not hand these on.
                     Some(_) if name == "axis" => continue,
                     // Vega does not know conditions.
-                    Some(_) => value.get("value").unwrap_or(&Value::Null),
+                    Some(_) => match value.get("value") {
+                        Some(value) if !value.is_null() => value,
+                        // No color or no dashes.
+                        _ if key.ends_with("Dash") => {
+                            none = Value::Array(Vec::new());
+                            &none
+                        }
+                        _ => {
+                            none = Value::from("transparent");
+                            &none
+                        }
+                    },
                 };
                 // Vega's own `axisBand`, which has a `tickOffset`, comes after these.
                 let overruled = key == "tickOffset" && scale == ScaleClass::Band;
