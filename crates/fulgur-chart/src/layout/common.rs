@@ -4571,14 +4571,16 @@ fn draw_extra_index_axis(
 }
 
 /// An x value axis box beyond the first of a horizontal bar chart (`view.x_axis`), `offset`
-/// px out from the plot's bottom edge (top edge for an axis on top): its grid lines, tick
-/// marks, border, the labels of `ticks` (pixel x and text) and its title.
+/// px out from the plot's bottom edge (top edge for an axis on top). With `grid`, its grid
+/// lines and tick marks (Chart.js draws every scale's grid before any border); otherwise
+/// its border, the labels of `ticks` (pixel x and text) and its title.
 pub(crate) fn draw_x_value_axis(
     items: &mut Vec<Prim>,
     view: &ChartSpec,
     plot: (f64, f64, f64, f64),
     offset: f64,
     ticks: &[(f64, String)],
+    grid: bool,
 ) {
     let (plot_left, plot_top, plot_right, plot_bottom) = plot;
     let axis = &view.x_axis;
@@ -4587,33 +4589,9 @@ pub(crate) fn draw_x_value_axis(
     } else {
         (plot_bottom + offset, 1.0)
     };
-    if axis.grid.display {
-        for &(x, _) in ticks {
-            items.push(Prim::Line {
-                x1: x,
-                y1: plot_top,
-                x2: x,
-                y2: plot_bottom,
-                stroke: axis.grid.color.unwrap_or(view.theme.grid_color),
-                stroke_width: axis.grid.line_width,
-                dash: Vec::new(),
-            });
-        }
-    }
-    if axis.grid.draws_tick_marks() {
-        let tick_color = axis.grid.resolved_tick_color(view.theme.grid_color);
-        let tick_width = axis.grid.resolved_tick_width();
-        for &(x, _) in ticks {
-            items.push(Prim::Line {
-                x1: x,
-                y1: edge,
-                x2: x,
-                y2: edge + out * axis.grid.tick_length,
-                stroke: tick_color,
-                stroke_width: tick_width,
-                dash: Vec::new(),
-            });
-        }
+    if grid {
+        draw_x_value_axis_grid(items, view, (plot_top, plot_bottom), edge, out, ticks);
+        return;
     }
     let ink = view.theme.text_color;
     if axis.border.display {
@@ -4667,6 +4645,46 @@ pub(crate) fn draw_x_value_axis(
             None => x_axis_title_baseline(edge, band, axis_title_font(view, title), f64::INFINITY),
         };
         items.push(axis_title_prim(view, title, cx, y, anchor, None, ink));
+    }
+}
+
+/// The grid lines and tick marks of [`draw_x_value_axis`].
+fn draw_x_value_axis_grid(
+    items: &mut Vec<Prim>,
+    view: &ChartSpec,
+    (plot_top, plot_bottom): (f64, f64),
+    edge: f64,
+    out: f64,
+    ticks: &[(f64, String)],
+) {
+    let axis = &view.x_axis;
+    if axis.grid.display {
+        for &(x, _) in ticks {
+            items.push(Prim::Line {
+                x1: x,
+                y1: plot_top,
+                x2: x,
+                y2: plot_bottom,
+                stroke: axis.grid.color.unwrap_or(view.theme.grid_color),
+                stroke_width: axis.grid.line_width,
+                dash: Vec::new(),
+            });
+        }
+    }
+    if axis.grid.draws_tick_marks() {
+        let tick_color = axis.grid.resolved_tick_color(view.theme.grid_color);
+        let tick_width = axis.grid.resolved_tick_width();
+        for &(x, _) in ticks {
+            items.push(Prim::Line {
+                x1: x,
+                y1: edge,
+                x2: x,
+                y2: edge + out * axis.grid.tick_length,
+                stroke: tick_color,
+                stroke_width: tick_width,
+                dash: Vec::new(),
+            });
+        }
     }
 }
 

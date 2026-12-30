@@ -1821,7 +1821,9 @@ pub(crate) fn build_horizontal_with_geometry(
     lay_out_horizontal(spec, m, None, true)
 }
 
-/// Lays out horizontal bars. Without `draw`, the scene and the layout's bars stay empty.
+/// Tick pixel positions and their labels.
+type TickPixels = Vec<(f64, String)>;
+
 /// A value scale besides `x` of a horizontal bar chart, measured for its axis box.
 struct HorizontalValueAxis {
     /// Its value axis index ([`crate::ir::Series::value_axis`]).
@@ -1835,6 +1837,7 @@ struct HorizontalValueAxis {
     height: f64,
 }
 
+/// Lays out horizontal bars. Without `draw`, the scene and the layout's bars stay empty.
 fn lay_out_horizontal(
     spec: &ChartSpec,
     m: &TextMeasurer,
@@ -2185,6 +2188,7 @@ fn lay_out_horizontal(
             || {
                 spec.series
                     .iter()
+                    .filter(|series| series.value_axis == 0)
                     .flat_map(|series| &series.values)
                     .filter(|value| value.is_finite() && value.abs() <= 8.64e15)
                     .map(|value| value.trunc() as i64)
@@ -2447,6 +2451,37 @@ fn lay_out_horizontal(
         }
     }
 
+    // 3b. The other value scales' axis boxes, below the primary box or above the plot:
+    // their grid lines and tick marks under every border, the rest after the borders.
+    let extra_axis_boxes: Vec<(&HorizontalValueAxis, f64, TickPixels)> = {
+        let mut offsets = (x_band + x_title_h + x_tick_margin, 0.0_f64);
+        extra_value_axes
+            .iter()
+            .zip(&extra_scales)
+            .map(|(axis, (_, scale, ..))| {
+                let offset = if axis.top {
+                    &mut offsets.1
+                } else {
+                    &mut offsets.0
+                };
+                let at = *offset;
+                *offset += axis.height;
+                let ticks_px = axis
+                    .ticks
+                    .ticks
+                    .iter()
+                    .zip(&axis.labels)
+                    .map(|(&tick, label)| (scale.map(tick), label.clone()))
+                    .collect();
+                (axis, at, ticks_px)
+            })
+            .collect()
+    };
+    let plot_box = (plot_left, plot_top, plot_right, plot_bottom);
+    for (axis, offset, ticks_px) in &extra_axis_boxes {
+        draw_x_value_axis(&mut items, &axis.view, plot_box, *offset, ticks_px, true);
+    }
+
     // 3. Axis borders over the grid lines and tick marks, as Chart.js draws them.
     // 底辺の値軸線(X のボーダー)。x_axis.border が水平線を支配する。
     let x_border = &spec.x_axis.border;
@@ -2478,29 +2513,8 @@ fn lay_out_horizontal(
         });
     }
 
-    // 3b. The other value scales' axis boxes, below the primary box or above the plot.
-    let mut extra_offsets = (x_band + x_title_h + x_tick_margin, 0.0_f64);
-    for (axis, (_, scale, ..)) in extra_value_axes.iter().zip(&extra_scales) {
-        let offset = if axis.top {
-            &mut extra_offsets.1
-        } else {
-            &mut extra_offsets.0
-        };
-        let ticks_px: Vec<(f64, String)> = axis
-            .ticks
-            .ticks
-            .iter()
-            .zip(&axis.labels)
-            .map(|(&tick, label)| (scale.map(tick), label.clone()))
-            .collect();
-        draw_x_value_axis(
-            &mut items,
-            &axis.view,
-            (plot_left, plot_top, plot_right, plot_bottom),
-            *offset,
-            &ticks_px,
-        );
-        *offset += axis.height;
+    for (axis, offset, ticks_px) in &extra_axis_boxes {
+        draw_x_value_axis(&mut items, &axis.view, plot_box, *offset, ticks_px, false);
     }
 
     // 4. カテゴリ band と 横棒。

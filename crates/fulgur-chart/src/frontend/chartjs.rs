@@ -3666,6 +3666,34 @@ impl HorizontalValueScales {
     }
 }
 
+/// Strict: annotations are placed on the scale `x` only, so one that names another x
+/// scale of a horizontal bar chart (`scaleID`, `xScaleID`, `yScaleID`) is refused.
+fn refuse_annotations_on_scales(
+    annotation: Option<&serde_json::Value>,
+    ids: &[String],
+) -> Result<(), String> {
+    let Some(items) = annotation.and_then(|options| options.get("annotations")) else {
+        return Ok(());
+    };
+    let items: Vec<&serde_json::Value> = match items {
+        serde_json::Value::Object(map) => map.values().collect(),
+        serde_json::Value::Array(list) => list.iter().collect(),
+        _ => return Ok(()),
+    };
+    for item in items {
+        for key in ["scaleID", "xScaleID", "yScaleID"] {
+            if let Some(id) = item.get(key).and_then(serde_json::Value::as_str)
+                && ids.iter().any(|known| known == id)
+            {
+                return Err(format!(
+                    "options.plugins.annotation: {key} `{id}`: annotations on x scales besides `x` are not supported"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn resolve_horizontal_value_scales(
     raw_scales: Option<&RawScales>,
     datasets: &[RawDataset],
@@ -5982,7 +6010,9 @@ fn parse_chart(
             if strict
                 && (axis_is_temporal(opts)
                     || opts.is_some_and(|axis| axis.time.is_some())
-                    || is_logarithmic(opts))
+                    || opts
+                        .and_then(|axis| axis.r#type.as_deref())
+                        .is_some_and(|kind| kind != "linear"))
             {
                 return Err(format!(
                     "options.scales.{id}: only linear scales are supported besides the value scale `x`"
@@ -6199,6 +6229,9 @@ fn parse_chart(
             value_ids,
             values,
         };
+        if strict && let Some(extra) = &horizontal_values {
+            refuse_annotations_on_scales(raw.options.plugins.annotation.as_ref(), &extra.ids[1..])?;
+        }
         Some(annotation::parse(
             raw.options.plugins.annotation.as_ref(),
             &scales,
@@ -11851,6 +11884,14 @@ mod tests {
             (
                 r#"{"scales":{"x":{},"x2":{"type":"time"}}}"#,
                 "only linear scales",
+            ),
+            (
+                r#"{"scales":{"x":{},"x2":{"type":"category"}}}"#,
+                "only linear scales",
+            ),
+            (
+                r#"{"scales":{"x":{},"x2":{}},"plugins":{"annotation":{"annotations":{"a":{"type":"line","scaleID":"x2","value":3}}}}}"#,
+                "scaleID `x2`",
             ),
             (
                 r#"{"scales":{"x2":{},"x":{}}}"#,
