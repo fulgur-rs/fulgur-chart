@@ -798,3 +798,54 @@ fn a_selection_on_fields_names_fields() {
     let colors: Vec<_> = fills(&spec).into_iter().map(rgb).collect();
     assert_eq!(colors, [PLAIN, RED]);
 }
+
+#[test]
+fn a_parameter_that_selects_nothing_still_leaves_vegas_own_defaults() {
+    let nothing = |channel: &str, value: Value| {
+        let mut spec = unit(
+            json!("point"),
+            json!({
+                "color": {"field": "c", "type": "nominal"},
+                (channel): {"condition": {"param": "p", "empty": false, "value": value}}
+            }),
+        );
+        spec["params"] = json!([{"name": "p", "select": "point"}]);
+        vegalite::parse_value(spec, false).unwrap()
+    };
+    all_close(areas(&nothing("size", json!(200))), &[64.0; 3]);
+    let spec = nothing("strokeWidth", json!(5));
+    close(spec.series[0].marker_border_width_at(0), 1.0);
+    // The outline drops the color field.
+    assert_eq!(nothing("stroke", json!("black")).series.len(), 1);
+    assert_eq!(nothing("size", json!(200)).series.len(), 2);
+}
+
+#[test]
+fn a_shared_scale_leaves_out_unscaled_views_and_mixed_bounds() {
+    let views = |first: Value, second: Value| {
+        let view = |field: &str, scale: Value| {
+            json!({
+                "mark": "point",
+                "encoding": {
+                    "x": {"field": "x", "type": "quantitative"},
+                    "y": {"field": "y", "type": "quantitative"},
+                    "size": {"field": field, "type": "quantitative", "scale": scale}
+                }
+            })
+        };
+        json!({
+            "data": {"values": rows()},
+            "hconcat": [view("a", first), view("b", second)]
+        })
+    };
+    // The unscaled sizes reach 25, the scaled ones 2.5, which is the largest symbol.
+    let drawn = |spec| svg(&vegalite::parse_value(spec, false).unwrap());
+    let alone = drawn(views(json!(null), json!({"domain": [0, 2.5]})));
+    assert_eq!(drawn(views(json!(null), json!({}))), alone);
+    for (first, second) in [
+        (json!({"rangeMax": 99}), json!({"range": [1, 50]})),
+        (json!({"domainMax": 9}), json!({"domain": [0, 50]})),
+    ] {
+        assert!(error(views(first, second)).contains("differs between views"));
+    }
+}

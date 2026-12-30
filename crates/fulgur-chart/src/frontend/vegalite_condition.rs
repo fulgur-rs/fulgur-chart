@@ -191,6 +191,7 @@ fn rewrite(
             format!("{path}.{key}")
         }
     };
+    let is_symbol = super::read_mark_name(object).is_some_and(super::channels::is_symbol);
     if let Some(encoding) = object.get_mut("encoding").and_then(Value::as_object_mut) {
         let mut emptied = Vec::new();
         for (channel, definition) in encoding.iter_mut() {
@@ -219,6 +220,15 @@ fn rewrite(
                 inherited.and_then(Value::as_object),
                 &place,
             )?;
+            // On a symbol, a condition that is never met still replaces the mark's default
+            // size and width, and an outline or a fill still drops the color.
+            if definition.is_empty()
+                && is_symbol
+                && matches!(channel.as_str(), "size" | "strokeWidth" | "fill" | "stroke")
+            {
+                let never = json!({"test": "false", "value": MARK_DEFAULT});
+                definition.insert("condition".into(), json!([never]));
+            }
             if definition.is_empty() {
                 emptied.push(channel.clone());
             }

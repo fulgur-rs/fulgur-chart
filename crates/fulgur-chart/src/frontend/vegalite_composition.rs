@@ -532,6 +532,10 @@ fn raw_unit_scales(
         let Some(field) = binding.get("field").and_then(Value::as_str) else {
             continue;
         };
+        // Values drawn without a scale are no part of a shared one.
+        if matches!(channel, "size" | "opacity") && binding.get("scale") == Some(&Value::Null) {
+            continue;
+        }
         let kind = raw_channel_kind(channel, mark, bar_horizontal, binding, &records, field)
             .map_err(|error| format!("{}.encoding.{channel}: {error}", path_or_root(path)))?;
         kinds.insert(channel, kind);

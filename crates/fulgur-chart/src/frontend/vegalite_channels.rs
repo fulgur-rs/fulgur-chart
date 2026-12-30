@@ -172,7 +172,7 @@ struct Definitions {
     numbers: Vec<(Number, Definition)>,
 }
 
-fn is_symbol(mark: &str) -> bool {
+pub(super) fn is_symbol(mark: &str) -> bool {
     matches!(mark, "point" | "circle" | "square")
 }
 
@@ -1184,6 +1184,18 @@ pub(in crate::frontend) fn share_scale_options(
     channel: &str,
     keys: &super::timeunit::ColorTimeKeys,
 ) -> Result<(), String> {
+    let differs = |option: &str| {
+        // The composition resolves no other scales of these channels.
+        let advice = match channel {
+            "size" | "opacity" => ", or resolve the scale as independent",
+            _ => "",
+        };
+        format!(
+            "encoding.{channel}.scale.{} differs between views that share the scale: give \
+             them the same one{advice}",
+            crate::temporal::bounded_error_fragment(option)
+        )
+    };
     let mut merged = Map::new();
     let mut sharing = Vec::with_capacity(views.len());
     for (index, encoding) in views.iter().enumerate() {
@@ -1207,11 +1219,7 @@ pub(in crate::frontend) fn share_scale_options(
                     merged.insert(key.clone(), value.clone());
                 }
                 Some(known) if known != value => {
-                    return Err(format!(
-                        "encoding.{channel}.scale.{} differs between views that share the \
-                         scale: give them the same one, or resolve the scale as independent",
-                        crate::temporal::bounded_error_fragment(key)
-                    ));
+                    return Err(differs(key));
                 }
                 Some(_) => {}
             }
@@ -1219,6 +1227,24 @@ pub(in crate::frontend) fn share_scale_options(
     }
     if merged.is_empty() || sharing.len() < 2 {
         return Ok(());
+    }
+    // One view's bound does not move the whole range or domain of another.
+    for (whole, bounds) in [
+        ("range", ["rangeMin", "rangeMax"]),
+        ("domain", ["domainMin", "domainMax"]),
+    ] {
+        let splits = |options: &Value| {
+            options.get(whole).is_some() != bounds.iter().any(|bound| options.get(bound).is_some())
+        };
+        if merged.contains_key(whole)
+            && bounds.iter().any(|bound| merged.contains_key(*bound))
+            && sharing
+                .iter()
+                .filter_map(|&index| views[index].get(channel)?.get("scale"))
+                .any(splits)
+        {
+            return Err(differs(whole));
+        }
     }
     let merged = Value::Object(merged);
     let bytes = merged.to_string().len();
