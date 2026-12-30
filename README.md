@@ -433,13 +433,19 @@ and binning other channels (`color`, `size`, ...) are not supported yet. See the
 
 ### Position scales
 
-`encoding.<x|y>.scale` on a quantitative position channel of a unit `bar`, `line`, `area`,
-`trail`, `point`, `circle`, or `square` mark accepts `domain: [min, max]`, `domainMin`,
-`domainMax`, `zero`, and `type: "linear"`. As in Vega-Lite, an explicit `domain` turns the
-default `zero` off (an explicit `zero: true` still widens it to include zero), and the axis keeps its ticks on the nice step instead of labelling the domain
-ends. Other scale properties (`reverse`, `nice`, `padding`, non-linear types, ...), scales on
-discrete or temporal axes, and position scales inside layered or concatenated views are rejected
-for now.
+`encoding.<x|y>.scale` sets the scale of a quantitative position channel, in single views and
+inside layered or concatenated ones. It takes `domain: [first, last]` (a larger first value turns
+the axis around), `domainMin`, `domainMax`, `zero`, `nice` (a boolean or a tick count), `padding`,
+`reverse`, and `type: "linear"`. As in Vega-Lite, an explicit `domain` turns the default `nice` off
+and, unless it contains zero, the default `zero` too. Views that share a scale merge these
+properties one by one: the first view that sets one wins, and the scale covers every explicit
+`domain`.
+
+Marks are drawn outside of a `domain` that is narrower than the data, and the image grows around
+them. `clip: true` on the mark cuts them at the edges of the view.
+
+Other scale types and properties, `scale: null`, and scales on discrete or temporal axes are
+rejected for now.
 
 ### Axes
 

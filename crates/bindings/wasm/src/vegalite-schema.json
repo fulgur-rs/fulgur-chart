@@ -2007,9 +2007,13 @@
         },
         "title": {
           "description": "Axis title: a string, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "axis": {
@@ -2017,6 +2021,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scale": {
+          "description": "Quantitative position scale (see [`VlPositionScale`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionScale"
             },
             {
               "type": "null"
@@ -2139,6 +2154,20 @@
         }
       },
       "additionalProperties": false
+    },
+    "VlAxisTitleText": {
+      "description": "A title: a string, or an array of lines.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ]
     },
     "VlPositionAxis": {
       "description": "`encoding.<x|y>.axis` on a position channel: the title (`null` for none), the axis line\n(`domain`), the grid, the ticks and their labels, and where the axis stands.",
@@ -2634,20 +2663,6 @@
       },
       "additionalProperties": false
     },
-    "VlAxisTitleText": {
-      "description": "A title: a string, or an array of lines.",
-      "anyOf": [
-        {
-          "type": "string"
-        },
-        {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        }
-      ]
-    },
     "VlNumberFormatType": {
       "type": "string",
       "enum": [
@@ -2756,6 +2771,94 @@
         "end"
       ]
     },
+    "VlPositionScale": {
+      "description": "`encoding.<x|y>.scale` on a quantitative position channel: an explicit `domain`\n(which includes zero only if it says so, as in Vega-Lite), one-sided `domainMin` /\n`domainMax`, `zero`, `nice`, `padding` in pixels, `reverse`, and the default linear\n`type`.",
+      "type": "object",
+      "properties": {
+        "domain": {
+          "description": "The first and last value; a decreasing domain turns the axis around. Numbers are\nkept as JSON numbers so integers round-trip as integers.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "domainMin": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "domainMax": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "zero": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "nice": {
+          "description": "Round the domain outwards: a boolean, or for about how many ticks.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlScaleNice"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "padding": {
+          "description": "Pixels that the domain leaves free at both ends.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "reverse": {
+          "description": "Run from the high end to the low one.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "type": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLinearScaleType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "VlScaleNice": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "number"
+        }
+      ]
+    },
+    "VlLinearScaleType": {
+      "type": "string",
+      "enum": [
+        "linear"
+      ]
+    },
     "VlErrorRangeChannel": {
       "type": "object",
       "properties": {
@@ -2785,9 +2888,13 @@
         },
         "title": {
           "description": "Axis title: a string, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "axis": {
@@ -2795,6 +2902,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scale": {
+          "description": "Quantitative position scale (see [`VlPositionScale`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionScale"
             },
             {
               "type": "null"
@@ -2948,9 +3066,13 @@
           ]
         },
         "title": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "titleColor": {
@@ -4511,6 +4633,13 @@
           ],
           "format": "double",
           "minimum": 0.0
+        },
+        "clip": {
+          "description": "Cut the marks off at the edges of the view.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
@@ -4630,6 +4759,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scale": {
+          "description": "Quantitative position scale (see [`VlPositionScale`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionScale"
             },
             {
               "type": "null"
@@ -4919,6 +5059,17 @@
             "boolean",
             "null"
           ]
+        },
+        "orient": {
+          "description": "Direction of a rule with both `x` and `y` and no range.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlErrorOrient"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -5011,9 +5162,13 @@
         },
         "title": {
           "description": "Axis title: a string, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -5449,7 +5604,7 @@
         "scale": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlBoxPlotScale"
+              "$ref": "#/$defs/VlPositionScale"
             },
             {
               "type": "null"
@@ -5469,9 +5624,13 @@
         },
         "title": {
           "description": "Axis title: a string, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "axis": {
@@ -5522,22 +5681,6 @@
         "nominal",
         "ordinal"
       ]
-    },
-    "VlBoxPlotScale": {
-      "type": "object",
-      "properties": {
-        "domain": {
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "number",
-            "format": "double"
-          }
-        }
-      },
-      "additionalProperties": false
     },
     "VlBoxPlotColorChannel": {
       "anyOf": [
@@ -6033,6 +6176,13 @@
         },
         "tooltip": {
           "description": "Interactive tooltip; accepted and ignored."
+        },
+        "clip": {
+          "description": "Cut the marks off at the edges of the view.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
@@ -6241,9 +6391,13 @@
         },
         "title": {
           "description": "Axis title: a string, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -6440,59 +6594,6 @@
       },
       "additionalProperties": false
     },
-    "VlPositionScale": {
-      "description": "`encoding.<x|y>.scale` on a quantitative position channel: an explicit\n`domain` (which turns `zero` off, as in Vega-Lite), one-sided `domainMin` /\n`domainMax`, `zero`, and the default linear `type`.",
-      "type": "object",
-      "properties": {
-        "domain": {
-          "description": "`[min, max]`, increasing. Numbers are kept as JSON numbers so integers\nround-trip as integers.",
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "number"
-          },
-          "minItems": 2,
-          "maxItems": 2
-        },
-        "domainMin": {
-          "type": [
-            "number",
-            "null"
-          ]
-        },
-        "domainMax": {
-          "type": [
-            "number",
-            "null"
-          ]
-        },
-        "zero": {
-          "type": [
-            "boolean",
-            "null"
-          ]
-        },
-        "type": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlLinearScaleType"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "additionalProperties": false
-    },
-    "VlLinearScaleType": {
-      "type": "string",
-      "enum": [
-        "linear"
-      ]
-    },
     "VlBarCountChannel": {
       "description": "Field-less count on a bar `y`, which also accepts `stack`.",
       "type": "object",
@@ -6545,9 +6646,13 @@
         },
         "title": {
           "description": "Axis title: a string, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -7001,9 +7106,13 @@
         },
         "title": {
           "description": "Axis title: a string, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -7394,6 +7503,13 @@
         },
         "tooltip": {
           "description": "Interactive tooltip; accepted and ignored."
+        },
+        "clip": {
+          "description": "Cut the marks off at the edges of the view.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
@@ -8147,9 +8263,13 @@
         },
         "title": {
           "description": "Axis title: a string, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -8254,9 +8374,13 @@
         },
         "title": {
           "description": "Axis title: a string, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -8330,9 +8454,13 @@
         },
         "title": {
           "description": "Axis title: a string, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -8646,6 +8774,13 @@
         },
         "tooltip": {
           "description": "Interactive tooltip; accepted and ignored."
+        },
+        "clip": {
+          "description": "Cut the marks off at the edges of the view.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
@@ -9085,6 +9220,13 @@
         },
         "tooltip": {
           "description": "Interactive tooltip; accepted and ignored."
+        },
+        "clip": {
+          "description": "Cut the marks off at the edges of the view.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
@@ -9403,6 +9545,13 @@
         },
         "tooltip": {
           "description": "Interactive tooltip; accepted and ignored."
+        },
+        "clip": {
+          "description": "Cut the marks off at the edges of the view.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
@@ -9934,9 +10083,13 @@
         },
         "title": {
           "description": "Axis title: a string, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -10020,9 +10173,13 @@
         },
         "title": {
           "description": "Axis title: a string, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -10264,6 +10421,13 @@
             "string",
             "null"
           ]
+        },
+        "clip": {
+          "description": "Cut the marks off at the edges of the view.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
@@ -10380,9 +10544,13 @@
         },
         "title": {
           "description": "Axis title: a string, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "axis": {
@@ -10390,6 +10558,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scale": {
+          "description": "Quantitative position scale (see [`VlPositionScale`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionScale"
             },
             {
               "type": "null"
@@ -10757,6 +10936,13 @@
         "tooltip": {
           "description": "Interactive tooltip; accepted and ignored."
         },
+        "clip": {
+          "description": "Cut the marks off at the edges of the view.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "size": {
           "description": "Area of the symbol in square pixels, 30 by default.",
           "type": [
@@ -11122,9 +11308,13 @@
         },
         "title": {
           "description": "Axis title: a string, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -12090,6 +12280,13 @@
         "tooltip": {
           "description": "Interactive tooltip; accepted and ignored."
         },
+        "clip": {
+          "description": "Cut the marks off at the edges of the view.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "size": {
           "description": "Area of the symbol in square pixels, 30 by default.",
           "type": [
@@ -12533,6 +12730,13 @@
         },
         "tooltip": {
           "description": "Interactive tooltip; accepted and ignored."
+        },
+        "clip": {
+          "description": "Cut the marks off at the edges of the view.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "size": {
           "description": "Area of the symbol in square pixels, 30 by default.",
@@ -13530,9 +13734,13 @@
         },
         "title": {
           "description": "Axis title: a string, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "axis": {
@@ -14096,9 +14304,13 @@
         },
         "title": {
           "description": "Axis title: a string, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "axis": {
@@ -14106,6 +14318,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scale": {
+          "description": "Quantitative position scale (see [`VlPositionScale`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionScale"
             },
             {
               "type": "null"
@@ -14165,9 +14388,13 @@
         },
         "title": {
           "description": "Axis title: a string, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "axis": {
@@ -14175,6 +14402,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scale": {
+          "description": "Quantitative position scale (see [`VlPositionScale`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionScale"
             },
             {
               "type": "null"
@@ -14218,9 +14456,13 @@
         },
         "title": {
           "description": "Axis title: a string, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "axis": {
@@ -14228,6 +14470,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scale": {
+          "description": "Quantitative position scale (see [`VlPositionScale`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionScale"
             },
             {
               "type": "null"
@@ -14441,9 +14694,13 @@
         },
         "title": {
           "description": "Axis title: a string, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "axis": {
@@ -14451,6 +14708,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scale": {
+          "description": "Quantitative position scale (see [`VlPositionScale`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionScale"
             },
             {
               "type": "null"
@@ -14818,6 +15086,13 @@
           "type": "number",
           "exclusiveMinimum": 0.0,
           "maximum": 32768.0
+        },
+        "clip": {
+          "description": "Cut the marks off at the edges of the view.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
@@ -14882,9 +15157,13 @@
         },
         "title": {
           "description": "Axis title: a string, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "axis": {
@@ -14892,6 +15171,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scale": {
+          "description": "Quantitative position scale (see [`VlPositionScale`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionScale"
             },
             {
               "type": "null"
@@ -15265,9 +15555,13 @@
         },
         "title": {
           "description": "Legend title; the field name when omitted. `null` shows no title.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "legend": {

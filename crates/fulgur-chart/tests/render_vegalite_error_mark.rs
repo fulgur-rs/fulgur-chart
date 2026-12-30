@@ -420,7 +420,7 @@ fn errorband_vertical_horizontal_and_1d_geometry() {
     assert!(horizontal_points[1].1 > horizontal_points[0].1);
 
     let one_dimensional = parse(
-        r##"{"mark":{"type":"errorband","orient":"vertical"},"data":{"values":[{"low":2,"high":8}]},
+        r##"{"mark":{"type":"errorband","orient":"vertical","clip":true},"data":{"values":[{"low":2,"high":8}]},
         "encoding":{"y":{"field":"low","type":"quantitative"},"y2":{"field":"high"}}}"##,
     );
     let one_dimensional_scene = support::build_chart(&one_dimensional, &measurer()).unwrap();
@@ -469,7 +469,7 @@ fn errorband_single_point_group_emits_no_fill() {
 #[test]
 fn errorband_styles_control_fill_and_boundaries() {
     let spec = parse(
-        r##"{"mark":{"type":"errorband","band":{"fill":"blue","opacity":0.25},"borders":{"stroke":"red","strokeWidth":2}},
+        r##"{"mark":{"type":"errorband","clip":true,"band":{"fill":"blue","opacity":0.25},"borders":{"stroke":"red","strokeWidth":2}},
         "data":{"values":[{"x":"a","low":1,"high":4},{"x":"b","low":2,"high":6}]},
         "encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"low","type":"quantitative"},"y2":{"field":"high"}}}"##,
     );

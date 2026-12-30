@@ -1,0 +1,21 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
+  "width": 300,
+  "height": 200,
+  "data": {
+    "values": [
+      {"hour": 0, "temperature": 21.4}, {"hour": 3, "temperature": 20.1},
+      {"hour": 6, "temperature": 20.8}, {"hour": 9, "temperature": 24.6},
+      {"hour": 12, "temperature": 28.3}, {"hour": 15, "temperature": 29.7},
+      {"hour": 18, "temperature": 26.2}, {"hour": 21, "temperature": 23.0}
+    ]
+  },
+  "encoding": {
+    "x": {"field": "hour", "type": "ordinal"},
+    "y": {"field": "temperature", "type": "quantitative", "scale": {"domain": [20, 28], "padding": 10}}
+  },
+  "layer": [
+    {"mark": {"type": "line", "clip": true}},
+    {"mark": {"type": "point", "clip": true}}
+  ]
+}
