@@ -825,6 +825,10 @@ pub(crate) fn chartjs_log_ticks(
         value = value_at(significand, exp, precision);
     }
     let last = user_max.unwrap_or(value);
+    if !last.is_finite() {
+        // The step past the data overflowed (data near f64::MAX).
+        return Vec::new();
+    }
     ticks.push(ChartjsLogTick {
         value: last,
         significand,
@@ -937,6 +941,7 @@ pub(crate) fn chartjs_log_auto_skip(
     chart_length: f64,
     tick_size: f64,
     limit: Option<usize>,
+    reverse: bool,
 ) {
     let mut merged: Vec<(f64, bool)> = ticks
         .ticks
@@ -945,6 +950,10 @@ pub(crate) fn chartjs_log_auto_skip(
         .chain(minor.iter().map(|&v| (v, false)))
         .collect();
     merged.sort_by(|a, b| a.0.total_cmp(&b.0));
+    if reverse {
+        // A reversed scale reverses its ticks before `autoSkip`, which picks by index.
+        merged.reverse();
+    }
     if merged.is_empty() || !(tick_size > 0.0 && tick_size.is_finite()) {
         return;
     }
@@ -969,6 +978,10 @@ pub(crate) fn chartjs_log_auto_skip(
         .filter(|&&i| !merged[i].1)
         .map(|&i| merged[i].0)
         .collect();
+    if reverse {
+        ticks.ticks.reverse();
+        minor.reverse();
+    }
 }
 
 /// d3-array's `tickSpec`: the first and last tick index and the increment of about `count`
@@ -2457,11 +2470,43 @@ mod tests {
     fn chartjs_log_auto_skip_trims_the_tail_past_one_major_spacing_even_when_all_fit() {
         // Chart.js 4.6.2: data 1..90 on a tall vertical axis keeps 1..80, not 90.
         let (mut ticks, mut minor) = log_axis_ticks(1.0, 90.0, None, None);
-        chartjs_log_auto_skip(&mut ticks, &mut minor, 10_000.0, 10_000.0, 17.4, None);
+        chartjs_log_auto_skip(
+            &mut ticks, &mut minor, 10_000.0, 10_000.0, 17.4, None, false,
+        );
         let mut kept: Vec<f64> = ticks.ticks.iter().chain(minor.iter()).copied().collect();
         kept.sort_by(f64::total_cmp);
         assert_eq!(kept.last(), Some(&80.0), "{kept:?}");
         assert_eq!(kept.first(), Some(&1.0), "{kept:?}");
+    }
+
+    #[test]
+    fn chartjs_log_auto_skip_picks_in_the_reversed_order_on_a_reversed_axis() {
+        // Chart.js 4.6.2, 1..100000 with maxTicksLimit 5: 1, 100, 10000 normally, and
+        // 100000, 1000, 10 when the axis is reversed.
+        let skip = |reverse: bool| {
+            let (mut ticks, mut minor) = log_axis_ticks(1.0, 100_000.0, None, None);
+            chartjs_log_auto_skip(
+                &mut ticks,
+                &mut minor,
+                1000.0,
+                1000.0,
+                17.4,
+                Some(5),
+                reverse,
+            );
+            let mut kept: Vec<f64> = ticks.ticks.iter().chain(minor.iter()).copied().collect();
+            kept.sort_by(f64::total_cmp);
+            kept
+        };
+        assert_eq!(skip(false), vec![1.0, 100.0, 10_000.0]);
+        assert_eq!(skip(true), vec![10.0, 1000.0, 100_000.0]);
+    }
+
+    #[test]
+    fn chartjs_log_ticks_fall_back_when_the_last_step_overflows() {
+        assert!(chartjs_log_ticks(1e307, 1.7e308, None, None).is_empty());
+        let (ticks, _) = log_axis_ticks(1e307, 1.7e308, None, None);
+        assert!(ticks.max.is_finite() && ticks.ticks.iter().all(|t| t.is_finite()));
     }
 
     #[test]
@@ -2502,7 +2547,7 @@ mod tests {
     fn chartjs_log_auto_skip_keeps_powers_of_ten_and_spaces_the_rest() {
         let (mut ticks, mut blank) = log_axis_ticks(1.0, 50000.0, None, None);
         // The gallery bar_logarithmic axis: 355.2px, 12px labels (14.4 + 3 padding).
-        chartjs_log_auto_skip(&mut ticks, &mut blank, 355.2, 450.0, 17.4, None);
+        chartjs_log_auto_skip(&mut ticks, &mut blank, 355.2, 450.0, 17.4, None, false);
         let mut kept: Vec<f64> = ticks.ticks.iter().chain(blank.iter()).copied().collect();
         kept.sort_by(f64::total_cmp);
         // Chart.js 4.6.2 keeps these ticks on that axis.

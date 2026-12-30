@@ -137,6 +137,67 @@ pub fn fmt_en_us_fixed(v: f64, decimals: usize) -> String {
     out
 }
 
+/// The fraction digits Chart.js `Ticks.formatters.numeric` gives `v` (`calculateDelta`).
+fn chartjs_numeric_decimals(v: f64, delta: f64) -> usize {
+    let mut delta = delta;
+    if delta.abs() >= 1.0 && v != v.floor() {
+        delta = v - v.floor();
+    }
+    let log_delta = delta.abs().log10();
+    if log_delta.is_nan() {
+        1
+    } else {
+        (-log_delta.floor()).clamp(0.0, 20.0) as usize
+    }
+}
+
+fn chartjs_numeric_scientific(max_tick: f64) -> bool {
+    max_tick < 1e-4 || max_tick > 1e15
+}
+
+/// `Ticks.formatters.numeric` with the scale's `ticks.format`: Chart.js spreads the user's
+/// Intl options over its own `{notation, minimumFractionDigits, maximumFractionDigits}`, so
+/// options the format leaves out keep the delta-derived defaults.
+pub fn fmt_chartjs_numeric_with_format(
+    v: f64,
+    delta: f64,
+    max_tick: f64,
+    format: Option<&AxisTickFormat>,
+) -> String {
+    let Some(format) = format else {
+        return fmt_chartjs_numeric(v, delta, max_tick);
+    };
+    if format.d3.is_some() {
+        return fmt_axis_tick(v, Some(format));
+    }
+    if v == 0.0 || !v.is_finite() {
+        return "0".to_string();
+    }
+    let decimals = chartjs_numeric_decimals(v, delta).min(u8::MAX as usize) as u8;
+    let (minimum, maximum) = match (
+        format.minimum_fraction_digits,
+        format.maximum_fraction_digits,
+    ) {
+        (None, None) => (decimals, decimals),
+        (Some(minimum), None) => (minimum, minimum.max(decimals)),
+        (None, Some(maximum)) => (decimals.min(maximum), maximum),
+        (Some(minimum), Some(maximum)) => (minimum, maximum),
+    };
+    let notation = format
+        .notation
+        .or_else(|| chartjs_numeric_scientific(max_tick).then_some(AxisTickNotation::Scientific));
+    if notation.unwrap_or_default() == AxisTickNotation::Standard && minimum == maximum {
+        return fmt_en_us_fixed(v, maximum as usize);
+    }
+    let merged = AxisTickFormat {
+        minimum_fraction_digits: Some(minimum),
+        maximum_fraction_digits: Some(maximum),
+        notation,
+        d3: None,
+    };
+    fmt_axis_tick(v, Some(&merged))
+}
+
 /// Chart.js `Ticks.formatters.numeric` for a tick whose axis ticks are `delta` apart
 /// (`calculateDelta`) and reach `max_tick` in magnitude: as many decimals as the delta
 /// needs, en-US grouping, scientific notation past 1e15 or below 1e-4.
@@ -144,17 +205,8 @@ pub fn fmt_chartjs_numeric(v: f64, delta: f64, max_tick: f64) -> String {
     if v == 0.0 || !v.is_finite() {
         return "0".to_string();
     }
-    let mut delta = delta;
-    if delta.abs() >= 1.0 && v != v.floor() {
-        delta = v - v.floor();
-    }
-    let log_delta = delta.abs().log10();
-    let decimals = if log_delta.is_nan() {
-        1
-    } else {
-        (-log_delta.floor()).clamp(0.0, 20.0) as usize
-    };
-    if max_tick < 1e-4 || max_tick > 1e15 {
+    let decimals = chartjs_numeric_decimals(v, delta);
+    if chartjs_numeric_scientific(max_tick) {
         // Intl scientific notation: `1E20`, `1.5E-5`.
         let (mut coefficient, mut exponent) = scientific_parts(v);
         let mut text = fmt_en_us_fixed(coefficient, decimals);
@@ -597,6 +649,36 @@ mod tests {
         assert_eq!(fmt_chartjs_numeric(1.5, 10.0, 100.0), "1.5");
         assert_eq!(fmt_chartjs_numeric(-1000.0, 100.0, 1000.0), "-1,000");
         assert_eq!(fmt_chartjs_numeric(0.0, 1.0, 1.0), "0");
+    }
+
+    #[test]
+    fn fmt_chartjs_numeric_with_format_keeps_the_delta_digits_it_does_not_override() {
+        // An empty format keeps the formatter's own digits (Chart.js spreads it over them).
+        let empty = AxisTickFormat::default();
+        assert_eq!(
+            fmt_chartjs_numeric_with_format(0.0003, 0.0001, 0.0003, Some(&empty)),
+            "0.0003"
+        );
+        assert_eq!(
+            fmt_chartjs_numeric_with_format(3000.0, 1.0, 10000.0, Some(&empty)),
+            "3,000"
+        );
+        let standard = AxisTickFormat {
+            notation: Some(AxisTickNotation::Standard),
+            ..AxisTickFormat::default()
+        };
+        assert_eq!(
+            fmt_chartjs_numeric_with_format(0.00003, 0.00001, 0.00003, Some(&standard)),
+            "0.00003"
+        );
+        let two = AxisTickFormat {
+            maximum_fraction_digits: Some(2),
+            ..AxisTickFormat::default()
+        };
+        assert_eq!(
+            fmt_chartjs_numeric_with_format(0.125, 0.001, 1.0, Some(&two)),
+            "0.13"
+        );
     }
 
     #[test]

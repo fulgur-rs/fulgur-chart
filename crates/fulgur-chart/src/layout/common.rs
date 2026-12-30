@@ -2237,6 +2237,7 @@ pub(crate) fn chartjs_log_vertical_skip(
             spec.height,
             size,
             axis.ticks.auto_skip_limit,
+            axis.ticks.reverse,
         );
     }
     (ticks, minor)
@@ -2272,6 +2273,7 @@ pub(crate) fn chartjs_log_horizontal_skip(
             spec.width,
             widest + layout.auto_skip_padding,
             axis.ticks.auto_skip_limit,
+            axis.ticks.reverse,
         );
     }
     (ticks, minor)
@@ -2281,17 +2283,21 @@ pub(crate) fn chartjs_log_horizontal_skip(
 /// A Vega axis writes its `ticks` with the decimals their step needs.
 pub(crate) fn format_axis_tick(axis: &AxisSpec, ticks: &NiceTicks, tick: f64) -> String {
     if axis.scale_kind == ScaleKind::Logarithmic {
-        match axis.ticks.format.as_ref() {
-            Some(format) => crate::num::fmt_axis_tick(tick, Some(format)),
+        let format = axis.ticks.format.as_ref();
+        if ticks.step <= 0.0 {
             // A domain the Chart.js generator can't walk falls back to decade ticks
             // without a label delta.
-            None if ticks.step <= 0.0 => crate::num::fmt_num_log(tick),
-            None => crate::num::fmt_chartjs_numeric(
-                tick,
-                ticks.step,
-                ticks.min.abs().max(ticks.max.abs()),
-            ),
+            return match format {
+                Some(format) => crate::num::fmt_axis_tick(tick, Some(format)),
+                None => crate::num::fmt_num_log(tick),
+            };
         }
+        crate::num::fmt_chartjs_numeric_with_format(
+            tick,
+            ticks.step,
+            ticks.min.abs().max(ticks.max.abs()),
+            format,
+        )
     } else if let Some(step) = crate::scale::vega_label_step(ticks, &axis.ticks) {
         let max = ticks.min.abs().max(ticks.max.abs());
         let format = axis.ticks.format.as_ref();

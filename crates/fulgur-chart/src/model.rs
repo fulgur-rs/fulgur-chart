@@ -822,8 +822,8 @@ fn compute_axes(spec: &ChartSpec, m: &TextMeasurer) -> Option<(AxisModel, AxisMo
         } => {
             let (lo, hi) = crate::layout::common::value_domain(spec, &spec.x_axis);
             let (t, value_model) = if spec.x_axis.scale_kind == ScaleKind::Logarithmic {
-                let (nt, _) =
-                    crate::scale::log_axis_ticks(lo, hi, spec.x_axis.min, spec.x_axis.max);
+                // The ticks the layout keeps after Chart.js autoSkip, as drawn.
+                let nt = crate::layout::bar::horizontal_bar_layout(spec, m).value_ticks;
                 let model = logarithmic_axis(&nt);
                 (nt, model)
             } else if matches!(
@@ -1538,6 +1538,9 @@ mod tests {
         assert_eq!(axes.x.kind, "category");
         assert!(model.counts.y_ticks > 0);
         assert_eq!(model.counts.y_ticks, axes.y.ticks.as_ref().unwrap().len());
+        // The model reports the ticks the layout kept after autoSkip.
+        let drawn = crate::layout::bar::horizontal_bar_layout(&spec, &m).value_ticks;
+        assert_eq!(axes.y.ticks.as_ref().unwrap().len(), drawn.ticks.len());
     }
 
     #[test]
