@@ -3169,12 +3169,16 @@ impl LayoutPadding {
     }
 }
 
-/// Which side of the plot a vertical value axis is drawn on.
+/// Which side of the plot a value axis is drawn on: left or right for the vertical value
+/// axes of a vertical chart, bottom or top for the horizontal ones of a horizontal bar
+/// chart.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AxisSide {
     #[default]
     Left,
     Right,
+    Bottom,
+    Top,
 }
 
 /// A value (y) scale beyond the first, such as Chart.js `scales.y1`.
