@@ -2608,6 +2608,28 @@ fn normalize_stacked_values(series: &mut [Series], category_count: usize) {
     }
 }
 
+/// Whether Vega-Lite draws a view and orders its scales from one table, which it then keeps
+/// outside of the parts of a facet: it has no line or points above it, and no discrete scale
+/// is sorted by anything but its ascending values.
+pub(super) fn is_drawn_from_one_table(mark: Option<&Value>, encoding: &Map<String, Value>) -> bool {
+    let has_overlay = ["line", "point"].iter().any(|key| {
+        let overlay = mark.and_then(|mark| mark.get(key));
+        overlay.is_some_and(|overlay| !matches!(overlay, Value::Null | Value::Bool(false)))
+    });
+    let is_sorted = ["x", "y", "xOffset", "yOffset", "color"]
+        .iter()
+        .any(|name| {
+            let Some(channel) = encoding.get(*name) else {
+                return false;
+            };
+            let kind = channel.get("type").and_then(Value::as_str);
+            let sort = channel.get("sort");
+            !matches!(kind, Some("temporal" | "quantitative"))
+                && sort.is_some_and(|sort| !sort.is_null() && sort != "ascending")
+        });
+    !has_overlay && !is_sorted
+}
+
 /// Whether Vega-Lite stacks the areas of a view.
 pub(super) fn stacks_areas(encoding: &Map<String, Value>) -> bool {
     let given =

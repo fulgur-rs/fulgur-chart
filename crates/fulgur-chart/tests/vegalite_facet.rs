@@ -249,9 +249,10 @@ fn a_filter_of_invalid_values_removes_parts() {
         {"g": "a", "m": 1, "v": 3}, {"g": "a", "m": 2, "v": null}, {"g": "b", "m": 1, "v": null},
         {"g": "c", "m": 1, "v": 4}, {"g": "c", "m": 2, "v": 2},
     ]});
-    let names = |mark: Value, layers: usize| {
+    let sorted = |mark: Value, layers: usize, sort: Value| {
         let view = json!({"mark": mark, "encoding": {
-            "x": {"field": "m", "type": "ordinal"}, "y": {"field": "v", "type": "quantitative"},
+            "x": {"field": "m", "type": "ordinal", "sort": sort},
+            "y": {"field": "v", "type": "quantitative"},
         }});
         let view = match layers {
             0 => view,
@@ -267,6 +268,7 @@ fn a_filter_of_invalid_values_removes_parts() {
             _ => panic!("a composition is expected"),
         }
     };
+    let names = |mark: Value, layers: usize| sorted(mark, layers, json!("ascending"));
     let filtered = |mark: &str| json!({"type": mark, "invalid": "filter"});
     assert_eq!(names(json!("line"), 0), ["a", "b", "c"]);
     assert_eq!(names(filtered("line"), 0), ["a", "c"]);
@@ -274,6 +276,12 @@ fn a_filter_of_invalid_values_removes_parts() {
     assert_eq!(names(filtered("line"), 1), ["a", "c"]);
     assert_eq!(names(json!("point"), 1), ["a", "c"]);
     assert_eq!(names(json!("point"), 2), ["a", "b", "c"]);
+    // Vega-Lite filters within the parts when a scale has an order of its own or the mark
+    // has points.
+    assert_eq!(names(json!("bar"), 0), ["a", "c"]);
+    assert_eq!(sorted(json!("bar"), 0, json!("-y")), ["a", "b", "c"]);
+    let dotted = json!({"type": "line", "invalid": "filter", "point": true});
+    assert_eq!(names(dotted, 0), ["a", "b", "c"]);
     // An area is stacked before the filter, which leaves zeros in all parts.
     assert_eq!(names(filtered("area"), 0), ["a", "b", "c"]);
 }

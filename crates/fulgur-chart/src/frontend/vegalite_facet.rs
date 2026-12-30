@@ -1358,6 +1358,8 @@ fn drawn_records(view: &Value, own: &[&str], records: &[&Map<String, Value>]) ->
     let invalid = definition.and_then(|mark| mark.get("invalid"));
     let keeps = match kind.and_then(Value::as_str) {
         None | Some("boxplot" | "errorbar" | "errorband") => true,
+        // The parts have the filter then.
+        _ if !super::is_drawn_from_one_table(mark, &encoding) => true,
         // Areas are stacked and filled up first.
         Some("area") if super::stacks_areas(&encoding) => true,
         Some("line" | "area" | "trail") => invalid.and_then(Value::as_str) != Some("filter"),

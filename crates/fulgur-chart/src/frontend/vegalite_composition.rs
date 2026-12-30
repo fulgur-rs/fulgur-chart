@@ -3743,25 +3743,12 @@ fn expand_node(
 /// up at the x values of all parts. It does so for a view whose tables it can keep outside of
 /// the parts (`is_only`), which another mark or another table for the order of a scale prevents.
 fn stacks_before_facet(spec: &Value, is_only: bool) -> bool {
-    let mark = spec.get("mark");
-    let overlays = |key: &str| {
-        let overlay = mark.and_then(|mark| mark.get(key));
-        overlay.is_some_and(|overlay| !matches!(overlay, Value::Null | Value::Bool(false)))
-    };
     let encoding = spec.get("encoding").and_then(Value::as_object);
-    let channel = |name: &str| encoding.and_then(|all| all.get(name));
-    let keeps_table = |name: &str| {
-        let sort = channel(name).and_then(|definition| definition.get("sort"));
-        sort.is_none_or(|sort| sort.is_null() || sort == "ascending")
-    };
-    let kind = channel("x").and_then(|x| x.get("type")?.as_str());
-    let is_continuous = matches!(kind, Some("temporal" | "quantitative"));
     is_only
-        && !overlays("line")
-        && !overlays("point")
-        && encoding.is_some_and(super::vegalite::stacks_areas)
-        && (is_continuous || keeps_table("x"))
-        && keeps_table("color")
+        && encoding.is_some_and(|encoding| {
+            super::vegalite::stacks_areas(encoding)
+                && super::vegalite::is_drawn_from_one_table(spec.get("mark"), encoding)
+        })
 }
 
 /// Give the rows of the `whole` view to the parts of a facet that draw by them: bars side by
