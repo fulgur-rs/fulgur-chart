@@ -3680,8 +3680,12 @@ struct ExtraIndexContext<'a> {
     category_count: usize,
     /// `data.xLabels`, else `data.labels`.
     data_labels: &'a [RawChartValue],
+    /// The categories `x_axis` shows.
+    categories: &'a [String],
     /// The index scales a bar dataset is drawn on.
     bar_scales: &'a HashSet<String>,
+    /// The index scales a dataset with object data is drawn on.
+    object_scales: &'a HashSet<String>,
     theme: &'a Theme,
 }
 
@@ -3785,6 +3789,11 @@ fn extra_index_axes(
         if strict && !same_positions && scales.dataset_ids.iter().any(|named| named == id) {
             return Err(format!(
                 "data.datasets xAxisID `{id}`: a dataset on an x scale besides `x` needs the scale to have as many labels and the same `offset` as `x`"
+            ));
+        }
+        if strict && context.object_scales.contains(id) && labels != context.categories {
+            return Err(format!(
+                "data.datasets xAxisID `{id}`: a dataset with object data on an x scale besides `x` needs the scale to have the same labels as `x`"
             ));
         }
         if declared_at < primary_at {
@@ -4851,6 +4860,17 @@ fn parse_chart(
         .filter(|(_, series_type)| matches!(series_type, SeriesType::Bar))
         .map(|(id, _)| id.clone())
         .collect();
+    // The index scales a dataset with object data is drawn on: Chart.js looks its labels
+    // up in that scale's own labels.
+    let object_index_scales: HashSet<String> = index_scales
+        .dataset_ids
+        .iter()
+        .zip(object_datasets.iter().zip(&series_types))
+        .filter(|(_, (objects, series_type))| {
+            objects.is_some() || matches!(series_type, SeriesType::Scatter | SeriesType::Bubble)
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
     let x_opts = raw.options.scales.as_ref().and_then(|s| s.x.as_ref());
     let value_scales = resolve_value_scales(
         raw.options.scales.as_ref(),
@@ -5831,8 +5851,10 @@ fn parse_chart(
             primary_offset: x_offset,
             primary_windowed: x_opts.is_some_and(|axis| axis.min.is_some() || axis.max.is_some()),
             category_count: categories.len(),
+            categories: &categories,
             data_labels: &data_index_labels,
             bar_scales: &bar_index_scales,
+            object_scales: &object_index_scales,
             theme: &theme,
         },
         strict,
@@ -11512,10 +11534,22 @@ mod tests {
             // Stacks on several index scales.
             r#"{"type":"bar","data":{"labels":["A"],"datasets":[{"data":[1]},{"data":[2],"xAxisID":"x2"}]},
               "options":{"scales":{"x":{},"x2":{},"y":{"stacked":true}}}}"#,
+            // Object data looked up in other labels than those of `x`.
+            r#"{"type":"line","data":{"labels":["A","B"],"datasets":[{"xAxisID":"x2",
+              "data":[{"x":"A","y":3},{"x":"B","y":5}]}]},
+              "options":{"scales":{"x":{},"x2":{"labels":["B","A"]}}}}"#,
         ];
         for case in cases {
             assert!(parse(case, true).is_err(), "strict accepted {case}");
         }
+        // Object data on a scale with the labels of `x` finds the same categories.
+        parse(
+            r#"{"type":"line","data":{"labels":["A","B"],"datasets":[{"xAxisID":"x2",
+              "data":[{"x":"A","y":3},{"x":"B","y":5}]}]},
+              "options":{"scales":{"x":{},"x2":{"labels":["A","B"]}}}}"#,
+            true,
+        )
+        .expect("same labels");
         // Lenient mode draws the dataset on `x`.
         let spec = parse(cases[0], false).expect("lenient");
         assert_eq!(
