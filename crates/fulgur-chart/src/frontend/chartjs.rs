@@ -4132,7 +4132,8 @@ fn resolve_value_scales(
             let value = scales.others.get(id);
             let dataset_axis = dataset_axis_of.get(id.as_str()).copied();
             let axis = chartjs_scale_axis(id, value, dataset_axis);
-            if axis == Some('x') {
+            // Chart.js `mergeScaleConfig` skips scale entries that aren't objects.
+            if axis == Some('x') && value.is_some_and(|value| value.is_object()) {
                 x_scale_ids.push(id);
             }
             match axis {
@@ -5833,6 +5834,9 @@ fn parse_chart(
                 };
                 if value_scales.off_plot.get(i).copied().unwrap_or(false) {
                     series.values.fill(f64::NAN);
+                    for point in &mut series.points {
+                        point.y = f64::NAN;
+                    }
                 }
                 series.legend_stroke = chartjs_legend_stroke(
                     &series,
@@ -11883,6 +11887,23 @@ mod tests {
         assert!(spec.series[1].values.iter().all(|value| value.is_nan()));
         assert_eq!(spec.series[1].name, "B");
         assert_eq!(spec.series[0].values, [1.0, 3.0, 2.0]);
+    }
+
+    #[test]
+    fn a_scatter_dataset_on_an_x_scale_by_yaxisid_draws_nothing() {
+        // Chart.js ScatterController: both axes are horizontal, so `y` is never set.
+        let json = r#"{"type":"bar","data":{"labels":["a","b"],"datasets":[{"label":"A","data":[1,2]},
+            {"type":"scatter","label":"S","data":[{"x":"a","y":5},{"x":"b","y":6}],"yAxisID":"y1"}]},
+            "options":{"scales":{"y1":{"position":"bottom"}}}}"#;
+        let spec = parse(json, false).unwrap();
+        assert!(spec.value_axes.is_none());
+        assert!(spec.series[1].points.iter().all(|point| point.y.is_nan()));
+        // A scale entry that isn't an object is skipped, so `x2` is a y scale.
+        let json = r#"{"type":"line","data":{"labels":["a","b"],"datasets":[{"label":"A","data":[1,2]},
+            {"label":"B","data":[3,4],"yAxisID":"x2"}]},"options":{"scales":{"x2":null}}}"#;
+        let spec = parse(json, false).unwrap();
+        assert_eq!(spec.series[1].values, [3.0, 4.0]);
+        assert_eq!(spec.series[1].value_axis, 1);
     }
 
     #[test]
