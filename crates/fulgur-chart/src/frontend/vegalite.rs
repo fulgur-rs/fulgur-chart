@@ -56,6 +56,8 @@ mod expr;
 mod expr_date;
 #[path = "vegalite_expr_functions.rs"]
 mod expr_functions;
+#[path = "vegalite_facet.rs"]
+pub(super) mod facet;
 #[path = "vegalite_grid.rs"]
 mod grid;
 #[path = "vegalite_guides.rs"]
@@ -136,7 +138,7 @@ pub(crate) fn validate_vega_image_url(url: &str, max_bytes: usize) -> Result<(),
 ///
 /// `strict` が真のとき、上位/encoding/各チャネルのキーをホワイトリストで検査し、
 /// 最初の未知キーをそのパス付きで Err にする。非 strict は未知キーを無視するが、
-/// 無視すると別のデータを描いてしまうもの(`transform`・facet・データ由来のチャネルなど)は
+/// 無視すると別のデータを描いてしまうもの(`transform`・データ由来のチャネルなど)は
 /// Err にする(`vegalite_ignored.rs`)。
 ///
 /// pre-allocation guard には `InputLimits::default()` を用いる。
@@ -171,6 +173,18 @@ pub fn parse_value_with_limits(
     repeat::expand_repeats(&mut value, limits)?;
     // config.concat sets the defaults of the grid of views (vegalite_grid.rs).
     grid::apply_concat_config(&mut value, strict, limits)?;
+    // A facet is one view until its data is divided (vegalite_facet.rs).
+    let facets = facet::prepare(&mut value, strict)?;
+    parse_prepared_value(value, strict, limits, &facets)
+        .map_err(|error| facets.rename_places(error))
+}
+
+fn parse_prepared_value(
+    mut value: Value,
+    strict: bool,
+    limits: &crate::guard::InputLimits,
+    facets: &facet::Prepared,
+) -> Result<ChartSpec, String> {
     // Parameters in `condition`s are resolved, and conditional fields become the channel
     // (vegalite_condition.rs).
     condition::resolve_conditions(&mut value)?;
@@ -194,7 +208,8 @@ pub fn parse_value_with_limits(
     // shape domains could only rank lexically.
     stroke_dash::reject_time_unit(&value)?;
     // encoding.<channel>.timeUnit becomes a channel on a derived field (vegalite_timeunit.rs).
-    let color_time_keys = timeunit::apply_time_units(&mut value, limits)?;
+    let mut color_time_keys = timeunit::apply_time_units(&mut value, limits)?;
+    color_time_keys.facets = facet::split(&mut value, facets, limits)?;
     // A layer of one arc and text marks shares the arc's polar frame (vegalite_arc_text.rs).
     if let Some(mut spec) =
         arc_text::parse_polar_layer(&value, strict, limits, &color_time_keys, &legend_config)?
@@ -972,6 +987,9 @@ fn parse_unit_after_aggregate(
         vega_color_ramp = color_ramp;
     }
 
+    // A stacked area in one part of a facet drops to zero where only other parts have records,
+    // and bars side by side leave room for the groups of the other parts.
+    let whole_rows = scale_overrides.whole_rows.as_deref().map(Vec::as_slice);
     let temporal_data = if temporal_line {
         validate_temporal_color_channel(encoding)?;
         validate_temporal_view(top)?;
@@ -994,7 +1012,8 @@ fn parse_unit_after_aggregate(
             },
             trail_size_field.as_deref(),
             is_trail,
-            matches!(kind, ChartKind::Line { stacked: true, .. }),
+            matches!(kind, ChartKind::Line { stacked: true, .. }) || whole_rows.is_some(),
+            whole_rows,
             limits,
             &orders,
             scale_overrides.color_categories.as_deref(),
@@ -1062,13 +1081,14 @@ fn parse_unit_after_aggregate(
                     limits,
                     scale_overrides.color_categories.as_deref(),
                     scale_overrides.size_numeric_domain,
+                    whole_rows,
                 )?;
                 trail_size_domain = size_domain;
                 (
                     series,
                     orders.channel_categories(
                         category_channel(&kind),
-                        &records,
+                        category_rows(&kind, &records, whole_rows),
                         x_field.as_deref(),
                     ),
                     None,
@@ -2592,6 +2612,45 @@ fn normalize_stacked_values(series: &mut [Series], category_count: usize) {
     }
 }
 
+/// Whether Vega-Lite draws a view and orders its scales from one table, which it then keeps
+/// outside of the parts of a facet: it has no line or points above it, and no discrete scale
+/// is sorted by anything but its ascending values.
+pub(super) fn is_drawn_from_one_table(mark: Option<&Value>, encoding: &Map<String, Value>) -> bool {
+    let has_overlay = ["line", "point"].iter().any(|key| {
+        let overlay = mark.and_then(|mark| mark.get(key));
+        overlay.is_some_and(|overlay| !matches!(overlay, Value::Null | Value::Bool(false)))
+    });
+    let is_sorted = ["x", "y", "xOffset", "yOffset", "color"]
+        .iter()
+        .any(|name| {
+            let Some(channel) = encoding.get(*name) else {
+                return false;
+            };
+            let kind = channel.get("type").and_then(Value::as_str);
+            let sort = channel.get("sort");
+            !matches!(kind, Some("temporal" | "quantitative"))
+                && sort.is_some_and(|sort| !sort.is_null() && sort != "ascending")
+        });
+    !has_overlay && !is_sorted
+}
+
+/// Whether Vega-Lite stacks the areas of a view.
+pub(super) fn stacks_areas(encoding: &Map<String, Value>) -> bool {
+    let given =
+        |definition: &Value, key: &str| definition.get(key).is_some_and(|value| !value.is_null());
+    // Aggregates have one record for each x, unless something else divides them.
+    let is_aggregated = encoding.values().any(|channel| given(channel, "aggregate"));
+    let divides = |name: &str| {
+        encoding
+            .get(name)
+            .is_some_and(|channel| given(channel, "field") && !given(channel, "aggregate"))
+    };
+    let is_divided = ["color", "fill", "stroke", "detail", "opacity"]
+        .into_iter()
+        .any(divides);
+    !y_stack_disabled(encoding) && (is_divided || !is_aggregated)
+}
+
 fn y_stack_disabled(encoding: &Map<String, Value>) -> bool {
     encoding
         .get("y")
@@ -2939,6 +2998,19 @@ fn category_channel(kind: &ChartKind) -> &'static str {
     }
 }
 
+/// The records whose categories the marks cover, out of the drawn ones and those of all parts
+/// of a facet.
+fn category_rows<'a>(
+    kind: &ChartKind,
+    records: &'a [Map<String, Value>],
+    whole_rows: Option<&'a [Map<String, Value>]>,
+) -> &'a [Map<String, Value>] {
+    match kind {
+        ChartKind::Line { .. } => whole_rows.unwrap_or(records),
+        _ => records,
+    }
+}
+
 /// Categorical series, and the domain of the summed sizes of a trail.
 type CategoricalData = (Vec<Series>, Option<(f64, f64)>);
 
@@ -2960,8 +3032,13 @@ fn build_categorical(
     limits: &crate::guard::InputLimits,
     color_palette_domain: Option<&[String]>,
     size_domain_override: Option<(f64, f64)>,
+    whole_rows: Option<&[Map<String, Value>]>,
 ) -> Result<CategoricalData, String> {
-    let categories = orders.channel_categories(category_channel(kind), records, x_field.as_deref());
+    let categories = orders.channel_categories(
+        category_channel(kind),
+        category_rows(kind, records, whole_rows),
+        x_field.as_deref(),
+    );
     let is_trail = matches!(kind, ChartKind::Trail);
     let series_type = match kind {
         ChartKind::Line { .. } | ChartKind::Trail => SeriesType::Line,
@@ -2973,7 +3050,13 @@ fn build_categorical(
     };
 
     let group_names: Vec<String> = match color_field {
-        Some(_) => orders.channel_categories("color", records, color_field.as_deref()),
+        Some(_) => {
+            let rows = match kind {
+                ChartKind::Bar { .. } => whole_rows.unwrap_or(records),
+                _ => records,
+            };
+            orders.channel_categories("color", rows, color_field.as_deref())
+        }
         None => vec![y_field.clone().unwrap_or_default()],
     };
     if matches!(kind, ChartKind::Bar { .. }) {
@@ -2981,6 +3064,10 @@ fn build_categorical(
     }
     if is_trail {
         preflight_trail_shape(categories.len(), group_names.len(), limits)?;
+    }
+    if whole_rows.is_some() && matches!(kind, ChartKind::Line { .. }) {
+        // The areas of one part have a value for each x of all parts.
+        preflight_stacked_area_shape(categories.len(), group_names.len(), limits)?;
     }
     // Bars add up the records of one category and color. Paths keep a vertex per record.
     let is_bar = !matches!(kind, ChartKind::Line { .. } | ChartKind::Trail);
@@ -3031,7 +3118,10 @@ fn build_categorical(
     let mut series = Vec::with_capacity(group_names.len());
     let mut size_values = Vec::new();
     // Vega-Lite imputes a zero where a stacked area has no record.
-    let fill_absent = matches!(kind, ChartKind::Line { stacked: true, .. });
+    let fill_absent = match kind {
+        ChartKind::Line { stacked, .. } => *stacked || whole_rows.is_some(),
+        _ => false,
+    };
 
     for (series_index, group) in group_names.iter().enumerate() {
         let vertices = if is_bar {
@@ -3250,6 +3340,7 @@ fn build_temporal_line(
         trail_size_field,
         is_trail,
         false,
+        None,
         limits,
         &sort::CategoryOrders::default(),
         None,
@@ -3269,6 +3360,7 @@ fn build_temporal_line_with_overrides(
     trail_size_field: Option<&str>,
     is_trail: bool,
     fill_absent: bool,
+    whole_rows: Option<&[Map<String, Value>]>,
     limits: &crate::guard::InputLimits,
     orders: &sort::CategoryOrders,
     color_palette_domain: Option<&[String]>,
@@ -3303,6 +3395,16 @@ fn build_temporal_line_with_overrides(
     let mut paths: Vec<Vec<(i64, f64, f64)>> = vec![Vec::new(); group_names.len()];
     preflight_temporal_shape(0, group_names.len(), limits)?;
 
+    for timestamp in whole_rows
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row.get(x_field))
+    {
+        domain
+            .entry(vega_millis(x_field, timestamp)?)
+            .or_insert_with(|| category_value(timestamp));
+        preflight_temporal_shape(domain.len(), group_names.len(), limits)?;
+    }
     for record in records {
         let timestamp = record.get(x_field).ok_or_else(|| {
             format!(

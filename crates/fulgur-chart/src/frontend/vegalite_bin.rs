@@ -520,6 +520,45 @@ fn collect_bins(
     Ok(())
 }
 
+/// The bin start and end of `field` in each record, for a channel that bins its field without
+/// drawing the bins on an axis.
+pub(super) fn record_bins(
+    records: &[&Map<String, Value>],
+    field: &str,
+    raw: &Value,
+    maxbins: f64,
+    path: &str,
+) -> Result<Vec<Option<(f64, f64)>>, String> {
+    let mut params = match raw {
+        Value::Bool(true) => BinParams::default(),
+        Value::Object(raw) => BinParams::parse(raw, path)?,
+        _ => return Err(format!("{path}.bin must be a boolean or an object")),
+    };
+    if raw.get("maxbins").is_none() {
+        params.maxbins = maxbins;
+    }
+    let values = records
+        .iter()
+        .map(|record| bin_value(record, field))
+        .collect::<Result<Vec<_>, _>>()?;
+    let given = || values.iter().flatten().copied();
+    let extent = given().reduce(f64::min).zip(given().reduce(f64::max));
+    let (min, max) = params.extent.or(extent).unwrap_or((0.0, 0.0));
+    let bins = params.bins(min, max).aligned();
+    if !(bins.start.is_finite() && bins.stop.is_finite() && bins.step > 0.0) {
+        return Err(format!(
+            "{path}.bin could not derive finite bins for field {}",
+            bounded_error_fragment(field)
+        ));
+    }
+    // Vega's `bin` transform computes the end this way.
+    let end = |start: f64| bins.start + bins.step * (1.0 + (start - bins.start) / bins.step);
+    Ok(values
+        .into_iter()
+        .map(|value| bins.bin_start(value?).map(|start| (start, end(start))))
+        .collect())
+}
+
 /// Numeric value of `field` in a record; `None` for missing / null values.
 fn bin_value(record: &Map<String, Value>, field: &str) -> Result<Option<f64>, String> {
     match record.get(field) {

@@ -21,7 +21,7 @@ use super::timeunit::TimeUnit;
 use super::transform_aggregate as aggregates;
 use super::transform_reshape as reshape;
 use super::transform_statistics as statistics;
-use super::transform_table::{Definition, Operation};
+use super::transform_table::{Definition, InParts, Operation};
 use super::{expr_date, read_mark_name};
 use crate::temporal::bounded_error_fragment;
 use serde_json::{Map, Value};
@@ -31,6 +31,8 @@ use std::rc::Rc;
 
 /// Deeper views are left to the composition guard, which rejects them.
 const MAX_DEPTH: usize = 64;
+/// In a step within a facet: the fields that divide the records before the step reads them.
+pub(super) const PARTS: &str = "\u{0}parts";
 /// Nesting of `and` / `or` / `not` in a filter.
 const MAX_PREDICATE_DEPTH: usize = 64;
 
@@ -577,6 +579,15 @@ impl Context {
             }
             "calculate" => definition.allow(&["calculate", "as"])?,
             _ => {
+                if object.contains_key(PARTS) {
+                    let parts = definition.fields(PARTS)?;
+                    let mut inner = object.clone();
+                    inner.remove(PARTS);
+                    return match self.compile_step(&Value::Object(inner), path)? {
+                        Step::Other(step) => Ok(Step::Other(Box::new(InParts { parts, step }))),
+                        step => Ok(step),
+                    };
+                }
                 let operation = match kind {
                     "aggregate" => aggregates::aggregate(&definition),
                     "joinaggregate" => aggregates::joinaggregate(&definition),

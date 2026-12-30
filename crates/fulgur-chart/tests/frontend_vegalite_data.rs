@@ -206,14 +206,42 @@ fn takes_the_format_from_the_definition_then_the_extension() {
 }
 
 #[test]
-fn asks_for_no_data_when_the_composition_is_unsupported() {
-    let mut spec = bar(json!({"url": "d.json"}));
-    spec["facet"] = json!([]);
-    let error = data_requests(&json!({"layer": [spec]}), &DataLimits::default()).unwrap_err();
-    assert!(
-        matches!(&error, DataError::InvalidSpec { path, .. } if *path == "layer[0].facet"),
-        "{error:?}"
-    );
+fn asks_for_the_data_in_and_around_a_facet() {
+    let view = json!({"layer": [{"mark": "bar"}, {"mark": "rule", "data": {"url": "b.json"}}]});
+    let spec = json!({"data": {"url": "a.json"}, "facet": {"field": "g"}, "spec": view});
+    let found: Vec<String> = urls(&spec).into_iter().map(|(url, _)| url).collect();
+    assert_eq!(found, ["a.json", "b.json"]);
+}
+
+#[test]
+fn facet_channels_count_the_data_twice() {
+    let limits = DataLimits {
+        max_rows: 3,
+        ..DataLimits::default()
+    };
+    let rows = r#"[{"a": "p", "b": 1}, {"a": "q", "b": 2}]"#;
+    let view = |channel: &str| {
+        let mut view = bar(json!({"url": "d.json"}));
+        view["encoding"][channel] = json!({"field": "a"});
+        view
+    };
+    let resolve = |spec| resolve_data(spec, loaded(&[("d.json", rows)]), &limits);
+    for channel in ["row", "column", "facet"] {
+        let error = resolve(view(channel)).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                DataError::LimitExceeded {
+                    limit: "max_rows",
+                    ..
+                }
+            ),
+            "{error}"
+        );
+    }
+    assert!(resolve(view("detail")).is_ok());
+    // Vega-Lite drops them in a layer.
+    assert!(resolve(json!({"layer": [view("row")]})).is_ok());
 }
 
 #[test]

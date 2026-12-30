@@ -200,11 +200,16 @@ pub(in crate::frontend) fn view_size(
     strict: bool,
 ) -> Result<ViewSize, String> {
     let (width, height) = axis_sizing(value, defaults, strict)?;
-    Ok(ViewSize {
+    Ok(own_size(width, height))
+}
+
+/// The size of a view whose scales are its own.
+pub(in crate::frontend) fn own_size(width: AxisSizing, height: AxisSizing) -> ViewSize {
+    ViewSize {
         width: width.size(None),
         height: height.size(None),
         steps: (width.step(), height.step()),
-    })
+    }
 }
 
 /// How one side of a unit view is sized, before a shared discrete domain is known.
@@ -377,6 +382,38 @@ fn steps_across(count: usize, offset: bool) -> f64 {
     } else {
         count
     }
+}
+
+/// [`axis_sizing`] of a view that draws one part of `whole_rows`, whose offset bands all
+/// parts have.
+pub(in crate::frontend) fn part_sizing(
+    value: &Value,
+    whole_rows: Option<&[Map<String, Value>]>,
+    defaults: ViewDefaults,
+    strict: bool,
+) -> Result<(AxisSizing, AxisSizing), String> {
+    let (mut width, mut height) = axis_sizing(value, defaults, strict)?;
+    let Some(rows) = whole_rows else {
+        return Ok((width, height));
+    };
+    for (side, channel) in [(&mut width, "xOffset"), (&mut height, "yOffset")] {
+        if let Extent::Discrete {
+            offset: Some(count),
+            ..
+        } = &mut side.extent
+            && let Some(field) = value
+                .get("encoding")
+                .and_then(|encoding| encoding.get(channel)?.get("field")?.as_str())
+        {
+            let labels: HashSet<String> = rows
+                .iter()
+                .filter_map(|row| row.get(field))
+                .map(super::category_value)
+                .collect();
+            *count = (*count).max(labels.len());
+        }
+    }
+    Ok((width, height))
 }
 
 /// The sizing of a unit spec's width and height.

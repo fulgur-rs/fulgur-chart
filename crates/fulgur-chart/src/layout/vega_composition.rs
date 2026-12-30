@@ -145,16 +145,78 @@ fn leaf_canvas(leaf: &VegaCompositionLeaf) -> ChartSpec {
     spec
 }
 
+/// How much of an axis a view draws.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) enum AxisPart {
+    #[default]
+    Whole,
+    /// Its other parts stand beside all views of a facet.
+    Grid,
+}
+
+/// What is drawn of the axes of a view.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct ViewParts {
+    pub(super) x_axis: AxisPart,
+    pub(super) y_axis: AxisPart,
+}
+
+/// Pass the axes of a unit view or a layer to `each`, with the plot they stand beside.
+pub(super) fn with_axes(
+    node: &VegaCompositionNode,
+    measurer: &TextMeasurer<'_>,
+    each: impl FnOnce(&[vega_axes::ViewAxis<'_>], PlotRect),
+) {
+    match node {
+        VegaCompositionNode::Unit(leaf) => {
+            let spec = leaf_canvas(leaf);
+            let spec = super::vega_view::resolve(&spec, measurer);
+            vega_axes::with_unit_axes(&spec, measurer, each);
+        }
+        VegaCompositionNode::Layer(layer) => {
+            if let Some(plot) = layer_plot(layer, measurer) {
+                vega_axes::with_layer_axes(layer, plot, measurer, &leaf_canvas, |axes| {
+                    each(axes, plot);
+                });
+            }
+        }
+        VegaCompositionNode::Concat(_) => {}
+    }
+}
+
+/// The plot that all views of a layer share.
+fn layer_plot(layer: &crate::ir::VegaLayerNode, measurer: &TextMeasurer<'_>) -> Option<PlotRect> {
+    let plots = layer.children.iter().map(|child| match child {
+        VegaCompositionNode::Unit(leaf) => plot_rect_for_spec(&leaf_canvas(leaf), measurer),
+        VegaCompositionNode::Layer(layer) => layer_plot(layer, measurer),
+        VegaCompositionNode::Concat(_) => None,
+    });
+    plots.reduce(|a, b| a?.intersection(b?)).flatten()
+}
+
 /// Lay out a unit view or a layer with its axes on its canvas cell, without the background,
 /// the title and the legends around it.
 pub(super) fn build_view(
     node: &VegaCompositionNode,
+    parts: ViewParts,
     measurer: &TextMeasurer<'_>,
     limits: &InputLimits,
 ) -> Result<VegaNodeLayout, String> {
+    let canvas = |leaf: &VegaCompositionLeaf| {
+        let mut spec = leaf_canvas(leaf);
+        for (axis, look) in [
+            (&mut spec.x_axis, parts.x_axis),
+            (&mut spec.y_axis, parts.y_axis),
+        ] {
+            if look == AxisPart::Grid {
+                axis.ticks.vega_look_mut().grid_only = true;
+            }
+        }
+        spec
+    };
     match node {
         VegaCompositionNode::Unit(leaf) => {
-            let spec = leaf_canvas(leaf);
+            let spec = canvas(leaf);
             let scene = crate::layout::build_scene_checked_with_limits(&spec, measurer, limits)
                 .map_err(|error| format!("{}: {error}", leaf.path))?;
             let axes = vega_axes::unit_axes(&spec, measurer);
@@ -170,7 +232,7 @@ pub(super) fn build_view(
         VegaCompositionNode::Layer(layer) => {
             let mut layout = build_marks(node, measurer, limits)?;
             if let Some(plot) = layout.plot_rect {
-                let axes = vega_axes::layer_axes(layer, plot, measurer, &leaf_canvas);
+                let axes = vega_axes::layer_axes(layer, plot, measurer, &canvas);
                 layout.axes = axes.reach;
                 layout.axis_dashes = axes.dashes;
                 layout.items = axes.around(layout.items);
@@ -686,6 +748,21 @@ fn remap_path_rows(series: &mut crate::ir::Series, positions: &[Option<usize>]) 
     }
 }
 
+/// Move the colors of single categories (`positions[old] = new`). One color is for all of them.
+fn remap_colors(colors: &mut Vec<crate::ir::Color>, positions: &[Option<usize>], count: usize) {
+    if colors.len() < 2 {
+        return;
+    }
+    // Nothing is drawn where only other views have a category.
+    let mut moved = vec![colors[0]; count];
+    for (index, position) in positions.iter().enumerate() {
+        if let Some(position) = position {
+            moved[*position] = colors[index % colors.len()];
+        }
+    }
+    *colors = moved;
+}
+
 fn remap_categories(spec: &mut ChartSpec, channel: &str, domain: &[String]) {
     if remap_point_scale(spec, channel, domain) {
         return;
@@ -807,6 +884,9 @@ fn remap_categories(spec: &mut ChartSpec, channel: &str, domain: &[String]) {
                 }
             }
             series.values = values;
+            // Bars with looks of their own keep them at their new places.
+            remap_colors(&mut series.fill, &positions, domain.len());
+            remap_colors(&mut series.stroke, &positions, domain.len());
             if let Some(widths) = trail_widths {
                 series.trail_widths = Some(Box::new(widths));
             }

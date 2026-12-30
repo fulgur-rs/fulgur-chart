@@ -197,13 +197,13 @@ impl PositionAxes {
 }
 
 /// What a property of an axis is read from.
-struct Reader<'a> {
-    properties: &'a Map<String, Value>,
-    path: String,
+pub(super) struct Reader<'a> {
+    pub(super) properties: &'a Map<String, Value>,
+    pub(super) path: String,
 }
 
 impl Reader<'_> {
-    fn error<T>(&self, key: &str, expected: &str) -> Result<T, String> {
+    pub(super) fn error<T>(&self, key: &str, expected: &str) -> Result<T, String> {
         Err(match self.properties.get(key) {
             // Vega-Lite's conditional values are objects.
             Some(Value::Object(_)) => format!(
@@ -214,7 +214,7 @@ impl Reader<'_> {
         })
     }
 
-    fn read<'v, T>(
+    pub(super) fn read<'v, T>(
         &'v self,
         key: &str,
         expected: &str,
@@ -229,28 +229,28 @@ impl Reader<'_> {
         }
     }
 
-    fn boolean(&self, key: &str) -> Result<Option<bool>, String> {
+    pub(super) fn boolean(&self, key: &str) -> Result<Option<bool>, String> {
         self.read(key, "a boolean", Value::as_bool)
     }
 
-    fn number(&self, key: &str) -> Result<Option<f64>, String> {
+    pub(super) fn number(&self, key: &str) -> Result<Option<f64>, String> {
         self.read(key, "a number", finite)
     }
 
-    fn length(&self, key: &str) -> Result<Option<f64>, String> {
+    pub(super) fn length(&self, key: &str) -> Result<Option<f64>, String> {
         self.read(key, "a number that is not negative", |value| {
             finite(value).filter(|length| *length >= 0.0)
         })
     }
 
-    fn color(&self, key: &str) -> Result<Option<Color>, String> {
+    pub(super) fn color(&self, key: &str) -> Result<Option<Color>, String> {
         self.read(key, "a color", |value| {
             crate::color::parse_color(value.as_str()?)
         })
     }
 
     /// The color of a part of the axis with its opacity. `None` if neither is set.
-    fn paint(&self, part: &str, default: Color) -> Result<Option<Color>, String> {
+    pub(super) fn paint(&self, part: &str, default: Color) -> Result<Option<Color>, String> {
         let color = self.color(&format!("{part}Color"))?;
         let opacity = self.read(&format!("{part}Opacity"), "a number from 0 to 1", |value| {
             finite(value).filter(|opacity| (0.0..=1.0).contains(opacity))
@@ -265,7 +265,7 @@ impl Reader<'_> {
         }))
     }
 
-    fn dash(&self, key: &str) -> Result<Option<Vec<f64>>, String> {
+    pub(super) fn dash(&self, key: &str) -> Result<Option<Vec<f64>>, String> {
         let limit = crate::guard::MAX_BORDER_DASH_ELEMENTS;
         self.read(
             key,
@@ -279,22 +279,22 @@ impl Reader<'_> {
         )
     }
 
-    fn text(&self, key: &str) -> Result<Option<String>, String> {
+    pub(super) fn text(&self, key: &str) -> Result<Option<String>, String> {
         self.read(key, "a string", |value| value.as_str().map(str::to_owned))
     }
 
-    fn weight(&self, key: &str) -> Result<Option<String>, String> {
+    pub(super) fn weight(&self, key: &str) -> Result<Option<String>, String> {
         let path = format!("{}.{key}", self.path);
         super::view::font_weight(self.properties.get(key), &path)
     }
 
-    fn font_size(&self, key: &str) -> Result<Option<f64>, String> {
+    pub(super) fn font_size(&self, key: &str) -> Result<Option<f64>, String> {
         self.read(key, "a positive number", |value| {
             finite(value).filter(|size| *size > 0.0)
         })
     }
 
-    fn align(&self, key: &str) -> Result<Option<VegaTextAlign>, String> {
+    pub(super) fn align(&self, key: &str) -> Result<Option<VegaTextAlign>, String> {
         self.read(key, "left, center or right", |value| {
             Some(match value.as_str()? {
                 "left" => VegaTextAlign::Left,
@@ -305,7 +305,7 @@ impl Reader<'_> {
         })
     }
 
-    fn baseline(&self, key: &str) -> Result<Option<TextBaseline>, String> {
+    pub(super) fn baseline(&self, key: &str) -> Result<Option<TextBaseline>, String> {
         self.read(key, "alphabetic, top, middle or bottom", |value| {
             Some(match value.as_str()? {
                 "alphabetic" => TextBaseline::Alphabetic,

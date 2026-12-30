@@ -1,7 +1,7 @@
 //! Vega-Lite definitions that change the drawn data but that no parser reads.
 //!
 //! The default (non-strict) mode ignores unknown keys so that purely visual or
-//! interactive options do not stop a chart from rendering. A `transform`, a facet or a
+//! interactive options do not stop a chart from rendering. A `transform` or a
 //! data-driven channel is different: dropping it draws a chart that looks right and
 //! shows other data than the spec asks for. Those are rejected here, before any
 //! rewrite, in the default mode as well. Constants (`{"value": ...}`) and channels
@@ -19,7 +19,7 @@ const LENIENT_MARKS: [&str; 9] = [
 
 /// Reject what `value` or any of its views would silently drop.
 pub(super) fn reject_ignored_data(value: &Value) -> Result<(), String> {
-    visit(value, &mut Vec::new(), "", 0, false)
+    visit(value, &mut Vec::new(), "", 0)
 }
 
 fn visit<'a>(
@@ -27,7 +27,6 @@ fn visit<'a>(
     encodings: &mut Vec<&'a Map<String, Value>>,
     path: &str,
     depth: usize,
-    layered: bool,
 ) -> Result<(), String> {
     let Some(object) = node.as_object() else {
         return Ok(());
@@ -49,7 +48,7 @@ fn visit<'a>(
     if let Some(own) = own {
         encodings.push(own);
     }
-    let result = visit_views(object, encodings, path, depth, layered);
+    let result = visit_views(object, encodings, path, depth);
     if own.is_some() {
         encodings.pop();
     }
@@ -61,26 +60,19 @@ fn visit_views<'a>(
     encodings: &mut Vec<&'a Map<String, Value>>,
     path: &str,
     depth: usize,
-    layered: bool,
 ) -> Result<(), String> {
     for operator in ["layer", "hconcat", "vconcat", "concat"] {
         if let Some(children) = object.get(operator).and_then(Value::as_array) {
             for (index, child) in children.iter().enumerate() {
                 let child_path = format!("{}[{index}]", join_path(path, operator));
-                visit(
-                    child,
-                    encodings,
-                    &child_path,
-                    depth + 1,
-                    layered || operator == "layer",
-                )?;
+                visit(child, encodings, &child_path, depth + 1)?;
             }
         }
     }
     match super::read_mark_name(object) {
         Some(mark) => {
             let encoding = Encoding(encodings);
-            check_unit(object, mark, &encoding, layered)
+            check_unit(object, mark, &encoding)
                 .map_err(|(place, why)| format!("{} {why}", join_path(path, &place)))
         }
         None => Ok(()),
@@ -229,17 +221,7 @@ fn check_unit(
     object: &Map<String, Value>,
     mark: &str,
     encoding: &Encoding<'_, '_>,
-    layered: bool,
 ) -> Result<(), Ignored> {
-    for channel in ["row", "column", "facet"] {
-        // Vega-Lite drops facet channels from layered views as well.
-        if !layered && encoding.channel(channel).is_some() {
-            return Err((
-                format!("encoding.{channel}"),
-                "is not supported yet: the views would be drawn on top of each other".into(),
-            ));
-        }
-    }
     if !LENIENT_MARKS.contains(&mark)
         || super::is_ranged_bar_or_rect(object)
         || super::is_ranged_area(object)
