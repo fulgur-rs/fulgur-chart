@@ -297,3 +297,25 @@ fn unknown_intervals_take_the_default_ticks() {
         time("{}")
     );
 }
+
+#[test]
+fn numbers_and_dates_of_one_field_stay_apart() {
+    let x = |kind: &str| {
+        format!(
+            r#""mark":"bar","width":300,"encoding":{{"x":{{"field":"m","type":"{kind}","axis":{{"labelExpr":"isDate(datum.value)?'D':'N'+datum.value","labelOverlap":false}}}},"y":{{"field":"v","type":"quantitative"}}}}"#
+        )
+    };
+    let data = r#""data":{"values":[{"m":1325376000000,"g":"a","v":1},{"m":1328832000000,"g":"b","v":2}]}"#;
+    let faceted = format!(
+        r#"{{{data},"facet":{{"row":{{"field":"g"}}}},"spec":{{{}}}}}"#,
+        x("ordinal")
+    );
+    let dates = format!("{{{data},{}}}", x("temporal"));
+    for views in [format!("{faceted},{dates}"), format!("{dates},{faceted}")] {
+        let svg = drawn(&format!(r#"{{"vconcat":[{views}]}}"#));
+        assert!(svg.contains(">D</text>"), "{svg}");
+        for number in ["1325376000000", "1328832000000"] {
+            assert!(svg.contains(&format!(">N{number}</text>")), "{svg}");
+        }
+    }
+}

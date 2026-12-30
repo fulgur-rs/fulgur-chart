@@ -19,7 +19,6 @@ use crate::palette::{VEGALITE_PALETTE, vegalite_theme};
 use crate::temporal::{bounded_error_fragment, vega_millis};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::Arc;
 
 #[path = "vegalite_aggregate.rs"]
 mod aggregate;
@@ -233,7 +232,7 @@ fn parse_prepared_value(
     let mut color_time_keys = timeunit::apply_time_units(&mut value, limits)?;
     color_time_keys.axes = axis_config;
     color_time_keys.scales = scale_config;
-    color_time_keys.categories = Arc::new(axis::category_values(&value, &color_time_keys));
+    color_time_keys.categories = axis::category_values(&value, &color_time_keys);
     color_time_keys.facets = facet::split(&mut value, facets, limits)?;
     // A layer of one arc and text marks shares the arc's polar frame (vegalite_arc_text.rs).
     if let Some(mut spec) =

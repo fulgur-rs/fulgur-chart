@@ -21,7 +21,7 @@ use crate::ir::{
 };
 use crate::temporal::bounded_error_fragment;
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
 /// Axis properties accepted on a position channel, besides `title`.
@@ -479,7 +479,7 @@ fn label_values(
     }
     // It holds no numbers of continuous scales.
     if kind != Some("quantitative") {
-        values.shared = keys.categories.clone();
+        values.shared = keys.categories.of(kind).clone();
     }
     let mut seen = HashSet::new();
     for record in records.unwrap_or_default() {
@@ -527,22 +527,42 @@ fn label_value(value: &Value, kind: Option<&str>) -> Option<VegaLabelValue> {
     })
 }
 
+/// What the categories of a whole spec stand for that are no strings, by label. A number can
+/// be a date on one axis and a number on another.
+#[derive(Clone, Debug, Default)]
+pub(super) struct CategoryValues {
+    dates: Arc<BTreeMap<String, VegaLabelValue>>,
+    others: Arc<BTreeMap<String, VegaLabelValue>>,
+}
+
+impl CategoryValues {
+    fn of(&self, kind: Option<&str>) -> &Arc<BTreeMap<String, VegaLabelValue>> {
+        if kind == Some("temporal") {
+            &self.dates
+        } else {
+            &self.others
+        }
+    }
+}
+
 /// The categories of the position channels of a whole spec that are no strings, by label, if
 /// the labels of an axis may need them. Labels that are strings somewhere stay strings,
 /// unless the view itself knows better.
-pub(super) fn category_values(
-    spec: &Value,
-    keys: &ColorTimeKeys,
-) -> BTreeMap<String, VegaLabelValue> {
+pub(super) fn category_values(spec: &Value, keys: &ColorTimeKeys) -> CategoryValues {
     let mut sources = CategorySources::default();
     sources.visit(spec, keys);
-    let mut values = BTreeMap::new();
     if !sources.needed {
-        return values;
+        return CategoryValues::default();
     }
+    let mut dates = BTreeMap::new();
+    let mut others = BTreeMap::new();
     let mut names = HashSet::new();
     let mut read = |value: &Value, kind: Option<&str>| match label_value(value, kind) {
         Some(typed) => {
+            let values = match typed {
+                VegaLabelValue::Date(_) => &mut dates,
+                _ => &mut others,
+            };
             values.insert(super::category_value(value), typed);
         }
         None => {
@@ -565,10 +585,11 @@ pub(super) fn category_values(
     for (domain, kind) in sources.domains {
         domain.iter().for_each(|value| read(value, kind));
     }
-    values.retain(|label, value| {
-        matches!(value, VegaLabelValue::Date(_)) || !names.contains(label.as_str())
-    });
-    values
+    others.retain(|label, _| !names.contains(label.as_str()));
+    CategoryValues {
+        dates: Arc::new(dates),
+        others: Arc::new(others),
+    }
 }
 
 /// Where the categories of a spec come from.
@@ -576,7 +597,7 @@ pub(super) fn category_values(
 struct CategorySources<'a> {
     needed: bool,
     /// The fields of position channels with the type of the channel.
-    fields: HashSet<(&'a str, Option<&'a str>)>,
+    fields: BTreeSet<(&'a str, Option<&'a str>)>,
     domains: Vec<(&'a [Value], Option<&'a str>)>,
     tables: Vec<&'a [Value]>,
 }
@@ -756,7 +777,7 @@ impl ChannelAxis {
             (Some(first), Some(second)) => Some(first && second),
             (first, second) => first.or(second),
         };
-        // Not empty is the same map, the one of the whole spec.
+        // The one of the whole spec, for the type of the first layer that has one.
         if self.values.is_empty() {
             self.values = other.values;
         }
