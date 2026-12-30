@@ -727,7 +727,11 @@ pub(super) fn take_channels(
                 }
             }
             Source::Field(field, settings) => {
-                values = field_values(top, &records, *channel, field, settings)?;
+                // A scale covers all records, but numbers without one are read only where
+                // no condition takes their place.
+                let is_unscaled = settings.get("scale") == Some(&Value::Null);
+                let is_read = |row| !is_unscaled || first_match(row, definition).is_none();
+                values = field_values(top, &records, *channel, field, settings, is_read)?;
                 let scale = number_scale(top, *channel, settings, &values, context)?;
                 if let Some(scale) = scale {
                     for value in &mut values {
@@ -794,6 +798,7 @@ fn field_values(
     channel: Number,
     field: &str,
     settings: &Map<String, Value>,
+    is_read: impl Fn(usize) -> bool,
 ) -> Result<Vec<f64>, String> {
     let name = channel.name();
     match settings.get("type") {
@@ -821,11 +826,15 @@ fn field_values(
     }
     records
         .iter()
-        .map(|record| match record.get(field).and_then(Value::as_f64) {
-            Some(value) if value.is_finite() => Ok(value),
-            Some(_) => Err(format!("{name} field {field} must contain finite numbers")),
-            None => Err(format!("{name} field {field} must contain numbers")),
-        })
+        .enumerate()
+        .map(
+            |(row, record)| match record.get(field).and_then(Value::as_f64) {
+                Some(value) if value.is_finite() => Ok(value),
+                _ if !is_read(row) => Ok(f64::NAN),
+                Some(_) => Err(format!("{name} field {field} must contain finite numbers")),
+                None => Err(format!("{name} field {field} must contain numbers")),
+            },
+        )
         .collect()
 }
 

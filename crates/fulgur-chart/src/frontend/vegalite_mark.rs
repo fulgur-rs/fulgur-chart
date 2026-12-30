@@ -494,7 +494,10 @@ pub(in crate::frontend) fn apply_mark_style(
             spec.kind = ChartKind::Bubble;
         }
     }
-    let default_color = color
+    // The mark's own `fill` or `stroke` wins over its `color` on the side that color paints.
+    let painted_color = if filled { style.fill } else { style.stroke };
+    let default_color = painted_color
+        .or(color)
         .or(style.color)
         .or_else(|| spec.theme.palette.first().copied());
     for (series, parsed_as) in spec.series.iter_mut().zip(parsed_as) {
@@ -556,6 +559,7 @@ pub(in crate::frontend) fn apply_mark_style(
             symbol,
             filled,
             outlined: symbol && (!filled || style.stroke.is_some()),
+            painted_color,
             default_color,
             opacity: (
                 style.opacity.unwrap_or(default_opacity),
@@ -590,6 +594,9 @@ struct Looks {
     filled: bool,
     /// Every symbol has an outline, whose width may still be zero.
     outlined: bool,
+    /// The mark's own `fill` or `stroke` where `color` paints, which conditional colors do
+    /// not replace.
+    painted_color: Option<Color>,
     /// The color without a color channel.
     default_color: Option<Color>,
     /// The opacity of the fill and of the stroke.
@@ -637,6 +644,7 @@ impl Looks {
             };
             if let Some(color) = record.paint(Paint::Color) {
                 let side = if self.filled { &mut fill } else { &mut stroke };
+                let color = self.painted_color.map_or(color, RecordColor::Set);
                 paint(side, color, Some(default));
             }
             if let Some(color) = record.paint(Paint::Fill) {

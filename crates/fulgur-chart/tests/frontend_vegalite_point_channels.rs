@@ -924,3 +924,35 @@ fn a_fill_field_colors_the_views_of_a_grid() {
     let drawn = |operator: &str| svg(&parse(json!({(operator): [view, view]})));
     assert_eq!(drawn("concat"), drawn("hconcat"));
 }
+
+#[test]
+fn the_fill_of_the_mark_stays_where_a_condition_would_color() {
+    let green = (0, 128, 0);
+    let mark = json!({"type": "circle", "fill": "green", "color": "blue"});
+    let colors = |encoding: Value| -> Vec<_> {
+        let spec = vegalite::parse_value(unit(mark.clone(), encoding), false).unwrap();
+        fills(&spec).into_iter().map(rgb).collect()
+    };
+    let constant = json!({"condition": {"test": "datum.a > 10", "value": "red"}});
+    assert_eq!(colors(json!({"color": constant})), [green; 3]);
+    // `encoding.fill` does replace it.
+    assert_eq!(colors(json!({"fill": constant})), [green, RED, RED]);
+    let unmet = json!({"condition": {"test": "datum.a > 99", "field": "c", "type": "nominal"}});
+    let colors = colors(json!({"color": unmet}));
+    assert!(colors.iter().all(|&color| color == green), "{colors:?}");
+}
+
+#[test]
+fn unscaled_numbers_are_read_only_where_the_test_holds() {
+    let field =
+        json!({"test": "datum.x == 0", "field": "s", "type": "quantitative", "scale": null});
+    let mut spec = unit(
+        json!("point"),
+        json!({"size": {"condition": field, "value": 4}}),
+    );
+    spec["data"]["values"][0]["s"] = json!(9);
+    let drawn = vegalite::parse_value(spec.clone(), false).unwrap();
+    all_close(areas(&drawn), &[9.0, 4.0, 4.0]);
+    spec["encoding"]["size"]["condition"]["test"] = json!("datum.x < 2");
+    assert!(error(spec).contains("must contain numbers"));
+}
