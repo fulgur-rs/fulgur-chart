@@ -1765,6 +1765,7 @@ pub(crate) fn build_checked_with_limits(
         spec.kind,
         ChartKind::Line {
             layered_overlays: true,
+            implicit_stacks: false,
             ..
         }
     );
@@ -3680,6 +3681,7 @@ mod tests {
                 stacked: true,
                 stacked_missing_values_are_gaps: false,
                 layered_overlays: false,
+                implicit_stacks: false,
             },
             categories: categories.into_iter().map(str::to_string).collect(),
             x_positions: XPositions::Category,
@@ -3801,6 +3803,7 @@ mod tests {
             stacked: true,
             stacked_missing_values_are_gaps: false,
             layered_overlays: false,
+            implicit_stacks: false,
         };
 
         let offsets = stack_offsets(&spec);

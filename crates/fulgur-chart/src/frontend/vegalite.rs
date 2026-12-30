@@ -738,6 +738,7 @@ fn parse_unit_after_aggregate(
             stacked,
             stacked_missing_values_are_gaps: true,
             layered_overlays: true,
+            implicit_stacks: false,
         };
     }
     // Vega-Lite の bar は color などで系列が分かれると既定で `stack: "zero"`
@@ -2287,11 +2288,13 @@ fn parse_mark(mark: Option<&Value>) -> Result<ChartKind, String> {
             stacked: false,
             stacked_missing_values_are_gaps: false,
             layered_overlays: true,
+            implicit_stacks: false,
         }),
         "area" => Ok(ChartKind::Line {
             stacked: false,
             stacked_missing_values_are_gaps: false,
             layered_overlays: true,
+            implicit_stacks: false,
         }),
         "point" => Ok(ChartKind::Scatter),
         "circle" => Ok(ChartKind::Scatter),

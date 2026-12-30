@@ -4602,9 +4602,10 @@ fn parse_chart(
             }
         } else if is_mixable_base && has_line && !has_bar {
             ChartKind::Line {
-                stacked: value_stacked,
+                stacked: value_stacked || implicit_value_stacks,
                 stacked_missing_values_are_gaps: true,
                 layered_overlays: false,
+                implicit_stacks: implicit_value_stacks,
             }
         } else if is_mixable_base && has_bar && !has_line {
             bar_kind()
@@ -4613,9 +4614,10 @@ fn parse_chart(
             match raw.chart_type.as_str() {
                 "bar" => bar_kind(),
                 "line" => ChartKind::Line {
-                    stacked: value_stacked,
+                    stacked: value_stacked || implicit_value_stacks,
                     stacked_missing_values_are_gaps: true,
                     layered_overlays: false,
+                    implicit_stacks: implicit_value_stacks,
                 },
                 "pie" => ChartKind::Pie {
                     cutout: PieCutout::Percent(0.0),
@@ -10109,7 +10111,9 @@ mod tests {
             true,
         )
         .expect("strict line stack parse");
-        assert_eq!(stack_group_indices(&line), (vec![0, 0], 1));
+        // `y.stacked` is unset, so only the dataset naming a stack stacks (Chart.js
+        // `isStacked`); the other stands alone in a group of its own.
+        assert_eq!(stack_group_indices(&line), (vec![0, 1], 2));
     }
 
     #[test]
@@ -11901,6 +11905,38 @@ mod tests {
         let spec = parse(case, false).expect("lenient");
         assert!(spec.index_axes.is_none());
         assert!(parse(case, true).is_err());
+    }
+
+    #[test]
+    fn line_datasets_with_a_stack_id_stack_when_y_stacked_is_unset() {
+        // Chart.js 4.6.2 `isStacked`: with `y.stacked` unset only datasets naming a stack
+        // stack; A and B (stack s) give B at 3, N stands alone at 5.
+        let json = r#"{"type":"line","data":{"labels":["a","b"],"datasets":[
+            {"label":"A","data":[1,2],"stack":"s"},{"label":"N","data":[5,5]},
+            {"label":"B","data":[2,1],"stack":"s"}]}}"#;
+        let spec = parse(json, true).unwrap();
+        assert!(matches!(
+            spec.kind,
+            ChartKind::Line {
+                stacked: true,
+                implicit_stacks: true,
+                ..
+            }
+        ));
+        let stacked: Vec<bool> = spec
+            .series
+            .iter()
+            .map(|series| spec.series_value_stacked(series))
+            .collect();
+        assert_eq!(stacked, [true, false, true]);
+        // `y.stacked: false` keeps every line on its own values.
+        let json = json.replace("]}}", r#"]},"options":{"scales":{"y":{"stacked":false}}}}"#);
+        let spec = parse(&json, true).unwrap();
+        assert!(
+            spec.series
+                .iter()
+                .all(|series| !spec.series_value_stacked(series))
+        );
     }
 
     #[test]
