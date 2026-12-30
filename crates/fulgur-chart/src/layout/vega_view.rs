@@ -73,6 +73,10 @@ fn set_extents(spec: &mut ChartSpec, extents: Option<(f64, f64)>) {
     spec.y_axis
         .ticks
         .set_vega_extent(extents.map(|(_, height)| height));
+    // Only rounded bands depend on it.
+    let (x, y) = (&mut spec.x_axis.band_padding, &mut spec.y_axis.band_padding);
+    x.length = extents.map(|(width, _)| width).filter(|_| x.round);
+    y.length = extents.map(|(_, height)| height).filter(|_| y.round);
 }
 
 /// Forget the plot area the tick counts were settled for, after resizing the canvas.
@@ -82,9 +86,11 @@ pub(crate) fn clear_tick_extents(spec: &mut ChartSpec) {
 
 /// Whether an axis has Vega ticks whose view side is not known yet.
 fn unsettled_ticks(spec: &ChartSpec) -> bool {
-    [&spec.x_axis, &spec.y_axis]
-        .into_iter()
-        .any(|axis| axis.ticks.vega.is_some_and(|vega| vega.extent.is_none()))
+    [&spec.x_axis, &spec.y_axis].into_iter().any(|axis| {
+        let bands = axis.band_padding;
+        axis.ticks.vega.is_some_and(|vega| vega.extent.is_none())
+            || (bands.round && bands.length.is_none())
+    })
 }
 
 fn has_unsettled_ticks(node: &VegaCompositionNode) -> bool {

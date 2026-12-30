@@ -66,17 +66,30 @@ pub(crate) fn plot_rect(spec: &ChartSpec, measurer: &TextMeasurer<'_>) -> (f64, 
 
 /// Length of a tick without a size: 3/4 of the band step on a discrete axis, 3/4 of the
 /// view without a channel on that axis, and 5px on a continuous axis.
-fn default_length(data: &VegaTickData, mark: &VegaTickMark, frame: &ErrorMarkFrame) -> f64 {
+fn default_length(
+    spec: &ChartSpec,
+    data: &VegaTickData,
+    mark: &VegaTickMark,
+    frame: &ErrorMarkFrame,
+) -> f64 {
     let (position, axis, span) = match data.orient {
         VegaTickOrient::Horizontal => (mark.x, ErrorAxis::X, frame.plot_right - frame.plot_left),
         VegaTickOrient::Vertical => (mark.y, ErrorAxis::Y, frame.plot_bottom - frame.plot_top),
     };
     match position {
         VegaTickPosition::Center => VIEW_FRACTION * span,
-        VegaTickPosition::Category(_) => frame
-            .band_width(axis)
-            .unwrap_or_default()
-            .max(MIN_BAND_LENGTH),
+        VegaTickPosition::Category(_) => {
+            let axis_spec = match axis {
+                ErrorAxis::X => &spec.x_axis,
+                ErrorAxis::Y => &spec.y_axis,
+            };
+            let band = axis_spec.ticks.vega_band.as_deref();
+            band.filter(|band| band.options.is_point())
+                .and_then(|band| band.point_bar_size)
+                .or_else(|| frame.band_width(axis))
+                .unwrap_or_default()
+                .max(MIN_BAND_LENGTH)
+        }
         VegaTickPosition::Quantitative(_) | VegaTickPosition::Temporal(_) => CONTINUOUS_LENGTH,
     }
 }
@@ -109,7 +122,7 @@ fn build_with_frame(
         let length = if data.spans_view {
             frame.plot_bottom - frame.plot_top
         } else {
-            tick_length(mark.size, default_length(data, mark, frame))
+            tick_length(mark.size, default_length(spec, data, mark, frame))
         };
         let rect = match data.orient {
             VegaTickOrient::Horizontal => Prim::Rect {

@@ -778,15 +778,138 @@ pub fn temporal_ticks(min_ms: i64, max_ms: i64, plot_width: f64) -> Vec<Temporal
 /// The ticks of Vega's default `time` scale. Unlike D3's UTC ticks, whose two-day interval
 /// counts from the Unix epoch, those of a local time scale count from the first of each
 /// month (`timeDay.every(2)`).
-pub(crate) fn vega_time_ticks(min_ms: i64, max_ms: i64, plot_width: f64) -> Vec<TemporalTick> {
+pub(crate) fn vega_time_ticks(
+    min_ms: i64,
+    max_ms: i64,
+    plot_width: f64,
+    utc: bool,
+) -> Vec<TemporalTick> {
     if plot_width <= 0.0 {
         // `tickCount: 0`.
         return Vec::new();
     }
     d3_ticks(min_ms, max_ms, plot_width, |start, stop, interval| {
         days_of_month(start, stop, interval)
+            .filter(|_| !utc)
             .unwrap_or_else(|| generate_ticks(start, stop, interval))
     })
+}
+
+/// Extend a domain to the boundaries of a time interval, like d3's `scaleTime.nice`.
+pub(crate) fn vega_nice_time(
+    min_ms: i64,
+    max_ms: i64,
+    nice: crate::ir::VegaTimeNice,
+    utc: bool,
+) -> (i64, i64) {
+    use crate::ir::VegaTimeNice;
+    let interval = match nice {
+        VegaTimeNice::Off => return (min_ms, max_ms),
+        VegaTimeNice::Count(count) => {
+            let count = count.min(MAX_TEMPORAL_TICKS as f64);
+            let Some(interval) = nice_interval(min_ms, max_ms, count) else {
+                return (min_ms, max_ms);
+            };
+            if utc && interval.unit == TickUnit::Day {
+                // See `vega_time_ticks`.
+                let length = i64::from(interval.step) * MILLIS_PER_DAY;
+                return (
+                    min_ms.div_euclid(length) * length,
+                    -(-max_ms).div_euclid(length) * length,
+                );
+            }
+            interval
+        }
+        VegaTimeNice::Every { unit, step } => interval_for_unit(unit, step),
+    };
+    (
+        interval_boundary(min_ms, interval, false).unwrap_or(min_ms),
+        interval_boundary(max_ms, interval, true).unwrap_or(max_ms),
+    )
+}
+
+/// d3's `tickInterval` for a `nice` of `count`. Below two ticks, the step of years can become
+/// less than one, which is no interval.
+fn nice_interval(min_ms: i64, max_ms: i64, mut count: f64) -> Option<TickInterval> {
+    const YEAR: f64 = APPROX_MILLIS_PER_YEAR as f64;
+    let interval = select_interval(min_ms, max_ms, count);
+    let (min, max) = (min_ms as f64 / YEAR, max_ms as f64 / YEAR);
+    if interval.unit != TickUnit::Year || (max - min) / count < 1.0 {
+        return Some(interval);
+    }
+    let step = loop {
+        let step = nice_tick_step(max - min, count);
+        // `tickSpec` tries again if no multiple of the step is in the domain.
+        if (min / step).ceil() <= (max / step).floor() || !(0.5..2.0).contains(&count) {
+            break step.floor();
+        }
+        count *= 2.0;
+    };
+    (step >= 1.0).then(|| interval_for_unit(TimeUnit::Year, step as i32))
+}
+
+/// The last boundary of a d3 time interval up to `millis`, or the first one from there on.
+/// `every(step)` keeps the boundaries whose own field is a multiple of `step`: the hour of
+/// the day, the day of the month from 0, the month of the year.
+fn interval_boundary(millis: i64, interval: TickInterval, up: bool) -> Option<i64> {
+    let step = i64::from(interval.step.max(1));
+    let multiple = |value: i64| {
+        let index = if up {
+            value.div_euclid(step) + i64::from(value.rem_euclid(step) != 0)
+        } else {
+            value.div_euclid(step)
+        };
+        index.checked_mul(step)
+    };
+    // The index of the plain interval at or next to `millis`, where they are equally long.
+    let fixed = |length: i64, origin: i64| {
+        let since = millis - origin;
+        since.div_euclid(length) + i64::from(up && since.rem_euclid(length) != 0)
+    };
+    let (length, field): (i64, fn(OffsetDateTime) -> i64) = match interval.unit {
+        TickUnit::Millisecond => return multiple(millis),
+        // d3 counts weeks from the one that holds 1970-01-01.
+        TickUnit::Week => {
+            const FIRST_SUNDAY: i64 = -4 * MILLIS_PER_DAY;
+            let week = multiple(fixed(MILLIS_PER_WEEK, FIRST_SUNDAY))?;
+            return week.checked_mul(MILLIS_PER_WEEK)?.checked_add(FIRST_SUNDAY);
+        }
+        TickUnit::Year | TickUnit::Quarter | TickUnit::Month => {
+            let date = datetime(millis)?;
+            let (year, month) = (
+                i64::from(date.year()),
+                i64::from(u8::from(date.month())) - 1,
+            );
+            let next = |unit: TickUnit, index: i64| {
+                calendar_millis(unit, i128::from(index)).is_some_and(|start| start < millis)
+            };
+            if interval.unit == TickUnit::Year {
+                let year = year + i64::from(up && next(TickUnit::Year, year));
+                return calendar_millis(TickUnit::Year, i128::from(multiple(year)?));
+            }
+            let months = if interval.unit == TickUnit::Quarter {
+                3
+            } else {
+                step
+            };
+            let mut index = year * 12 + month;
+            index += i64::from(up && next(TickUnit::Month, index));
+            while index.rem_euclid(12) % months != 0 {
+                index += if up { 1 } else { -1 };
+            }
+            return calendar_millis(TickUnit::Month, i128::from(index));
+        }
+        TickUnit::Second => (MILLIS_PER_SECOND, |date| i64::from(date.second())),
+        TickUnit::Minute => (MILLIS_PER_MINUTE, |date| i64::from(date.minute())),
+        TickUnit::Hour => (MILLIS_PER_HOUR, |date| i64::from(date.hour())),
+        TickUnit::Day => (MILLIS_PER_DAY, |date| i64::from(date.day()) - 1),
+    };
+    // Every field starts again from 0 after at most 60 boundaries.
+    let mut index = fixed(length, 0);
+    while field(datetime(index * length)?) % step != 0 {
+        index += if up { 1 } else { -1 };
+    }
+    Some(index * length)
 }
 
 fn d3_ticks(
@@ -815,7 +938,7 @@ fn d3_ticks(
     } else {
         1
     };
-    let interval = select_interval(start_ms, stop_ms, desired_count);
+    let interval = select_interval(start_ms, stop_ms, desired_count.max(1) as f64);
     let mut millis = generate(start_ms, stop_ms, interval);
     if reverse {
         millis.reverse();
@@ -864,7 +987,7 @@ pub fn temporal_ticks_with_options(
         let mut interval = select_interval_with_min_unit(
             start_ms,
             stop_ms,
-            desired_count,
+            desired_count.max(1) as f64,
             time_options.min_unit.unwrap_or(TimeUnit::Millisecond),
         );
         if let Some(step_size) = tick_options.step_size {
@@ -1007,17 +1130,17 @@ fn interval_for_unit(unit: TimeUnit, step: i32) -> TickInterval {
     TickInterval::new(unit, step, base.saturating_mul(i64::from(step)))
 }
 
-fn select_interval(start_ms: i64, stop_ms: i64, desired_count: usize) -> TickInterval {
+fn select_interval(start_ms: i64, stop_ms: i64, desired_count: f64) -> TickInterval {
     select_interval_with_min_unit(start_ms, stop_ms, desired_count, TimeUnit::Millisecond)
 }
 
 fn select_interval_with_min_unit(
     start_ms: i64,
     stop_ms: i64,
-    desired_count: usize,
+    desired_count: f64,
     min_unit: TimeUnit,
 ) -> TickInterval {
-    let target = (i128::from(stop_ms) - i128::from(start_ms)) as f64 / desired_count.max(1) as f64;
+    let target = (i128::from(stop_ms) - i128::from(start_ms)) as f64 / desired_count;
     let min_tick_unit = interval_for_unit(min_unit, 1).unit;
     let eligible = TICK_INTERVALS
         .iter()
@@ -1038,7 +1161,7 @@ fn select_interval_with_min_unit(
         return TickInterval::new(TickUnit::Millisecond, step, i64::from(step));
     }
     if upper == eligible.len() {
-        let span_years = target * desired_count as f64 / APPROX_MILLIS_PER_YEAR as f64;
+        let span_years = target * desired_count / APPROX_MILLIS_PER_YEAR as f64;
         let step = nice_tick_step(span_years, desired_count).round().max(1.0) as i32;
         return TickInterval::new(
             TickUnit::Year,
@@ -1056,8 +1179,8 @@ fn select_interval_with_min_unit(
 }
 
 /// Equivalent to d3-array's positive `tickStep(0, span, count)`.
-fn nice_tick_step(span: f64, count: usize) -> f64 {
-    let step = span / count.max(1) as f64;
+fn nice_tick_step(span: f64, count: f64) -> f64 {
+    let step = span / count;
     let power = step.log10().floor();
     let error = step / 10_f64.powf(power);
     let factor = if error >= 50_f64.sqrt() {
@@ -1911,7 +2034,7 @@ mod tests {
     fn two_day_vega_ticks_restart_every_month() {
         let min = millis("2024-01-27T12:00:00Z");
         let max = millis("2024-02-06T00:00:00Z");
-        let labels: Vec<_> = vega_time_ticks(min, max, 200.0)
+        let labels: Vec<_> = vega_time_ticks(min, max, 200.0, false)
             .into_iter()
             .map(|tick| tick.label)
             .collect();
@@ -2094,9 +2217,9 @@ mod tests {
 
     #[test]
     fn nice_year_steps_cover_d3_one_five_and_ten_factors() {
-        assert_eq!(nice_tick_step(12.0, 10), 1.0);
-        assert_eq!(nice_tick_step(45.0, 10), 5.0);
-        assert_eq!(nice_tick_step(90.0, 10), 10.0);
+        assert_eq!(nice_tick_step(12.0, 10.0), 1.0);
+        assert_eq!(nice_tick_step(45.0, 10.0), 5.0);
+        assert_eq!(nice_tick_step(90.0, 10.0), 10.0);
     }
 
     #[test]

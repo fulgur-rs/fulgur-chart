@@ -30,7 +30,7 @@ fn axis_positions(data: &VegaRuleData, x_axis: bool) -> Vec<ErrorPosition> {
             VegaRulePosition::FullAxisStart
             | VegaRulePosition::FullAxisCenter
             | VegaRulePosition::FullAxisEnd => Some(ErrorPosition::FullAxis),
-            VegaRulePosition::Baseline => None,
+            VegaRulePosition::Baseline | VegaRulePosition::DomainStart => None,
             VegaRulePosition::Category(index) => Some(ErrorPosition::Category(index)),
             VegaRulePosition::Quantitative(value) => Some(ErrorPosition::Quantitative(value)),
             VegaRulePosition::Temporal(millis) => Some(ErrorPosition::Temporal(millis)),
@@ -195,6 +195,7 @@ impl RectAxis {
                 (center - half, center + half)
             }
             VegaRulePosition::Baseline
+            | VegaRulePosition::DomainStart
             | VegaRulePosition::Quantitative(_)
             | VegaRulePosition::Temporal(_) => {
                 let pixel = frame

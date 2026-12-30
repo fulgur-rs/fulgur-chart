@@ -526,8 +526,9 @@ impl Lowered {
                 if !lowered.offset {
                     // The first and last label sit on the edges.
                     axis.band_padding = BandPadding {
-                        inner: 1.0,
-                        outer: 0.0,
+                        // A single label stands at the start.
+                        align: 0.0,
+                        ..BandPadding::new(1.0, 0.0)
                     };
                 }
             }

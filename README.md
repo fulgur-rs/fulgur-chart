@@ -259,7 +259,7 @@ records are grouped by every non-aggregated field channel (first-seen order), an
 value is drawn in place of the field.
 
 - **Channels:** `y` on `bar` / `line` / `area` / `trail` (`x` on a horizontal bar, whose `y` is the
-  category), `x`, `y`, `color` and the [channels of numbers](#looks-from-the-data) on `point` / `circle` / `square`, and `theta` on `arc`. `aggregate` on any
+  category), `x`, `y`, `color` and the [channels of numbers](#looks-from-the-data) on `point` / `circle` / `square`, `color` on `rect`, and `theta` on `arc`. `aggregate` on any
   other channel of these marks is an error. Records are grouped only by channels the mark draws
   separately (`x` / `color` / `xOffset` for bar, or `y` / `color` / `yOffset` for a horizontal bar;
   `x` / `color` for line, area, and trail;
@@ -284,8 +284,8 @@ value is drawn in place of the field.
 }
 ```
 
-See the [aggregate example](examples/specs/vegalite-aggregate.json). `rect` keeps its own
-`color.aggregate` (`mean` / `sum` / `min` / `max`).
+See the [aggregate example](examples/specs/vegalite-aggregate.json). With `bin` on both axes, a
+`rect` whose `color` is `{"aggregate": "count"}` is a two-dimensional histogram.
 
 ### Transforms
 
@@ -434,19 +434,36 @@ and binning other channels (`color`, `size`, ...) are not supported yet. See the
 
 ### Position scales
 
-`encoding.<x|y>.scale` sets the scale of a quantitative position channel, in single views and
-inside layered or concatenated ones. It takes `domain: [first, last]` (a larger first value turns
-the axis around), `domainMin`, `domainMax`, `zero`, `nice` (a boolean or a tick count), `padding`,
-`reverse`, and `type: "linear"`. As in Vega-Lite, an explicit `domain` turns the default `nice` off
-and, unless it contains zero, the default `zero` too. Views that share a scale merge these
-properties one by one: the first view that sets one wins, and the scale covers every explicit
-`domain`.
+`encoding.<x|y>.scale` sets the scale of a position channel, in single views and inside layered or
+concatenated ones. What it takes depends on the type of the channel:
+
+- **Quantitative**: `domain: [first, last]` (a larger first value turns the axis around),
+  `domainMin`, `domainMax`, `zero`, `nice` (a boolean or a tick count), `padding` in pixels,
+  `reverse`, and `type: "linear"`. As in Vega-Lite, an explicit `domain` turns the default `nice`
+  off and, unless it contains zero, the default `zero` too.
+- **Temporal**: the same without `zero`. Dates are strings, milliseconds or
+  `{"year": 2024, "month": "jan"}` objects, and with a single `timeUnit` also values of it
+  (`"domain": [2018, 2024]` for `year`). `nice` also takes an interval (`"month"`,
+  `{"interval": "week", "step": 2}`) and `type` is `time` or `utc`, both of which are read in UTC.
+- **Nominal and ordinal**: `domain` (every category in its order, also those without data),
+  `type` (`band` or `point`), `padding`, `paddingInner`, `paddingOuter`, `align`, `round` and
+  `reverse`.
+
+Views that share a scale merge these properties one by one: the first view that sets one wins, and
+the scale covers every explicit `domain`.
 
 Marks are drawn outside of a `domain` that is narrower than the data, and the image grows around
-them. `clip: true` on the mark cuts them at the edges of the view.
+them. `clip: true` on the mark cuts them at the edges of the view. Interval selections with
+`bind: "scales"`, which make a chart pan and zoom, clip the marks of their scales too. Their
+`value` is the first domain in a single view and in its layers; as in Vega-Lite, concatenated and
+faceted views do not start with it.
 
-Other scale types and properties, `scale: null`, and scales on discrete or temporal axes are
-rejected for now.
+Other scale types and properties, `scale: null`, a `domain` that leaves out categories of the
+data, and scales on the temporal axis of a bar chart are rejected for now.
+
+Examples: [a fixed domain](examples/specs/vegalite-scale.json),
+[bands](examples/specs/vegalite-scale-band.json) and
+[dates](examples/specs/vegalite-scale-time.json).
 
 ### Axes
 
@@ -547,7 +564,7 @@ middle of their bins.
 `condition` switches a channel to a constant for the records that pass a `test` (the predicates and
 expressions of `filter`), or draws a field only for them. It works on `color`, `fill`, `stroke` and
 the channels above for points, on `color`, `fill`, `opacity` and `fillOpacity` for bars (the records
-of one bar must agree), on `color`, `size` and `opacity` for texts and on `color` for heatmaps, binned ones (2-D histograms) included. In
+of one bar must agree), on `color`, `size` and `opacity` for texts and on `color` for heatmaps. In
 the default mode a condition on a parameter is read once with the parameter's start value: a
 selection without one holds for every record unless `empty` is `false`.
 

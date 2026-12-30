@@ -2020,13 +2020,15 @@ pub(crate) fn horizontal_index_pixel(
                 &spec.y_axis,
                 horizontal_index_offset(spec),
             );
+            let (start, end) =
+                crate::layout::common::vega_time_range(&spec.y_axis, plot_top, plot_bottom);
             let scale = TemporalScale::with_domain(
                 spec.y_axis.scale_kind,
                 unix_millis,
                 min,
                 max,
-                plot_top,
-                plot_bottom,
+                start,
+                end,
             );
             Box::new(move |value: f64| {
                 scale.map_millis(value.clamp(i64::MIN as f64, i64::MAX as f64) as i64)
@@ -2054,13 +2056,15 @@ pub(crate) fn horizontal_category_bands(
         XPositions::Temporal { unix_millis } => {
             let (min, max) =
                 temporal_index_domain(unix_millis, &spec.y_axis, horizontal_index_offset(spec));
+            let (start, end) =
+                crate::layout::common::vega_time_range(&spec.y_axis, plot_top, plot_bottom);
             let scale = TemporalScale::with_domain(
                 spec.y_axis.scale_kind,
                 unix_millis,
                 min,
                 max,
-                plot_top,
-                plot_bottom,
+                start,
+                end,
             );
             let band_width = temporal_position_band_width(
                 unix_millis,
@@ -2386,14 +2390,9 @@ fn lay_out_horizontal(
         y_temporal_positions
             .zip(y_temporal_domain)
             .map(|(positions, (min, max))| {
-                TemporalScale::with_domain(
-                    spec.y_axis.scale_kind,
-                    positions,
-                    min,
-                    max,
-                    plot_top,
-                    plot_bottom,
-                )
+                let (start, end) =
+                    crate::layout::common::vega_time_range(&spec.y_axis, plot_top, plot_bottom);
+                TemporalScale::with_domain(spec.y_axis.scale_kind, positions, min, max, start, end)
             });
     let y_temporal_band_width =
         y_temporal_positions

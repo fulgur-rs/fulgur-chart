@@ -174,16 +174,10 @@ pub(super) fn parse_rule_spec(
         let numeric = |kind| kind == PositionKind::Quantitative;
         let vertical = rule_is_vertical(mark, encoding, x_kind, y_kind)?;
         if vertical != Some(false) {
-            // Categories run downwards.
-            let start = if y_kind == PositionKind::Category {
-                VegaRulePosition::FullAxisStart
-            } else {
-                VegaRulePosition::FullAxisEnd
-            };
-            y_from = base(numeric(y_kind)).or(Some(start));
+            y_from = base(numeric(y_kind)).or(Some(VegaRulePosition::DomainStart));
         }
         if vertical != Some(true) {
-            x_from = base(numeric(x_kind)).or(Some(VegaRulePosition::FullAxisStart));
+            x_from = base(numeric(x_kind)).or(Some(VegaRulePosition::DomainStart));
         }
     }
 
