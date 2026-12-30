@@ -131,7 +131,7 @@ pub(super) struct ChannelAxis {
     /// What the categories stand for that are no strings in the data, if the labels need it:
     /// where that is not what the whole spec says, and what that says.
     own_values: Arc<BTreeMap<String, VegaLabelValue>>,
-    values: Arc<BTreeMap<String, VegaLabelValue>>,
+    values: Vec<Arc<BTreeMap<String, VegaLabelValue>>>,
 }
 
 /// The x / y axes of a unit spec, or those that the layers of a view share.
@@ -439,10 +439,17 @@ struct LabelValues {
     /// These by label, without those that `shared` has.
     own: BTreeMap<String, VegaLabelValue>,
     /// What all views show, by label.
-    shared: Arc<BTreeMap<String, VegaLabelValue>>,
+    shared: Vec<Arc<BTreeMap<String, VegaLabelValue>>>,
 }
 
 impl LabelValues {
+    fn shared_value(&self, label: &str) -> Option<VegaLabelValue> {
+        self.shared
+            .iter()
+            .find_map(|values| values.get(label))
+            .copied()
+    }
+
     /// The values to try an expression on. The ticks of numbers and dates stand elsewhere,
     /// so that some of them are enough.
     fn samples(&self, kind: Option<&str>) -> &[(VegaLabelValue, String)] {
@@ -479,7 +486,7 @@ fn label_values(
     }
     // It holds no numbers of continuous scales.
     if kind != Some("quantitative") {
-        values.shared = keys.categories.of(kind).clone();
+        values.shared = keys.categories.of(kind, field);
     }
     let mut seen = HashSet::new();
     for record in records.unwrap_or_default() {
@@ -492,7 +499,7 @@ fn label_values(
         }
         // Missing values have become names by now.
         let typed = label_value(value, kind).or_else(|| {
-            let known = values.shared.get(&label).copied();
+            let known = values.shared_value(&label);
             known.filter(|known| *known == VegaLabelValue::Null)
         });
         let Some(typed) = typed else {
@@ -501,7 +508,7 @@ fn label_values(
             }
             continue;
         };
-        if values.shared.get(&label) != Some(&typed) {
+        if values.shared_value(&label) != Some(typed) {
             values.own.insert(label.clone(), typed);
         }
         values.others.push((typed, label));
@@ -527,68 +534,84 @@ fn label_value(value: &Value, kind: Option<&str>) -> Option<VegaLabelValue> {
     })
 }
 
-/// What the categories of a whole spec stand for that are no strings, by label. A number can
-/// be a date on one axis and a number on another.
+/// Categories that are no strings, by label.
+type Categories = BTreeMap<String, VegaLabelValue>;
+
+/// What the categories of a whole spec stand for that are no strings. The same text can be a
+/// string in one field and a number in another, and a number a date on one axis only.
 #[derive(Clone, Debug, Default)]
 pub(super) struct CategoryValues {
-    dates: Arc<BTreeMap<String, VegaLabelValue>>,
-    others: Arc<BTreeMap<String, VegaLabelValue>>,
+    dates: Arc<Categories>,
+    others: Arc<Categories>,
+    /// The ones that are no dates by field, if there are several fields.
+    fields: BTreeMap<String, Arc<Categories>>,
 }
 
 impl CategoryValues {
-    fn of(&self, kind: Option<&str>) -> &Arc<BTreeMap<String, VegaLabelValue>> {
+    /// Where to look for the categories of an axis, one after the other.
+    fn of(&self, kind: Option<&str>, field: Option<&str>) -> Vec<Arc<Categories>> {
         if kind == Some("temporal") {
-            &self.dates
-        } else {
-            &self.others
+            return vec![self.dates.clone()];
         }
+        let own = field.and_then(|field| self.fields.get(field));
+        own.into_iter().chain([&self.others]).cloned().collect()
     }
 }
 
 /// The categories of the position channels of a whole spec that are no strings, by label, if
 /// the labels of an axis may need them. Labels that are strings somewhere stay strings,
-/// unless the view itself knows better.
+/// unless the field or the view itself knows better.
 pub(super) fn category_values(spec: &Value, keys: &ColorTimeKeys) -> CategoryValues {
     let mut sources = CategorySources::default();
     sources.visit(spec, keys);
     if !sources.needed {
         return CategoryValues::default();
     }
-    let mut dates = BTreeMap::new();
-    let mut others = BTreeMap::new();
+    let mut dates = Categories::new();
+    let mut others = Categories::new();
     let mut names = HashSet::new();
-    let mut read = |value: &Value, kind: Option<&str>| match label_value(value, kind) {
-        Some(typed) => {
-            let values = match typed {
-                VegaLabelValue::Date(_) => &mut dates,
-                _ => &mut others,
-            };
-            values.insert(super::category_value(value), typed);
-        }
-        None => {
-            if let Value::String(name) = value
-                && !names.contains(name.as_str())
-            {
-                names.insert(name.clone());
+    let mut fields = BTreeMap::new();
+    let several = sources.fields.len() > 1;
+    for (field, source) in sources.fields {
+        let mut own = Categories::new();
+        let mut own_names = HashSet::new();
+        let mut read = |value: &'_ Value, kind: Option<&str>| match label_value(value, kind) {
+            Some(typed @ VegaLabelValue::Date(_)) => {
+                dates.insert(super::category_value(value), typed);
             }
-        }
-    };
-    for records in sources.tables {
-        for record in records {
-            for (field, kind) in &sources.fields {
-                if let Some(value) = record.get(*field) {
-                    read(value, *kind);
+            Some(typed) => {
+                own.insert(super::category_value(value), typed);
+            }
+            None => {
+                if let Value::String(name) = value
+                    && !own_names.contains(name.as_str())
+                {
+                    own_names.insert(name.clone());
                 }
             }
+        };
+        for records in &sources.tables {
+            for value in records.iter().filter_map(|record| record.get(field)) {
+                source.kinds.iter().for_each(|kind| read(value, *kind));
+            }
+        }
+        for (domain, kind) in source.domains {
+            domain.iter().for_each(|value| read(value, kind));
+        }
+        own.retain(|label, _| !own_names.contains(label));
+        if several {
+            others.extend(own.iter().map(|(label, value)| (label.clone(), *value)));
+            fields.insert(field.to_owned(), Arc::new(own));
+            names.extend(own_names);
+        } else {
+            others = own;
         }
     }
-    for (domain, kind) in sources.domains {
-        domain.iter().for_each(|value| read(value, kind));
-    }
-    others.retain(|label, _| !names.contains(label.as_str()));
+    others.retain(|label, _| !names.contains(label));
     CategoryValues {
         dates: Arc::new(dates),
         others: Arc::new(others),
+        fields,
     }
 }
 
@@ -596,10 +619,17 @@ pub(super) fn category_values(spec: &Value, keys: &ColorTimeKeys) -> CategoryVal
 #[derive(Default)]
 struct CategorySources<'a> {
     needed: bool,
-    /// The fields of position channels with the type of the channel.
-    fields: BTreeSet<(&'a str, Option<&'a str>)>,
-    domains: Vec<(&'a [Value], Option<&'a str>)>,
+    /// The fields of position channels. The one without a name stands for channels that
+    /// have none.
+    fields: BTreeMap<&'a str, CategorySource<'a>>,
     tables: Vec<&'a [Value]>,
+}
+
+/// The channels of a field: their types, and the domains of their scales.
+#[derive(Default)]
+struct CategorySource<'a> {
+    kinds: BTreeSet<Option<&'a str>>,
+    domains: Vec<(&'a [Value], Option<&'a str>)>,
 }
 
 impl<'a> CategorySources<'a> {
@@ -629,10 +659,11 @@ impl<'a> CategorySources<'a> {
             }
             self.needed |=
                 kind == Some("temporal") && field.is_some_and(|field| keys.unit(field).is_some());
-            self.fields.extend(field.map(|field| (field, kind)));
+            let source = self.fields.entry(field.unwrap_or_default()).or_default();
+            source.kinds.insert(kind);
             let domain = channel.get("scale").and_then(|scale| scale.get("domain"));
             let domain = domain.and_then(Value::as_array).map(Vec::as_slice);
-            self.domains.extend(domain.map(|domain| (domain, kind)));
+            source.domains.extend(domain.map(|domain| (domain, kind)));
         }
         for (key, child) in object {
             match (key.as_str(), child) {

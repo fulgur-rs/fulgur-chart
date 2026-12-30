@@ -319,3 +319,14 @@ fn numbers_and_dates_of_one_field_stay_apart() {
         }
     }
 }
+
+#[test]
+fn categories_of_another_field_do_not_change_the_type() {
+    // The number 2 is only in the domain, and a string on the other axis.
+    let svg = drawn(
+        r#"{"data":{"values":[{"n":1,"s":"2"}]},"mark":"point","encoding":{"x":{"field":"n","type":"ordinal","scale":{"domain":[1,2]},"axis":{"labelExpr":"'x'+(datum.value+1)"}},"y":{"field":"s","type":"nominal","axis":{"labelExpr":"'y'+(datum.value+1)"}}}}"#,
+    );
+    for label in ["x2", "x3", "y21"] {
+        assert!(svg.contains(&format!(">{label}</text>")), "{label}: {svg}");
+    }
+}

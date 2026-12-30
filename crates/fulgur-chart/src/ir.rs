@@ -1562,8 +1562,9 @@ pub struct VegaLabelText {
     /// What the categories stand for that are no strings in the data, where that is not
     /// what `values` say.
     pub own_values: Arc<BTreeMap<String, VegaLabelValue>>,
-    /// The same for the whole spec, which its views share.
-    pub values: Arc<BTreeMap<String, VegaLabelValue>>,
+    /// The same for the whole spec, which its views share: first what the field of the axis
+    /// says, then the other ones.
+    pub values: Vec<Arc<BTreeMap<String, VegaLabelValue>>>,
 }
 
 /// A `labelExpr`, which has been tried on the data.

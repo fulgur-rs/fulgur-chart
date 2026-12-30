@@ -31,7 +31,8 @@ impl TickValue<'_> {
             Self::Number(number) => V::Num(number),
             Self::Date(millis) => V::Date(millis as f64),
             Self::Category(name) => {
-                match text.own_values.get(name).or_else(|| text.values.get(name)) {
+                let shared = || text.values.iter().find_map(|values| values.get(name));
+                match text.own_values.get(name).or_else(shared) {
                     Some(value) => from_label_value(*value),
                     None => V::string(name),
                 }
