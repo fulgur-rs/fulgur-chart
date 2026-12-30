@@ -1330,8 +1330,11 @@ pub struct VegaAxisLook {
     pub values: Option<Vec<VegaAxisValue>>,
     /// `bandPosition`: where in its band the tick of a category stands (0 to 1).
     pub band_position: f64,
-    /// `tickBand: "extent"`: ticks on both ends of every band.
-    pub tick_extent: bool,
+    /// `tickCount`, which also thins `values` out.
+    pub tick_count: Option<f64>,
+    /// `tickBand`: ticks on both ends of every band (`"extent"`) or in the middle. Either
+    /// turns a point scale into bands.
+    pub tick_extent: Option<bool>,
     /// `tickOffset`. `None` is Vega's default for the scale.
     pub tick_offset: Option<f64>,
     pub tick_dash: Vec<f64>,
@@ -1355,7 +1358,8 @@ impl Default for VegaAxisLook {
             above_marks: false,
             values: None,
             band_position: 0.5,
-            tick_extent: false,
+            tick_count: None,
+            tick_extent: None,
             tick_offset: None,
             tick_dash: Vec::new(),
             grid_dash: Vec::new(),

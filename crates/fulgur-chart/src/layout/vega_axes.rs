@@ -211,7 +211,18 @@ pub(crate) fn scales(spec: &ChartSpec, m: &TextMeasurer) -> Option<ViewScales> {
             }
         }
         ChartKind::VegaRule(_) => super::vega_rule::compute_frame(spec, m).axis_scales(spec),
-        ChartKind::VegaTick(_) => super::vega_tick::compute_frame(spec, m).axis_scales(spec),
+        ChartKind::VegaTick(_) => {
+            let mut view = super::vega_tick::compute_frame(spec, m).axis_scales(spec);
+            for (scale, axis) in [(&mut view.x, &spec.x_axis), (&mut view.y, &spec.y_axis)] {
+                if let Some(AxisScale::Categories { band, .. }) = scale
+                    && axis.band_padding == crate::ir::BandPadding::default()
+                {
+                    // `config.scale.tickBandPaddingInner`
+                    *band *= 0.75;
+                }
+            }
+            view
+        }
         ChartKind::ErrorMark(_) => super::error_mark::compute_frame(spec, m).axis_scales(spec),
         ChartKind::VegaBoxPlot(data) => super::vega_boxplot::axis_scales(spec, data),
         _ => return None,
@@ -275,6 +286,7 @@ pub(crate) struct ViewAxis<'a> {
 /// Everything the axes of a view draw, under and over its marks.
 #[derive(Default)]
 pub(crate) struct DrawnAxes {
+    pub(crate) reach: AxisReach,
     pub(crate) below: Vec<Prim>,
     pub(crate) above: Vec<Prim>,
 }
@@ -302,6 +314,18 @@ pub(crate) struct AxisReach {
     pub(crate) bottom: f64,
 }
 
+impl AxisReach {
+    fn add(&mut self, axis: &ViewAxis<'_>, reach: f64) {
+        let side = match (axis.horizontal, axis.opposite) {
+            (true, false) => &mut self.bottom,
+            (true, true) => &mut self.top,
+            (false, false) => &mut self.left,
+            (false, true) => &mut self.right,
+        };
+        *side = side.max(reach);
+    }
+}
+
 /// The room that the axes of a unit view take around it.
 pub(crate) fn unit_reach(spec: &ChartSpec, m: &TextMeasurer) -> AxisReach {
     let mut reach = AxisReach::default();
@@ -309,13 +333,7 @@ pub(crate) fn unit_reach(spec: &ChartSpec, m: &TextMeasurer) -> AxisReach {
         return reach;
     };
     for axis in axes.iter().filter(|axis| !axis.look().grid_only) {
-        let side = match (axis.horizontal, axis.opposite) {
-            (true, false) => &mut reach.bottom,
-            (true, true) => &mut reach.top,
-            (false, false) => &mut reach.left,
-            (false, true) => &mut reach.right,
-        };
-        *side = side.max(axis_body(axis, plot, m).reach);
+        reach.add(axis, axis_body(axis, plot, m).reach);
     }
     reach
 }
@@ -446,8 +464,7 @@ fn axis_of(spec: &ChartSpec, horizontal: bool) -> &AxisSpec {
 }
 
 /// The views of a layer whose `horizontal` axes are drawn: the first one that has the
-/// channel when they share the axis, all of them otherwise. Shared axes that ask for
-/// different sides stay apart.
+/// channel when they share the axis, all of them otherwise.
 fn axis_owners(layer: &VegaLayerNode, horizontal: bool) -> Vec<&crate::ir::VegaCompositionLeaf> {
     let groups: Vec<Vec<_>> = layer
         .children
@@ -471,19 +488,7 @@ fn axis_owners(layer: &VegaLayerNode, horizontal: bool) -> Vec<&crate::ir::VegaC
         let look = axis_of(&leaf.spec, horizontal).ticks.vega_look.as_deref();
         look.is_some_and(|look| look.disabled)
     };
-    let side = |leaf: &crate::ir::VegaCompositionLeaf| {
-        let look = axis_of(&leaf.spec, horizontal).ticks.vega_look.as_deref();
-        look.and_then(|look| look.opposite)
-    };
-    let mut sides: Vec<bool> = groups
-        .iter()
-        .flatten()
-        .filter_map(|leaf| side(leaf))
-        .collect();
-    sides.dedup();
-    let shared = mode == VegaResolutionMode::Shared
-        && sides.len() <= 1
-        && groups.iter().all(|group| group.len() <= 1);
+    let shared = mode == VegaResolutionMode::Shared && groups.iter().all(|group| group.len() <= 1);
     let owners = groups.into_iter().flatten();
     if shared {
         owners.take(1).filter(|leaf| !disabled(leaf)).collect()
@@ -535,11 +540,11 @@ fn draw(axes: &[ViewAxis<'_>], plot: PlotRect, m: &TextMeasurer) -> DrawnAxes {
         .filter(|axis| axis.grid)
         .map(|axis| (axis.look().above_marks, grid_lines(axis, plot)))
         .collect();
-    parts.extend(
-        axes.iter()
-            .filter(|axis| !axis.look().grid_only)
-            .map(|axis| (axis.look().above_marks, axis_body(axis, plot, m).items)),
-    );
+    for axis in axes.iter().filter(|axis| !axis.look().grid_only) {
+        let body = axis_body(axis, plot, m);
+        drawn.reach.add(axis, body.reach);
+        parts.push((axis.look().above_marks, body.items));
+    }
     for (above, items) in parts {
         if above {
             drawn.above.extend(items);
@@ -550,7 +555,43 @@ fn draw(axes: &[ViewAxis<'_>], plot: PlotRect, m: &TextMeasurer) -> DrawnAxes {
     drawn
 }
 
+/// How many of its `values` an axis draws at most.
+fn value_count(axis: &AxisSpec, look: &VegaAxisLook, domain: Option<&NiceTicks>) -> f64 {
+    let given = look.values.as_ref().map_or(0, Vec::len);
+    let count = look.tick_count.unwrap_or(given as f64);
+    match (domain, axis.ticks.vega) {
+        (Some(ticks), Some(vega)) => {
+            let vega = crate::ir::VegaTicks {
+                count: Some(count),
+                ..vega
+            };
+            crate::scale::vega_axis_tick_count(ticks, axis.ticks.step_size, vega, false)
+        }
+        _ => count,
+    }
+}
+
+/// The ticks that the `values` of a continuous axis leave on it, in ascending order.
+pub(crate) fn ticks_of_values(axis: &AxisSpec, domain: &NiceTicks) -> Option<Vec<f64>> {
+    let look = axis.ticks.vega_look.as_deref()?;
+    let mut ticks: Vec<f64> = look
+        .values
+        .as_ref()?
+        .iter()
+        .filter_map(|value| match value {
+            VegaAxisValue::Number(value) => Some(*value),
+            VegaAxisValue::Category(_) => None,
+        })
+        .filter(|value| (domain.min..=domain.max).contains(value))
+        .collect();
+    ticks.sort_by(f64::total_cmp);
+    ticks = crate::scale::vega_thinned_ticks(ticks, value_count(axis, look, Some(domain)));
+    ticks.dedup();
+    Some(ticks)
+}
+
 /// A tick of an axis with its position on the canvas.
+#[derive(Clone)]
 struct Tick {
     at: f64,
     label: String,
@@ -602,6 +643,10 @@ impl ViewAxis<'_> {
     fn ticks(&self, plot: PlotRect) -> Ticks {
         let look = self.look();
         let (start, end) = self.range(plot);
+        let domain = match &self.scale {
+            AxisScale::Continuous { ticks, .. } => Some(ticks),
+            AxisScale::Categories { .. } => None,
+        };
         let mut ticks = match &self.scale {
             AxisScale::Categories {
                 labels, centers, ..
@@ -686,25 +731,40 @@ impl ViewAxis<'_> {
             }
         };
         ticks.retain(|tick| tick.at.is_finite());
+        if domain.is_none() {
+            // Charts with points number their rows upwards, Vega counts them from the top.
+            ticks.sort_by(|a, b| a.at.total_cmp(&b.at));
+        }
         if look.values.is_some() {
             ticks.sort_by(|a, b| a.at.total_cmp(&b.at));
-            if !self.horizontal {
+            if !self.horizontal && matches!(self.scale, AxisScale::Continuous { .. }) {
                 ticks.reverse();
             }
+            let count = value_count(self.axis(), &look, domain);
+            ticks = crate::scale::vega_thinned_ticks(ticks, count);
+            // Vega joins the ticks by their value, so that equal ones are drawn once.
+            ticks.dedup_by(|a, b| a.at == b.at);
         }
         // Tick marks stand on whole pixels, which the shift then puts lines of 1 px on.
         let round = |at: f64| start + (at - start + 0.5).floor();
-        let band = match self.scale {
-            AxisScale::Categories { band, .. } => band,
+        let band = match &self.scale {
+            // Vega-Lite turns a point scale with a `tickBand` into bands without gaps.
+            AxisScale::Categories { band, labels, .. }
+                if *band == 0.0 && look.tick_extent.is_some() =>
+            {
+                (end - start) / labels.len().max(1) as f64
+            }
+            AxisScale::Categories { band, .. } => *band,
             AxisScale::Continuous { .. } => 0.0,
         };
+        let extent = look.tick_extent == Some(true);
         let default_offset = if band > 0.0 { BAND_TICK_OFFSET } else { 0.0 };
-        let offset = if look.tick_extent {
+        let offset = if extent {
             0.0
         } else {
             look.tick_offset.unwrap_or(default_offset)
         };
-        let marks = if look.tick_extent {
+        let marks = if extent {
             // At the end of every band, and at the start of the first one.
             let first = ticks.first().map(|tick| tick.at - band / 2.0);
             first
@@ -713,7 +773,12 @@ impl ViewAxis<'_> {
                 .map(round)
                 .collect()
         } else {
-            let shift = band * (look.band_position - 0.5) + offset;
+            let position = if look.tick_extent.is_some() {
+                0.5
+            } else {
+                look.band_position
+            };
+            let shift = band * (position - 0.5) + offset;
             ticks.iter().map(|tick| round(tick.at + shift)).collect()
         };
         Ticks {
@@ -1183,7 +1248,8 @@ fn place_title(
     let look = &look.title;
     let horizontal = axis.horizontal;
     // A title beside the view reads along the y axis from its start at the bottom.
-    let (start, end) = if horizontal {
+    // Categories run downwards, though.
+    let (start, end) = if horizontal || matches!(axis.scale, AxisScale::Categories { .. }) {
         range
     } else {
         (range.1, range.0)

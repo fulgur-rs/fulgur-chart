@@ -119,6 +119,8 @@ pub(super) struct VegaNodeLayout {
     pub(super) height: f64,
     pub(super) items: Vec<Prim>,
     pub(super) plot_rect: Option<PlotRect>,
+    /// How far the axes reach from the view.
+    pub(super) axes: vega_axes::AxisReach,
 }
 
 pub(super) fn background(node: &VegaCompositionNode) -> Option<Color> {
@@ -160,12 +162,14 @@ pub(super) fn build_view(
                 height: scene.height,
                 items: scene.items,
                 plot_rect: plot_rect_for_spec(&spec, measurer),
+                axes: vega_axes::unit_reach(&spec, measurer),
             })
         }
         VegaCompositionNode::Layer(layer) => {
             let mut layout = build_marks(node, measurer, limits)?;
             if let Some(plot) = layout.plot_rect {
                 let axes = vega_axes::layer_axes(layer, plot, measurer, &leaf_canvas);
+                layout.axes = axes.reach;
                 layout.items = axes.around(layout.items);
             }
             // A layer child's background fills the view, under the axes.
@@ -209,6 +213,7 @@ fn build_marks(
                 height: scene.height,
                 items: scene.items,
                 plot_rect: plot_rect_for_spec(&spec, measurer),
+                axes: Default::default(),
             });
         }
         VegaCompositionNode::Layer(layer) => layer,
@@ -275,6 +280,7 @@ fn build_marks(
         height: layer.height,
         items,
         plot_rect: Some(common),
+        axes: Default::default(),
     })
 }
 

@@ -153,6 +153,143 @@ fn ticks_can_mark_the_ends_of_the_bands() {
     drawn.has("Ant", 57.5, 317.5, -90.0);
 }
 
+/// Where the tick marks of an x axis at the bottom of a 300 px high view stand.
+fn x_ticks(drawn: &Drawn) -> Vec<f64> {
+    let marks = drawn
+        .lines
+        .iter()
+        .filter(|(x1, y1, x2, y2)| x1 == x2 && (*y1, *y2) == (310.5, 315.5));
+    marks.map(|line| line.0).collect()
+}
+
+#[test]
+fn points_and_ticks_have_bands_for_their_ticks() {
+    // `tickBand` turns the point scale of a point mark into bands.
+    let ends = Drawn::of(&unit("point", r#"{"tickBand":"extent"}"#, "{}"));
+    assert_eq!(x_ticks(&ends), [44.5, 64.5, 84.5, 104.5, 124.5]);
+    let middle = Drawn::of(&unit("point", r#"{"tickBand":"center"}"#, "{}"));
+    assert_eq!(x_ticks(&middle), [54.5, 74.5, 94.5, 114.5]);
+    // The bands of tick marks are three quarters of a step.
+    let shifted = Drawn::of(&unit("tick", r#"{"bandPosition":1}"#, "{}"));
+    assert_eq!(x_ticks(&shifted), [61.5, 81.5, 101.5, 121.5]);
+}
+
+#[test]
+fn titles_of_categories_start_at_the_top() {
+    let of = |anchor: &str| {
+        Drawn::of(&scene(&format!(
+            r#"{DATA},"mark":"bar","encoding":{{
+            "x":{{"field":"b","type":"quantitative"}},
+            "y":{{"field":"a","type":"nominal","axis":{{"titleAnchor":"{anchor}"}}}}}}"#
+        )))
+    };
+    of("start").has("a", 14.92, 12.5, 270.0);
+    of("end").has("a", 14.92, 85.5, 270.0);
+}
+
+#[test]
+fn values_and_bins_thin_out() {
+    let labels = |x: &str| {
+        let drawn = Drawn::of(&scene(&format!(
+            r#""width":300,"data":{{"values":[{{"q":3}},{{"q":7}},{{"q":5}},{{"q":4.2}},{{"q":6.6}}]}},
+            "mark":"bar","encoding":{{"x":{{"field":"q","bin":true,"type":"quantitative",
+            "axis":{x}}},"y":{{"aggregate":"count","axis":null}}}}"#
+        )));
+        let mut texts = drawn.texts;
+        texts.retain(|text| text.0 != "q (binned)");
+        texts.into_iter().map(|text| text.0).collect::<Vec<_>>()
+    };
+    let every = [
+        "3.0", "3.5", "4.0", "4.5", "5.0", "5.5", "6.0", "6.5", "7.0",
+    ];
+    // `tickCount` never leaves out a boundary, `tickMinStep` does.
+    assert_eq!(labels("{}"), every);
+    assert_eq!(labels(r#"{"tickCount":3}"#), every);
+    assert_eq!(labels(r#"{"tickMinStep":2}"#), ["3", "5", "7"]);
+    assert_eq!(labels(r#"{"tickMinStep":2.5}"#), ["3", "7"]);
+
+    let values = |y: &str| {
+        let drawn = Drawn::of(&unit("point", "null", y));
+        let mut texts = drawn.texts;
+        texts.retain(|text| text.0 != "b");
+        texts.into_iter().map(|text| text.0).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        values(r#"{"values":[40,20,20,60,80,900]}"#),
+        ["20", "40", "60", "80"]
+    );
+    assert_eq!(
+        values(r#"{"values":[0,20,40,60,80],"tickCount":3}"#),
+        ["0", "40", "80"]
+    );
+}
+
+#[test]
+fn inspect_reports_the_values() {
+    let model = |members: &str| {
+        let spec = vegalite::parse(&format!("{{{DATA},{members}}}"), true).unwrap();
+        let model =
+            fulgur_chart::model::build_model(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap());
+        let axes = model.axes.unwrap();
+        (axes.x, axes.y, model.counts.y_ticks)
+    };
+    let (_, y, count) = model(
+        r#""mark":"bar","encoding":{"x":{"field":"b","type":"quantitative",
+        "axis":{"values":[50,0,50,900]}},"y":{"field":"a","type":"nominal"}}"#,
+    );
+    assert_eq!((y.ticks, y.step, count), (Some(vec![0.0, 50.0]), None, 2));
+    let (x, ..) = model(
+        r#""mark":"line","encoding":{"x":{"field":"t","type":"temporal",
+        "axis":{"values":["2020-07-01"]}},"y":{"field":"b","type":"quantitative"}}"#,
+    );
+    assert_eq!(x.ticks, Some(vec![1_593_561_600_000.0]));
+    assert_eq!(x.labels, Some(vec!["July".to_string()]));
+}
+
+#[test]
+fn tick_counts_need_a_continuous_scale() {
+    let error = vegalite::parse(
+        &format!(
+            r#"{{{DATA},"mark":"bar","encoding":{{"x":{{"field":"t","type":"temporal",
+            "axis":{{"tickCount":3}}}},"y":{{"field":"b","type":"quantitative"}}}}}}"#
+        ),
+        true,
+    )
+    .unwrap_err();
+    assert!(error.contains("encoding.x.axis.tickCount"), "{error}");
+    // Vega ignores it on categories.
+    unit("bar", r#"{"tickCount":3}"#, "{}");
+}
+
+#[test]
+fn fine_dashes_are_limited() {
+    let build = |axis: &str| {
+        let spec = format!(
+            r#"{{{DATA},"width":2000,"height":2000,"mark":"point","encoding":{{
+            "x":{{"field":"b","type":"quantitative","axis":{axis}}},
+            "y":{{"field":"b","type":"quantitative"}}}}}}"#
+        );
+        let spec = vegalite::parse(&spec, true).unwrap();
+        build_scene_checked(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+    };
+    for key in ["gridDash", "tickDash", "domainDash"] {
+        let error = build(&format!(r#"{{"{key}":[0.00001,0.00001]}}"#)).unwrap_err();
+        assert!(error.contains("dash patterns"), "{key}: {error}");
+        assert!(build(&format!(r#"{{"{key}":[2,2]}}"#)).is_ok(), "{key}");
+        assert!(build(&format!(r#"{{"{key}":[0,0]}}"#)).is_ok(), "{key}");
+    }
+}
+
+#[test]
+fn layers_with_axes_on_both_sides_do_not_share_them() {
+    let scene = layered(r#"{"orient":"right"}"#, r#"{"orient":"left"}"#, "{}");
+    let drawn = Drawn::of(&scene);
+    assert_eq!((drawn.count("90"), drawn.count("b")), (2, 2));
+    assert_eq!((scene.width, scene.height), (168.0, 356.0));
+    let one = Drawn::of(&layered(r#"{"orient":"right"}"#, "{}", "{}"));
+    assert_eq!((one.count("90"), one.count("b")), (1, 1));
+}
+
 #[test]
 fn layers_merge_the_properties_of_a_shared_axis() {
     // The first layer that sets a property wins.
@@ -235,6 +372,27 @@ const EVERY_PROPERTY: &str = r##"{
     "titleY":-4,"values":[20,40],"zindex":1}"##;
 
 /// The renderer and the published schema take the same properties on every mark.
+#[test]
+fn legends_of_layers_clear_the_axes() {
+    let with_legend = |x: &str, legend: &str| {
+        scene(&format!(
+            r#"{DATA},"layer":[{{"mark":"bar","encoding":{{
+            "x":{{"field":"a","type":"nominal","axis":{x}}},
+            "y":{{"field":"b","type":"quantitative","axis":{{"orient":"right"}}}},
+            "color":{{"field":"a","type":"nominal","legend":{legend}}}}}}},
+            {{"mark":"line","encoding":{{"x":{{"field":"a","type":"nominal"}},
+            "y":{{"field":"b","type":"quantitative"}}}}}}]"#
+        ))
+    };
+    let right = with_legend("{}", "{}");
+    assert_eq!((right.width, right.height), (182.0, 356.0));
+    let drawn = Drawn::of(&right);
+    drawn.has("a", 142.0, 19.0, 0.0);
+    let top = with_legend(r#"{"orient":"top"}"#, r#"{"orient":"top"}"#);
+    assert_eq!((top.width, top.height), (173.0, 401.0));
+    Drawn::of(&top).has("a", 5.0, 14.0, 0.0);
+}
+
 #[test]
 fn every_mark_takes_every_property_in_the_renderer_and_the_schema() {
     let every: serde_json::Map<String, serde_json::Value> =

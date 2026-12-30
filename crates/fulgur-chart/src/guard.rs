@@ -829,6 +829,34 @@ fn validate_stroke_dash_expansion(mark_name: &str, elements: usize) -> Result<()
     Ok(())
 }
 
+/// Limit the dashes that the straight lines of a finished scene are cut into. The ticks and
+/// grid lines of an axis are only known then.
+pub(crate) fn validate_line_dashes(scene: &crate::scene::Scene) -> Result<(), String> {
+    let mut dashes = 0.0;
+    crate::scene::visit_prims(&scene.items, 0.0, 0.0, &mut |prim, _, _| {
+        if let crate::scene::Prim::Line {
+            x1,
+            y1,
+            x2,
+            y2,
+            dash,
+            ..
+        } = prim
+        {
+            let period: f64 = dash.iter().sum();
+            if period > 0.0 {
+                dashes += (x2 - x1).hypot(y2 - y1) / period * dash.len() as f64;
+            }
+        }
+    });
+    if dashes > MAX_STROKE_DASH_EXPANSION_ELEMENTS as f64 {
+        return Err(format!(
+            "the dash patterns of the chart cut its lines into more than {MAX_STROKE_DASH_EXPANSION_ELEMENTS} pieces"
+        ));
+    }
+    Ok(())
+}
+
 fn vega_stroke_dash_expansion(spec: &ChartSpec) -> usize {
     match &spec.kind {
         ChartKind::ErrorMark(data) => error_mark_stroke_dash_expansion(data),

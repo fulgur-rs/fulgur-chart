@@ -116,6 +116,14 @@ pub(crate) fn is_framed(spec: &ChartSpec) -> bool {
     matches!(spec.kind, ChartKind::VegaComposition(_)) || vega_frame::view_frame(spec).is_some()
 }
 
+/// Whether the chart has axes whose lines take a dash pattern from a Vega-Lite spec.
+fn draws_vega_axes(spec: &ChartSpec) -> bool {
+    matches!(spec.kind, ChartKind::VegaComposition(_))
+        || [&spec.x_axis, &spec.y_axis]
+            .iter()
+            .any(|axis| axis.ticks.vega_look.is_some())
+}
+
 /// The scene of a chart whose image is fitted to its Vega-Lite views, or `None` for charts
 /// laid out on a given canvas.
 fn framed_scene(
@@ -434,6 +442,10 @@ pub fn build_scene_checked_with_limits(
             items,
         }
     };
+
+    if draws_vega_axes(spec) {
+        crate::guard::validate_line_dashes(&scene)?;
+    }
 
     // テーマ背景色: 指定時のみ最背面(index 0)へ全面矩形を挿入する。
     if let Some(fill) = spec.theme.background {

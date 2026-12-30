@@ -20,7 +20,7 @@ use super::{ChartSize, vega_axes, vega_frame, vega_legend, vega_view};
 use crate::guard::InputLimits;
 use crate::ir::{
     AxisSpec, ChartJsTitle, ChartKind, ChartSpec, SizeMode, VegaCompositionNode, VegaConcatNode,
-    VegaLegendOrient, VegaResolutionMode, ViewFrame, ViewPadding, ViewSide,
+    VegaLegendOrient, ViewFrame, ViewPadding, ViewSide,
 };
 use crate::scene::{ClipRect, Prim, Scene};
 use crate::text::TextMeasurer;
@@ -51,6 +51,8 @@ struct Cell {
     items: Vec<Prim>,
     /// The width and height of the view: nothing for a concatenation.
     view: (f64, f64),
+    /// How far the axes of the view reach from it.
+    axes: vega_axes::AxisReach,
     /// The size of the first view, which gradient legends are as long as.
     first_view: (f64, f64),
     /// The size of the view with the corners that legends stand in: that of `view`, or the
@@ -74,6 +76,7 @@ impl Cell {
         Self {
             items,
             view,
+            axes: Default::default(),
             first_view: view,
             corner_view: view,
             bounds,
@@ -775,6 +778,7 @@ fn view_cell(
     }
     let mut cell = Cell::new(vec![group(origin, layout.items)], view, bounds);
     cell.inner_titles_stick_out = sticks_out;
+    cell.axes = layout.axes;
     Ok(cell)
 }
 
@@ -1020,32 +1024,19 @@ fn add_legends(
     if legends.is_empty() {
         return;
     }
-    // Legends on the right and on the top clear the axes there, which only independent
-    // layers and concatenations have. The labels of a y axis that stick out above the view
-    // do not move a legend on the top.
-    let (clears_right, clears_top) = match node {
-        VegaCompositionNode::Layer(layer) => (
-            layer.resolve.y_axis == VegaResolutionMode::Independent,
-            layer.resolve.x_axis == VegaResolutionMode::Independent,
-        ),
-        node => (is_concat(node), is_concat(node)),
-    };
-    let top = if clears_top {
-        side(-cell.bounds.top)
+    // Legends on the right and on the top clear the axes there. The labels of a y axis that
+    // stick out above the view do not move a legend on the top.
+    let (right, top) = if is_concat(node) {
+        (cell.bounds.right, side(-cell.bounds.top))
     } else {
-        0.0
+        (cell.view.0 + cell.axes.right, cell.axes.top.ceil())
     };
     // The legend layout expects a chart on a canvas with the usual margin.
     let shift = (OUTER_PAD + side(-cell.bounds.left), OUTER_PAD + top);
     let plot = PlotRect {
         left: shift.0,
         top: shift.1,
-        right: shift.0
-            + if clears_right {
-                cell.bounds.right
-            } else {
-                cell.view.0
-            },
+        right: shift.0 + right,
         bottom: shift.1 + cell.view.1,
     };
     let size = ChartSize {

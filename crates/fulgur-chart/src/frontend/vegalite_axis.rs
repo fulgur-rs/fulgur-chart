@@ -98,6 +98,8 @@ const MAX_TICKS: usize = 1_000;
 /// The axis of one channel as the spec sets it.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct ChannelAxis {
+    /// Two layers want this axis on different sides, so each of them keeps its own.
+    apart: bool,
     /// The view has no such channel, or one without a scale.
     absent: bool,
     /// The declared type of the channel.
@@ -143,6 +145,12 @@ impl PositionAxes {
             x: self.x.merge(other.x),
             y: self.y.merge(other.y),
         }
+    }
+
+    /// Whether layers want the `(x, y)` axis on different sides. Vega-Lite does not share
+    /// such an axis, whatever `resolve` says.
+    pub(in crate::frontend) fn are_apart(&self) -> (bool, bool) {
+        (self.x.apart, self.y.apart)
     }
 
     /// These axes without the ones not asked for.
@@ -368,6 +376,7 @@ impl ChannelAxis {
                 .and_then(Value::as_str)
                 .map(str::to_owned),
             properties,
+            apart: false,
         })
     }
 
@@ -378,6 +387,12 @@ impl ChannelAxis {
         if other.absent {
             return self;
         }
+        let sides = (
+            self.properties.get("orient"),
+            other.properties.get("orient"),
+        );
+        self.apart |=
+            other.apart || matches!(sides, (Some(first), Some(second)) if first != second);
         for (key, value) in other.properties {
             self.properties.entry(key).or_insert(value);
         }
@@ -467,6 +482,16 @@ impl ChannelAxis {
         let min_step = read
             .length("tickMinStep")?
             .or((whole && linear).then_some(1.0));
+        if self.is_drawn_as_categories(continuous) {
+            for (key, set) in [
+                ("tickCount", count.is_some()),
+                ("tickMinStep", min_step.is_some()),
+            ] {
+                if set {
+                    return Err(self.no_scale(&format!("{path}.{key}")));
+                }
+            }
+        }
         if let Some(vega) = axis.ticks.vega.as_mut() {
             if count.is_some() && axis.scale_kind == ScaleKind::Logarithmic {
                 return Err(format!(
@@ -492,7 +517,8 @@ impl ChannelAxis {
                 _ => return None,
             })
         })?;
-        set(&mut look.tick_extent, band);
+        set_some(&mut look.tick_extent, band);
+        set_some(&mut look.tick_count, count);
         set_some(&mut look.tick_offset, read.number("tickOffset")?);
         Ok(())
     }
@@ -501,6 +527,18 @@ impl ChannelAxis {
         self.kind
             .as_deref()
             .is_none_or(|kind| kind == "quantitative")
+    }
+
+    /// Bars write some continuous channels as categories.
+    fn is_drawn_as_categories(&self, continuous: bool) -> bool {
+        !continuous && matches!(self.kind.as_deref(), Some("quantitative" | "temporal"))
+    }
+
+    fn no_scale(&self, path: &str) -> String {
+        format!(
+            "{path} is not supported yet on a {} channel that is drawn as categories",
+            self.kind.as_deref().unwrap_or_default()
+        )
     }
 
     fn values(
@@ -516,12 +554,8 @@ impl ChannelAxis {
         if values.len() > MAX_TICKS {
             return Err(format!("{path} must have at most {MAX_TICKS} entries"));
         }
-        let declared_continuous = matches!(self.kind.as_deref(), Some("quantitative" | "temporal"));
-        if declared_continuous && !continuous {
-            return Err(format!(
-                "{path} is not supported yet on a {} channel that is drawn as categories",
-                self.kind.as_deref().unwrap_or_default()
-            ));
+        if self.is_drawn_as_categories(continuous) {
+            return Err(self.no_scale(&path));
         }
         let value = |value: &Value| {
             Ok(match value {

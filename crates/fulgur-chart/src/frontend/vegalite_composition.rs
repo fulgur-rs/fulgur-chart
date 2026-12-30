@@ -1834,7 +1834,11 @@ fn parse_resolved_node(
             let explicit_width = first_explicit_size(&container.children, "width");
             let explicit_height = first_explicit_size(&container.children, "height");
             let sizings = child_sizings(&container.children, view_defaults, strict)?;
-            let position_axes = layer_position_axes(&container.children, scales)?;
+            // The layers share one view. A shared scale sizes it once for all of them;
+            // with independent scales the first layer that sets a size wins, and without
+            // one the view is as big as the largest layer needs.
+            let (position_axes, resolve) =
+                layer_position_axes(&container.children, scales, &container.path)?;
             let mut children = parse_resolved_children(
                 container.children,
                 scales,
@@ -1845,10 +1849,6 @@ fn parse_resolved_node(
                 legends,
             )?;
             validate_layer_children(&children, &container.path)?;
-            // The layers share one view. A shared scale sizes it once for all of them;
-            // with independent scales the first layer that sets a size wins, and without
-            // one the view is as big as the largest layer needs.
-            let resolve = node_resolution(scales, &container.path)?;
             // Only the first layer's guides are drawn on a shared axis; every layer carries
             // the merged title, so their label bands agree.
             for child in &mut children {
@@ -1880,7 +1880,6 @@ fn parse_resolved_node(
                     ));
                 }
             }
-            let resolve = node_resolution(scales, &container.path)?;
             check_composition_dimension(width, &container.path, "width", limits)?;
             check_composition_dimension(height, &container.path, "height", limits)?;
             Ok(VegaCompositionNode::Layer(Box::new(VegaLayerNode {
@@ -2433,29 +2432,39 @@ fn first_explicit_size(children: &[ExpandedCompositionNode], key: &str) -> Optio
     children.iter().position(|child| sets(child, key))
 }
 
-/// The merged titles of the axes that layers share.
+/// The merged axes that layers share, and how the layer at `path` resolves them.
 fn layer_position_axes(
     children: &[ExpandedCompositionNode],
     scales: &ResolvedScaleInput,
-) -> Result<PositionAxes, String> {
-    use crate::ir::VegaResolutionMode::Shared;
-    children
+    path: &str,
+) -> Result<(PositionAxes, crate::ir::VegaCompositionResolve), String> {
+    use crate::ir::VegaResolutionMode::{Independent, Shared};
+    let axes = children
         .iter()
         .map(|child| match child {
             ExpandedCompositionNode::Unit(unit) => Ok(unit.position_axes.clone()),
             ExpandedCompositionNode::Layer(container) => {
                 // The axes a nested layer keeps apart have titles of their own.
-                let resolve = node_resolution(scales, &container.path)?;
-                Ok(layer_position_axes(&container.children, scales)?
-                    .only(resolve.x_axis == Shared, resolve.y_axis == Shared))
+                let (axes, resolve) =
+                    layer_position_axes(&container.children, scales, &container.path)?;
+                Ok(axes.only(resolve.x_axis == Shared, resolve.y_axis == Shared))
             }
             ExpandedCompositionNode::HConcat(_) | ExpandedCompositionNode::VConcat(_) => {
                 Ok(PositionAxes::default())
             }
         })
         .try_fold(PositionAxes::default(), |axes, child: Result<_, String>| {
-            Ok(axes.merge(child?))
-        })
+            Ok::<_, String>(axes.merge(child?))
+        })?;
+    let mut resolve = node_resolution(scales, path)?;
+    let (x_apart, y_apart) = axes.are_apart();
+    if x_apart {
+        resolve.x_axis = Independent;
+    }
+    if y_apart {
+        resolve.y_axis = Independent;
+    }
+    Ok((axes, resolve))
 }
 
 /// Set the shared axes of every unit view in a layer.
