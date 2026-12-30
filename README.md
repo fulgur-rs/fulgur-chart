@@ -219,7 +219,8 @@ fulgur-chart render chart.vl.json -o chart.svg
 Supported subset: `mark` (`bar` / `line` / `area` / `trail` / `point` → scatter / `circle` → scatter /
 `square` → square scatter / `arc` → pie / `rect` → heatmap / `text` / `tick` / `image` / `geoshape` / `rule` / `errorbar` / `errorband`),
 inline `data.values`, and `encoding` fields `x` / `y` / `color` / `theta` / `shape` / `size` / `opacity` / `url` / `text`;
-`point` and `square` support quantitative `size` mapped to marker area, while `trail` uses quantitative `size`
+`point`, `circle` and `square` take their size, opacity, stroke width and angle from the data (see
+[Looks from the data](#looks-from-the-data)), while `trail` uses quantitative `size`
 for a variable line width (1–4 px by default, or a uniform 1 px when omitted). `area` stacks by default when `color` is present
 (`encoding.y.stack: null` to disable), matching Vega-Lite. `bar` places categories at band centers and
 also stacks color series by default (`encoding.y.stack`: `"zero"` / `true`); `null` / `false` overlays the series in
@@ -257,11 +258,11 @@ records are grouped by every non-aggregated field channel (first-seen order), an
 value is drawn in place of the field.
 
 - **Channels:** `y` on `bar` / `line` / `area` / `trail` (`x` on a horizontal bar, whose `y` is the
-  category), `x` and `y` on `point` / `circle` / `square`, and `theta` on `arc`. `aggregate` on any
+  category), `x`, `y`, `color` and the [channels of numbers](#looks-from-the-data) on `point` / `circle` / `square`, and `theta` on `arc`. `aggregate` on any
   other channel of these marks is an error. Records are grouped only by channels the mark draws
   separately (`x` / `color` / `xOffset` for bar, or `y` / `color` / `yOffset` for a horizontal bar;
   `x` / `color` for line, area, and trail;
-  `x` / `y` / `color` for point marks, plus `size` on `point` / `square`; the slice category for arc). Any other field channel,
+  `x` / `y` / `color` and the channels of numbers for point marks; the slice category for arc). Any other field channel,
   such as a trail `size` or an arc's unused `x`, is rejected instead of being summed.
 - **Operators:** `count` (no `field` needed), `valid`, `missing`, `distinct`, `sum`, `mean` /
   `average`, `median`, `q1`, `q3` (R-7 quantiles, as in Vega), `min`, `max`, `variance`,
@@ -348,7 +349,7 @@ Raster output uses the supplied font face for text marks. An explicit `mark.font
 font's family; the bundled Noto Sans JP font also accepts `sans-serif`. Incompatible families
 return an error instead of being silently ignored. SVG output retains the requested CSS family.
 
-Categorical or temporal positions, custom text formats, conditions, multiline labels, truncation,
+Categorical or temporal positions, custom text formats, multiline labels, truncation,
 and URL data are rejected. Native and WASM use the same Scene for SVG and PNG output.
 See the [text mark example](examples/specs/vegalite_text.json).
 
@@ -465,14 +466,36 @@ around their views, and a `"container"` view inside a layer or concatenation has
 Mark definitions take Vega-Lite's style properties, including inside layers and concatenated
 views. `bar`, `area`, and `trail` take `color`, `fill`, `opacity`, and `fillOpacity`. `line` takes
 `color`, `stroke`, `opacity`, `strokeOpacity`, and `strokeWidth`. `point`, `circle`, and `square`
-take all of these and `filled` (`filled: false` moves `color` to the outline; an explicit `fill` still draws). `fill` and `stroke` win over `color`, opacities multiply, and a
+take all of these, `size` (square pixels), `angle` (degrees) and `filled` (`filled: false` moves `color` to the outline; an explicit `fill` still draws). `fill` and `stroke` win over `color`, opacities multiply, and a
 `color` encoding field wins over a constant mark color. The same channels also take a constant
 `{"value": ...}` in `encoding`, which wins over the mark property as in Vega-Lite (an encoding
 `color` value replaces the mark's `fill`, or the `stroke` of lines, and an encoding `fill` (filled
 marks) or `stroke` (lines and hollow symbols) value drops a `color` field, as Vega-Lite does). `tooltip` is accepted and
 ignored. Other
-mark properties (`cornerRadius`, `size`, `shape`, `strokeDash`, bar `stroke`, ...) are rejected in strict mode for
+mark properties (`cornerRadius`, `shape`, `strokeDash`, bar `stroke`, ...) are rejected in strict mode for
 now.
+
+### Looks from the data
+
+`point`, `circle` and `square` marks take `size`, `opacity`, `fillOpacity`, `strokeOpacity`,
+`strokeWidth` and `angle` from a quantitative field, an `aggregate` or a constant in `encoding`, with
+Vega-Lite's default scales: areas from 4 px² to (0.95 × the smaller step)², opacities from 0.3 to
+0.8, widths from 1 to 4 px and angles from 0 to 360 degrees. `scale` takes `type` (`linear`, `sqrt`
+or `pow` with `exponent`), `domain`, `domainMin`, `domainMax`, `range`, `rangeMin`, `rangeMax`,
+`zero`, `clamp` and `reverse`; `null` uses the numbers as they are. `size`, `strokeWidth` and
+`opacity` have a legend, which channels on the same field share. In layered or concatenated views,
+the channels other than `size` and `opacity` need a `scale.domain`.
+
+A `fill` field on filled marks and a `stroke` field on lines and hollow points work like `color`, and
+a `fill` field on a hollow point keeps the default outline. Binned `x` and `y` draw points in the
+middle of their bins.
+
+`condition` switches a channel to a constant for the records that pass a `test` (the predicates and
+expressions of `filter`), or draws a field only for them. It works on `color`, `fill`, `stroke` and
+the channels above for points, on `color`, `fill`, `opacity` and `fillOpacity` for bars (the records
+of one bar must agree), on `color`, `size` and `opacity` for texts and on `color` for heatmaps. In
+the default mode a condition on a parameter is read once with the parameter's start value: a
+selection without one holds for every record unless `empty` is `false`.
 
 ### Detail
 
@@ -621,7 +644,7 @@ way Vega-Lite does. Units are `year`, `quarter`, `month`, `dayofyear`, `date`, `
 point's `size`, an image's `x` / `y`, ...) needs an explicit `type` with a time unit. Parts the
 unit leaves out come from 2012-01-01, so `month` folds every year together. A temporal channel
 encodes the truncated timestamp, a quantitative one its epoch milliseconds; a nominal or ordinal channel encodes its label (`Jan`,
-`Q1 2021`, `Aug 09, 2021`) and sorts chronologically: `"ascending"` / `"descending"` order the dates, not the labels, while a custom `sort` array or `null` is kept. That
+`Q1 2021`, `Aug 09, 2021`) (an hour alone is `07:00`) and sorts chronologically: `"ascending"` / `"descending"` order the dates, not the labels, while a custom `sort` array (which may name days and months, such as `"mon"` or `"January"`) or `null` is kept. That
 generated sort only reaches channels that honour `sort`: the ones that do not, such as those of `image`,
 keep the data order instead, and a `"ascending"` / `"descending"` written for them is dropped (in a `layer`, the other layers still get the order). A channel
 with a time unit and no `type` is temporal, and its default title is `field (unit)`, for example
