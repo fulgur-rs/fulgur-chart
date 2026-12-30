@@ -3089,12 +3089,17 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
                 let above = OUTER_PAD + title_band + legend_top;
                 let (top, bottom) =
                     plot_vertical_edges(spec, above, OUTER_PAD + legend_bottom, legend_bottom, 0.0);
-                // Nothing below the plot covers the value labels' half line and padding
-                // (Chart.js `paddingBottom`) unless a legend does.
+                // The value labels' half line and padding (Chart.js `paddingBottom`) need
+                // room below the plot that a legend, a bottom title or the layout padding
+                // (`outside.bottom`, already off this spec's height) does not give.
                 let bottom = if legend_bottom > 0.0 {
                     bottom
                 } else {
-                    bottom.min(spec.height - chartjs_value_label_overhang(spec))
+                    let kept = spec
+                        .chartjs_auto_padding
+                        .map_or(0.0, |auto| auto.outside.bottom);
+                    let overhang = (chartjs_value_label_overhang(spec) - kept).max(0.0);
+                    bottom.min(spec.height - overhang)
                 };
                 let below_labels = top.max(above + x_band + x_tick_margin).min(bottom);
                 let title = x_title_h.min((bottom - below_labels - MIN_PLOT_HEIGHT).max(0.0));
