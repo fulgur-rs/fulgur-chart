@@ -236,6 +236,26 @@ impl NumberFormat {
         format
     }
 
+    /// vega-format's `formatFloat` for the default specifier `,`.
+    pub(crate) fn float_default() -> Self {
+        Self::parse(",").expect("a valid specifier").for_float()
+    }
+
+    /// vega-format's `formatFloat`: twelve significant digits without trailing zeros, where
+    /// the specifier has no precision.
+    pub(crate) fn for_float(&self) -> Self {
+        let mut format = self.clone();
+        if self.default_precision {
+            format.precision = match self.kind {
+                '%' => 10,
+                'e' => 11,
+                _ => 12,
+            };
+            format.trim = true;
+        }
+        format
+    }
+
     /// Format `value` as d3-format would.
     pub fn format(&self, value: f64) -> String {
         let kind = self.kind;

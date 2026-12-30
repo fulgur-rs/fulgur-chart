@@ -500,7 +500,12 @@ fn build_mapper(domain: &AxisDomain, start: f64, end: f64, axis: &AxisSpec) -> A
                     floor: ticks.min,
                 }
             } else {
-                ValueScale::Linear(LinearScale::new(ticks.min, ticks.max, start, end))
+                ValueScale::Linear(LinearScale::of_axis(
+                    &axis.ticks,
+                    (ticks.min, ticks.max),
+                    start,
+                    end,
+                ))
             };
             AxisMapper::Continuous(scale)
         }

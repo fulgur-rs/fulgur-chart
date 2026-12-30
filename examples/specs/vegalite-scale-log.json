@@ -1,0 +1,107 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
+  "description": "Body mass on a log scale against sleep on a linear one",
+  "width": 300,
+  "height": 200,
+  "data": {
+    "values": [
+      {
+        "animal": "Little brown bat",
+        "mass": 0.01,
+        "sleep": 19.9
+      },
+      {
+        "animal": "House mouse",
+        "mass": 0.02,
+        "sleep": 12.5
+      },
+      {
+        "animal": "Golden hamster",
+        "mass": 0.12,
+        "sleep": 14.3
+      },
+      {
+        "animal": "Guinea pig",
+        "mass": 0.73,
+        "sleep": 9.4
+      },
+      {
+        "animal": "Rabbit",
+        "mass": 2.5,
+        "sleep": 8.4
+      },
+      {
+        "animal": "Domestic cat",
+        "mass": 3,
+        "sleep": 12.5
+      },
+      {
+        "animal": "Red fox",
+        "mass": 4.2,
+        "sleep": 9.8
+      },
+      {
+        "animal": "Dog",
+        "mass": 14,
+        "sleep": 10.1
+      },
+      {
+        "animal": "Goat",
+        "mass": 28,
+        "sleep": 5.3
+      },
+      {
+        "animal": "Human",
+        "mass": 62,
+        "sleep": 8
+      },
+      {
+        "animal": "Tiger",
+        "mass": 163,
+        "sleep": 15.8
+      },
+      {
+        "animal": "Horse",
+        "mass": 521,
+        "sleep": 2.9
+      },
+      {
+        "animal": "Cow",
+        "mass": 600,
+        "sleep": 4
+      },
+      {
+        "animal": "Asian elephant",
+        "mass": 2547,
+        "sleep": 3.9
+      },
+      {
+        "animal": "African elephant",
+        "mass": 6654,
+        "sleep": 3.3
+      }
+    ]
+  },
+  "mark": {
+    "type": "point",
+    "filled": true
+  },
+  "encoding": {
+    "x": {
+      "field": "mass",
+      "type": "quantitative",
+      "scale": {
+        "type": "log"
+      },
+      "axis": {
+        "title": "body mass (kg)",
+        "format": "~g"
+      }
+    },
+    "y": {
+      "field": "sleep",
+      "type": "quantitative",
+      "title": "sleep (h/day)"
+    }
+  }
+}

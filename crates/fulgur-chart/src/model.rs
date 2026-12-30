@@ -699,6 +699,20 @@ fn logarithmic_axis(t: &crate::scale::NiceTicks) -> AxisModel {
     }
 }
 
+/// The model of a numeric axis that is not a Chart.js logarithmic one.
+fn numeric_axis(axis: &crate::ir::AxisSpec, ticks: &crate::scale::NiceTicks) -> AxisModel {
+    let log = axis
+        .ticks
+        .vega
+        .as_ref()
+        .is_some_and(|vega| matches!(vega.curve, crate::ir::VegaScaleCurve::Log { .. }));
+    if log {
+        logarithmic_axis(ticks)
+    } else {
+        linear_axis(ticks)
+    }
+}
+
 /// カテゴリ軸モデル(ラベルのみ)。
 fn category_axis(labels: &[String]) -> AxisModel {
     AxisModel {
@@ -752,7 +766,7 @@ fn value_axis_model(
     } else if axis.scale_kind == ScaleKind::Logarithmic {
         logarithmic_axis(ticks)
     } else {
-        linear_axis(ticks)
+        numeric_axis(axis, ticks)
     }
 }
 
@@ -807,7 +821,7 @@ fn compute_axes(spec: &ChartSpec, m: &TextMeasurer) -> Option<(AxisModel, AxisMo
                 }
                 XPositions::Linear { .. } => frame.x_linear.as_ref().map_or_else(
                     || category_axis(&spec.categories),
-                    |(ticks, _)| linear_axis(ticks),
+                    |(ticks, _)| numeric_axis(&spec.x_axis, ticks),
                 ),
                 XPositions::Category => category_axis(&spec.categories),
             };
@@ -856,7 +870,7 @@ fn compute_axes(spec: &ChartSpec, m: &TextMeasurer) -> Option<(AxisModel, AxisMo
                     &spec.x_axis,
                     |plain| crate::layout::common::value_domain(spec, plain),
                 );
-                let model = linear_axis(&nt);
+                let model = numeric_axis(&spec.x_axis, &nt);
                 (nt, model)
             };
             let index_axis = match &spec.y_positions {
@@ -903,7 +917,7 @@ fn compute_axes(spec: &ChartSpec, m: &TextMeasurer) -> Option<(AxisModel, AxisMo
             } else if spec.x_axis.scale_kind == crate::ir::ScaleKind::Logarithmic {
                 logarithmic_axis(&layout.x_ticks)
             } else {
-                linear_axis(&layout.x_ticks)
+                numeric_axis(&spec.x_axis, &layout.x_ticks)
             };
             let y = if is_matrix && !spec.y_axis.ticks.point_labels.is_empty() {
                 category_axis(&spec.y_axis.ticks.point_labels)
@@ -939,19 +953,23 @@ fn compute_axes(spec: &ChartSpec, m: &TextMeasurer) -> Option<(AxisModel, AxisMo
         }
         ChartKind::ErrorMark(_) => {
             let frame = crate::layout::error_mark::compute_frame(spec, m);
-            let x = error_mark_axis_model(&frame.x);
-            let y = error_mark_axis_model(&frame.y);
+            let x = error_mark_axis_model(&spec.x_axis, &frame.x);
+            let y = error_mark_axis_model(&spec.y_axis, &frame.y);
             Some((x, y, frame.y.ticks.len()))
         }
         ChartKind::VegaRule(_) => {
             let frame = crate::layout::vega_rule::compute_frame(spec, m);
-            let x = error_mark_axis_model(&frame.x);
-            let y = error_mark_axis_model(&frame.y);
+            let x = error_mark_axis_model(&spec.x_axis, &frame.x);
+            let y = error_mark_axis_model(&spec.y_axis, &frame.y);
             Some((x, y, frame.y.ticks.len()))
         }
         ChartKind::VegaBoxPlot(data) => {
             let frame = crate::layout::vega_boxplot::compute_frame(spec);
-            let value = linear_axis(&frame.value_ticks);
+            let value_axis = match data.orient {
+                crate::ir::VegaBoxPlotOrient::Vertical => &spec.y_axis,
+                crate::ir::VegaBoxPlotOrient::Horizontal => &spec.x_axis,
+            };
+            let value = numeric_axis(value_axis, &frame.value_ticks);
             let category = category_axis(&data.categories);
             match data.orient {
                 crate::ir::VegaBoxPlotOrient::Vertical => {
@@ -966,11 +984,14 @@ fn compute_axes(spec: &ChartSpec, m: &TextMeasurer) -> Option<(AxisModel, AxisMo
     }
 }
 
-fn error_mark_axis_model(axis: &crate::layout::error_mark::ErrorAxisInfo) -> AxisModel {
+fn error_mark_axis_model(
+    spec: &crate::ir::AxisSpec,
+    axis: &crate::layout::error_mark::ErrorAxisInfo,
+) -> AxisModel {
     use crate::layout::error_mark::ErrorAxisKind;
     match axis.kind {
         ErrorAxisKind::Category => category_axis(&axis.labels),
-        ErrorAxisKind::Linear => linear_axis(&axis.nice_ticks),
+        ErrorAxisKind::Linear => numeric_axis(spec, &axis.nice_ticks),
         ErrorAxisKind::Logarithmic => logarithmic_axis(&axis.nice_ticks),
         ErrorAxisKind::Temporal => {
             temporal_axis_with_domain(axis.min, axis.max, &axis.temporal_ticks)

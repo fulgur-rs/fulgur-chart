@@ -1549,6 +1549,34 @@ pub struct VegaScaleSpec {
     pub utc: Option<bool>,
     /// Whether the domain runs downwards once the bounds are in place.
     pub descending: bool,
+    /// `type` of a numeric scale.
+    pub numeric_type: Option<VegaNumericType>,
+    /// `base` of a log scale.
+    pub base: Option<f64>,
+    /// `exponent` of a power scale.
+    pub exponent: Option<f64>,
+    /// `constant` of a symlog scale.
+    pub constant: Option<f64>,
+    pub clamp: Option<bool>,
+}
+
+impl VegaScaleSpec {
+    /// The curve of a numeric scale. Vega-Lite drops parameters of other types.
+    pub fn curve(&self) -> VegaScaleCurve {
+        match self.numeric_type {
+            None | Some(VegaNumericType::Linear) => VegaScaleCurve::Linear,
+            Some(VegaNumericType::Log) => VegaScaleCurve::Log {
+                base: self.base.unwrap_or(10.0),
+                negative: false,
+            },
+            Some(VegaNumericType::Pow) => match self.exponent {
+                Some(exponent) if exponent != 1.0 => VegaScaleCurve::Pow(exponent),
+                _ => VegaScaleCurve::Linear,
+            },
+            Some(VegaNumericType::Sqrt) => VegaScaleCurve::Pow(0.5),
+            Some(VegaNumericType::Symlog) => VegaScaleCurve::Symlog(self.constant.unwrap_or(1.0)),
+        }
+    }
 }
 
 /// Vega-Lite `scale.nice` on a time scale.
@@ -1587,6 +1615,30 @@ pub enum VegaBase {
     Upper,
 }
 
+/// How a numeric Vega scale spreads its domain.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum VegaScaleCurve {
+    #[default]
+    Linear,
+    /// The logarithm. `base` only decides on its ticks; a domain is all positive or all
+    /// `negative`.
+    Log { base: f64, negative: bool },
+    /// Powers with this exponent, mirrored below zero.
+    Pow(f64),
+    /// The logarithm of one more than the value over this constant, mirrored below zero.
+    Symlog(f64),
+}
+
+/// The `type` of a numeric Vega-Lite scale.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VegaNumericType {
+    Linear,
+    Log,
+    Pow,
+    Sqrt,
+    Symlog,
+}
+
 /// Vega's linear scale and axis ticks: d3's `nice` (about ten steps) rounds the domain,
 /// and the axis asks d3 for one tick per 40 px of the view.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -1612,6 +1664,9 @@ pub struct VegaTicks {
     pub count: Option<f64>,
     /// Vega-Lite `axis.tickMinStep`: ticks are at least this far apart.
     pub min_step: Option<f64>,
+    pub curve: VegaScaleCurve,
+    /// Marks outside the domain sit on its ends.
+    pub clamp: bool,
 }
 
 /// Chart.js `ticks.align`: how tick labels line up with their ticks along the axis.
