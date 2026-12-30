@@ -56,6 +56,14 @@ pub struct LayoutOptions {
     /// Space kept free around the whole chart, titles and legend included.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub padding: Option<LayoutPaddingSpec>,
+    /// Keep room at the chart edges for the points and lines that reach past the chart
+    /// area (Chart.js `autoPadding`, on by default).
+    #[serde(
+        default,
+        rename = "autoPadding",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub auto_padding: Option<bool>,
 }
 
 /// Chart.js layout padding: one number for every side, or per side. `x` and `y` give the

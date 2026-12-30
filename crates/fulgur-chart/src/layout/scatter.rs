@@ -288,6 +288,10 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
         legend_bottom,
         x_title_h,
     );
+    let (plot_left, plot_top, plot_right, plot_bottom) = super::common::chartjs_auto_padded_edges(
+        spec,
+        (plot_left, plot_top, plot_right, plot_bottom),
+    );
     // Skipped labels take their ticks and grid lines with them.
     let keep = |mut ticks: NiceTicks, step: usize| {
         if step > 1 {
@@ -1505,6 +1509,7 @@ mod tests {
             radial_scale: None,
             value_axes: None,
             layout_padding: None,
+            chartjs_auto_padding: None,
             chartjs_canvas_fit: None,
             chartjs_annotations: Vec::new(),
         }

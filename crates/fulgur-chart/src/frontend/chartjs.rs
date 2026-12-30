@@ -5300,6 +5300,11 @@ fn parse_chart(
         (series, hidden)
     };
     let (mut series, hidden_series) = drop_hidden_datasets(series, &hidden);
+    // Chart.js `autoPadding` counts hidden datasets too.
+    let hidden_overflow = crate::layout::common::chartjs_series_max_overflow(
+        &kind,
+        hidden_series.iter().map(|(_, series)| series),
+    );
     // Pie geometry options are indexed by dataset like the series: keep them aligned.
     if let ChartKind::Pie {
         dataset_options, ..
@@ -5702,6 +5707,7 @@ fn parse_chart(
         radial_scale,
         value_axes,
         layout_padding: layout_padding(raw.options.layout.as_ref()),
+        chartjs_auto_padding: auto_padding(raw.options.layout.as_ref(), hidden_overflow),
         chartjs_canvas_fit: None,
         chartjs_annotations: Vec::new(),
     };
@@ -7425,6 +7431,7 @@ fn parse_treemap(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         radial_scale: None,
         value_axes: None,
         layout_padding: None,
+        chartjs_auto_padding: None,
         chartjs_canvas_fit: None,
         chartjs_annotations: Vec::new(),
     })
@@ -7932,6 +7939,7 @@ fn parse_matrix(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         radial_scale: None,
         value_axes: None,
         layout_padding: layout_padding(raw.options.layout.as_ref()),
+        chartjs_auto_padding: None,
         chartjs_canvas_fit: None,
         chartjs_annotations: Vec::new(),
     })
@@ -8310,6 +8318,7 @@ fn parse_sankey(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         radial_scale: None,
         value_axes: None,
         layout_padding: None,
+        chartjs_auto_padding: None,
         chartjs_canvas_fit: None,
         chartjs_annotations: Vec::new(),
     })
@@ -8552,6 +8561,7 @@ fn parse_gauge(input: ChartJsInput<'_>, radial: bool) -> Result<ChartSpec, Strin
         radial_scale: None,
         value_axes: None,
         layout_padding: None,
+        chartjs_auto_padding: None,
         chartjs_canvas_fit: None,
         chartjs_annotations: Vec::new(),
     })
@@ -8839,8 +8849,30 @@ fn parse_wordcloud(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         radial_scale: None,
         value_axes: None,
         layout_padding: None,
+        chartjs_auto_padding: None,
         chartjs_canvas_fit: None,
         chartjs_annotations: Vec::new(),
+    })
+}
+
+/// Chart.js `options.layout.autoPadding` (default `true`), read as JavaScript truthiness
+/// as Chart.js does (`autoPadding ? minPadding : 0`). `hidden_overflow` is the widest
+/// overflow of the hidden datasets, which Chart.js counts too.
+fn auto_padding(
+    layout: Option<&serde_json::Value>,
+    hidden_overflow: f64,
+) -> Option<crate::ir::ChartJsAutoPadding> {
+    use serde_json::Value;
+    let on = match layout.and_then(|layout| layout.get("autoPadding")) {
+        None => true,
+        Some(Value::Null | Value::Bool(false)) => false,
+        Some(Value::Number(number)) => number.as_f64().is_some_and(|n| n != 0.0 && !n.is_nan()),
+        Some(Value::String(text)) => !text.is_empty(),
+        Some(_) => true,
+    };
+    on.then_some(crate::ir::ChartJsAutoPadding {
+        outside: crate::ir::LayoutPadding::default(),
+        hidden_overflow,
     })
 }
 

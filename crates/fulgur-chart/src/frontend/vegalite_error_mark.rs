@@ -703,6 +703,7 @@ fn parse_error_mark(
         radial_scale: None,
         value_axes: None,
         layout_padding: None,
+        chartjs_auto_padding: None,
         chartjs_canvas_fit: None,
         chartjs_annotations: Vec::new(),
     })
