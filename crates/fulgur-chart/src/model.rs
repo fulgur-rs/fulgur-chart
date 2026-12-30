@@ -1044,8 +1044,8 @@ fn set_model_axes(model: &mut ChartModel, spec: &ChartSpec, m: &TextMeasurer) {
     let padded = crate::layout::chartjs_padding::padding(spec)
         .map(|padding| crate::layout::chartjs_padding::inner_spec(spec, padding));
     let chart_spec = padded.as_ref().unwrap_or(spec);
-    // Chart.js titles beside the chart shrink the area the axes are laid out (and their
-    // ticks auto-skipped) in, as in `compute_geometry`.
+    // Chart.js titles shrink the area the axes are laid out (and their ticks
+    // auto-skipped) in, as in `compute_geometry`.
     let base = crate::layout::chart_size_without_titles(chart_spec, m);
     let titled =
         crate::layout::chartjs_title::chartjs_title_layout(chart_spec, base.width, base.height)
@@ -1556,17 +1556,23 @@ mod tests {
           "datasets":[{"data":[5,50000]}]},
           "options":{"indexAxis":"y","scales":{"x":{"type":"logarithmic"}},
             "plugins":{"title":{"display":true,"position":"left","text":"A long side title"}}}}"#;
-        let spec = chartjs::parse(json, false).unwrap();
         let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
-        let model = build_model(&spec, &m);
-        let base = crate::layout::chart_size_without_titles(&spec, &m);
-        let layout =
-            crate::layout::chartjs_title::chartjs_title_layout(&spec, base.width, base.height)
-                .expect("side title");
-        let view = crate::layout::chartjs_title::chart_view_spec(&spec, &layout);
-        let drawn = crate::layout::bar::horizontal_bar_layout(&view, &m).value_ticks;
-        let axes = model.axes.expect("axes");
-        assert_eq!(axes.y.ticks.as_ref().unwrap().len(), drawn.ticks.len());
+        // Over a range of small canvases the title's band changes how many ticks autoSkip
+        // keeps; the model must report what is drawn in the view beside the title.
+        for width in (200..=400).step_by(20) {
+            let mut spec = chartjs::parse(json, false).unwrap();
+            spec.width = width as f64;
+            spec.height = 200.0;
+            let model = build_model(&spec, &m);
+            let base = crate::layout::chart_size_without_titles(&spec, &m);
+            let layout =
+                crate::layout::chartjs_title::chartjs_title_layout(&spec, base.width, base.height)
+                    .expect("side title");
+            let view = crate::layout::chartjs_title::chart_view_spec(&spec, &layout);
+            let drawn = crate::layout::bar::horizontal_bar_layout(&view, &m).value_ticks;
+            let axes = model.axes.expect("axes");
+            assert_eq!(axes.y.ticks.unwrap(), drawn.ticks, "width {width}");
+        }
     }
 
     #[test]

@@ -62,13 +62,10 @@ fn fmt_hundredths(k: i64) -> String {
     s
 }
 
-/// `v` with `decimals` fraction digits and en-US digit grouping (`1,234.5`), the way
-/// `Intl.NumberFormat('en-US', {minimumFractionDigits: d, maximumFractionDigits: d})`
-/// writes it.
-/// `Intl.NumberFormat` fixed digits as V8 renders them: the shortest round-trip decimal of
-/// `v`, rounded half away from zero (`1.005` → `1.01`) or padded with zeros to `decimals`.
-fn intl_fixed_digits(v: f64, decimals: usize) -> String {
-    let shortest = format!("{v}");
+/// `Intl.NumberFormat` fixed digits as V8 renders them: `shortest`, the shortest
+/// round-trip decimal of a value (plain digits, no sign or exponent), rounded half away
+/// from zero (`1.005` → `1.01`) or padded with zeros to `decimals`.
+fn intl_fixed_digits(shortest: &str, decimals: usize) -> String {
     let (int_part, frac_part) = shortest.split_once('.').unwrap_or((&shortest, ""));
     if frac_part.len() <= decimals {
         let mut out = int_part.to_string();
@@ -108,6 +105,9 @@ fn intl_fixed_digits(v: f64, decimals: usize) -> String {
     out
 }
 
+/// `v` with `decimals` fraction digits and en-US digit grouping (`1,234.5`), the way
+/// `Intl.NumberFormat('en-US', {minimumFractionDigits: d, maximumFractionDigits: d})`
+/// writes it.
 pub fn fmt_en_us_fixed(v: f64, decimals: usize) -> String {
     let decimals = decimals.min(20);
     fmt_en_us_fraction(v, decimals, decimals)
@@ -120,9 +120,16 @@ fn fmt_en_us_fraction(v: f64, minimum: usize, maximum: usize) -> String {
     if !v.is_finite() {
         return "0".to_string();
     }
+    // A value rounding to zero prints "0", where Intl writes "-0"; log axis ticks, the
+    // only callers with formats, are positive.
+    fmt_en_us_digits(&format!("{}", v.abs()), v < 0.0, minimum, maximum)
+}
+
+/// [`fmt_en_us_fraction`] over the shortest decimal digits of a magnitude.
+fn fmt_en_us_digits(shortest: &str, negative: bool, minimum: usize, maximum: usize) -> String {
     let maximum = maximum.min(100);
     let minimum = minimum.min(maximum);
-    let mut text = intl_fixed_digits(v.abs(), maximum);
+    let mut text = intl_fixed_digits(shortest, maximum);
     if let Some(dot) = text.find('.') {
         let keep = dot + 1 + minimum;
         while text.len() > keep && text.ends_with('0') {
@@ -143,7 +150,7 @@ fn fmt_en_us_fraction(v: f64, minimum: usize, maximum: usize) -> String {
         }
         grouped.push(ch);
     }
-    let negative = v < 0.0 && text.chars().any(|c| c.is_ascii_digit() && c != '0');
+    let negative = negative && text.chars().any(|c| c.is_ascii_digit() && c != '0');
     let mut out = String::new();
     if negative {
         out.push('-');
@@ -154,6 +161,23 @@ fn fmt_en_us_fraction(v: f64, minimum: usize, maximum: usize) -> String {
         out.push_str(frac);
     }
     out
+}
+
+/// Intl scientific notation from `v`'s shortest decimal (never a re-parsed mantissa, whose
+/// shortest form can differ in the last digits): `1.5E-5`, a rounding carry moving to the
+/// next power (`9.99E20` at no decimals is `1E21`).
+fn fmt_en_us_scientific(v: f64, minimum: usize, maximum: usize) -> String {
+    let text = format!("{:e}", v.abs());
+    let Some((mantissa, exponent)) = text.split_once('e') else {
+        return fmt_en_us_fraction(v, minimum, maximum);
+    };
+    let mut exponent: i32 = exponent.parse().unwrap_or(0);
+    let mut digits = fmt_en_us_digits(mantissa, v < 0.0, minimum, maximum);
+    if digits.trim_start_matches('-').starts_with("10") {
+        exponent += 1;
+        digits = fmt_en_us_digits("1", v < 0.0, minimum, maximum);
+    }
+    format!("{digits}E{exponent}")
 }
 
 /// The fraction digits Chart.js `Ticks.formatters.numeric` gives `v` (`calculateDelta`).
@@ -210,15 +234,7 @@ pub fn fmt_chartjs_numeric_with_format(
             return fmt_en_us_fraction(v, minimum as usize, maximum as usize);
         }
         AxisTickNotation::Scientific => {
-            let (mut coefficient, mut exponent) = scientific_parts(v);
-            let mut text = fmt_en_us_fraction(coefficient, minimum as usize, maximum as usize);
-            if text.trim_start_matches('-').starts_with("10") {
-                // Rounding carried into the next power (`9.99E20` at no decimals is `1E21`).
-                coefficient /= 10.0;
-                exponent += 1;
-                text = fmt_en_us_fraction(coefficient, minimum as usize, maximum as usize);
-            }
-            return format!("{text}E{exponent}");
+            return fmt_en_us_scientific(v, minimum as usize, maximum as usize);
         }
         AxisTickNotation::Engineering | AxisTickNotation::Compact => {}
     }
@@ -240,16 +256,7 @@ pub fn fmt_chartjs_numeric(v: f64, delta: f64, max_tick: f64) -> String {
     }
     let decimals = chartjs_numeric_decimals(v, delta);
     if chartjs_numeric_scientific(max_tick) {
-        // Intl scientific notation: `1E20`, `1.5E-5`.
-        let (mut coefficient, mut exponent) = scientific_parts(v);
-        let mut text = fmt_en_us_fixed(coefficient, decimals);
-        if text.trim_start_matches('-').starts_with("10") {
-            // Rounding carried into the next power (`9.99E20` at no decimals is `1E21`).
-            coefficient /= 10.0;
-            exponent += 1;
-            text = fmt_en_us_fixed(coefficient, decimals);
-        }
-        return format!("{text}E{exponent}");
+        return fmt_en_us_scientific(v, decimals, decimals);
     }
     fmt_en_us_fixed(v, decimals)
 }
@@ -729,6 +736,24 @@ mod tests {
         assert_eq!(
             fmt_chartjs_numeric_with_format(1.0, 1.0, 10.0, Some(&thirty)),
             format!("1.{}", "0".repeat(30))
+        );
+        // Long coefficients keep the value's own shortest digits (V8 Intl).
+        let twenty = AxisTickFormat {
+            maximum_fraction_digits: Some(20),
+            ..AxisTickFormat::default()
+        };
+        assert_eq!(
+            fmt_chartjs_numeric_with_format(3.6738879991108026e-18, 1e-19, 1e-17, Some(&twenty)),
+            "3.6738879991108026000E-18"
+        );
+        let hundred = AxisTickFormat {
+            minimum_fraction_digits: Some(100),
+            maximum_fraction_digits: Some(120),
+            ..AxisTickFormat::default()
+        };
+        assert_eq!(
+            fmt_chartjs_numeric_with_format(0.5, 0.1, 1.0, Some(&hundred)),
+            format!("0.5{}", "0".repeat(99))
         );
         // An empty format on a scientific axis still normalizes a rounding carry.
         assert_eq!(
