@@ -1213,5 +1213,6 @@ fn text_axis_spec() -> AxisSpec {
         scale_kind: ScaleKind::Linear,
         time: None,
         ticks: AxisTickOptions::default(),
+        top: false,
     }
 }

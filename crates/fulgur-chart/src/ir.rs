@@ -1447,6 +1447,9 @@ pub struct AxisSpec {
     pub time: Option<TimeOptions>,
     /// 線形数値軸の目盛生成とラベル書式。
     pub ticks: AxisTickOptions,
+    /// The horizontal axis sits above the plot (Chart.js `position: "top"`). Only the x
+    /// axis of a vertical bar, line or mixed chart reads it.
+    pub top: bool,
 }
 
 /// Space around a Vega-Lite chart, in pixels.
@@ -3517,6 +3520,7 @@ mod radial_axis_tests {
                 scale_kind: ScaleKind::Linear,
                 time: None,
                 ticks: AxisTickOptions::default(),
+                top: false,
             },
             y_axis: AxisSpec {
                 title: None,
@@ -3532,6 +3536,7 @@ mod radial_axis_tests {
                 scale_kind: ScaleKind::Linear,
                 time: None,
                 ticks: AxisTickOptions::default(),
+                top: false,
             },
             legend: LegendPos::None,
             legend_options: LegendOptions::default(),

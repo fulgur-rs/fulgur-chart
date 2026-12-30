@@ -1515,5 +1515,6 @@ fn make_axis(kind: Option<ChannelKind>, grid: AxisGrid) -> AxisSpec {
         },
         time: temporal.then(crate::ir::TimeOptions::default),
         ticks: AxisTickOptions::default(),
+        top: false,
     }
 }
