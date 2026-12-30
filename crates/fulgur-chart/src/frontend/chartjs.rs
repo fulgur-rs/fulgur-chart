@@ -2732,7 +2732,7 @@ fn parse_temporal_labels(
 ///
 /// 以下のいずれかで [`None`] を返す:
 /// - `opts` 自体が [`None`]
-/// - `display == Some(false)` (明示的に非表示)
+/// - `display` が `Some(true)` でない (Chart.js の既定は非表示)
 /// - `text` が [`None`] または空文字 (描画すべき文字列がない)
 ///
 /// `align` は schema の [`SchemaAxisTitleAlign`] を IR の
@@ -2742,7 +2742,8 @@ fn parse_temporal_labels(
 /// line height to 1.2 em (`font.lineHeight`) and the padding to 4px above and below.
 fn axis_title_from(opts: Option<&AxisTitleOptions>, theme: &Theme) -> Option<AxisTitle> {
     let o = opts?;
-    if o.display == Some(false) {
+    // Chart.js scale titles default to `display: false`: a title needs `display: true`.
+    if o.display != Some(true) {
         return None;
     }
     let text = o.text.as_deref()?;
@@ -11352,6 +11353,16 @@ mod tests {
     }
 
     // ----- Task 6: Schema→IR ヘルパ (axis_title_from / axis_grid_from / axis_border_from) -----
+
+    #[test]
+    fn axis_title_from_returns_none_when_display_is_unset() {
+        // Chart.js 4.6.2 defaults `title.display` to false: the title takes no room.
+        let opts = AxisTitleOptions {
+            text: Some("Y".into()),
+            ..Default::default()
+        };
+        assert!(axis_title_from(Some(&opts), &Theme::default()).is_none());
+    }
 
     #[test]
     fn axis_title_from_returns_none_when_display_false() {

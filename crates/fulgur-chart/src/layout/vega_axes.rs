@@ -9,6 +9,7 @@
 use super::common;
 use super::vega_composition::PlotRect;
 use super::vega_frame::{Bounds, text_bounds};
+use crate::frontend::vegalite::label_text::{LabelWriter, TickValue};
 use crate::ir::{
     AxisSpec, AxisTitle, AxisTitleAlign, ChartKind, ChartSpec, ScaleKind, TextBaseline,
     VegaAxisLabels, VegaAxisLook, VegaAxisParts, VegaAxisValue, VegaCompositionNode,
@@ -685,7 +686,22 @@ pub(crate) fn ticks_of_values(axis: &AxisSpec, domain: &NiceTicks) -> Option<Vec
 #[derive(Clone)]
 struct Tick {
     at: f64,
+    /// The number or the date in milliseconds; a category is its label.
+    value: f64,
     label: String,
+    /// The lines of the label after the first one.
+    more: Vec<String>,
+}
+
+impl Tick {
+    fn new(at: f64, value: f64, label: String) -> Self {
+        Self {
+            at,
+            value,
+            label,
+            more: Vec::new(),
+        }
+    }
 }
 
 /// Where the parts of a tick stand.
@@ -761,10 +777,7 @@ impl ViewAxis<'_> {
                 None => labels
                     .iter()
                     .zip(centers)
-                    .map(|(label, &at)| Tick {
-                        at,
-                        label: label.clone(),
-                    })
+                    .map(|(label, &at)| Tick::new(at, f64::NAN, label.clone()))
                     .collect(),
                 Some(values) => {
                     let positions: HashMap<&str, f64> = labels
@@ -778,10 +791,8 @@ impl ViewAxis<'_> {
                             let VegaAxisValue::Category(name) = value else {
                                 return None;
                             };
-                            Some(Tick {
-                                at: *positions.get(name.as_str())?,
-                                label: name.clone(),
-                            })
+                            let at = *positions.get(name.as_str())?;
+                            Some(Tick::new(at, f64::NAN, name.clone()))
                         })
                         .collect()
                 }
@@ -798,16 +809,16 @@ impl ViewAxis<'_> {
                         .ticks
                         .iter()
                         .enumerate()
-                        .map(|(index, &tick)| Tick {
-                            at: scale.map(tick),
-                            label: temporal.get(index).map_or_else(
+                        .map(|(index, &tick)| {
+                            let label = temporal.get(index).map_or_else(
                                 || {
                                     common::axis_temporal_tick_label(
                                         axis, ticks, temporal, index, tick,
                                     )
                                 },
                                 |tick| tick.label.clone(),
-                            ),
+                            );
+                            Tick::new(scale.map(tick), tick, label)
                         })
                         .collect(),
                     Some(values) => values
@@ -816,24 +827,23 @@ impl ViewAxis<'_> {
                             VegaAxisValue::Number(value) => Some(*value),
                             VegaAxisValue::Category(_) => None,
                         })
-                        .map(|value| Tick {
-                            at: scale.map_unfloored(value),
-                            label: if matches!(scale, ValueScale::Temporal(_)) {
+                        .map(|value| {
+                            let label = if matches!(scale, ValueScale::Temporal(_)) {
                                 crate::temporal::tick_label(value as i64)
                             } else {
                                 crate::scale::vega_log_label(ticks, &axis.ticks, value, true)
                                     .unwrap_or_else(|| common::format_axis_tick(axis, ticks, value))
-                            },
+                            };
+                            Tick::new(scale.map_unfloored(value), value, label)
                         })
                         // Vega leaves out values beyond the scale.
                         .filter(|tick| tick.at >= start - 1.0 && tick.at <= end + 1.0)
                         .collect(),
                 };
                 if look.values.is_none() {
-                    placed.extend(minor.iter().map(|&tick| Tick {
-                        at: scale.map(tick),
-                        label: String::new(),
-                    }));
+                    let minor = minor.iter();
+                    placed
+                        .extend(minor.map(|&tick| Tick::new(scale.map(tick), tick, String::new())));
                 }
                 placed
             }
@@ -849,7 +859,20 @@ impl ViewAxis<'_> {
             } else {
                 ticks.sort_by(|a, b| a.at.total_cmp(&b.at));
             }
-            let count = value_count(self.axis(), &look, domain);
+            let count = match &self.scale {
+                AxisScale::Continuous {
+                    scale: ValueScale::Temporal(scale),
+                    ..
+                } => {
+                    let count = value_count(self.axis(), &look, None);
+                    let vega = self.axis().ticks.vega.unwrap_or_default();
+                    match vega.every {
+                        Some(_) => f64::INFINITY,
+                        None => crate::scale::vega_time_tick_count(count, scale.domain(), vega),
+                    }
+                }
+                _ => value_count(self.axis(), &look, domain),
+            };
             ticks = crate::scale::vega_thinned_ticks(ticks, count);
             // Vega joins the ticks by their value, so that equal ones are drawn once.
             ticks.dedup_by(|a, b| a.at == b.at && a.label == b.label);
@@ -867,6 +890,29 @@ impl ViewAxis<'_> {
         {
             // Vega starts at the first value of the domain, also when it drops labels.
             ticks.reverse();
+        }
+        if let Some(text) = &look.labels.text {
+            let writer = LabelWriter::new(text);
+            let temporal = matches!(
+                &self.scale,
+                AxisScale::Continuous {
+                    scale: ValueScale::Temporal(_),
+                    ..
+                }
+            );
+            let last = ticks.len().saturating_sub(1).max(1) as f64;
+            for (index, tick) in ticks.iter_mut().enumerate() {
+                let label = std::mem::take(&mut tick.label);
+                let name = label.clone();
+                let value = match domain {
+                    None => TickValue::Category(&name),
+                    Some(_) if temporal => TickValue::Date(tick.value as i64),
+                    Some(_) => TickValue::Number(tick.value),
+                };
+                let mut lines = writer.write(value, label, index as f64 / last).into_iter();
+                tick.label = lines.next().unwrap_or_default();
+                tick.more = lines.collect();
+            }
         }
         let band = match &self.scale {
             // Vega-Lite turns a point scale with a `tickBand` into bands without gaps.
@@ -1042,8 +1088,10 @@ pub(crate) fn axis_body(axis: &ViewAxis<'_>, plot: PlotRect, m: &TextMeasurer) -
         });
         for label in labels {
             extent = extent.max(reach(label.bounds));
-            let text = placed_text(&label.text, font, fill);
-            marks.push(common::tick_label_text(options, text));
+            for text in label.texts.iter().filter(|text| !text.content.is_empty()) {
+                let text = placed_text(text, font, fill);
+                marks.push(common::tick_label_text(options, text));
+            }
         }
     }
     let mut items: Vec<Prim> = shifted(marks).into_iter().collect();
@@ -1172,7 +1220,8 @@ pub(super) fn anchor_of(align: VegaTextAlign) -> Anchor {
 }
 
 struct PlacedLabel {
-    text: PlacedText,
+    /// One for each line.
+    texts: Vec<PlacedText>,
     bounds: Bounds,
 }
 
@@ -1219,7 +1268,6 @@ fn place_labels(
     };
     let labels: Vec<PlacedLabel> = ticks
         .into_iter()
-        .filter(|tick| !tick.label.is_empty())
         .map(|tick| {
             let end = end_of(tick.at);
             let (mut x, mut y) = point(tick.at);
@@ -1243,18 +1291,37 @@ fn place_labels(
                 1 => TextBaseline::Bottom,
                 _ => TextBaseline::Middle,
             });
-            let content = super::vega_text::truncate_to(&tick.label, look.limit, None, font, m);
-            let width = f64::from(m.width(&content, font as f32));
-            let text = PlacedText {
-                x,
-                y,
+            let angle = look.angle.unwrap_or(0.0);
+            let (sin, cos) = super::vega_frame::sin_cos(angle);
+            let lines = std::iter::once(&tick.label).chain(&tick.more);
+            let texts: Vec<PlacedText> = lines
+                .enumerate()
+                .map(|(index, line)| {
+                    let down = index as f64 * (font + TITLE_LINE_GAP);
+                    PlacedText {
+                        x: x - down * sin,
+                        y: y + down * cos,
+                        anchor,
+                        baseline,
+                        angle,
+                        content: super::vega_text::truncate_to(line, look.limit, None, font, m),
+                    }
+                })
+                .collect();
+            let widths = texts
+                .iter()
+                .map(|text| f64::from(m.width(&text.content, font as f32)));
+            let width = widths.fold(0.0, f64::max);
+            let height = font + tick.more.len() as f64 * (font + TITLE_LINE_GAP);
+            let bounds = super::vega_frame::text_block_bounds(
+                (x, y),
+                font,
                 anchor,
                 baseline,
-                angle: look.angle.unwrap_or(0.0),
-                content,
-            };
-            let bounds = text.bounds(font, width);
-            PlacedLabel { text, bounds }
+                (width, height),
+                angle,
+            );
+            PlacedLabel { texts, bounds }
         })
         .collect();
     let overlap = look.overlap.unwrap_or(match continuous {
@@ -1374,6 +1441,9 @@ fn visible(boxes: &[Bounds], method: VegaLabelOverlap, separation: f64) -> Vec<b
             label.right - label.left > 1.0 && label.bottom - label.top > 1.0
         })
         .collect();
+    if labels.is_empty() {
+        return vec![true; boxes.len()];
+    }
     let mut kept = labels.clone();
     while kept.len() >= 3 && kept.windows(2).any(|pair| near(pair[0], pair[1])) {
         if method == VegaLabelOverlap::Greedy {

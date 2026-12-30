@@ -2122,12 +2122,6 @@ pub struct VlMeasureChannel {
 /// quantitative `scale`.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-// The renderer takes an axis number format only on a quantitative channel; an explicit
-// other `type` turns it away.
-#[schemars(extend(
-    "if" = {"required": ["type"], "properties": {"type": {"not": {"enum": ["quantitative", null]}}}},
-    "then" = {"properties": {"axis": {"properties": {"format": {"type": "null"}}}}}
-))]
 pub struct VlPointMeasureChannel {
     /// Name of the field in each record of data.values.
     pub field: String,
@@ -2488,11 +2482,12 @@ pub struct VlPositionAxis {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "axis_length_schema")]
     pub domain_width: Option<serde_json::Number>,
-    /// d3-format specifier, e.g. `",.2f"`, `".0%"`, `"~s"`, on a quantitative linear axis.
+    /// d3-format specifier, e.g. `",.2f"`, `".0%"`, `"~s"`, or for dates a d3-time-format
+    /// specifier such as `"%b %Y"`, or one for each time unit.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub format: Option<String>,
+    pub format: Option<VlAxisFormat>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub format_type: Option<VlNumberFormatType>,
+    pub format_type: Option<VlAxisFormatType>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub grid: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2517,6 +2512,10 @@ pub struct VlPositionAxis {
     pub label_bound: Option<VlSwitchOrNumber>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label_color: Option<String>,
+    /// Vega expression of the text of a label, from `datum.value`, `datum.label` and
+    /// `datum.index`. An array writes one line each.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_expr: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label_flush: Option<VlSwitchOrNumber>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2569,10 +2568,10 @@ pub struct VlPositionAxis {
     pub tick_band: Option<VlTickBand>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tick_color: Option<String>,
-    /// About how many ticks a continuous axis has.
+    /// About how many ticks a continuous axis has, or on a time scale the interval between
+    /// them (`"month"`, `{"interval": "day", "step": 5}`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(schema_with = "tick_count_schema")]
-    pub tick_count: Option<serde_json::Number>,
+    pub tick_count: Option<VlAxisTickCount>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tick_dash: Option<Vec<f64>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2700,6 +2699,52 @@ pub enum VlLabelOverlapMethod {
     Greedy,
 }
 
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlAxisFormat {
+    One(String),
+    ByUnit(Box<VlTimeFormats>),
+}
+
+/// How dates are written that start such a unit but no longer one.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlTimeFormats {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub year: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quarter: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub month: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub week: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hours: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub minutes: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub milliseconds: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlAxisFormatType {
+    Number,
+    Time,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlAxisTickCount {
+    Count(#[schemars(range(min = 0, max = 1_000))] f64),
+    Interval(String),
+    Every(VlTimeScaleStep),
+}
+
 /// `null` reads as unset in all of these, as in the renderer.
 fn axis_number_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({"type": ["number", "null"]})
@@ -2711,10 +2756,6 @@ fn axis_length_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
 
 fn opacity_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({"type": ["number", "null"], "minimum": 0, "maximum": 1})
-}
-
-fn tick_count_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    schemars::json_schema!({"type": ["number", "null"], "minimum": 0, "maximum": 1_000})
 }
 
 /// `encoding.color` of bar, point, circle and square marks: a field channel with an
@@ -5821,12 +5862,6 @@ pub struct VlBarPositionChannel {
 /// aggregate.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-// The renderer takes an axis number format only on a quantitative channel; an explicit
-// other `type` turns it away.
-#[schemars(extend(
-    "if" = {"required": ["type"], "properties": {"type": {"not": {"enum": ["quantitative", null]}}}},
-    "then" = {"properties": {"axis": {"properties": {"format": {"type": "null"}}}}}
-))]
 pub struct VlBarMeasureChannel {
     /// Name of the field in each record of data.values.
     pub field: String,
@@ -7147,8 +7182,7 @@ pub struct VlAxisConfig {
     pub tick_color: Option<String>,
     /// About how many ticks a continuous axis has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(schema_with = "tick_count_schema")]
-    pub tick_count: Option<serde_json::Number>,
+    pub tick_count: Option<VlAxisTickCount>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tick_dash: Option<Vec<f64>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

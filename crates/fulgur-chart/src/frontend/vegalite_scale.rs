@@ -1023,7 +1023,7 @@ fn parse_time_scale(raw: &Value, channel: &str) -> Result<VegaScaleSpec, String>
     })
 }
 
-fn parse_time_nice(nice: &Value) -> Option<VegaTimeNice> {
+pub(super) fn parse_time_nice(nice: &Value) -> Option<VegaTimeNice> {
     // d3 rounds to the intervals of ten ticks.
     const DEFAULT: VegaTimeNice = VegaTimeNice::Count(10.0);
     let every = |unit: &str, step: Option<i32>| {

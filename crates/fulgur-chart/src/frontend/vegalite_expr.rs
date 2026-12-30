@@ -69,6 +69,10 @@ impl Meter {
         }
     }
 
+    pub(super) fn work_left(&self) -> u64 {
+        self.work.get()
+    }
+
     pub(super) fn charge(&self, units: usize) -> Result<(), String> {
         let left = self.work.get().checked_sub(units as u64);
         self.work
