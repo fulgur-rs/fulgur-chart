@@ -2257,10 +2257,32 @@ fn lay_out_horizontal(
     let y_font = crate::layout::common::tick_label_font(spec, &spec.y_axis);
     let y_ink = crate::layout::common::tick_label_ink(spec, &spec.y_axis);
     let y_labels_shown = !spec.y_axis.ticks.hide_labels;
-    for c in index_labels {
-        let w = finite_text_width(m, c, y_font);
-        if w > max_cat_w {
-            max_cat_w = w;
+    match spec.y_axis.ticks.label_layout {
+        // Chart.js `_getLabelSizes` measures a sample of the labels (`sampleSize`,
+        // `maxTicksLimit`).
+        Some(layout)
+            if y_temporal_positions.is_none()
+                && (layout.sample_size.is_some()
+                    || spec.y_axis.ticks.auto_skip_limit.is_some()) =>
+        {
+            let ticks: Vec<usize> = (0..index_labels.len()).collect();
+            max_cat_w = crate::layout::common::chartjs_label_sizes(
+                m,
+                &index_labels,
+                &ticks,
+                y_font,
+                layout,
+                &spec.y_axis,
+            )
+            .widest;
+        }
+        _ => {
+            for c in index_labels {
+                let w = finite_text_width(m, c, y_font);
+                if w > max_cat_w {
+                    max_cat_w = w;
+                }
+            }
         }
     }
     let cat_w = crate::layout::common::y_label_room(&spec.y_axis, max_cat_w);
