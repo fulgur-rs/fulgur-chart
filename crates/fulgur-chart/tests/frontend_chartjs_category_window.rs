@@ -298,3 +298,168 @@ fn the_semantic_model_reports_the_colors_drawn() {
     assert_eq!(model.series[0].fill, ["rgba(0,255,0,1)", "rgba(0,0,255,1)"]);
     assert_eq!(model.series[1].fill, ["rgba(0,255,0,1)"]);
 }
+
+/// The dataset lines of a chart with the clip rectangle around each (`None` when unclipped):
+/// a polyline's points, or a path's data.
+fn lines(spec: &ChartSpec) -> Vec<(Option<fulgur_chart::scene::ClipRect>, LineShape)> {
+    fn walk(
+        items: &[Prim],
+        clip: Option<fulgur_chart::scene::ClipRect>,
+        out: &mut Vec<(Option<fulgur_chart::scene::ClipRect>, LineShape)>,
+    ) {
+        for prim in items {
+            match prim {
+                Prim::Group {
+                    clip: inner,
+                    children,
+                    ..
+                } => walk(children, inner.as_deref().copied().or(clip), out),
+                Prim::Polyline { points, .. } | Prim::StyledPolyline { points, .. } => {
+                    out.push((clip, LineShape::Points(points.clone())))
+                }
+                Prim::Path {
+                    d,
+                    stroke: Some(_),
+                    fill: None,
+                    ..
+                } => out.push((clip, LineShape::Path(d.clone()))),
+                _ => {}
+            }
+        }
+    }
+    let scene = build_scene(spec, &TextMeasurer::new(DEFAULT_FONT).unwrap());
+    let mut out = Vec::new();
+    walk(&scene.items, None, &mut out);
+    // The grid lines come first, as one unclipped path.
+    out.remove(0);
+    out
+}
+
+#[derive(Debug, PartialEq)]
+enum LineShape {
+    Points(Vec<(f64, f64)>),
+    Path(String),
+}
+
+fn window_line(dataset: &str, x: &str) -> ChartSpec {
+    parse(&format!(
+        r#"{{"type":"line","data":{{"labels":["A","B","C","D","E"],"datasets":[{dataset}]}},
+            "options":{{"plugins":{{"legend":{{"display":false}}}},
+              "scales":{{"x":{x},"y":{{"min":0,"max":14}}}}}}}}"#
+    ))
+}
+
+#[test]
+fn a_line_runs_on_to_the_point_before_min_but_stops_at_max() {
+    // Chart.js `_getStartAndCountOfVisiblePoints`: the line starts at A (before `min` B)
+    // and ends at D (`max`), so on an offset scale the half band left of B shows the line
+    // coming in from A, and the right half band stays empty although E has a value.
+    let spec = window_line(
+        r#"{"data":[10,2,8,3,12]}"#,
+        r#"{"min":"B","max":"D","offset":true}"#,
+    );
+    let found = lines(&spec);
+    assert_eq!(found.len(), 1, "{found:?}");
+    let (clip, LineShape::Points(points)) = &found[0] else {
+        panic!("{found:?}")
+    };
+    let clip = clip.expect("the line is cut at the chart area");
+    assert_eq!(points.len(), 4, "A, B, C, D: {points:?}");
+    let step = points[2].0 - points[1].0;
+    assert!(
+        (points[1].0 - step / 2.0 - clip.x).abs() < 1e-6,
+        "{points:?} {clip:?}"
+    );
+    assert!(
+        (points[0].0 - (points[1].0 - step)).abs() < 1e-6,
+        "{points:?}"
+    );
+    // A sits at 10, above B at 2.
+    assert!(points[0].1 < points[1].1, "{points:?}");
+}
+
+#[test]
+fn a_null_before_min_starts_the_line_inside_the_window() {
+    for span in ["false", "true"] {
+        let spec = window_line(
+            &format!(r#"{{"data":[10,null,2,8,3],"spanGaps":{span}}}"#),
+            r#"{"min":"C","offset":true}"#,
+        );
+        let found = lines(&spec);
+        let LineShape::Points(points) = &found[0].1 else {
+            panic!("{found:?}")
+        };
+        assert_eq!(points.len(), 3, "spanGaps {span}: {points:?}");
+    }
+}
+
+#[test]
+fn a_curve_bends_with_the_neighbors_past_both_ends() {
+    // `_updateBezierControlPoints` sees every point: the curve starts at A and its last
+    // segment, into D, already bends toward E.
+    let x = r#"{"min":"B","max":"D","offset":true}"#;
+    let path = |data: &str| {
+        let spec = window_line(&format!(r#"{{"data":{data},"tension":0.4}}"#), x);
+        match lines(&spec).remove(0).1 {
+            LineShape::Path(d) => d,
+            other => panic!("{other:?}"),
+        }
+    };
+    let curve = path("[10,2,8,3,12]");
+    let segments = curve.matches('C').count();
+    assert_eq!(segments, 3, "A→B, B→C, C→D: {curve}");
+    // Only E differs, so only the control point into D moves.
+    let flat = path("[10,2,8,3,3]");
+    assert_ne!(curve, flat);
+    // Everything up to the last segment (A→B and B→C) stays the same.
+    let head = |d: &str| d[..d.rfind('C').unwrap()].to_string();
+    assert_eq!(head(&curve), head(&flat));
+}
+
+#[test]
+fn a_filled_curve_keeps_the_window_shape() {
+    // The fill stays between B and D; its curve does not see the neighbors yet, so the
+    // line keeps the same window-only shape to stay on the fill's edge.
+    let spec = window_line(
+        r#"{"data":[10,2,8,3,12],"tension":0.4,"fill":true}"#,
+        r#"{"min":"B","max":"D","offset":true}"#,
+    );
+    let found = lines(&spec);
+    let LineShape::Path(d) = &found[0].1 else {
+        panic!("{found:?}")
+    };
+    assert_eq!(d.matches('C').count(), 2, "{d}");
+}
+
+#[test]
+fn a_category_without_a_datum_neither_starts_nor_breaks_the_line() {
+    // Object data that skips a category has no Chart.js point there. With `min` "D" the
+    // curve comes in from C, and C's other neighbor is A (B has no point), so A's value
+    // still shapes the segment into D.
+    let x = r#"{"min":"D","offset":true}"#;
+    let path = |a: u32| {
+        let data = format!(
+            r#"[{{"x":"A","y":{a}}},{{"x":"C","y":2}},{{"x":"D","y":8}},{{"x":"E","y":3}}]"#
+        );
+        let spec = window_line(&format!(r#"{{"data":{data},"tension":0.4}}"#), x);
+        match lines(&spec).remove(0).1 {
+            LineShape::Path(d) => d,
+            other => panic!("{other:?}"),
+        }
+    };
+    let curve = path(12);
+    assert_eq!(curve.matches('C').count(), 2, "C→D, D→E: {curve}");
+    assert_ne!(curve, path(1), "A bends the segment out of C");
+
+    // A window that starts on a category without a datum still takes the line in from
+    // the last point before it: A → C → D with `min` "B".
+    let spec = window_line(
+        r#"{"data":[{"x":"A","y":10},{"x":"C","y":2},{"x":"D","y":8}]}"#,
+        r#"{"min":"B","offset":true}"#,
+    );
+    let found = lines(&spec);
+    let LineShape::Points(points) = &found[0].1 else {
+        panic!("{found:?}")
+    };
+    assert_eq!(points.len(), 3, "A, C, D: {points:?}");
+}

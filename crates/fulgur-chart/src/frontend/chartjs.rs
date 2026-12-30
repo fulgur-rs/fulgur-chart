@@ -1074,6 +1074,7 @@ fn parse_dataset_line_style(
         cap: parse_border_cap_style(ds, &prefix, strict)?,
         join: parse_border_join_style(ds, &prefix, strict)?,
         clip: None,
+        window_context: None,
     })
 }
 
@@ -2539,9 +2540,34 @@ fn apply_category_window(
     if lo == 0 && hi == last {
         return 0;
     }
+    let labelled = categories.len();
     categories.truncate(hi + 1);
     categories.drain(..lo);
     for s in series.iter_mut() {
+        // A line keeps the values past the window: Chart.js draws it on from the last point
+        // before `min` and shapes its curve with the neighbors past both ends. Values past
+        // the labels have no index (`parse` gives null) and take no part.
+        if s.points.is_empty()
+            && let Some(style) = s.line_style.as_mut()
+        {
+            let end = s.values.len().min(labelled);
+            let absent = |range: std::ops::Range<usize>| -> Vec<bool> {
+                if style.absent_categories.is_empty() {
+                    return Vec::new();
+                }
+                range
+                    .map(|i| style.absent_categories.get(i).copied().unwrap_or(false))
+                    .collect()
+            };
+            let before_absent = absent(0..lo.min(end));
+            let after_absent = absent((hi + 1).min(end)..end);
+            style.window_context = Some(Box::new(crate::ir::CategoryWindowContext {
+                before: s.values[..lo.min(end)].to_vec(),
+                after: s.values.get(hi + 1..end).unwrap_or_default().to_vec(),
+                before_absent,
+                after_absent,
+            }));
+        }
         s.values = window(&s.values, lo, hi);
         // A value past the labels has index `null`, which `getMinMax` skips below a
         // user `min` above the first label (`otherMin > null`).
@@ -5095,6 +5121,7 @@ fn parse_chart(
                             cap: Default::default(),
                             join: Default::default(),
                             clip: None,
+                            window_context: None,
                         })
                     }),
                 )
