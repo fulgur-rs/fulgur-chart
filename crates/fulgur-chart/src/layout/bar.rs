@@ -1887,7 +1887,13 @@ fn build_horizontal_with_geometry_using_temporal_values(
             Vec::new(),
         )
     } else if is_log {
-        crate::scale::log_axis_ticks(dmin, dmax, spec.x_axis.min, spec.x_axis.max)
+        crate::scale::log_axis_ticks_oriented(
+            dmin,
+            dmax,
+            spec.x_axis.min,
+            spec.x_axis.max,
+            spec.x_axis.ticks.reverse,
+        )
     } else {
         (
             super::common::span_ungraced_range(

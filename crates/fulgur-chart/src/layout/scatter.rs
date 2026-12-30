@@ -443,8 +443,13 @@ fn axis_ticks(
         );
     }
     if axis.scale_kind == ScaleKind::Logarithmic {
-        let (ticks, minor_ticks) =
-            crate::scale::log_axis_ticks(data_min, data_max, axis.min, axis.max);
+        let (ticks, minor_ticks) = crate::scale::log_axis_ticks_oriented(
+            data_min,
+            data_max,
+            axis.min,
+            axis.max,
+            axis.ticks.reverse,
+        );
         (ticks, minor_ticks, Vec::new())
     } else if super::common::is_temporal_scale(axis) {
         let temporal_ticks = super::common::temporal_axis_ticks(

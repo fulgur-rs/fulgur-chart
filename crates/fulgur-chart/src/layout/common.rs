@@ -1340,7 +1340,7 @@ fn extra_value_axis_ticks(
 ) -> (NiceTicks, Vec<f64>) {
     let (lo, hi) = value_domain_on(spec, axis, index);
     if axis.scale_kind == ScaleKind::Logarithmic {
-        crate::scale::log_axis_ticks(lo, hi, axis.min, axis.max)
+        crate::scale::log_axis_ticks_oriented(lo, hi, axis.min, axis.max, axis.ticks.reverse)
     } else {
         let ticks = crate::scale::configured_ticks(lo, hi, &axis.ticks, axis.min, axis.max);
         let ticks = span_ungraced_range(apply_hard_axis_bounds(ticks, axis), axis, |plain| {
@@ -2659,7 +2659,13 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
             Vec::new(),
         )
     } else if is_log {
-        crate::scale::log_axis_ticks(domain_min, domain_max, spec.y_axis.min, spec.y_axis.max)
+        crate::scale::log_axis_ticks_oriented(
+            domain_min,
+            domain_max,
+            spec.y_axis.min,
+            spec.y_axis.max,
+            spec.y_axis.ticks.reverse,
+        )
     } else {
         (
             crate::scale::configured_ticks(

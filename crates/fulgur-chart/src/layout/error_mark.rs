@@ -378,8 +378,13 @@ fn axis_domain_for_positions(
                         .fold(f64::NEG_INFINITY, f64::max),
                     false,
                 );
-                let (ticks, _) =
-                    crate::scale::log_axis_ticks(min, max, axis_spec.min, axis_spec.max);
+                let (ticks, _) = crate::scale::log_axis_ticks_oriented(
+                    min,
+                    max,
+                    axis_spec.min,
+                    axis_spec.max,
+                    axis_spec.ticks.reverse,
+                );
                 (ticks, ErrorAxisKind::Logarithmic)
             } else {
                 let (min, max) =

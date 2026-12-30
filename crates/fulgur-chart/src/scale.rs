@@ -866,12 +866,25 @@ pub(crate) fn chartjs_log_label_delta(ticks: &[f64]) -> f64 {
 /// Log axis ticks the Chart.js way: `ticks` hold the generated ticks that show a label,
 /// the returned minor ticks the ones whose label the logarithmic formatter blanks (they
 /// keep their grid line and tick mark). `min` / `max` widen to the first and last tick
-/// (`bounds: 'ticks'`), and `step` carries the formatter's delta.
+/// (`bounds: 'ticks'`), and `step` carries the size of the formatter's delta.
+#[cfg(test)]
 pub(crate) fn log_axis_ticks(
     domain_min: f64,
     domain_max: f64,
     user_min: Option<f64>,
     user_max: Option<f64>,
+) -> (NiceTicks, Vec<f64>) {
+    log_axis_ticks_oriented(domain_min, domain_max, user_min, user_max, false)
+}
+
+/// [`log_axis_ticks`] on an axis that may be reversed: Chart.js reverses the ticks in
+/// `buildTicks`, before the formatter picks labels (the last fifth) and its delta.
+pub(crate) fn log_axis_ticks_oriented(
+    domain_min: f64,
+    domain_max: f64,
+    user_min: Option<f64>,
+    user_max: Option<f64>,
+    reverse: bool,
 ) -> (NiceTicks, Vec<f64>) {
     // Chart.js builds the ticks twice: layout calls `update()` again with the data limits
     // cached, so the second `generateTicks` walks the bounds the first pass widened to its
@@ -907,6 +920,10 @@ pub(crate) fn log_axis_ticks(
             log.minor,
         );
     }
+    let mut generated = generated;
+    if reverse {
+        generated.reverse();
+    }
     let values: Vec<f64> = generated.iter().map(|tick| tick.value).collect();
     let (mut labeled, mut blank) = (Vec::new(), Vec::new());
     for (index, tick) in generated.iter().enumerate() {
@@ -916,13 +933,17 @@ pub(crate) fn log_axis_ticks(
             blank.push(tick.value);
         }
     }
+    if reverse {
+        labeled.reverse();
+        blank.reverse();
+    }
     let first = values.iter().copied().fold(f64::INFINITY, f64::min);
     let last = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     (
         NiceTicks {
             min: domain_min.min(first),
             max: domain_max.max(last),
-            step: chartjs_log_label_delta(&values),
+            step: chartjs_log_label_delta(&values).abs(),
             ticks: labeled,
         },
         blank,
@@ -2507,6 +2528,19 @@ mod tests {
         assert!(chartjs_log_ticks(1e307, 1.7e308, None, None).is_empty());
         let (ticks, _) = log_axis_ticks(1e307, 1.7e308, None, None);
         assert!(ticks.max.is_finite() && ticks.ticks.iter().all(|t| t.is_finite()));
+    }
+
+    #[test]
+    fn reversed_log_axis_labels_follow_the_reversed_tick_order() {
+        // Chart.js 4.6.2 reverses the ticks before formatting: on a reversed 0.001..700 axis
+        // the last fifth is the smallest ticks (0.007, 0.004 labeled) and the delta comes
+        // from the top (|200 - 300| = 100), so labels have no decimals forced by 0.001.
+        let (ticks, blank) = log_axis_ticks_oriented(0.001, 700.0, None, None, true);
+        assert!(ticks.ticks.contains(&0.004) && ticks.ticks.contains(&0.007));
+        assert!(!ticks.ticks.contains(&700.0) && blank.contains(&700.0));
+        assert_eq!(ticks.step, 100.0);
+        let (plain, _) = log_axis_ticks(0.001, 700.0, None, None);
+        assert_eq!(plain.step, 0.001);
     }
 
     #[test]
