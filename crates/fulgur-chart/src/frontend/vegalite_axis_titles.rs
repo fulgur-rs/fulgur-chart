@@ -395,7 +395,12 @@ mod tests {
     use serde_json::json;
 
     fn from_unit(value: &Value, strict: bool) -> Result<AxisTitles, String> {
-        AxisTitles::from_unit(value, &ColorTimeKeys::default(), strict)
+        // As if the bins of `v` were derived.
+        let keys = ColorTimeKeys {
+            binned_fields: ["v (binned)".to_owned()].into(),
+            ..ColorTimeKeys::default()
+        };
+        AxisTitles::from_unit(value, &keys, strict)
     }
 
     fn titles(encoding: Value) -> [Option<String>; 2] {
