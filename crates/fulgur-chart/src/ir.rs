@@ -806,6 +806,12 @@ pub struct Series {
     /// and [`Series::point_stroke_at`] add this to the value index. Dataset-level colors
     /// (`fill_at(0)`: lines, areas, legend swatches) are unaffected.
     pub color_index_offset: usize,
+    /// Chart.js values this dataset holds past the labels it saw when it was parsed. Such a
+    /// value parses with no category (`x: null`): it is not drawn, but it still counts in
+    /// the value scale's range. Filled only where `values` hides them as NaN (charts whose
+    /// scatter / bubble datasets append labels); elsewhere they are `values` past the
+    /// categories. Read them through [`Series::values_past_labels`].
+    pub past_label_values: Vec<f64>,
     /// chartjs-plugin-datalabels options resolved for this dataset; `None` draws no labels.
     /// Boxed so the rarely used options do not enlarge every series.
     pub data_label: Option<Box<DataLabelStyle>>,
@@ -939,6 +945,16 @@ impl Series {
     /// How many values the series should have on an axis of `category_count` categories.
     pub fn expected_values(&self, category_count: usize) -> usize {
         self.row_categories().map_or(category_count, <[usize]>::len)
+    }
+
+    /// The values with no category, in data order: [`Series::past_label_values`] when the
+    /// frontend kept them apart, else `values` past the `categories`.
+    pub fn values_past_labels(&self, categories: usize) -> &[f64] {
+        if self.past_label_values.is_empty() {
+            self.values.get(categories..).unwrap_or(&[])
+        } else {
+            &self.past_label_values
+        }
     }
 
     /// The values of one category, in drawing order.
@@ -4088,6 +4104,7 @@ mod tests {
             value_axis: 0,
             index_scale: 0,
             color_index_offset: 0,
+            past_label_values: Vec::new(),
             data_label: None,
             bar_starts: None,
             financial: None,
@@ -4125,6 +4142,7 @@ mod tests {
             value_axis: 0,
             index_scale: 0,
             color_index_offset: 0,
+            past_label_values: Vec::new(),
             data_label: None,
             bar_starts: None,
             financial: None,
@@ -4177,6 +4195,7 @@ mod tests {
             value_axis: 0,
             index_scale: 0,
             color_index_offset: 0,
+            past_label_values: Vec::new(),
             data_label: None,
             bar_starts: None,
             financial: None,

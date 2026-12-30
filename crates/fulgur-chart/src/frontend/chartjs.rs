@@ -2515,6 +2515,7 @@ fn apply_category_window(
         categories.clear();
         for s in series.iter_mut() {
             s.values.clear();
+            s.past_label_values.clear();
             s.bar_starts = None;
             s.points.clear();
             s.violin_samples.clear();
@@ -2535,6 +2536,11 @@ fn apply_category_window(
     categories.drain(..lo);
     for s in series.iter_mut() {
         s.values = window(&s.values, lo, hi);
+        // A value past the labels has index `null`, which `getMinMax` skips below a
+        // user `min` above the first label (`otherMin > null`).
+        if lo > 0 {
+            s.past_label_values.clear();
+        }
         if let Some(starts) = s.bar_starts.as_mut() {
             **starts = window(starts, lo, hi);
         }
@@ -5657,6 +5663,7 @@ fn parse_chart(
                 }
                 // 点ベースは点データ、boxplot はボックスデータ、それ以外は数値配列を採る。`data` は一度だけ消費する。
                 let mut bar_starts = objects.as_ref().and_then(|objects| objects.starts.clone());
+                let mut past_label_values = Vec::new();
                 let (values, points, box_points, violin_samples) = if let Some(objects) = &objects {
                     (objects.values.clone(), vec![], vec![], vec![])
                 } else if let Some(xs) = &category_xs {
@@ -5682,9 +5689,10 @@ fn parse_chart(
                         i,
                     )?;
                     if has_category_points || has_object_data {
-                        // A value past the labels this dataset saw has no category.
+                        // A value past the labels this dataset saw has no category: it is
+                        // not drawn, but still counts in the value scale's range.
                         for value in values.iter_mut().skip(labels_at_parse[i]) {
-                            *value = f64::NAN;
+                            past_label_values.push(std::mem::replace(value, f64::NAN));
                         }
                     }
                     bar_starts = starts;
@@ -5896,6 +5904,7 @@ fn parse_chart(
                         .unwrap_or(0),
                     index_scale: index_scales.dataset_slots.get(i).copied().unwrap_or(0),
                     color_index_offset,
+                    past_label_values,
                     data_label,
                     bar_starts: bar_starts
                         .filter(|starts| starts.iter().any(|start| !start.is_nan()))
@@ -8276,6 +8285,7 @@ fn parse_treemap(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         value_axis: 0,
         index_scale: 0,
         color_index_offset: 0,
+        past_label_values: Vec::new(),
         data_label: None,
         bar_starts: None,
         financial: None,
@@ -8779,6 +8789,7 @@ fn parse_matrix(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
             value_axis: 0,
             index_scale: 0,
             color_index_offset: 0,
+            past_label_values: Vec::new(),
             data_label: None,
             bar_starts: None,
             financial: None,
@@ -9184,6 +9195,7 @@ fn parse_sankey(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         value_axis: 0,
         index_scale: 0,
         color_index_offset: 0,
+        past_label_values: Vec::new(),
         data_label: None,
         bar_starts: None,
         financial: None,
@@ -9450,6 +9462,7 @@ fn parse_gauge(input: ChartJsInput<'_>, radial: bool) -> Result<ChartSpec, Strin
         value_axis: 0,
         index_scale: 0,
         color_index_offset: 0,
+        past_label_values: Vec::new(),
         data_label: None,
         bar_starts: None,
         financial: None,
@@ -9741,6 +9754,7 @@ fn parse_wordcloud(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
             value_axis: 0,
             index_scale: 0,
             color_index_offset: 0,
+            past_label_values: Vec::new(),
             data_label: None,
             bar_starts: None,
             financial: None,

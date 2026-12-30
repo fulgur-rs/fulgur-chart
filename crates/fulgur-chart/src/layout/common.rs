@@ -1569,6 +1569,24 @@ pub(crate) fn value_domain_on(spec: &ChartSpec, axis: &AxisSpec, value_axis: usi
                 }
             }
         }
+        // Values past the labels parse with `x: null`, so Chart.js stacks them all under the
+        // one key "null": each stacks on the earlier datasets' last such value.
+        earlier.iter_mut().for_each(Vec::clear);
+        for (series_index, ser) in spec.series.iter().enumerate() {
+            if ser.value_axis != value_axis {
+                continue;
+            }
+            let group = series_groups[series_index];
+            let past = ser.values_past_labels(spec.categories.len());
+            for &v in past.iter().filter(|v| v.is_finite()) {
+                let stacked = crate::layout::mixed::apply_stack(v, &earlier[group]) + v;
+                data_min = data_min.min(stacked);
+                data_max = data_max.max(stacked);
+            }
+            if let Some(&last) = past.last().filter(|v| v.is_finite()) {
+                earlier[group].push(last);
+            }
+        }
     } else if axis_stacks
         && matches!(
             spec.kind,
@@ -1650,6 +1668,11 @@ pub(crate) fn value_domain_on(spec: &ChartSpec, axis: &AxisSpec, value_axis: usi
                         data_max = v;
                     }
                 }
+            }
+            // Chart.js values past the labels a dataset saw are hidden but still count.
+            for &v in s.past_label_values.iter().filter(|v| v.is_finite()) {
+                data_min = data_min.min(v);
+                data_max = data_max.max(v);
             }
         }
     }
@@ -6734,6 +6757,7 @@ mod tests {
                 value_axis: 0,
                 index_scale: 0,
                 color_index_offset: 0,
+                past_label_values: Vec::new(),
                 data_label: None,
                 bar_starts: None,
                 financial: None,
@@ -7381,6 +7405,7 @@ mod tests {
                 value_axis: 0,
                 index_scale: 0,
                 color_index_offset: 0,
+                past_label_values: Vec::new(),
                 data_label: None,
                 bar_starts: None,
                 financial: None,
@@ -7412,6 +7437,7 @@ mod tests {
                 value_axis: 0,
                 index_scale: 0,
                 color_index_offset: 0,
+                past_label_values: Vec::new(),
                 data_label: None,
                 bar_starts: None,
                 financial: None,
@@ -7443,6 +7469,7 @@ mod tests {
                 value_axis: 0,
                 index_scale: 0,
                 color_index_offset: 0,
+                past_label_values: Vec::new(),
                 data_label: None,
                 bar_starts: None,
                 financial: None,
