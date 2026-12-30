@@ -696,6 +696,11 @@ fn validate_vega_facet(
                 attribute_bytes =
                     attribute_bytes.saturating_add(crate::svg::xml_escape_attr_len(value));
             }
+            let ellipsis_bytes = if text.limit > 0.0 {
+                crate::layout::vega_text::DEFAULT_ELLIPSIS.len()
+            } else {
+                0
+            };
             for content in &text.texts {
                 if content.len() > limits.max_label_bytes {
                     return Err(format!(
@@ -706,7 +711,7 @@ fn validate_vega_facet(
                 }
                 budget.text_bytes = budget
                     .text_bytes
-                    .saturating_add(content.len().saturating_mul(draws));
+                    .saturating_add((content.len() + ellipsis_bytes).saturating_mul(draws));
             }
             let lines = text.texts.len().saturating_mul(draws);
             budget.lines = budget.lines.saturating_add(lines);

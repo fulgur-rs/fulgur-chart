@@ -1425,9 +1425,13 @@ fn drawn_records(
         let field = ScaledField { name, is_date };
         let extreme = |key: &str| aggregate?.get(key)?.as_str();
         match (extreme("argmax"), extreme("argmin")) {
-            (Some(by), _) => summaries.push((field, Some((by, Ordering::Greater)))),
-            (_, Some(by)) => summaries.push((field, Some((by, Ordering::Less)))),
-            _ if aggregate.is_some() => summaries.push((field, None)),
+            (Some(by), _) => summaries.push((field, Summary::Extreme(by, Ordering::Greater))),
+            (_, Some(by)) => summaries.push((field, Summary::Extreme(by, Ordering::Less))),
+            _ if aggregate.is_some() => {
+                // Vega's sample statistics have no value for a single record.
+                let is_sample = matches!(operation, Some("stdev" | "variance" | "stderr"));
+                summaries.push((field, Summary::Values(if is_sample { 2 } else { 1 })));
+            }
             _ => fields.push(field),
         }
     }
@@ -1435,39 +1439,52 @@ fn drawn_records(
         .iter()
         .map(|record| fields.iter().all(|field| field.has_value(record)))
         .collect();
-    if let [(summary, None)] = &summaries[..] {
+    if let [(summary, Summary::Values(1))] = &summaries[..] {
         for (is_drawn, record) in is_drawn.iter_mut().zip(records) {
             *is_drawn &= summary.has_value(record);
         }
     } else if !summaries.is_empty() {
         // The summaries of one mark can come from different records.
         let marks = marks_of(&encoding, records, parts()?);
-        for (field, extreme) in &summaries {
-            // The record that each mark takes its value from.
-            let mut sources: HashMap<usize, &Map<String, Value>> = HashMap::new();
+        for (field, summary) in &summaries {
+            // How many records with a value each mark has. `argmin` and `argmax` have one: the
+            // record that they take the value from.
+            let mut known: HashMap<usize, (usize, &Map<String, Value>)> = HashMap::new();
             for (mark, record) in marks.iter().zip(records) {
-                let is_candidate = match extreme {
-                    Some((by, _)) => record.get(*by).is_some_and(|value| !value.is_null()),
-                    None => field.has_value(record),
+                let is_known = match summary {
+                    Summary::Values(_) => field.has_value(record),
+                    Summary::Extreme(by, _) => record.get(*by).is_some_and(|by| !by.is_null()),
                 };
-                if !is_candidate {
+                if !is_known {
                     continue;
                 }
-                let source = sources.entry(*mark).or_insert(record);
-                if let Some((by, wanted)) = extreme
+                let (count, source) = known.entry(*mark).or_insert((0, record));
+                *count += 1;
+                if let Summary::Extreme(by, wanted) = summary
                     && compare_values(&record[*by], &source[*by]) == Some(*wanted)
                 {
                     *source = record;
                 }
             }
             for (is_drawn, mark) in is_drawn.iter_mut().zip(&marks) {
-                *is_drawn &= sources
+                *is_drawn &= known
                     .get(mark)
-                    .is_some_and(|source| field.has_value(source));
+                    .is_some_and(|(count, source)| match summary {
+                        Summary::Values(needed) => count >= needed,
+                        Summary::Extreme(..) => field.has_value(source),
+                    });
             }
         }
     }
     Ok(is_drawn)
+}
+
+/// Where an aggregate takes its value from.
+enum Summary<'a> {
+    /// At least this many records with a value.
+    Values(usize),
+    /// The record with the least or greatest value of another field.
+    Extreme(&'a str, Ordering),
 }
 
 /// A field on a continuous scale.
