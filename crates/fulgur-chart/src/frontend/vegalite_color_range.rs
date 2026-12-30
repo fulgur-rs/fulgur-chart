@@ -571,10 +571,9 @@ impl ColorRange {
 
     /// Whether views with `ranges` give the scale that they share one middle at most.
     pub(in crate::frontend) fn check_shared(ranges: &[Self]) -> Result<(), String> {
-        let sets = |pick: fn(&Domain) -> Option<f64>| {
-            ranges.iter().any(|range| pick(&range.domain).is_some())
-        };
-        if sets(|domain| domain.mid) && sets(|domain| domain.between) {
+        // Different domains are joined without their middle.
+        let domain = Self::shared(ranges).map(|range| range.domain);
+        if domain.is_some_and(|domain| domain.mid.is_some() && domain.between.is_some()) {
             return Err(
                 "encoding.color.scale.domainMid with a scale.domain of three numbers in another \
                  view is not supported yet"
