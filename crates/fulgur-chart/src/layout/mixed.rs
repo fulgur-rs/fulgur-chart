@@ -475,7 +475,7 @@ fn stacked_value_ranges(
 /// Where Chart.js `applyStack` starts `value`: the running sum begins at `value` and takes
 /// each earlier finite value while the sum is zero or has that value's sign. So positive
 /// and negative values stack apart, and a zero follows the order of the earlier values.
-pub(super) fn apply_stack(value: f64, earlier: &[f64]) -> f64 {
+pub(crate) fn apply_stack(value: f64, earlier: &[f64]) -> f64 {
     let sum = earlier.iter().fold(value, |mut sum, &other| {
         push_stack(&mut sum, other);
         sum

@@ -638,21 +638,29 @@ fn stack_offsets(spec: &ChartSpec) -> Vec<Vec<(f64, f64)>> {
     // Path rows of an IR without categories still need a slot to stack in.
     let mut pos_running = vec![vec![0.0_f64; n.max(1)]; group_count];
     let mut neg_running = vec![vec![0.0_f64; n.max(1)]; group_count];
+    // Sign of the first non-zero value stacked so far: a Chart.js zero (`applyStack`) sits
+    // on the running total of that sign, not on the positive one.
+    let mut first_sign = vec![vec![0.0_f64; n.max(1)]; group_count];
     spec.series
         .iter()
         .enumerate()
         .map(|(series_index, ser)| {
             let stack_group = stack_groups[series_index];
+            let chartjs = spec.value_axis(ser.value_axis).ticks.vega.is_none();
             (0..ser.expected_values(n))
                 .map(|i| {
                     // Records of one category stack on each other too.
                     let category = ser.category_of(i).min(n.saturating_sub(1));
-                    let v = ser
-                        .values
-                        .get(i)
-                        .copied()
-                        .filter(|v| v.is_finite())
-                        .unwrap_or(0.0);
+                    let value = ser.values.get(i).copied().filter(|v| v.is_finite());
+                    let v = value.unwrap_or(0.0);
+                    let sign = &mut first_sign[stack_group][category];
+                    if *sign == 0.0 && v != 0.0 {
+                        *sign = v.signum();
+                    }
+                    if chartjs && value == Some(0.0) && *sign < 0.0 {
+                        let near = neg_running[stack_group][category];
+                        return (near, near);
+                    }
                     let running = if v >= 0.0 {
                         &mut pos_running[stack_group][category]
                     } else {
