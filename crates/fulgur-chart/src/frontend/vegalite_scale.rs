@@ -36,6 +36,16 @@ pub(super) struct PositionScales {
     y: Option<PositionScale>,
 }
 
+impl PositionScales {
+    /// Whether a scale takes a bound from the data without extending it to zero.
+    pub(super) fn fit_nonzero_data(&self) -> bool {
+        [self.x, self.y]
+            .into_iter()
+            .flatten()
+            .any(|scale| scale.zero == Some(false) && (scale.min.is_none() || scale.max.is_none()))
+    }
+}
+
 /// Take `encoding.x.scale` / `encoding.y.scale` out of a unit spec whose mark this
 /// module handles. Specs with other marks, or ranged (x2 / y2) specs, are left alone.
 pub(super) fn take_position_scales(value: &mut Value) -> Result<PositionScales, String> {

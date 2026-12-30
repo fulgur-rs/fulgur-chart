@@ -81,6 +81,8 @@ pub(super) struct VegaUnitScaleOverrides {
     pub(super) opacity_numeric_domain: Option<(f64, f64)>,
     /// The default colors of the unit's color field.
     pub(super) color_range: ColorRange,
+    /// Whether a bar without a record is a zero, which its value scale then covers.
+    pub(super) absent_bars_are_zero: bool,
 }
 
 impl VegaUnitScaleOverrides {
@@ -4360,6 +4362,7 @@ mod tests {
             }
         });
         let overrides = VegaUnitScaleOverrides {
+            absent_bars_are_zero: false,
             color_categories: Some(vec!["red".into(), "blue".into()]),
             color_numeric_domain: None,
             size_numeric_domain: Some((0.0, 10.0)),
@@ -4442,6 +4445,7 @@ mod tests {
             }
         });
         let overrides = VegaUnitScaleOverrides {
+            absent_bars_are_zero: false,
             color_categories: None,
             color_numeric_domain: Some((0.0, 20.0)),
             size_numeric_domain: None,
