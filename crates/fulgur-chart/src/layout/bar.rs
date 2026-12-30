@@ -798,15 +798,22 @@ pub(crate) fn min_bar_length_pixels(
     (base, head, Some((base, base + direction * minimum)))
 }
 
+/// The `minBarLength` that applies to a bar spanning `start..end`: none when the bar lies
+/// wholly outside the scale, or when it is already at least that long before the plot clips
+/// it (Chart.js `_calculateBarValuePixels` measures `head - base` from the unclipped pixels,
+/// so a long bar whose visible part is short keeps its natural length).
 pub(crate) fn min_bar_length_for_visible_interval(
     minimum: Option<f64>,
     start: f64,
     end: f64,
     ticks: &crate::scale::NiceTicks,
+    scale: &crate::scale::ValueScale,
 ) -> Option<f64> {
-    super::common::axis_interval_intersects_range(start, end, ticks)
+    let unclipped = (scale.map(end) - scale.map(start)).abs();
+    super::common::axis_interval_intersects_range(start.min(end), start.max(end), ticks)
         .then_some(minimum)
         .flatten()
+        .filter(|&minimum| !(unclipped.is_finite() && unclipped >= minimum))
 }
 
 /// Where Chart.js `_calculateBarValuePixels` puts a floating bar's `[start, end]` value
@@ -857,12 +864,7 @@ pub(crate) fn span_bar_pixels_with_visual(
     } else {
         min_bar_direction(length, scale, ticks, horizontal) * length.signum()
     };
-    // Chart.js measures the bar before the plot clips it, so a long bar whose visible tip
-    // is short keeps its natural length.
-    let unclipped = (scale.map(end) - scale.map(start)).abs();
-    let minimum =
-        min_bar_length_for_visible_interval(minimum, start.min(end), start.max(end), ticks)
-            .filter(|&minimum| !(unclipped.is_finite() && unclipped >= minimum));
+    let minimum = min_bar_length_for_visible_interval(minimum, start, end, ticks, scale);
     // `enforce_min_bar_length` centres a zero value and grows any other value along
     // `direction` times its sign, so a positive stand-in keeps `direction` as it is.
     min_bar_length_pixels(
@@ -1209,6 +1211,7 @@ pub(crate) fn for_each_vertical_bar_box(
                                 visible_start,
                                 visible_end,
                                 &frame.ticks,
+                                &frame.ys,
                             ),
                             positive_direction: value_pixel_direction(
                                 &frame.ys,
@@ -1325,6 +1328,7 @@ pub(crate) fn for_each_vertical_bar_box(
                         0.0,
                         v,
                         &frame.ticks,
+                        &frame.ys,
                     ),
                     min_bar_direction(v, &frame.ys, &frame.ticks, false),
                     frame.plot_top,
@@ -2815,6 +2819,7 @@ fn lay_out_horizontal(
                                 visible_start,
                                 visible_end,
                                 ticks,
+                                xs,
                             ),
                             positive_direction: value_pixel_direction(xs, ticks, 1.0),
                             zero_direction: if ticks.min >= 0.0 { 1.0 } else { -1.0 },
@@ -2958,6 +2963,7 @@ fn lay_out_horizontal(
                             0.0,
                             v,
                             ticks,
+                            xs,
                         ),
                         min_bar_direction(v, xs, ticks, true),
                         plot_left,
@@ -3056,6 +3062,7 @@ fn lay_out_horizontal(
                             0.0,
                             v,
                             ticks,
+                            xs,
                         ),
                         min_bar_direction(v, xs, ticks, true),
                         plot_left,
@@ -4447,7 +4454,12 @@ mod geom_tests {
             let boxes = boxes_for(json);
             assert_eq!(boxes.len(), 2);
             assert_eq!(boxes[0].h, 0.0, "fully out-of-range value: {boxes:?}");
-            assert_eq!(boxes[1].h, 20.0, "boundary-intersecting value: {boxes:?}");
+            // Chart.js measures 0..11 before clipping at 10, so the bar is long enough
+            // and keeps its visible 10..11 part.
+            assert!(
+                boxes[1].h > 0.0 && boxes[1].h < 20.0,
+                "boundary-intersecting value: {boxes:?}"
+            );
         };
 
         assert_heights(
@@ -4474,10 +4486,10 @@ mod geom_tests {
         );
 
         assert_eq!(boxes.len(), 2);
-        assert!(
-            boxes.iter().all(|bar| (bar.h - 20.0).abs() < 1e-9),
-            "{boxes:?}"
-        );
+        // Chart.js 4.6.2: the first bar measures 0..11 unclipped and is not enlarged; the
+        // second (11..12) is.
+        assert!(boxes[0].h > 0.0 && boxes[0].h < 20.0, "{boxes:?}");
+        assert!((boxes[1].h - 20.0).abs() < 1e-9, "{boxes:?}");
     }
 
     #[test]
@@ -4783,7 +4795,11 @@ mod geom_tests {
                 .collect();
             assert_eq!(widths.len(), 2);
             assert_eq!(widths[0], 0.0, "fully out-of-range value: {widths:?}");
-            assert_eq!(widths[1], 20.0, "boundary-intersecting value: {widths:?}");
+            // Measured unclipped (0..11) the bar is long enough: no minimum.
+            assert!(
+                widths[1] > 0.0 && widths[1] < 20.0,
+                "boundary-intersecting value: {widths:?}"
+            );
         };
 
         assert_widths(
@@ -4822,7 +4838,11 @@ mod geom_tests {
             })
             .collect();
 
-        assert_eq!(widths, [20.0, 20.0]);
+        // Painted last to first: the second bar (11..12) is enlarged, the first (0..11
+        // unclipped) is not.
+        assert_eq!(widths.len(), 2);
+        assert_eq!(widths[0], 20.0);
+        assert!(widths[1] > 0.0 && widths[1] < 20.0, "{widths:?}");
     }
 
     #[test]

@@ -519,6 +519,7 @@ fn bar_value_pixels(
         start_v,
         end_v,
         &frame.ticks,
+        &frame.ys,
     );
     super::bar::min_bar_length_pixels(
         start_y,
@@ -662,6 +663,7 @@ fn draw_bar_dataset(
                     start_v,
                     end_v,
                     &frame.ticks,
+                    &frame.ys,
                 ),
                 super::bar::min_bar_direction(v, &frame.ys, &frame.ticks, false),
                 frame.plot_top,
@@ -1724,8 +1726,9 @@ mod tests {
 
     #[test]
     fn horizontal_mixed_lines_use_the_bar_layouts_visual_values() {
-        // A bar clipped at x.min draws shorter than its value even after minBarLength;
-        // the line still stacks on the visual value the bar layout settled.
+        // A bar clipped at x.min (0..100 drawn as 90..100) is long enough before the clip,
+        // so minBarLength leaves it alone (Chart.js 4.6.2) and the line stacks on its raw
+        // value: 200, the right edge.
         let spec = chartjs::parse(
             r#"{"type":"bar","data":{"labels":["a"],"datasets":[
               {"data":[100],"stack":"s","minBarLength":100},
@@ -1738,7 +1741,7 @@ mod tests {
         let scene = build(&spec, &m);
         let (_, layout) = super::super::bar::build_horizontal_with_geometry(&spec, &m);
         let visual = layout.stacked_visual_values[&(0, 0)];
-        assert!(visual != 100.0, "minBarLength applies: {visual}");
+        assert_eq!(visual, 100.0, "minBarLength does not apply");
         let expected = layout
             .value_scale
             .map(common::clip_axis_value(visual + 100.0, &layout.value_ticks));
@@ -2502,7 +2505,10 @@ mod tests {
             })
             .collect();
 
-        assert_eq!(heights, [0.0, 20.0]);
+        // The bar 0..11 is long enough before the plot clips it at 10: no minimum.
+        assert_eq!(heights.len(), 2);
+        assert_eq!(heights[0], 0.0);
+        assert!(heights[1] > 0.0 && heights[1] < 20.0, "{heights:?}");
     }
 
     #[test]
