@@ -394,3 +394,49 @@ fn point_style_width_stretches_the_marker() {
     };
     assert!(has_ellipse(&circle), "an ellipse marker 60 wide");
 }
+
+#[test]
+fn a_dashed_line_dataset_outlines_its_box_with_its_dash_caps_and_joins() {
+    // Chart.js 4.6.2 legend items of a line dataset carry the line element's
+    // `lineDash` / `lineDashOffset` / `lineCap` / `lineJoin` ([5,5], 2, "butt", "round"
+    // here); `drawLegendBox` strokes the box with them.
+    let spec = chartjs::parse(
+        r##"{"type":"line","data":{"labels":["a","b"],"datasets":[
+            {"label":"A","data":[1,2],"borderColor":"#f00","borderDash":[5,5],"borderDashOffset":2,"borderJoinStyle":"round"},
+            {"label":"B","data":[2,1]}]}}"##,
+        true,
+    )
+    .unwrap();
+    let stroke = spec.series[0].legend_stroke.as_ref().unwrap();
+    assert_eq!(stroke.dash, [5.0, 5.0]);
+    assert_eq!(stroke.dash_offset, 2.0);
+    assert_eq!(stroke.cap, fulgur_chart::ir::LineCap::Butt);
+    assert_eq!(stroke.join, fulgur_chart::ir::LineJoin::Round);
+    let solid = spec.series[1].legend_stroke.as_ref().unwrap();
+    assert!(solid.dash.is_empty());
+
+    let m = TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
+    let scene = build_scene(&spec, &m);
+    fn find(items: &[Prim], found: &mut Vec<(Vec<f64>, bool)>, styled: bool) {
+        for item in items {
+            match item {
+                Prim::Group { children, .. } => find(children, found, styled),
+                Prim::StrokeStyle { children, join, .. } => {
+                    find(children, found, *join == fulgur_chart::ir::LineJoin::Round)
+                }
+                Prim::StyledPath { d, dash, .. } if is_box_outline(d) => {
+                    found.push((dash.clone(), styled));
+                }
+                Prim::Path {
+                    d, stroke: Some(_), ..
+                } if is_box_outline(d) => {
+                    found.push((Vec::new(), styled));
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut found = Vec::new();
+    find(&scene.items, &mut found, false);
+    assert_eq!(found, [(vec![5.0, 5.0], true), (Vec::new(), false)]);
+}

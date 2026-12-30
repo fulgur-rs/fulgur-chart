@@ -2118,10 +2118,31 @@ pub struct HiddenLegendEntry {
 }
 
 /// The outline of a Chart.js legend box.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct LegendBoxStroke {
     pub color: Color,
     pub width: f64,
+    /// The dataset's `borderDash` / `borderDashOffset` (Chart.js `lineDash`,
+    /// `lineDashOffset`); empty for a solid outline.
+    pub dash: Vec<f64>,
+    pub dash_offset: f64,
+    /// `borderCapStyle` / `borderJoinStyle` (Chart.js `lineCap`, `lineJoin`).
+    pub cap: LineCap,
+    pub join: LineJoin,
+}
+
+impl LegendBoxStroke {
+    /// A solid outline with butt caps and miter joins.
+    pub fn solid(color: Color, width: f64) -> Self {
+        Self {
+            color,
+            width,
+            dash: Vec::new(),
+            dash_offset: 0.0,
+            cap: LineCap::default(),
+            join: LineJoin::default(),
+        }
+    }
 }
 
 /// Chart.js `labels.textAlign`.
