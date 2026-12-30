@@ -1247,10 +1247,18 @@ fn vega_ticks(
     if count <= 0.0 {
         return empty;
     }
+    let bin_ticks = |step: f64| {
+        let mut ticks = full_step_ticks(min, max, step)?;
+        if let Some((first, last)) = vega.bins {
+            let slack = step * 1e-9;
+            ticks.retain(|tick| (first - slack..=last + slack).contains(tick));
+        }
+        Some(ticks)
+    };
     // `tickCount` and `tickMinStep` thin out the bin boundaries.
     if (vega.count.is_some() || vega.min_step.is_some())
         && let Some(step) = bins.filter(|step| step.is_finite() && *step > 0.0)
-        && let Some(ticks) = full_step_ticks(min, max, step)
+        && let Some(ticks) = bin_ticks(step)
     {
         return NiceTicks {
             step,
@@ -1263,7 +1271,7 @@ fn vega_ticks(
         .step_size
         .filter(|step| step.is_finite() && *step > 0.0)
         .map(|step| step.max(d3_tick_step(max - min, count)))
-        && let Some(ticks) = full_step_ticks(min, max, step)
+        && let Some(ticks) = bin_ticks(step)
     {
         return NiceTicks {
             min,

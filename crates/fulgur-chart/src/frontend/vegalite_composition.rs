@@ -83,8 +83,6 @@ pub(super) struct VegaUnitScaleOverrides {
     pub(super) color_range: ColorRange,
     /// The steps between categories on x and y.
     pub(super) steps: Option<(f64, f64)>,
-    /// Whether a bar without a record is a zero, which its value scale then covers.
-    pub(super) absent_bars_are_zero: bool,
 }
 
 impl VegaUnitScaleOverrides {
@@ -3164,6 +3162,7 @@ struct SharedNumericScale {
     zero: bool,
     nice: bool,
     bin_step: Option<f64>,
+    bins: Option<(f64, f64)>,
 }
 
 /// Merge the default scale properties of the views sharing a numeric scale as Vega-Lite
@@ -3193,6 +3192,7 @@ fn shared_numeric_scale(
                 zero: first.zero,
                 nice: first.nice || scale.nice,
                 bin_step: first.bin_step.or(scale.bin_step),
+                bins: first.bins.or(scale.bins),
             }),
             (first, scale) => first.or(scale),
         };
@@ -3222,6 +3222,7 @@ fn numeric_scale(
         zero: axis.begin_at_zero,
         nice: vega.nice,
         bin_step: axis.ticks.step_size,
+        bins: vega.bins,
     })
 }
 
@@ -3242,6 +3243,9 @@ fn set_numeric_scale(
                 super::vegalite::scale::set_scale(axis, scale.set.clone(), scale.zero, scale.nice)
                     .map_err(|error| format!("{}.encoding.{channel}.scale {error}", leaf.path))?;
                 axis.ticks.step_size = scale.bin_step;
+                if let Some(vega) = axis.ticks.vega.as_mut() {
+                    vega.bins = scale.bins;
+                }
             }
             return Ok(());
         }
@@ -4393,7 +4397,6 @@ mod tests {
             }
         });
         let overrides = VegaUnitScaleOverrides {
-            absent_bars_are_zero: false,
             color_categories: Some(vec!["red".into(), "blue".into()]),
             color_numeric_domain: None,
             size_numeric_domain: Some((0.0, 10.0)),
@@ -4477,7 +4480,6 @@ mod tests {
             }
         });
         let overrides = VegaUnitScaleOverrides {
-            absent_bars_are_zero: false,
             color_categories: None,
             color_numeric_domain: Some((0.0, 20.0)),
             size_numeric_domain: None,

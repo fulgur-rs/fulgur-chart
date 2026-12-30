@@ -319,7 +319,6 @@ fn parse_preprocessed_unit(
     let overrides = super::vegalite_composition::VegaUnitScaleOverrides {
         color_range: legends.color_range(),
         steps: Some(steps),
-        absent_bars_are_zero: scales.fit_nonzero_data(),
         ..Default::default()
     };
     let (mut spec, records) = parse_unit_value_with_overrides(
@@ -1062,7 +1061,6 @@ fn parse_unit_after_aggregate(
                     limits,
                     scale_overrides.color_categories.as_deref(),
                     scale_overrides.size_numeric_domain,
-                    scale_overrides.absent_bars_are_zero,
                 )?;
                 trail_size_domain = size_domain;
                 (
@@ -2942,7 +2940,7 @@ type CategoricalData = (Vec<Series>, Option<(f64, f64)>);
 /// bar/line（カテゴリ系）の系列を組む。
 /// color.field があれば色値ごとに 1 系列、なければ単一系列。
 /// bar の `series.values[k]` は x==categories[k] かつ color が一致するレコードの y 合計。
-/// 該当レコードが無ければ NaN(棒なし)。`absent_bars_are_zero` なら 0。
+/// 該当レコードが無ければ NaN(棒なし)。
 /// line/area/trail は集約せず、レコードごとに 1 頂点とする(`vegalite_path.rs`)。
 #[allow(clippy::too_many_arguments)]
 fn build_categorical(
@@ -2957,7 +2955,6 @@ fn build_categorical(
     limits: &crate::guard::InputLimits,
     color_palette_domain: Option<&[String]>,
     size_domain_override: Option<(f64, f64)>,
-    absent_bars_are_zero: bool,
 ) -> Result<CategoricalData, String> {
     let categories = orders.channel_categories(category_channel(kind), records, x_field.as_deref());
     let is_trail = matches!(kind, ChartKind::Trail);
@@ -3030,7 +3027,6 @@ fn build_categorical(
     let mut size_values = Vec::new();
     // Vega-Lite imputes a zero where a stacked area has no record.
     let fill_absent = matches!(kind, ChartKind::Line { stacked: true, .. });
-    let absent_bar = if absent_bars_are_zero { 0.0 } else { f64::NAN };
 
     for (series_index, group) in group_names.iter().enumerate() {
         let vertices = if is_bar {
@@ -3040,7 +3036,7 @@ fn build_categorical(
                         categorical_sums
                             .get(&(series_index, category_index))
                             .copied()
-                            .unwrap_or(absent_bar)
+                            .unwrap_or(f64::NAN)
                     })
                     .collect(),
                 ..Default::default()

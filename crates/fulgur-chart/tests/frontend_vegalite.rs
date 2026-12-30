@@ -1874,8 +1874,7 @@ fn colors_without_a_record_draw_no_bar() {
             .matches("<rect")
             .count()
     };
-    // `zero: false` keeps a bar of zero length for each of the three absent ones.
-    assert_eq!(rects("") + 3, rects(r#","scale":{"zero":false}"#));
+    assert_eq!(rects(""), rects(r#","scale":{"zero":false}"#));
 }
 
 #[test]
@@ -1886,14 +1885,13 @@ fn normalized_stacks_ignore_colors_without_a_record() {
 }
 
 #[test]
-fn absent_bars_keep_zero_in_a_domain_that_fits_the_data() {
+fn absent_bars_stay_absent_with_a_scale() {
     for scale in [r#"{"zero":false}"#, r#"{"zero":false,"domainMax":9}"#] {
         let spec = sparse_bar(&format!(r#","scale":{scale}"#));
-        assert_eq!(spec.series[1].values, [3.0, 0.0, 2.0], "{scale}");
+        assert_same_values(&spec.series[1].values, &[3.0, f64::NAN, 2.0]);
+        // The stacks keep zero in the domain.
+        assert!(spec.y_axis.ticks.vega.unwrap().from_zero, "{scale}");
     }
-    // A fixed domain does not depend on the bars.
-    let spec = sparse_bar(r#","scale":{"domain":[1,9]}"#);
-    assert_same_values(&spec.series[1].values, &[3.0, f64::NAN, 2.0]);
 }
 
 #[test]

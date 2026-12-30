@@ -587,3 +587,67 @@ fn clipped_bands_keep_the_slope_of_their_edges() {
     // 70 of the 10 units that 100 px show.
     assert_eq!(heights, [700.0]);
 }
+
+#[test]
+fn only_stacked_bars_keep_their_zero() {
+    let labels = |encoding: &str| {
+        y_labels(&format!(
+            r#"{{"width":100,"height":100,"mark":"bar","data":{{"values":[{{"a":"p","g":"u","b":30}},{{"a":"p","g":"v","b":45}},{{"a":"q","g":"u","b":60}},{{"a":"q","g":"v","b":50}}]}},"encoding":{{"x":{{"field":"a","type":"nominal"}},"xOffset":{{"field":"g"}},"color":{{"field":"g","type":"nominal"}},"y":{{"field":"b","type":"quantitative",{encoding}"scale":{{"zero":false}}}}}}}}"#
+        ))
+    };
+    // One aggregate for each group has nothing to stack, but single records stack.
+    assert_eq!(labels(r#""aggregate":"mean","#).last().unwrap(), "30");
+    assert_eq!(labels("").last().unwrap(), "0");
+}
+
+#[test]
+fn bars_without_types_stack_along_their_values() {
+    let from_zero = |kind: &str| {
+        let spec = parse_both(&format!(
+            r#"{{"mark":"bar","data":{{"values":[{{"a":"p","b":30}},{{"a":"q","b":60}}]}},"encoding":{{"y":{{"field":"a"}},"x":{{"field":"b",{kind}"scale":{{"domain":[20,60]}}}}}}}}"#
+        ));
+        let stacked = |axis: &fulgur_chart::ir::AxisSpec| axis.ticks.vega.unwrap().from_zero;
+        (
+            stacked(&spec.x_axis),
+            spec.y_axis
+                .ticks
+                .vega
+                .is_some_and(|_| stacked(&spec.y_axis)),
+        )
+    };
+    assert_eq!(from_zero(""), (true, false));
+    assert_eq!(from_zero(r#""type":"quantitative","#), (true, false));
+}
+
+#[test]
+fn scales_of_binned_points_cover_all_bins() {
+    let view = |scale: &str| {
+        format!(
+            r#"{{"mark":"point","data":{{"values":[{{"a":31,"b":1}},{{"a":52,"b":2}}]}},"encoding":{{"y":{{"field":"a","type":"quantitative","bin":{{"step":10}},"scale":{scale}}},"x":{{"field":"b","type":"quantitative"}}}}}}"#
+        )
+    };
+    let domain = |scale: &str| {
+        let axis = parse_both(&view(scale)).y_axis;
+        (axis.min.unwrap(), axis.max.unwrap(), axis.ticks.reverse)
+    };
+    assert_eq!(domain("{}"), (30.0, 60.0, false));
+    assert_eq!(domain(r#"{"reverse":true}"#), (30.0, 60.0, true));
+    assert_eq!(domain(r#"{"zero":true}"#), (0.0, 60.0, false));
+    assert_eq!(domain(r#"{"domainMin":-5}"#), (-5.0, 60.0, false));
+    assert_eq!(domain(r#"{"domain":[10,80]}"#), (10.0, 80.0, false));
+    assert!(vegalite::parse(&view(r#"{"domainMax":30}"#), false).is_err());
+    // The axis has ticks at the bins alone.
+    let wide = view(r#"{"domain":[0,100]}"#);
+    for json in [format!(r#"{{"layer":[{wide}]}}"#), wide] {
+        let mut labels = y_labels(&json);
+        // The last label of the other axis.
+        labels.retain(|label| label != "2.0");
+        assert!(!labels.is_empty(), "{json}");
+        assert!(
+            labels
+                .iter()
+                .all(|label| (30.0..=60.0).contains(&label.parse::<f64>().unwrap())),
+            "{labels:?}"
+        );
+    }
+}

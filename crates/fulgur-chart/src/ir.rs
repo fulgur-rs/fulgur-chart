@@ -1569,6 +1569,8 @@ pub struct VegaTicks {
     pub extent: Option<f64>,
     /// The channel bins its field, which makes the labels as precise as a denser axis.
     pub binned: bool,
+    /// The first and last bin boundary, outside which the axis has no ticks.
+    pub bins: Option<(f64, f64)>,
     /// Vega-Lite `axis.tickCount`, in place of the count that the side asks for.
     pub count: Option<f64>,
     /// Vega-Lite `axis.tickMinStep`: ticks are at least this far apart.

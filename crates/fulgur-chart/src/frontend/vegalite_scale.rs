@@ -37,14 +37,6 @@ pub(in crate::frontend) struct PositionScales {
 }
 
 impl PositionScales {
-    /// Whether a scale takes a bound from the data without extending it to zero.
-    pub(super) fn fit_nonzero_data(&self) -> bool {
-        [&self.x, &self.y].into_iter().flatten().any(|scale| {
-            let bounded = |bound: Option<f64>| scale.domain.is_some() || bound.is_some();
-            scale.zero == Some(false) && !(bounded(scale.domain_min) && bounded(scale.domain_max))
-        })
-    }
-
     /// Take `encoding.x.scale` / `encoding.y.scale` out of a unit spec whose mark this
     /// module handles. Specs with other marks are left alone.
     pub(in crate::frontend) fn take(value: &mut Value) -> Result<Self, String> {
@@ -104,7 +96,10 @@ impl PositionScales {
             });
             let bounded =
                 scale.domain.is_some() || scale.domain_min.is_some() || scale.domain_max.is_some();
+            // The bins of a binned channel take the place of its data.
+            let bins = axis.min.zip(axis.max).filter(|_| scale.domain.is_none());
             set_scale(axis, scale, zero, vega.nice && !bounded)
+                .and_then(|()| bins.map_or(Ok(()), |bins| cover_bins(axis, bins)))
                 .map_err(|error| format!("encoding.{channel}.scale {error}"))?;
         }
         Ok(())
@@ -122,13 +117,24 @@ fn stacked_from_zero(top: &Map<String, Value>) -> Option<&'static str> {
     };
     let horizontal = match mark {
         "bar" => {
-            set("x", "type").and_then(Value::as_str) == Some("quantitative")
-                && set("y", "type").and_then(Value::as_str) != Some("quantitative")
+            let records = top
+                .get("data")
+                .and_then(|data| data.get("values"))
+                .and_then(Value::as_array)
+                .map_or(&[][..], Vec::as_slice)
+                .iter()
+                .filter_map(Value::as_object);
+            // The bar parser reports an invalid `orient`.
+            super::bar_is_horizontal(top.get("mark"), encoding, records).ok()?
         }
         "area" => false,
         _ => return None,
     };
-    let (channel, dimension) = if horizontal { ("x", "y") } else { ("y", "x") };
+    let (channel, dimension, offset) = if horizontal {
+        ("x", "y", "yOffset")
+    } else {
+        ("y", "x", "xOffset")
+    };
     if encoding.contains_key("x2") || encoding.contains_key("y2") {
         return None;
     }
@@ -141,10 +147,15 @@ fn stacked_from_zero(top: &Map<String, Value>) -> Option<&'static str> {
     let series = encoding.keys().any(|name| {
         !matches!(name.as_str(), "x" | "y" | "xOffset" | "yOffset" | "tooltip")
             && set(name, "aggregate").is_none()
-            && set(name, "field").is_some_and(|field| Some(field) != set(dimension, "field"))
+            && set(name, "field").is_some_and(|field| {
+                // Vega-Lite groups the stacks by these.
+                Some(field) != set(dimension, "field") && Some(field) != set(offset, "field")
+            })
     });
     (series || !aggregated).then_some(channel)
 }
+
+const EMPTY_DOMAIN: &str = "domain minimum must be below its maximum, at a finite distance";
 
 fn only_quantitative(channel: &str) -> String {
     format!("encoding.{channel}.scale is only supported on quantitative position channels yet")
@@ -176,6 +187,20 @@ pub(in crate::frontend) fn merge(first: &VegaScaleSpec, second: &VegaScaleSpec) 
     }
 }
 
+/// Extend the domain to all bins, except where the scale sets a bound.
+fn cover_bins(axis: &mut AxisSpec, bins: (f64, f64)) -> Result<(), String> {
+    let (mut min, mut max) = bins;
+    if axis.begin_at_zero {
+        (min, max) = (min.min(0.0), max.max(0.0));
+    }
+    let (min, max) = (axis.min.unwrap_or(min), axis.max.unwrap_or(max));
+    if !(min < max && (max - min).is_finite()) {
+        return Err(EMPTY_DOMAIN.into());
+    }
+    (axis.min, axis.max) = (Some(min), Some(max));
+    Ok(())
+}
+
 /// Set a numeric scale. `zero` and `nice` stand for the defaults where the scale says
 /// nothing, and for a shared scale they are the merged defaults.
 pub(in crate::frontend) fn set_scale(
@@ -202,7 +227,7 @@ pub(in crate::frontend) fn set_scale(
     if let (Some(min), Some(max)) = (axis.min, axis.max)
         && !(min < max && (max - min).is_finite())
     {
-        return Err("domain minimum must be below its maximum, at a finite distance".into());
+        return Err(EMPTY_DOMAIN.into());
     }
     axis.ticks.reverse = scale.reverse.unwrap_or(false) != flipped;
     if let Some(vega) = axis.ticks.vega.as_mut() {
