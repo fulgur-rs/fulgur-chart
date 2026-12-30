@@ -318,7 +318,7 @@ fn shared_measurement_scales_infer_horizontal_boxplot_and_error_mark_types() {
 fn vegalite_composition_rejects_unsupported_nodes_in_both_modes() {
     let cases = [
         (
-            r#"{"layer":[{"mark":"bar"},{"mark":"line","transform":[{"sample":1}]}],"data":{"values":[{"x":"A","y":1}]},"encoding":{"x":{"field":"x"},"y":{"field":"y"}}}"#,
+            r#"{"layer":[{"mark":"bar"},{"mark":"line","transform":[{"extent":"v","param":"e"}]}],"data":{"values":[{"x":"A","y":1}]},"encoding":{"x":{"field":"x"},"y":{"field":"y"}}}"#,
             "layer[1].transform",
         ),
         (

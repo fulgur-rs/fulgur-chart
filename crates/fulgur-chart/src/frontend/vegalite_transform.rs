@@ -20,6 +20,7 @@ use super::expr_functions::{in_range, to_date, vega_boolean, vega_date, vega_num
 use super::timeunit::TimeUnit;
 use super::transform_aggregate as aggregates;
 use super::transform_reshape as reshape;
+use super::transform_statistics as statistics;
 use super::transform_table::{Definition, Operation};
 use super::{expr_date, read_mark_name};
 use crate::temporal::bounded_error_fragment;
@@ -532,6 +533,12 @@ impl Context {
                     "fold" => reshape::fold(&definition),
                     "flatten" => reshape::flatten(&definition),
                     "impute" => reshape::impute(&definition, &self.meter),
+                    "lookup" => self.compile_lookup(&definition),
+                    "density" => statistics::density(&definition),
+                    "quantile" => statistics::quantile(&definition, &self.meter),
+                    "regression" => statistics::regression(&definition),
+                    "loess" => statistics::loess(&definition),
+                    "sample" => statistics::sample(&definition),
                     _ => return Err(format!("{path}.{kind} is not supported yet")),
                 };
                 return operation.map(Step::Other);
@@ -548,6 +555,27 @@ impl Context {
         let expression = Expression::parse(source, &self.meter)
             .map_err(|error| format!("{path}.calculate: {error}"))?;
         Ok(Step::Calculate(expression, field.into()))
+    }
+
+    fn compile_lookup(&self, definition: &Definition<'_>) -> Result<Box<dyn Operation>, String> {
+        let keys = statistics::lookup(definition, &self.meter)?;
+        let path = format!("{}.from", definition.path);
+        let from = definition.object["from"].as_object();
+        let Some(data) = from.and_then(|from| from.get("data")) else {
+            return Err(format!("{path}.data must be an object"));
+        };
+        self.meter.allocate(json_bytes(data))?;
+        let mut from = Map::from_iter([("data".to_string(), data.clone())]);
+        // Vega-Lite converts nothing here, not even what `format.parse` asks for.
+        if let Some(data) = from.get_mut("data").and_then(Value::as_object_mut) {
+            remove_parse(data);
+        }
+        match self.take_table(&mut from, &path, false)? {
+            Some(table) => keys.with(&table.records, &self.meter),
+            None => Err(format!(
+                "{path} needs data.values to be an array of records"
+            )),
+        }
     }
 
     fn compile_predicate(
@@ -726,7 +754,11 @@ const TRANSFORMS: [&str; 19] = [
 ];
 
 fn step_kind(step: &Map<String, Value>) -> Option<&'static str> {
-    TRANSFORMS.into_iter().find(|kind| step.contains_key(*kind))
+    // `density` and `regression` have an `extent` of their own.
+    let is_extent = !step.contains_key("density") && !step.contains_key("regression");
+    TRANSFORMS
+        .into_iter()
+        .find(|kind| step.contains_key(*kind) && (is_extent || *kind != "extent"))
 }
 
 /// The fields a step writes and what is then known of them.
@@ -778,7 +810,7 @@ fn produced(step: &Value) -> (Produced, Known) {
             .map(String::from)
             .into_iter()
             .collect(),
-        _ => Vec::new(),
+        _ => statistics::names(kind, step),
     };
     let all = kind == "pivot";
     (Produced { fields, all }, known)

@@ -193,12 +193,12 @@ fn errors_name_the_step() {
     };
     for (transform, expected) in [
         (
-            json!([{"filter": "true"}, {"lookup": "a"}]),
-            "hconcat[0].transform[1].lookup is not supported yet",
+            json!([{"filter": "true"}, {"extent": "v", "param": "e"}]),
+            "hconcat[0].transform[1].extent is not supported yet",
         ),
         (
-            json!([{"density": "v"}]),
-            "hconcat[0].transform[0].density is not supported yet",
+            json!([{"sample": 2}]),
+            "hconcat[0].transform[0]: sample would pick 2 of 4 records at random",
         ),
         (
             json!({"filter": "true"}),
@@ -293,6 +293,16 @@ fn the_table_example_renders_in_strict_mode() {
     assert_same(transformed, spec);
 }
 
+#[test]
+fn the_density_example_renders_in_strict_mode() {
+    let spec = serde_json::from_str(include_str!(
+        "../../../examples/specs/vegalite-density.json"
+    ))
+    .unwrap();
+    let svg = svg(&spec, true);
+    assert!(svg.contains("Pick-up") && svg.contains("Returns"));
+}
+
 /// A step of each kind over `c` and `v`.
 fn table_steps() -> Vec<Value> {
     vec![
@@ -311,6 +321,18 @@ fn table_steps() -> Vec<Value> {
         json!({"pivot": "c", "value": "v", "groupby": ["a"], "op": "mean", "limit": 3}),
         json!({"impute": "v", "key": "k", "keyvals": {"start": 0, "stop": 3}, "groupby": ["c"], "value": null}),
         json!({"impute": "v", "key": "k", "keyvals": [1, 2], "method": "mean", "frame": [-1, 1]}),
+        json!({"lookup": "k", "from": {"data": {"values": [{"k": 1, "w": 2}]}, "key": "k", "fields": ["w"]}, "as": ["q"], "default": null}),
+        json!({"lookup": "k", "from": {"data": {"values": [{"k": 1, "w": 2}], "format": {"type": "json"}}, "key": "k"}, "as": "q"}),
+        json!({
+            "density": "v", "groupby": ["c"], "cumulative": false, "counts": true, "bandwidth": 1, "extent": [0, 4],
+            "minsteps": 5, "maxsteps": 9, "steps": 3, "resolve": "independent", "as": ["r", "q"]
+        }),
+        json!({"quantile": "v", "groupby": ["c"], "probs": [0.5], "step": 0.1, "as": ["r", "q"]}),
+        json!({
+            "regression": "v", "on": "k", "method": "poly", "order": 1, "extent": [0, 4], "params": false, "as": ["r", "q"]
+        }),
+        json!({"loess": "v", "on": "k", "groupby": ["c"], "bandwidth": 0.5, "as": ["r", "q"]}),
+        json!({"sample": 2}),
     ]
 }
 
@@ -459,6 +481,58 @@ fn errors_name_the_part_of_a_step() {
             "transform[0].as must be an array of strings",
         ),
         (json!({"pivot": "c"}), "transform[0].value must be a string"),
+        (
+            json!({"lookup": "c"}),
+            "transform[0].from must be an object",
+        ),
+        (
+            json!({"lookup": "c", "from": {"param": "p", "key": "c"}}),
+            "transform[0].from.param is not supported",
+        ),
+        (
+            json!({"lookup": "c", "from": {"key": "c", "fields": ["v"]}}),
+            "transform[0].from.data must be an object",
+        ),
+        (
+            json!({"lookup": "c", "from": {"data": {"url": "a.csv"}, "key": "c", "fields": ["v"]}}),
+            "transform[0].from needs data.values",
+        ),
+        (
+            json!({"lookup": "c", "from": {"data": {"values": []}, "key": "c"}}),
+            "transform[0].as must be a name when",
+        ),
+        (
+            json!({"lookup": "c", "from": {"data": {"values": []}, "key": "c", "fields": ["a", "b"]}, "as": "r"}),
+            "transform[0].as must have a name for each",
+        ),
+        (
+            json!({"density": "v", "resolve": "both"}),
+            "transform[0].resolve \"both\"",
+        ),
+        (
+            json!({"density": "v", "extent": [1]}),
+            "transform[0].extent must be two numbers",
+        ),
+        (
+            json!({"quantile": "v", "probs": ["a"]}),
+            "transform[0].probs must be an array of numbers",
+        ),
+        (
+            json!({"regression": "v"}),
+            "transform[0].on must be a string",
+        ),
+        (
+            json!({"regression": "v", "on": "v", "method": "cubic"}),
+            "transform[0].method \"cubic\"",
+        ),
+        (
+            json!({"regression": "v", "on": "v", "order": 1.5}),
+            "transform[0].order must be a whole number",
+        ),
+        (
+            json!({"loess": "v", "on": "v", "as": ["a", "b", "c"]}),
+            "transform[0].as must be at most two",
+        ),
         (
             json!({"impute": "v", "key": "c", "method": "mode"}),
             "transform[0].method \"mode\"",
