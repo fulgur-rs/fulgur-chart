@@ -5973,6 +5973,10 @@ fn parse_chart(
             } else {
                 index_scales.primary.as_str()
             },
+            index_alias: (!horizontal
+                && index_scales.primary != "x"
+                && index_scales.declared.iter().any(|id| id == "x"))
+            .then_some("x"),
             index,
             value_ids,
             values,
@@ -11524,6 +11528,23 @@ mod tests {
             true,
         )
         .expect("annotation on x2");
+        let annotation = &spec.chartjs_annotations[0];
+        assert!(matches!(
+            annotation.shape,
+            crate::ir::AnnotationShape::Line {
+                scale: Some(crate::ir::AnnotationAxis::Index),
+                value: Some(value),
+                ..
+            } if value == 1.0
+        ));
+        // The scale `x` Chart.js adds for a dataset without an id shows the same labels.
+        let spec = parse(
+            r#"{"type":"line","data":{"labels":["A","B"],"datasets":[{"data":[1,2]}]},
+              "options":{"scales":{"x2":{"axis":"x"}},
+                "plugins":{"annotation":{"annotations":{"l":{"type":"line","scaleID":"x","value":"B"}}}}}}"#,
+            true,
+        )
+        .expect("annotation on the implicit x");
         let annotation = &spec.chartjs_annotations[0];
         assert!(matches!(
             annotation.shape,

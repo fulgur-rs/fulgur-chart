@@ -32,8 +32,13 @@ pub(super) enum ScaleParser<'a> {
 pub(super) struct Scales<'a> {
     /// Whether the index scale runs along y (`indexAxis: "y"`).
     pub horizontal: bool,
-    /// The index scale's id: `x`, or `y` on a horizontal chart.
+    /// The index scale's id: `x` (else the first declared x scale), or `y` on a
+    /// horizontal chart.
     pub index_id: &'a str,
+    /// Another id that finds the index scale: the scale `x` Chart.js adds when the first
+    /// declared x scale has another name and a dataset names none. It shows the same
+    /// labels.
+    pub index_alias: Option<&'a str>,
     pub index: ScaleParser<'a>,
     /// The value scale ids, in [`AnnotationAxis::Value`] order.
     pub value_ids: &'a [String],
@@ -42,7 +47,7 @@ pub(super) struct Scales<'a> {
 
 impl Scales<'_> {
     fn by_id(&self, id: &str) -> Option<AnnotationAxis> {
-        if id == self.index_id {
+        if id == self.index_id || self.index_alias == Some(id) {
             return Some(AnnotationAxis::Index);
         }
         self.value_ids
