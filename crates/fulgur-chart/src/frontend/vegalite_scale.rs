@@ -135,7 +135,8 @@ fn stacked_from_zero(top: &Map<String, Value>) -> Option<&'static str> {
     } else {
         ("y", "x", "xOffset")
     };
-    if encoding.contains_key("x2") || encoding.contains_key("y2") {
+    let given = |name: &str| encoding.get(name).is_some_and(|channel| !channel.is_null());
+    if given("x2") || given("y2") {
         return None;
     }
     if let Some(stack) = encoding.get(channel)?.get("stack")

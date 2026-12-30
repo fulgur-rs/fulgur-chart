@@ -645,6 +645,9 @@ fn scales_of_binned_points_cover_all_bins() {
     // Vega finds no bins in a domain that runs downwards.
     let turned = y_labels(&view(r#"{"domain":[60,20]}"#));
     assert!(turned.iter().all(|label| label == "2.0"), "{turned:?}");
+    // Unless zero turns the domain around.
+    let zero = view(r#"{"domain":[90,50],"zero":true}"#);
+    assert_eq!(y_labels(&zero)[..3], ["50", "40", "30"]);
     // The axis has ticks at the bins alone.
     let wide = view(r#"{"domain":[0,100]}"#);
     for json in [format!(r#"{{"layer":[{wide}]}}"#), wide] {
@@ -659,4 +662,16 @@ fn scales_of_binned_points_cover_all_bins() {
             "{labels:?}"
         );
     }
+}
+
+#[test]
+fn null_ranges_leave_bars_stacked() {
+    let json = bars(r#"{"zero":false}"#);
+    let null = json.replace(r#""encoding":{"#, r#""encoding":{"x2":null,"#);
+    assert_ne!(json, null);
+    let from_zero = |json: &str| {
+        let spec = vegalite::parse(json, false).unwrap();
+        spec.y_axis.ticks.vega.unwrap().from_zero
+    };
+    assert!(from_zero(&json) && from_zero(&null));
 }
