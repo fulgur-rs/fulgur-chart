@@ -281,12 +281,14 @@ pub(crate) fn x_axis_title_baseline(
     (plot_bottom + label_band + font * 0.9).min(scene_height - font * 0.3)
 }
 
+pub(crate) const MAX_LABEL_FONT_SIZE: f64 = 512.0;
+
 /// Font size of an axis's tick labels (Chart.js `ticks.font.size`).
 pub(crate) fn tick_label_font(spec: &ChartSpec, axis: &AxisSpec) -> f64 {
     axis.ticks
         .label_font_size
         .filter(|size| size.is_finite() && *size > 0.0)
-        .map_or(spec.theme.font_size, |size| size.min(512.0))
+        .map_or(spec.theme.font_size, |size| size.min(MAX_LABEL_FONT_SIZE))
 }
 
 /// Color of an axis's tick labels (Chart.js `ticks.color`).
@@ -298,10 +300,18 @@ pub(crate) fn tick_label_ink(spec: &ChartSpec, axis: &AxisSpec) -> Color {
 /// `ticks.font.family`, `weight`, `style`). A label with none of them stays plain text.
 pub(crate) fn tick_label_text(axis: &AxisSpec, label: Prim) -> Prim {
     let ticks = &axis.ticks;
-    if ticks.label_font_family.is_none()
-        && ticks.label_font_weight.is_none()
-        && ticks.label_font_style.is_none()
-    {
+    let family = ticks.label_font_family.as_ref();
+    let weight = ticks.label_font_weight.as_ref();
+    styled_text(label, family, weight, ticks.label_font_style.as_ref())
+}
+
+pub(crate) fn styled_text(
+    label: Prim,
+    family: Option<&String>,
+    weight: Option<&String>,
+    style: Option<&String>,
+) -> Prim {
+    if family.is_none() && weight.is_none() && style.is_none() {
         return label;
     }
     match label {
@@ -322,9 +332,9 @@ pub(crate) fn tick_label_text(axis: &AxisSpec, label: Prim) -> Prim {
             content,
             rotate_deg,
             baseline: crate::ir::TextBaseline::Alphabetic,
-            font_family: ticks.label_font_family.clone(),
-            font_weight: ticks.label_font_weight.clone(),
-            font_style: ticks.label_font_style.clone(),
+            font_family: family.cloned(),
+            font_weight: weight.cloned(),
+            font_style: style.cloned(),
         })),
         other => other,
     }

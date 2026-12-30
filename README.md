@@ -477,6 +477,7 @@ Examples: [a fixed domain](examples/specs/vegalite-scale.json),
 [a log scale](examples/specs/vegalite-scale-log.json),
 [defaults for every axis](examples/specs/vegalite-axis-config.json),
 [labels from expressions and formats](examples/specs/vegalite-axis-labels.json),
+[conditional axes](examples/specs/vegalite-conditional-axis.json),
 [bands](examples/specs/vegalite-scale-band.json) and
 [dates](examples/specs/vegalite-scale-time.json).
 
@@ -526,14 +527,23 @@ that is no value of the data keeps its default text. `tickCount` is a number or,
 scale, an interval (`"month"`, `{"interval": "day", "step": 5}`). An interval that needs more than
 1,000 ticks gives way to the default ticks.
 
+The look of the grid lines (`gridColor`, `gridDash`, `gridOpacity`, `gridWidth`), of the tick marks
+(also `tickSize`) and of the labels (`labelColor`, `labelFont...`, `labelAlign`, `labelBaseline`,
+`labelOffset`, `labelOpacity`, `labelPadding`) can depend on the tick:
+`"gridColor": {"condition": {"test": "datum.value === 0", "value": "black"}, "value": "#ddd"}`. The
+first of several conditions that holds decides. A `test` is an expression like `labelExpr`, or a
+predicate on one of its fields (`{"field": "value", "timeUnit": "month", "equal": 1}`). `null` draws
+no line or text. As in Vega, a conditional `labelOpacity` has no effect on an axis that thins out its
+labels.
+
 Layers that share an axis merge these properties one by one, and the first layer that sets one wins.
-Conditional values are rejected for now.
 
 `config.axis` sets the defaults of these properties for all axes, except `format`, `formatType`,
 `labelExpr` and `values`. `axisX` and `axisY`, then `axisBottom`, `axisTop`, `axisLeft` and `axisRight`, then
 `axisDiscrete`, `axisBand`, `axisPoint`, `axisQuantitative` and `axisTemporal`, and last those of
-one channel (`axisXBand`, `axisYQuantitative`, ...) each override the ones before. `disable: true`
-leaves out the axes. A `title` in `axis`, `axisX`, `axisY` or a side only removes the titles, even
+one channel (`axisXBand`, `axisYQuantitative`, ...) each override the ones before. As in Vega-Lite,
+a condition is only used from `axisX` or `axisY` if they set the property, not from a side.
+`disable: true` leaves out the axes. A `title` in `axis`, `axisX`, `axisY` or a side only removes the titles, even
 if it is a text, as in Vega-Lite. Only the `config` of the whole spec counts, not one inside a view.
 
 `config.scale` sets the defaults of the position scales: `bandPaddingInner` and `bandPaddingOuter`,

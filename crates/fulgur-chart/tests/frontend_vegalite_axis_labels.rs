@@ -338,12 +338,24 @@ fn layers_with_other_fields_keep_the_type_of_categories() {
             r#"{{"mark":"point","encoding":{{"x":{{"field":"{field}","type":"ordinal","axis":{{"labelExpr":"'x'+(datum.value+1)"}}}}}}}}"#
         )
     };
-    let svg = drawn(&format!(
-        r#"{{"data":{{"values":[{{"a":1,"b":2,"s":"2"}},{{"a":1,"b":3,"s":"3"}}]}},"encoding":{{"y":{{"field":"s","type":"nominal"}}}},"layer":[{},{}]}}"#,
-        layer("a"),
-        layer("b")
-    ));
-    for label in ["x2", "x3", "x4"] {
+    let plain = r#"{"mark":"point","encoding":{"x":{"field":"b","type":"ordinal"}}}"#;
+    for second in [layer("b"), plain.to_owned()] {
+        let svg = drawn(&format!(
+            r#"{{"data":{{"values":[{{"a":1,"b":2,"s":"2"}},{{"a":1,"b":3,"s":"3"}}]}},"encoding":{{"y":{{"field":"s","type":"nominal"}}}},"layer":[{},{second}]}}"#,
+            layer("a"),
+        ));
+        for label in ["x2", "x3", "x4"] {
+            assert!(svg.contains(&format!(">{label}</text>")), "{label}: {svg}");
+        }
+    }
+}
+
+#[test]
+fn absent_fields_are_undefined() {
+    let svg = drawn(
+        r#"{"data":{"values":[{"n":"a","v":1},{"v":2},{"n":null,"v":3}]},"mark":"bar","encoding":{"x":{"field":"n","type":"ordinal","axis":{"labelExpr":"!isDefined(datum.value) ? 'absent' : datum.value === null ? 'empty' : datum.value"}},"y":{"field":"v","type":"quantitative"}}}"#,
+    );
+    for label in ["a", "absent", "empty"] {
         assert!(svg.contains(&format!(">{label}</text>")), "{label}: {svg}");
     }
 }

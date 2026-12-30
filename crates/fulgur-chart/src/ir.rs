@@ -11,6 +11,16 @@ pub struct Color {
     pub a: f32, // 0.0–1.0
 }
 
+impl Color {
+    /// The color with this much of its opacity.
+    pub(crate) fn faded(self, opacity: f64) -> Self {
+        Self {
+            a: (f64::from(self.a) * opacity) as f32,
+            ..self
+        }
+    }
+}
+
 /// 散布図(scatter)/バブル(bubble)/square の点データ。`x`/`y` は各軸の scale で写像される数値、
 /// `r` は任意のマーカー半径。square では frontend が面積から変換した半辺長を格納する。
 /// カテゴリ系チャート(bar/line/pie)はこれを使わず `values` を使う。
@@ -1458,7 +1468,46 @@ impl VegaAxisLook {
     }
 }
 
+impl VegaTickChange {
+    /// The name and the value of a length in pixels.
+    pub(crate) fn length(&self) -> (&'static str, Option<f64>) {
+        match self {
+            Self::GridWidth(value) => ("grid.lineWidth", Some(*value)),
+            Self::TickWidth(value) => ("grid.tickWidth", Some(*value)),
+            Self::TickSize(value) => ("grid.tickLength", Some(*value)),
+            Self::LabelPadding(value) => ("ticks.padding", Some(*value)),
+            Self::LabelOffset(value) => ("ticks.offset", Some(*value)),
+            _ => ("", None),
+        }
+    }
+
+    /// Which of the three attributes of a font this sets, its name and its value.
+    pub(crate) fn font(&self) -> Option<(usize, &'static str, &str)> {
+        match self {
+            Self::LabelFont(value) => Some((0, "family", value)),
+            Self::LabelFontWeight(value) => Some((1, "weight", value)),
+            Self::LabelFontStyle(value) => Some((2, "style", value)),
+            _ => None,
+        }
+    }
+}
+
 impl AxisSpec {
+    /// This axis, and how it looks on the other side of a Vega-Lite view.
+    pub(crate) fn sides(&self) -> impl Iterator<Item = &Self> {
+        let look = self.ticks.vega_look.as_deref();
+        std::iter::once(self).chain(look.and_then(|look| look.other_side.as_deref()))
+    }
+
+    /// Everything that a tick can change.
+    pub(crate) fn tick_changes(&self) -> impl Iterator<Item = &VegaTickChange> {
+        let look = self.ticks.vega_look.as_deref();
+        let text = look.and_then(|look| look.labels.text.as_ref());
+        text.into_iter()
+            .flat_map(|text| &text.rules)
+            .flat_map(|rule| &rule.changes)
+    }
+
     /// Take the look that the axis has on the other side.
     pub(crate) fn change_sides(&mut self) {
         let Some(look) = self.ticks.vega_look.as_mut() else {
@@ -1569,6 +1618,45 @@ pub struct VegaLabelText {
     /// The same for the whole spec, which its views share: first what the field of the axis
     /// says, then the other ones.
     pub values: Vec<Arc<BTreeMap<String, VegaLabelValue>>>,
+    /// The properties of the axis that depend on the tick. They look at the same values.
+    pub rules: Vec<VegaTickRule>,
+    /// How much the tests of `rules` may cost for one tick.
+    pub rule_work: u64,
+}
+
+/// A property of an axis that depends on the tick.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VegaTickRule {
+    /// Vega expressions or Vega-Lite predicates. The first that holds decides.
+    pub tests: Vec<serde_json::Value>,
+    /// What each test asks for, and at the end what applies if none holds.
+    pub changes: Vec<VegaTickChange>,
+}
+
+/// How one tick differs from what the axis says.
+#[derive(Clone, Debug, PartialEq)]
+pub enum VegaTickChange {
+    /// None draws no line.
+    GridColor(Option<Color>),
+    /// Works on the color, like the other opacities.
+    GridOpacity(f64),
+    GridDash(Vec<f64>),
+    GridWidth(f64),
+    TickColor(Option<Color>),
+    TickOpacity(f64),
+    TickDash(Vec<f64>),
+    TickSize(f64),
+    TickWidth(f64),
+    LabelColor(Color),
+    LabelOpacity(f64),
+    LabelAlign(VegaTextAlign),
+    LabelBaseline(TextBaseline),
+    LabelFont(String),
+    LabelFontSize(f64),
+    LabelFontStyle(String),
+    LabelFontWeight(String),
+    LabelOffset(f64),
+    LabelPadding(f64),
 }
 
 /// A `labelExpr`, which has been tried on the data.
@@ -1586,6 +1674,8 @@ pub enum VegaLabelValue {
     Date(i64),
     Bool(bool),
     Null,
+    /// The record has no such field.
+    Undefined,
 }
 
 impl Default for VegaAxisLabels {

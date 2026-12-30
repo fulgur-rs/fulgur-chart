@@ -30,6 +30,8 @@ mod arc_text;
 pub(super) mod autosize;
 #[path = "vegalite_axis.rs"]
 pub(super) mod axis;
+#[path = "vegalite_axis_condition.rs"]
+mod axis_condition;
 #[path = "vegalite_axis_config.rs"]
 pub(super) mod axis_config;
 #[path = "vegalite_axis_defaults.rs"]

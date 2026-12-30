@@ -2450,6 +2450,69 @@ pub enum VlNumericScaleType {
     Symlog,
 }
 
+/// A property of an axis: one value, or one that depends on the tick.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlTickValue<T> {
+    Same(T),
+    Conditional(VlConditionalTickValue<T>),
+}
+
+/// The value for the ticks that pass a test, and the one for the others.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlConditionalTickValue<T> {
+    pub condition: VlTickConditions<T>,
+    pub value: T,
+}
+
+/// `null` for no color or no dashes.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlValueOrNone<T> {
+    Value(T),
+    None(()),
+}
+
+/// One or more tests; the first that holds decides.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlTickConditions<T> {
+    One(VlTickCondition<T>),
+    Many(#[schemars(length(max = 100))] Vec<VlTickCondition<T>>),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlTickCondition<T> {
+    /// Tests `datum.value`, `datum.label` and `datum.index` (from 0 to 1) of a tick. The
+    /// field of a predicate is one of these names.
+    pub test: VlPredicate,
+    pub value: T,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct VlTickOpacity(#[schemars(schema_with = "tick_opacity_schema")] pub serde_json::Number);
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct VlTickLength(
+    #[schemars(schema_with = "tick_axis_length_schema")] pub serde_json::Number,
+);
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct VlTickFontSize(
+    #[schemars(schema_with = "tick_positive_font_size_schema")] pub serde_json::Number,
+);
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct VlTickNumber(
+    #[schemars(schema_with = "tick_axis_number_schema")] pub serde_json::Number,
+);
+
 /// `encoding.<x|y>.axis` on a position channel: the title (`null` for none), the axis line
 /// (`domain`), the grid, the ticks and their labels, and where the axis stands.
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2491,27 +2554,25 @@ pub struct VlPositionAxis {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub grid: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub grid_color: Option<String>,
+    pub grid_color: Option<VlTickValue<VlValueOrNone<String>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub grid_dash: Option<Vec<f64>>,
+    pub grid_dash: Option<VlTickValue<VlValueOrNone<Vec<f64>>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(schema_with = "opacity_schema")]
-    pub grid_opacity: Option<serde_json::Number>,
+    pub grid_opacity: Option<VlTickValue<VlTickOpacity>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(schema_with = "axis_length_schema")]
-    pub grid_width: Option<serde_json::Number>,
+    pub grid_width: Option<VlTickValue<VlTickLength>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub label_align: Option<VlAxisTextAlign>,
+    pub label_align: Option<VlTickValue<VlAxisTextAlign>>,
     /// Degrees; any angle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "axis_number_schema")]
     pub label_angle: Option<serde_json::Number>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub label_baseline: Option<VlAxisTextBaseline>,
+    pub label_baseline: Option<VlTickValue<VlAxisTextBaseline>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label_bound: Option<VlSwitchOrNumber>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub label_color: Option<String>,
+    pub label_color: Option<VlTickValue<VlValueOrNone<String>>>,
     /// Vega expression of the text of a label, from `datum.value`, `datum.label` and
     /// `datum.index`. An array writes one line each.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2522,28 +2583,24 @@ pub struct VlPositionAxis {
     #[schemars(schema_with = "axis_number_schema")]
     pub label_flush_offset: Option<serde_json::Number>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub label_font: Option<String>,
+    pub label_font: Option<VlTickValue<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(schema_with = "positive_font_size_schema")]
-    pub label_font_size: Option<serde_json::Number>,
+    pub label_font_size: Option<VlTickValue<VlTickFontSize>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub label_font_style: Option<String>,
+    pub label_font_style: Option<VlTickValue<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub label_font_weight: Option<VlFontWeight>,
+    pub label_font_weight: Option<VlTickValue<VlFontWeight>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "axis_length_schema")]
     pub label_limit: Option<serde_json::Number>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(schema_with = "axis_number_schema")]
-    pub label_offset: Option<serde_json::Number>,
+    pub label_offset: Option<VlTickValue<VlTickNumber>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(schema_with = "opacity_schema")]
-    pub label_opacity: Option<serde_json::Number>,
+    pub label_opacity: Option<VlTickValue<VlTickOpacity>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label_overlap: Option<VlLabelOverlap>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(schema_with = "axis_number_schema")]
-    pub label_padding: Option<serde_json::Number>,
+    pub label_padding: Option<VlTickValue<VlTickNumber>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "axis_number_schema")]
     pub label_separation: Option<serde_json::Number>,
@@ -2567,13 +2624,13 @@ pub struct VlPositionAxis {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tick_band: Option<VlTickBand>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub tick_color: Option<String>,
+    pub tick_color: Option<VlTickValue<VlValueOrNone<String>>>,
     /// About how many ticks a continuous axis has, or on a time scale the interval between
     /// them (`"month"`, `{"interval": "day", "step": 5}`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tick_count: Option<VlAxisTickCount>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub tick_dash: Option<Vec<f64>>,
+    pub tick_dash: Option<VlTickValue<VlValueOrNone<Vec<f64>>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "axis_length_schema")]
     pub tick_min_step: Option<serde_json::Number>,
@@ -2581,14 +2638,11 @@ pub struct VlPositionAxis {
     #[schemars(schema_with = "axis_number_schema")]
     pub tick_offset: Option<serde_json::Number>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(schema_with = "opacity_schema")]
-    pub tick_opacity: Option<serde_json::Number>,
+    pub tick_opacity: Option<VlTickValue<VlTickOpacity>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(schema_with = "axis_length_schema")]
-    pub tick_size: Option<serde_json::Number>,
+    pub tick_size: Option<VlTickValue<VlTickLength>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(schema_with = "axis_length_schema")]
-    pub tick_width: Option<serde_json::Number>,
+    pub tick_width: Option<VlTickValue<VlTickLength>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ticks: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2756,6 +2810,22 @@ fn axis_length_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
 
 fn opacity_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({"type": ["number", "null"], "minimum": 0, "maximum": 1})
+}
+
+fn tick_opacity_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type": "number", "minimum": 0, "maximum": 1})
+}
+
+fn tick_axis_length_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type": "number", "minimum": 0})
+}
+
+fn tick_positive_font_size_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type": "number", "exclusiveMinimum": 0.0})
+}
+
+fn tick_axis_number_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type": "number"})
 }
 
 /// `encoding.color` of bar, point, circle and square marks: a field channel with an
@@ -6978,55 +7048,49 @@ pub struct VlAxisConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub grid: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub grid_color: Option<String>,
+    pub grid_color: Option<VlTickValue<VlValueOrNone<String>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub grid_dash: Option<Vec<f64>>,
+    pub grid_dash: Option<VlTickValue<VlValueOrNone<Vec<f64>>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(schema_with = "opacity_schema")]
-    pub grid_opacity: Option<serde_json::Number>,
+    pub grid_opacity: Option<VlTickValue<VlTickOpacity>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(schema_with = "axis_length_schema")]
-    pub grid_width: Option<serde_json::Number>,
+    pub grid_width: Option<VlTickValue<VlTickLength>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub label_align: Option<VlAxisTextAlign>,
+    pub label_align: Option<VlTickValue<VlAxisTextAlign>>,
     /// Degrees; any angle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "axis_number_schema")]
     pub label_angle: Option<serde_json::Number>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub label_baseline: Option<VlAxisTextBaseline>,
+    pub label_baseline: Option<VlTickValue<VlAxisTextBaseline>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label_bound: Option<VlSwitchOrNumber>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub label_color: Option<String>,
+    pub label_color: Option<VlTickValue<VlValueOrNone<String>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label_flush: Option<VlSwitchOrNumber>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "axis_number_schema")]
     pub label_flush_offset: Option<serde_json::Number>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub label_font: Option<String>,
+    pub label_font: Option<VlTickValue<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(schema_with = "positive_font_size_schema")]
-    pub label_font_size: Option<serde_json::Number>,
+    pub label_font_size: Option<VlTickValue<VlTickFontSize>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub label_font_style: Option<String>,
+    pub label_font_style: Option<VlTickValue<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub label_font_weight: Option<VlFontWeight>,
+    pub label_font_weight: Option<VlTickValue<VlFontWeight>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "axis_length_schema")]
     pub label_limit: Option<serde_json::Number>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(schema_with = "axis_number_schema")]
-    pub label_offset: Option<serde_json::Number>,
+    pub label_offset: Option<VlTickValue<VlTickNumber>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(schema_with = "opacity_schema")]
-    pub label_opacity: Option<serde_json::Number>,
+    pub label_opacity: Option<VlTickValue<VlTickOpacity>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label_overlap: Option<VlLabelOverlap>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(schema_with = "axis_number_schema")]
-    pub label_padding: Option<serde_json::Number>,
+    pub label_padding: Option<VlTickValue<VlTickNumber>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "axis_number_schema")]
     pub label_separation: Option<serde_json::Number>,
@@ -7050,12 +7114,12 @@ pub struct VlAxisConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tick_band: Option<VlTickBand>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub tick_color: Option<String>,
+    pub tick_color: Option<VlTickValue<VlValueOrNone<String>>>,
     /// About how many ticks a continuous axis has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tick_count: Option<VlAxisTickCount>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub tick_dash: Option<Vec<f64>>,
+    pub tick_dash: Option<VlTickValue<VlValueOrNone<Vec<f64>>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "axis_length_schema")]
     pub tick_min_step: Option<serde_json::Number>,
@@ -7063,14 +7127,11 @@ pub struct VlAxisConfig {
     #[schemars(schema_with = "axis_number_schema")]
     pub tick_offset: Option<serde_json::Number>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(schema_with = "opacity_schema")]
-    pub tick_opacity: Option<serde_json::Number>,
+    pub tick_opacity: Option<VlTickValue<VlTickOpacity>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(schema_with = "axis_length_schema")]
-    pub tick_size: Option<serde_json::Number>,
+    pub tick_size: Option<VlTickValue<VlTickLength>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(schema_with = "axis_length_schema")]
-    pub tick_width: Option<serde_json::Number>,
+    pub tick_width: Option<VlTickValue<VlTickLength>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ticks: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]

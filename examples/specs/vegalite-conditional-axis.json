@@ -1,0 +1,261 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
+  "title": "Axes that depend on their ticks",
+  "vconcat": [
+    {
+      "width": 420,
+      "height": 140,
+      "data": {
+        "values": [
+          {
+            "month": "Jan",
+            "change": -4
+          },
+          {
+            "month": "Feb",
+            "change": -2
+          },
+          {
+            "month": "Mar",
+            "change": 3
+          },
+          {
+            "month": "Apr",
+            "change": 8
+          },
+          {
+            "month": "May",
+            "change": 12
+          },
+          {
+            "month": "Jun",
+            "change": 5
+          },
+          {
+            "month": "Jul",
+            "change": -1
+          },
+          {
+            "month": "Aug",
+            "change": -6
+          }
+        ]
+      },
+      "mark": "bar",
+      "encoding": {
+        "x": {
+          "field": "month",
+          "type": "nominal",
+          "sort": null,
+          "title": null,
+          "axis": {
+            "domain": false,
+            "ticks": false,
+            "labelAngle": 0,
+            "labelFontWeight": {
+              "condition": {
+                "test": "datum.value === 'May'",
+                "value": "bold"
+              },
+              "value": "normal"
+            }
+          }
+        },
+        "y": {
+          "field": "change",
+          "type": "quantitative",
+          "axis": {
+            "gridColor": {
+              "condition": {
+                "test": "datum.value === 0",
+                "value": "black"
+              },
+              "value": "#ddd"
+            },
+            "labelColor": {
+              "condition": [
+                {
+                  "test": "datum.value < 0",
+                  "value": "#c03020"
+                },
+                {
+                  "test": "datum.value > 0",
+                  "value": "#207040"
+                }
+              ],
+              "value": "black"
+            }
+          }
+        }
+      }
+    },
+    {
+      "width": 420,
+      "height": 140,
+      "data": {
+        "values": [
+          {
+            "date": "2023-01-01",
+            "temp": 3
+          },
+          {
+            "date": "2023-02-01",
+            "temp": 4
+          },
+          {
+            "date": "2023-03-01",
+            "temp": 6
+          },
+          {
+            "date": "2023-04-01",
+            "temp": 9
+          },
+          {
+            "date": "2023-05-01",
+            "temp": 14
+          },
+          {
+            "date": "2023-06-01",
+            "temp": 18
+          },
+          {
+            "date": "2023-07-01",
+            "temp": 21
+          },
+          {
+            "date": "2023-08-01",
+            "temp": 20
+          },
+          {
+            "date": "2023-09-01",
+            "temp": 16
+          },
+          {
+            "date": "2023-10-01",
+            "temp": 11
+          },
+          {
+            "date": "2023-11-01",
+            "temp": 6
+          },
+          {
+            "date": "2023-12-01",
+            "temp": 3
+          },
+          {
+            "date": "2024-01-01",
+            "temp": 2
+          },
+          {
+            "date": "2024-02-01",
+            "temp": 4
+          },
+          {
+            "date": "2024-03-01",
+            "temp": 7
+          },
+          {
+            "date": "2024-04-01",
+            "temp": 10
+          },
+          {
+            "date": "2024-05-01",
+            "temp": 15
+          },
+          {
+            "date": "2024-06-01",
+            "temp": 19
+          },
+          {
+            "date": "2024-07-01",
+            "temp": 23
+          },
+          {
+            "date": "2024-08-01",
+            "temp": 22
+          },
+          {
+            "date": "2024-09-01",
+            "temp": 17
+          },
+          {
+            "date": "2024-10-01",
+            "temp": 12
+          },
+          {
+            "date": "2024-11-01",
+            "temp": 7
+          },
+          {
+            "date": "2024-12-01",
+            "temp": 4
+          }
+        ]
+      },
+      "mark": "line",
+      "encoding": {
+        "x": {
+          "field": "date",
+          "type": "temporal",
+          "title": null,
+          "axis": {
+            "tickCount": "month",
+            "format": "%b",
+            "gridDash": {
+              "condition": {
+                "test": {
+                  "field": "value",
+                  "timeUnit": "month",
+                  "equal": 1
+                },
+                "value": []
+              },
+              "value": [
+                2,
+                2
+              ]
+            },
+            "gridColor": {
+              "condition": {
+                "test": {
+                  "field": "value",
+                  "timeUnit": "month",
+                  "equal": 1
+                },
+                "value": "#666"
+              },
+              "value": "#ddd"
+            },
+            "tickSize": {
+              "condition": {
+                "test": {
+                  "field": "value",
+                  "timeUnit": "month",
+                  "equal": 1
+                },
+                "value": 12
+              },
+              "value": 5
+            },
+            "labelFontWeight": {
+              "condition": {
+                "test": {
+                  "field": "value",
+                  "timeUnit": "month",
+                  "equal": 1
+                },
+                "value": "bold"
+              },
+              "value": "normal"
+            }
+          }
+        },
+        "y": {
+          "field": "temp",
+          "type": "quantitative",
+          "title": null
+        }
+      }
+    }
+  ]
+}

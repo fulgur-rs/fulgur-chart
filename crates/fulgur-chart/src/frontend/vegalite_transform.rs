@@ -236,6 +236,16 @@ impl Tests {
         Ok(self.compiled.len() - 1)
     }
 
+    /// Whether the test of this index holds for `datum`.
+    pub(super) fn holds(
+        &self,
+        index: usize,
+        datum: &Record,
+        meter: &Meter,
+    ) -> Result<bool, String> {
+        self.compiled[index].test(datum, meter)
+    }
+
     /// The results of every test on `record`, whose `dates` are fields that Vega-Lite reads
     /// as dates.
     pub(super) fn run(

@@ -12,8 +12,8 @@ use super::vega_frame::{Bounds, text_bounds};
 use crate::frontend::vegalite::label_text::{LabelWriter, TickValue};
 use crate::ir::{
     AxisSpec, AxisTitle, AxisTitleAlign, ChartKind, ChartSpec, ScaleKind, TextBaseline,
-    VegaAxisLabels, VegaAxisLook, VegaAxisParts, VegaAxisValue, VegaCompositionNode,
-    VegaLabelFlush, VegaLabelOverlap, VegaLayerNode, VegaResolutionMode, VegaTextAlign, XPositions,
+    VegaAxisLook, VegaAxisParts, VegaAxisValue, VegaCompositionNode, VegaLabelFlush,
+    VegaLabelOverlap, VegaLayerNode, VegaResolutionMode, VegaTextAlign, VegaTickChange, XPositions,
 };
 use crate::scale::{NiceTicks, ValueScale};
 use crate::scene::{Anchor, Prim, StyledText};
@@ -691,6 +691,8 @@ struct Tick {
     label: String,
     /// The lines of the label after the first one.
     more: Vec<String>,
+    /// How it differs from the other ticks.
+    changes: Vec<VegaTickChange>,
 }
 
 impl Tick {
@@ -700,6 +702,111 @@ impl Tick {
             value,
             label,
             more: Vec::new(),
+            changes: Vec::new(),
+        }
+    }
+}
+
+/// Where a tick mark and its grid line stand.
+struct Mark {
+    at: f64,
+    changes: Vec<VegaTickChange>,
+}
+
+impl Mark {
+    /// The grid line, or the tick mark, which is `line` unless this tick differs.
+    fn line(&self, line: &LineLook, is_grid: bool) -> LineLook {
+        let mut line = line.clone();
+        // A line that is not there takes no room, but one of a transparent color does.
+        let mut hidden = false;
+        for change in &self.changes {
+            match change {
+                VegaTickChange::GridColor(color) if is_grid => match color {
+                    Some(color) => line.color = *color,
+                    None => hidden = true,
+                },
+                VegaTickChange::GridOpacity(opacity) if is_grid => {
+                    line.color = line.color.faded(*opacity);
+                    hidden |= *opacity == 0.0;
+                }
+                VegaTickChange::GridDash(dash) if is_grid => line.dash.clone_from(dash),
+                VegaTickChange::GridWidth(width) if is_grid => line.width = *width,
+                VegaTickChange::TickColor(color) if !is_grid => match color {
+                    Some(color) => line.color = *color,
+                    None => hidden = true,
+                },
+                VegaTickChange::TickOpacity(opacity) if !is_grid => {
+                    line.color = line.color.faded(*opacity);
+                    hidden |= *opacity == 0.0;
+                }
+                VegaTickChange::TickDash(dash) if !is_grid => line.dash.clone_from(dash),
+                VegaTickChange::TickWidth(width) if !is_grid => line.width = *width,
+                _ => {}
+            }
+        }
+        if hidden {
+            line.color = line.color.faded(0.0);
+            line.width = 0.0;
+        }
+        line
+    }
+}
+
+/// The length of the mark of a tick that differs from others by `changes`.
+fn tick_length(length: f64, changes: &[VegaTickChange]) -> f64 {
+    let own = changes.iter().find_map(|change| match change {
+        VegaTickChange::TickSize(size) => Some(*size),
+        _ => None,
+    });
+    own.unwrap_or(length)
+}
+
+#[derive(Clone)]
+struct LineLook {
+    color: crate::ir::Color,
+    width: f64,
+    dash: Vec<f64>,
+}
+
+/// How a tick label looks.
+#[derive(Clone)]
+struct LabelLook {
+    size: f64,
+    fill: crate::ir::Color,
+    /// The opacity of `fill` without the one of the tick.
+    opaque: f32,
+    family: Option<String>,
+    weight: Option<String>,
+    style: Option<String>,
+    /// `None` is the default of its place.
+    align: Option<VegaTextAlign>,
+    baseline: Option<TextBaseline>,
+    /// The distance from the tick mark, and along the axis from the tick.
+    padding: f64,
+    offset: f64,
+}
+
+impl LabelLook {
+    fn change(&mut self, changes: &[VegaTickChange]) {
+        for change in changes {
+            match change {
+                VegaTickChange::LabelColor(color) => {
+                    self.fill = *color;
+                    self.opaque = color.a;
+                }
+                VegaTickChange::LabelOpacity(opacity) => self.fill = self.fill.faded(*opacity),
+                VegaTickChange::LabelAlign(align) => self.align = Some(*align),
+                VegaTickChange::LabelBaseline(baseline) => self.baseline = Some(*baseline),
+                VegaTickChange::LabelFont(family) => self.family = Some(family.clone()),
+                VegaTickChange::LabelFontSize(size) => {
+                    self.size = size.min(common::MAX_LABEL_FONT_SIZE);
+                }
+                VegaTickChange::LabelFontStyle(style) => self.style = Some(style.clone()),
+                VegaTickChange::LabelFontWeight(weight) => self.weight = Some(weight.clone()),
+                VegaTickChange::LabelOffset(offset) => self.offset = *offset,
+                VegaTickChange::LabelPadding(padding) => self.padding = *padding,
+                _ => {}
+            }
         }
     }
 }
@@ -707,9 +814,10 @@ impl Tick {
 /// Where the parts of a tick stand.
 struct Ticks {
     /// Tick marks and grid lines.
-    marks: Vec<f64>,
+    marks: Vec<Mark>,
     labels: Vec<Tick>,
-    /// How far the labels stand from their ticks. The flush of the outer ones ignores it.
+    /// How far the labels stand from their ticks, besides their offset. The flush of the
+    /// outer ones ignores it.
     label_shift: f64,
 }
 
@@ -891,6 +999,7 @@ impl ViewAxis<'_> {
             // Vega starts at the first value of the domain, also when it drops labels.
             ticks.reverse();
         }
+        let mut extra = Vec::new();
         if let Some(text) = &look.labels.text {
             let writer = LabelWriter::new(text);
             let temporal = matches!(
@@ -909,10 +1018,14 @@ impl ViewAxis<'_> {
                     Some(_) if temporal => TickValue::Date(tick.value as i64),
                     Some(_) => TickValue::Number(tick.value),
                 };
-                let mut lines = writer.write(value, label, index as f64 / last).into_iter();
+                let index = index as f64 / last;
+                let label = writer.formatted(value, label);
+                tick.changes = writer.changes(value, &label, index);
+                let mut lines = writer.write(value, label, index).into_iter();
                 tick.label = lines.next().unwrap_or_default();
                 tick.more = lines.collect();
             }
+            extra = writer.changes(TickValue::Extra, "", -1.0);
         }
         let band = match &self.scale {
             // Vega-Lite turns a point scale with a `tickBand` into bands without gaps.
@@ -933,12 +1046,15 @@ impl ViewAxis<'_> {
         };
         let marks = if extent {
             // At the end of every band, and at the start of the first one.
-            let first = ticks.first().map(|tick| tick.at - band / 2.0);
-            first
-                .into_iter()
-                .chain(ticks.iter().map(|tick| tick.at + band / 2.0))
-                .map(round)
-                .collect()
+            let first = ticks.first().map(|tick| Mark {
+                at: round(tick.at - band / 2.0),
+                changes: extra,
+            });
+            let others = ticks.iter().map(|tick| Mark {
+                at: round(tick.at + band / 2.0),
+                changes: tick.changes.clone(),
+            });
+            first.into_iter().chain(others).collect()
         } else {
             let position = if look.tick_extent.is_some() {
                 0.5
@@ -946,12 +1062,18 @@ impl ViewAxis<'_> {
                 look.band_position
             };
             let shift = band * (position - 0.5) + offset;
-            ticks.iter().map(|tick| round(tick.at + shift)).collect()
+            ticks
+                .iter()
+                .map(|tick| Mark {
+                    at: round(tick.at + shift),
+                    changes: tick.changes.clone(),
+                })
+                .collect()
         };
         Ticks {
             marks,
             labels: ticks,
-            label_shift: offset + look.labels.offset,
+            label_shift: offset,
         }
     }
 }
@@ -991,7 +1113,11 @@ pub(crate) fn grid_lines(axis: &ViewAxis<'_>, plot: PlotRect) -> Vec<Prim> {
         return Vec::new();
     }
     let look = axis.look();
-    let color = grid.color.unwrap_or(axis.spec.theme.grid_color);
+    let plain = LineLook {
+        color: grid.color.unwrap_or(axis.spec.theme.grid_color),
+        width: grid.line_width,
+        dash: look.grid_dash.clone(),
+    };
     let away = if axis.horizontal == axis.opposite {
         -look.grid_offset
     } else {
@@ -1001,13 +1127,15 @@ pub(crate) fn grid_lines(axis: &ViewAxis<'_>, plot: PlotRect) -> Vec<Prim> {
         .ticks(plot)
         .marks
         .into_iter()
-        .map(|at| {
+        .map(|mark| {
+            let at = mark.at;
+            let own = mark.line(&plain, true);
             let (start, end) = if axis.horizontal {
                 ((at, plot.top + away), (at, plot.bottom + away))
             } else {
                 ((plot.left + away, at), (plot.right + away, at))
             };
-            line(start, end, color, grid.line_width, &look.grid_dash)
+            line(start, end, own.color, own.width, &own.dash)
         })
         .collect();
     shifted(lines).into_iter().collect()
@@ -1064,33 +1192,57 @@ pub(crate) fn axis_body(axis: &ViewAxis<'_>, plot: PlotRect, m: &TextMeasurer) -
         0.0
     };
     if grid.draws_tick_marks() {
-        let color = grid.resolved_tick_color(theme.grid_color);
-        let width = grid.resolved_tick_width();
-        marks.extend(ticks.marks.iter().map(|&at| {
-            line(
-                point(at, 0.0),
-                point(at, tick_size),
-                color,
-                width,
-                &look.tick_dash,
-            )
-        }));
-        if !ticks.marks.is_empty() {
-            extent = extent.max(tick_size + width / 2.0);
+        let plain = LineLook {
+            color: grid.resolved_tick_color(theme.grid_color),
+            width: grid.resolved_tick_width(),
+            dash: look.tick_dash.clone(),
+        };
+        for mark in &ticks.marks {
+            let own = mark.line(&plain, false);
+            let size = tick_length(tick_size, &mark.changes);
+            marks.push(line(
+                point(mark.at, 0.0),
+                point(mark.at, size),
+                own.color,
+                own.width,
+                &own.dash,
+            ));
+            extent = extent.max(size + own.width / 2.0);
         }
     }
     if !parts.hide_labels {
-        let gap = tick_size + options.ticks.label_padding.unwrap_or(0.0);
-        let font = common::tick_label_font(axis.spec, options);
         let fill = common::tick_label_ink(axis.spec, options);
-        let labels = place_labels(axis, &look.labels, ticks.labels, range, font, m, |at| {
-            point(at + ticks.label_shift, gap)
+        let plain = LabelLook {
+            size: common::tick_label_font(axis.spec, options),
+            fill,
+            opaque: fill.a,
+            family: options.ticks.label_font_family.clone(),
+            weight: options.ticks.label_font_weight.clone(),
+            style: options.ticks.label_font_style.clone(),
+            align: None,
+            baseline: None,
+            padding: options.ticks.label_padding.unwrap_or(0.0),
+            offset: look.labels.offset,
+        };
+        let labels = place_labels(axis, plain, ticks.labels, range, m, |tick, label| {
+            let size = if grid.draws_tick_marks() {
+                tick_length(tick_size, &tick.changes)
+            } else {
+                0.0
+            };
+            let along = tick.at + (ticks.label_shift + label.offset);
+            point(along, size + label.padding)
         });
         for label in labels {
             extent = extent.max(reach(label.bounds));
             for text in label.texts.iter().filter(|text| !text.content.is_empty()) {
-                let text = placed_text(text, font, fill);
-                marks.push(common::tick_label_text(options, text));
+                let own = &label.look;
+                marks.push(common::styled_text(
+                    placed_text(text, own.size, own.fill),
+                    own.family.as_ref(),
+                    own.weight.as_ref(),
+                    own.style.as_ref(),
+                ));
             }
         }
     }
@@ -1223,18 +1375,21 @@ struct PlacedLabel {
     /// One for each line.
     texts: Vec<PlacedText>,
     bounds: Bounds,
+    look: LabelLook,
 }
 
-/// The labels of an axis that show, from where `point` puts them on the canvas.
+/// The labels of an axis that show, from where `point` puts them on the canvas. They look
+/// like `plain` unless their tick differs.
 fn place_labels(
     axis: &ViewAxis<'_>,
-    look: &VegaAxisLabels,
+    plain: LabelLook,
     ticks: Vec<Tick>,
     range: (f64, f64),
-    font: f64,
     m: &TextMeasurer,
-    point: impl Fn(f64) -> (f64, f64),
+    point: impl Fn(&Tick, &LabelLook) -> (f64, f64),
 ) -> Vec<PlacedLabel> {
+    let axis_look = axis.look();
+    let look = &axis_look.labels;
     let horizontal = axis.horizontal;
     let options = &axis.axis().ticks;
     let continuous = matches!(axis.scale, AxisScale::Continuous { .. });
@@ -1266,18 +1421,21 @@ fn place_labels(
             0
         }
     };
-    let labels: Vec<PlacedLabel> = ticks
+    let mut labels: Vec<PlacedLabel> = ticks
         .into_iter()
         .map(|tick| {
             let end = end_of(tick.at);
-            let (mut x, mut y) = point(tick.at);
+            let mut own = plain.clone();
+            own.change(&tick.changes);
+            let font = own.size;
+            let (mut x, mut y) = point(&tick, &own);
             let flushed = f64::from(end) * look.flush_offset;
             if horizontal && look.align.is_none() {
                 x += flushed;
             } else if !horizontal && look.baseline.is_none() {
                 y += flushed;
             }
-            let anchor = align.map_or(
+            let anchor = own.align.or(align).map_or(
                 match end {
                     _ if !horizontal => Anchor::Middle,
                     -1 => Anchor::Start,
@@ -1286,7 +1444,7 @@ fn place_labels(
                 },
                 anchor_of,
             );
-            let baseline = baseline.unwrap_or(match end {
+            let baseline = own.baseline.or(baseline).unwrap_or(match end {
                 -1 => TextBaseline::Top,
                 1 => TextBaseline::Bottom,
                 _ => TextBaseline::Middle,
@@ -1321,7 +1479,11 @@ fn place_labels(
                 (width, height),
                 angle,
             );
-            PlacedLabel { texts, bounds }
+            PlacedLabel {
+                texts,
+                bounds,
+                look: own,
+            }
         })
         .collect();
     let overlap = look.overlap.unwrap_or(match continuous {
@@ -1343,6 +1505,12 @@ fn place_labels(
         false => VegaLabelOverlap::Off,
     });
     let bounds: Vec<Bounds> = labels.iter().map(|label| label.bounds).collect();
+    if overlap != VegaLabelOverlap::Off {
+        // Vega hides labels by the opacity that a condition sets, and resets it first.
+        for label in &mut labels {
+            label.look.fill.a = label.look.opaque;
+        }
+    }
     let mut shown = visible(&bounds, overlap, look.separation);
     // Vega drops labels out of bounds only while it looks for overlaps.
     if let Some(bound) = look.bound.filter(|_| overlap != VegaLabelOverlap::Off) {
