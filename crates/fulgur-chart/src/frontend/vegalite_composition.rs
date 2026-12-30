@@ -16,28 +16,28 @@ const COMPOSITION_OPERATORS: [&str; 4] = ["layer", "hconcat", "vconcat", "concat
 const DEFAULT_SPACING: f64 = 20.0;
 
 #[derive(Debug, PartialEq)]
-enum ExpandedCompositionNode {
+enum ExpandedCompositionNode<'v> {
     Unit(Box<ExpandedUnitSpec>),
-    Layer(ExpandedCompositionContainer),
-    Concat(ExpandedCompositionContainer),
+    Layer(ExpandedCompositionContainer<'v>),
+    Concat(ExpandedCompositionContainer<'v>),
 }
 
 #[derive(Debug, PartialEq)]
-struct ExpandedCompositionContainer {
+struct ExpandedCompositionContainer<'v> {
     path: String,
-    raw_spec: Value,
-    children: Vec<ExpandedCompositionNode>,
+    raw_spec: &'v Value,
+    children: Vec<ExpandedCompositionNode<'v>>,
     /// How the children divide the data of one view.
-    facet: Option<ExpandedFacet>,
+    facet: Option<ExpandedFacet<'v>>,
     effective_width: Option<Value>,
     effective_height: Option<Value>,
 }
 
 #[derive(Debug, PartialEq)]
-struct ExpandedFacet {
+struct ExpandedFacet<'v> {
     facet: crate::ir::VegaFacet,
     /// The view with the whole data, by which the shared scales are ordered.
-    whole: Option<Box<ExpandedCompositionNode>>,
+    whole: Option<Box<ExpandedCompositionNode<'v>>>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -88,8 +88,9 @@ struct CompositionBudget {
 }
 
 #[derive(Clone, Debug, Default)]
-struct VegaInheritedSpec {
-    data: Option<Value>,
+struct VegaInheritedSpec<'v> {
+    /// Borrowed: all views below may draw one large table.
+    data: Option<&'v Value>,
     encoding: Option<Value>,
     width: Option<Value>,
     height: Option<Value>,
@@ -672,7 +673,9 @@ fn collect_shared_orders(
     }
 }
 
-fn expanded_children(node: &ExpandedCompositionNode) -> Option<&[ExpandedCompositionNode]> {
+fn expanded_children<'a, 'v>(
+    node: &'a ExpandedCompositionNode<'v>,
+) -> Option<&'a [ExpandedCompositionNode<'v>]> {
     match node {
         ExpandedCompositionNode::Unit(_) => None,
         ExpandedCompositionNode::Layer(container) | ExpandedCompositionNode::Concat(container) => {
@@ -687,7 +690,9 @@ fn has_facet(node: &ExpandedCompositionNode) -> bool {
 }
 
 /// The undivided view of a facet.
-fn whole_view(node: &ExpandedCompositionNode) -> Option<&ExpandedCompositionNode> {
+fn whole_view<'a, 'v>(
+    node: &'a ExpandedCompositionNode<'v>,
+) -> Option<&'a ExpandedCompositionNode<'v>> {
     match node {
         ExpandedCompositionNode::Concat(container) => container.facet.as_ref()?.whole.as_deref(),
         _ => None,
@@ -2005,12 +2010,12 @@ fn parse_resolved_node(
                 width,
                 height,
                 title: node_title(
-                    &container.raw_spec,
+                    container.raw_spec,
                     ChartJsTitleAlign::Center,
                     &container.path,
                     limits,
                 )?,
-                background: composition_background(&container.raw_spec, &container.path)?,
+                background: composition_background(container.raw_spec, &container.path)?,
                 resolve,
                 legends: Default::default(),
             })))
@@ -2041,7 +2046,7 @@ fn parse_resolved_node(
             )?;
             let resolve = node_resolution(scales, &container.path)?;
             share_concat_views(&mut children, &sizings, &resolve, &container.path, limits)?;
-            let layout = grid_layout(&container.raw_spec, &container.path, limits)?;
+            let layout = grid_layout(container.raw_spec, &container.path, limits)?;
             // Vega-Lite merges the lengths across a single row or column.
             let has_common_side = [
                 (layout.is_row(), Side::Height),
@@ -2063,12 +2068,12 @@ fn parse_resolved_node(
                 layout,
                 facet: facet.map(|facet| Box::new(facet.facet)),
                 title: node_title(
-                    &container.raw_spec,
+                    container.raw_spec,
                     ChartJsTitleAlign::Start,
                     &container.path,
                     limits,
                 )?,
-                background: composition_background(&container.raw_spec, &container.path)?,
+                background: composition_background(container.raw_spec, &container.path)?,
                 resolve,
                 legends: Default::default(),
             })))
@@ -3753,11 +3758,11 @@ fn prefix_path(path: &str, error: String) -> String {
     }
 }
 
-fn expand_composition(
-    value: &Value,
+fn expand_composition<'v>(
+    value: &'v Value,
     strict: bool,
-    color_time_keys: &super::vegalite::timeunit::ColorTimeKeys,
-) -> Result<ExpandedCompositionNode, String> {
+    color_time_keys: &'v super::vegalite::timeunit::ColorTimeKeys,
+) -> Result<ExpandedCompositionNode<'v>, String> {
     expand_node(
         value,
         &VegaInheritedSpec::default(),
@@ -3794,14 +3799,14 @@ fn preflight_composition(
     Ok(budget)
 }
 
-fn expand_node(
-    value: &Value,
-    inherited: &VegaInheritedSpec,
+fn expand_node<'v>(
+    value: &'v Value,
+    inherited: &VegaInheritedSpec<'v>,
     strict: bool,
-    color_time_keys: &super::vegalite::timeunit::ColorTimeKeys,
+    color_time_keys: &'v super::vegalite::timeunit::ColorTimeKeys,
     path: &str,
     composition_depth: usize,
-) -> Result<ExpandedCompositionNode, String> {
+) -> Result<ExpandedCompositionNode<'v>, String> {
     let object = value
         .as_object()
         .ok_or_else(|| format!("{} must be an object", node_path(path)))?;
@@ -3829,7 +3834,7 @@ fn expand_node(
         let data = effective_object
             .get("data")
             .cloned()
-            .or_else(|| inherited.data.clone());
+            .or_else(|| inherited.data.cloned());
         if let Some(data) = data {
             effective_object.insert("data".into(), data);
         }
@@ -3969,7 +3974,7 @@ fn expand_node(
     let container = ExpandedCompositionContainer {
         path: path.to_string(),
         facet,
-        raw_spec: value.clone(),
+        raw_spec: value,
         children: expanded_children,
         effective_width: object
             .get("width")
@@ -4131,17 +4136,14 @@ fn validate_composition_object(
     Ok(())
 }
 
-fn inherited_at_node(
-    object: &serde_json::Map<String, Value>,
-    inherited: &VegaInheritedSpec,
+fn inherited_at_node<'v>(
+    object: &'v serde_json::Map<String, Value>,
+    inherited: &VegaInheritedSpec<'v>,
     operator: &str,
     path: &str,
-) -> Result<VegaInheritedSpec, String> {
-    let data = match object.get("data") {
-        Some(value) => Some(value.clone()),
-        None => inherited.data.clone(),
-    };
-    if let Some(data) = &data {
+) -> Result<VegaInheritedSpec<'v>, String> {
+    let data = object.get("data").or(inherited.data);
+    if let Some(data) = data {
         validate_inline_data(data, &format!("{}.data", path_or_root(path)))?;
     }
     let encoding = if operator == "layer" {
@@ -4274,7 +4276,7 @@ fn preflight_node(
                 node_path(path)
             ));
         }
-        let effective_data = object.get("data").or(inherited.data.as_ref());
+        let effective_data = object.get("data").or(inherited.data);
         if let Some(data) = effective_data {
             validate_inline_data(data, &format!("{}.data", path_or_root(path)))?;
         }
@@ -4429,12 +4431,13 @@ mod tests {
     use super::*;
     use serde_json::{Value, json};
 
-    fn expand(json: Value, strict: bool) -> Result<ExpandedCompositionNode, String> {
-        expand_composition(&json, strict, &Default::default())
+    /// The nodes borrow from the spec, which the tests need not keep.
+    fn expand(json: Value, strict: bool) -> Result<ExpandedCompositionNode<'static>, String> {
+        expand_composition(Box::leak(Box::new(json)), strict, Box::leak(Box::default()))
     }
 
-    fn units(node: &ExpandedCompositionNode) -> Vec<&ExpandedUnitSpec> {
-        fn visit<'a>(node: &'a ExpandedCompositionNode, out: &mut Vec<&'a ExpandedUnitSpec>) {
+    fn units<'a>(node: &'a ExpandedCompositionNode<'_>) -> Vec<&'a ExpandedUnitSpec> {
+        fn visit<'a>(node: &'a ExpandedCompositionNode<'_>, out: &mut Vec<&'a ExpandedUnitSpec>) {
             match node {
                 ExpandedCompositionNode::Unit(unit) => out.push(unit),
                 ExpandedCompositionNode::Layer(container)
