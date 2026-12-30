@@ -1300,6 +1300,22 @@ pub struct Frame {
     /// Chart.js layout of the category x labels (rotation, auto-skip, band height).
     /// `None` for other axes and front ends.
     pub chartjs_x_labels: Option<ChartjsXLabels>,
+    /// Distance from the plot edge on the x axis's side to the x axis line: the boxes of
+    /// the index scales declared before it on that side lie in between.
+    pub x_axis_offset: f64,
+    /// The boxes of `ChartSpec::index_axes`' extra scales, in their order.
+    pub extra_x_axes: Vec<FrameIndexAxis>,
+    /// Top edge of the axis boxes above the plot (below the title and legend bands).
+    pub x_box_top: f64,
+}
+
+/// An extra index scale's axis box (see [`crate::ir::IndexAxes`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FrameIndexAxis {
+    /// Distance from the plot edge on the scale's side to its axis line.
+    pub offset: f64,
+    /// Its Chart.js label layout.
+    pub labels: Option<ChartjsXLabels>,
 }
 
 impl Frame {
@@ -1974,10 +1990,56 @@ pub(crate) fn stack_placement_indices(
     (placement, count)
 }
 
+/// Bar slots of `bars` (series indices) by stack id, as [`stack_placement_indices`] does,
+/// with each index scale's bars apart: Chart.js counts the stacks of a bar's own index
+/// scale, splits the category into that many times the number of index scales the datasets
+/// name (`_getAxisCount`), and moves the bar on by its scale's place among them. Returns
+/// each series' `(slot, slot count)`; entries of other series are `(0, 1)`.
+fn scale_grouped_slots(spec: &ChartSpec, bars: &[usize], mode: BarSlotMode) -> Vec<(usize, usize)> {
+    let scale_count = spec
+        .index_axes
+        .as_ref()
+        .map_or(1, |axes| axes.dataset_scale_count.max(1));
+    let mut slots = vec![(0, 1); spec.series.len()];
+    let mut scales: Vec<usize> = bars
+        .iter()
+        .map(|&index| spec.series[index].index_scale)
+        .collect();
+    scales.sort_unstable();
+    scales.dedup();
+    for scale in scales {
+        let group: Vec<usize> = bars
+            .iter()
+            .copied()
+            .filter(|&index| spec.series[index].index_scale == scale)
+            .collect();
+        let (group_slots, count) = bar_slot_indices(
+            group
+                .iter()
+                .map(|&index| spec.series[index].stack.as_deref()),
+            mode,
+        );
+        let count = count.max(1) * scale_count;
+        for (&index, slot) in group.iter().zip(group_slots) {
+            slots[index] = (slot + spec.series[index].index_scale, count);
+        }
+    }
+    slots
+}
+
+/// Whether bars of several index scales share the categories (Chart.js `_getAxisCount`).
+fn several_index_scales(spec: &ChartSpec) -> bool {
+    spec.index_axes
+        .as_ref()
+        .is_some_and(|axes| axes.dataset_scale_count > 1)
+}
+
 /// Each bar's slot within its category band (Chart.js `_calculateBarIndexPixels`).
 pub(crate) struct BarSlots {
     placement: Vec<usize>,
     count: usize,
+    /// With bars on several index scales: each series' `(slot, slot count)`.
+    by_scale: Option<Vec<(usize, usize)>>,
     /// With any `skipNull` dataset: per category, each series' `(slot, slot count)` among
     /// the bars that have a value there, computed once.
     skip_null: Option<Vec<Vec<(usize, usize)>>>,
@@ -2006,9 +2068,16 @@ impl BarSlots {
                 .map(|category| Self::filtered(spec, mode, category))
                 .collect()
         });
+        let by_scale = several_index_scales(spec).then(|| {
+            let bars: Vec<usize> = (0..spec.series.len())
+                .filter(|&index| takes_bar_slot(&spec.series[index]))
+                .collect();
+            scale_grouped_slots(spec, &bars, mode)
+        });
         Self {
             placement,
             count,
+            by_scale,
             skip_null,
         }
     }
@@ -2026,6 +2095,27 @@ impl BarSlots {
                         .is_some_and(|value| !value.is_nan())
             })
             .collect();
+        if several_index_scales(spec) {
+            let mut placement = scale_grouped_slots(spec, &bars, mode);
+            // A series without a value takes the last slot of its scale's stacks.
+            let scale_count = spec
+                .index_axes
+                .as_ref()
+                .map_or(1, |axes| axes.dataset_scale_count.max(1));
+            let shown = placement.clone();
+            for (index, entry) in placement.iter_mut().enumerate() {
+                if bars.contains(&index) {
+                    continue;
+                }
+                let scale = spec.series[index].index_scale;
+                let count = bars
+                    .iter()
+                    .find(|&&other| spec.series[other].index_scale == scale)
+                    .map_or(scale_count, |&other| shown[other].1);
+                *entry = (count / scale_count - 1 + scale, count);
+            }
+            return placement;
+        }
         let (slots, count) = bar_slot_indices(
             bars.iter()
                 .map(|&index| spec.series[index].stack.as_deref()),
@@ -2051,6 +2141,9 @@ impl BarSlots {
                 .as_ref()
                 .and_then(|categories| categories.get(category))
         {
+            return slots[series];
+        }
+        if let Some(slots) = &self.by_scale {
             return slots[series];
         }
         (self.placement[series], self.count.max(1))
@@ -3006,6 +3099,7 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
     // を保証する。
     // X 軸タイトルがあれば、x カテゴリラベル帯の下側にさらにタイトル帯を確保して plot_bottom を上へ押し上げる。
     let x_title_h = x_axis_title_band(spec);
+    let mut index_layout = IndexLayout::default();
     let (
         scene_width,
         scene_height,
@@ -3038,6 +3132,66 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
             let chartjs_x = chartjs_x_labels(spec, m, base_right - base_left)
                 .or_else(|| chartjs_time.as_ref().map(|time| time.labels));
             let x_band = chartjs_x.map_or_else(|| x_label_band(spec), |labels| labels.band);
+            // Extra index scales (Chart.js `scales.x2`): their boxes, in declaration order
+            // with `x_axis` among them, stack outwards from the plot on their side.
+            let above = OUTER_PAD + title_band + legend_top;
+            let extra_boxes: Vec<(Option<ChartjsXLabels>, bool, f64)> = spec
+                .index_axes
+                .iter()
+                .flat_map(|axes| axes.extra.iter())
+                .map(|extra| {
+                    let view = index_axis_view(spec, extra);
+                    let labels = chartjs_x_labels(&view, m, base_right - base_left);
+                    let band = labels.map_or_else(|| x_label_band(&view), |labels| labels.band);
+                    (labels, extra.axis.top, band + x_axis_title_band(&view))
+                })
+                .collect();
+            let primary_rank = spec
+                .index_axes
+                .as_ref()
+                .map_or(0, |axes| axes.primary_rank.min(extra_boxes.len()));
+            let (mut top_stack, mut bottom_stack) = (0.0, 0.0);
+            let mut place = |top: bool, height: f64| {
+                let stack = if top {
+                    &mut top_stack
+                } else {
+                    &mut bottom_stack
+                };
+                let offset = *stack;
+                *stack += height;
+                offset
+            };
+            let mut extra_offsets = Vec::with_capacity(extra_boxes.len());
+            for &(_, top, height) in &extra_boxes[..primary_rank] {
+                extra_offsets.push(place(top, height));
+            }
+            index_layout.primary_offset =
+                place(spec.x_axis.top, x_band + x_tick_margin + x_title_h);
+            for &(_, top, height) in &extra_boxes[primary_rank..] {
+                extra_offsets.push(place(top, height));
+            }
+            let primary_box = x_band + x_tick_margin + x_title_h;
+            let (top_extra_h, bottom_extra_h) = if spec.x_axis.top {
+                (top_stack - primary_box, bottom_stack)
+            } else {
+                (top_stack, bottom_stack - primary_box)
+            };
+            index_layout.box_top = above;
+            index_layout.extra = extra_boxes
+                .iter()
+                .zip(extra_offsets)
+                .map(|(&(labels, _, _), offset)| FrameIndexAxis { offset, labels })
+                .collect();
+            // Chart.js keeps the largest edge label room any horizontal box asks for.
+            let chartjs_x = chartjs_x.map(|mut labels| {
+                for (extra, _, _) in &extra_boxes {
+                    if let Some(extra) = extra {
+                        labels.pad_left = labels.pad_left.max(extra.pad_left);
+                        labels.pad_right = labels.pad_right.max(extra.pad_right);
+                    }
+                }
+                labels
+            });
             // Leave the plot at least its minimum width, as the scatter and horizontal
             // bar layouts do.
             let max_edge_padding = ((base_right - base_left).max(0.0)
@@ -3086,7 +3240,6 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
             let (plot_top, plot_bottom) = if spec.x_axis.top {
                 // The x axis box sits between the top boxes and the plot (Chart.js
                 // `position: "top"`); it covers the value axes' top label overhang.
-                let above = OUTER_PAD + title_band + legend_top;
                 let (top, bottom) =
                     plot_vertical_edges(spec, above, OUTER_PAD + legend_bottom, legend_bottom, 0.0);
                 // The value labels' half line and padding (Chart.js `paddingBottom`) need
@@ -3101,17 +3254,30 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
                     let overhang = (chartjs_value_label_overhang(spec) - kept).max(0.0);
                     bottom.min(spec.height - overhang)
                 };
-                let below_labels = top.max(above + x_band + x_tick_margin).min(bottom);
+                let bottom = if bottom_extra_h > 0.0 {
+                    bottom.min(spec.height - OUTER_PAD - legend_bottom - bottom_extra_h)
+                } else {
+                    bottom
+                };
+                let below_labels = top
+                    .max(above + top_extra_h + x_band + x_tick_margin)
+                    .min(bottom);
                 let title = x_title_h.min((bottom - below_labels - MIN_PLOT_HEIGHT).max(0.0));
                 ((below_labels + title).min(bottom), bottom)
             } else {
-                plot_vertical_edges(
+                let (top, bottom) = plot_vertical_edges(
                     spec,
-                    OUTER_PAD + title_band + legend_top,
-                    OUTER_PAD + x_band + legend_bottom + x_tick_margin,
+                    above,
+                    OUTER_PAD + x_band + legend_bottom + x_tick_margin + bottom_extra_h,
                     legend_bottom,
                     x_title_h,
-                )
+                );
+                // Boxes above the plot cover the value axes' top label overhang.
+                if top_extra_h > 0.0 {
+                    (top.max(above + top_extra_h).min(bottom), bottom)
+                } else {
+                    (top, bottom)
+                }
             };
             let (plot_left, plot_top, plot_right, plot_bottom) =
                 chartjs_auto_padded_edges(spec, (plot_left, plot_top, plot_right, plot_bottom));
@@ -3353,7 +3519,28 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
         y_temporal_ticks,
         value_axes,
         chartjs_x_labels: chartjs_x,
+        x_axis_offset: index_layout.primary_offset,
+        extra_x_axes: index_layout.extra,
+        x_box_top: index_layout.box_top,
     }
+}
+
+/// `spec` as seen by its extra index scale `extra`: that scale as `x_axis` and its labels
+/// as the categories, so the x axis helpers lay it out and draw it.
+pub(crate) fn index_axis_view(spec: &ChartSpec, extra: &crate::ir::ExtraIndexAxis) -> ChartSpec {
+    let mut view = spec.clone();
+    view.x_axis = extra.axis.clone();
+    view.categories = extra.labels.clone();
+    view.index_axes = None;
+    view
+}
+
+/// Where the index scales' axis boxes go (see [`Frame::x_axis_offset`]).
+#[derive(Default)]
+struct IndexLayout {
+    primary_offset: f64,
+    extra: Vec<FrameIndexAxis>,
+    box_top: f64,
 }
 
 /// n カテゴリ中 i 番目の x 中心。band_w=(plot_right-plot_left)/n。
@@ -3741,9 +3928,9 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
     let x_ink = tick_label_ink(spec, &spec.x_axis);
     // The x axis line, and the way out of the plot from it (Chart.js `position`).
     let (x_edge, x_out) = if spec.x_axis.top {
-        (frame.plot_top, -1.0)
+        (frame.plot_top - frame.x_axis_offset, -1.0)
     } else {
-        (frame.plot_bottom, 1.0)
+        (frame.plot_bottom + frame.x_axis_offset, 1.0)
     };
     let x_label_y = x_tick_label_baseline(spec, x_edge);
     // Category auto-skip step, shared by the grid, the tick marks and the labels so the
@@ -4035,6 +4222,17 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
         }
     }
 
+    // 4c. Extra index scales (Chart.js `scales.x2`), each in its own axis box.
+    for (extra, placed) in spec
+        .index_axes
+        .iter()
+        .flat_map(|axes| axes.extra.iter())
+        .zip(&frame.extra_x_axes)
+    {
+        let view = index_axis_view(spec, extra);
+        draw_extra_index_axis(items, &view, frame, placed);
+    }
+
     // 5. Chart.js 凡例。
     if has_legend(spec) && spec.legend_options.chartjs.is_some() {
         let placed = super::chartjs_legend::Placed::new(
@@ -4177,14 +4375,16 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
             .map_or_else(|| x_label_band(spec), |labels| labels.band);
         let y = match title.chartjs.filter(|_| spec.x_axis.top) {
             // Chart.js `drawTitle` on top: the title line sits `padding.top` below the
-            // axis box's top edge, so `padding.bottom` above the labels.
+            // axis box's top edge, so `padding.bottom` above the labels. A box squeezed by
+            // the plot's minimum height keeps the title at its top edge.
             Some(metrics) => {
-                frame.plot_top - label_band - metrics.padding_bottom - metrics.line_height / 2.0
+                (x_edge - label_band - metrics.padding_bottom - metrics.line_height / 2.0)
+                    .max(frame.x_box_top + metrics.padding_top + metrics.line_height / 2.0)
             }
             None => x_axis_title_y(
                 spec,
                 title,
-                frame.plot_bottom,
+                x_edge,
                 label_band,
                 frame.scene_height,
                 if has_legend(spec) && spec.legend == LegendPos::Bottom {
@@ -4195,6 +4395,131 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
             ),
         };
         items.push(axis_title_prim(spec, title, cx, y, anchor, None, ink));
+    }
+}
+
+/// Draws an extra Chart.js category index scale: its grid over the plot, then its tick
+/// marks, border, labels and title in its axis box. `view` is the chart as the scale sees
+/// it ([`index_axis_view`]).
+fn draw_extra_index_axis(
+    items: &mut Vec<Prim>,
+    view: &ChartSpec,
+    frame: &Frame,
+    placed: &FrameIndexAxis,
+) {
+    let axis = &view.x_axis;
+    let (edge, out) = if axis.top {
+        (frame.plot_top - placed.offset, -1.0)
+    } else {
+        (frame.plot_bottom + placed.offset, 1.0)
+    };
+    let step = placed.labels.map_or(1, |labels| labels.step.max(1));
+    let grid_xs = category_grid_xs(view, frame, step);
+    if axis.grid.display && !grid_xs.is_empty() {
+        let d = grid_xs
+            .iter()
+            .map(|&x| {
+                format!(
+                    "M {} {} L {} {}",
+                    fmt_num(x),
+                    fmt_num(frame.plot_top),
+                    fmt_num(x),
+                    fmt_num(frame.plot_bottom)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        items.push(Prim::Path {
+            d,
+            fill: None,
+            stroke: Some(axis.grid.color.unwrap_or(view.theme.grid_color)),
+            stroke_width: axis.grid.line_width,
+        });
+    }
+    if axis.grid.draws_tick_marks() {
+        let tick_color = axis.grid.resolved_tick_color(view.theme.grid_color);
+        let tick_width = axis.grid.resolved_tick_width();
+        for &x in &grid_xs {
+            items.push(Prim::Line {
+                x1: x,
+                y1: edge,
+                x2: x,
+                y2: edge + out * axis.grid.tick_length,
+                stroke: tick_color,
+                stroke_width: tick_width,
+                dash: Vec::new(),
+            });
+        }
+    }
+    let ink = view.theme.text_color;
+    if axis.border.display {
+        items.push(Prim::Line {
+            x1: frame.plot_left,
+            y1: edge,
+            x2: frame.plot_right,
+            y2: edge,
+            stroke: axis.border.color.unwrap_or(ink),
+            stroke_width: axis.border.width,
+            dash: axis.border.dash.clone(),
+        });
+    }
+    let n = view.categories.len().max(1);
+    let shown_count = view.categories.len().div_ceil(step);
+    let font = tick_label_font(view, axis);
+    let fill = tick_label_ink(view, axis);
+    let label_y = x_tick_label_baseline(view, edge);
+    for (i, label) in view.categories.iter().enumerate() {
+        if axis.ticks.hide_labels {
+            break;
+        }
+        if i % step != 0 || label.is_empty() {
+            continue;
+        }
+        let x = category_x(view, frame, i, n);
+        if let Some(labels) = placed.labels.filter(|labels| labels.rotation != 0.0) {
+            items.push(chartjs_rotated_x_label(
+                view,
+                edge,
+                labels.rotation,
+                x,
+                font,
+                fill,
+                label,
+            ));
+            continue;
+        }
+        items.push(tick_label_text(
+            axis,
+            Prim::Text {
+                x,
+                y: label_y,
+                size: font,
+                anchor: x_tick_label_anchor(axis, i / step, shown_count),
+                fill,
+                content: label.clone(),
+                rotate_deg: None,
+            },
+        ));
+    }
+    if let Some(title) = &axis.title {
+        let (cx, anchor) = match title.align {
+            crate::ir::AxisTitleAlign::Start => (frame.plot_left, Anchor::Start),
+            crate::ir::AxisTitleAlign::End => (frame.plot_right, Anchor::End),
+            crate::ir::AxisTitleAlign::Center => {
+                ((frame.plot_left + frame.plot_right) / 2.0, Anchor::Middle)
+            }
+        };
+        let band = placed
+            .labels
+            .map_or_else(|| x_label_band(view), |labels| labels.band);
+        let y = match title.chartjs {
+            Some(metrics) if axis.top => {
+                edge - band - metrics.padding_bottom - metrics.line_height / 2.0
+            }
+            Some(metrics) => edge + band + metrics.padding_top + metrics.line_height / 2.0,
+            None => x_axis_title_baseline(edge, band, axis_title_font(view, title), f64::INFINITY),
+        };
+        items.push(axis_title_prim(view, title, cx, y, anchor, None, ink));
     }
 }
 
@@ -5850,6 +6175,109 @@ mod tests {
     }
 
     #[test]
+    fn extra_x_scales_stack_their_boxes_in_declaration_order() {
+        // Chart.js 4.6.2: `x2` (declared first), `x` (titled) and `x3` all at the bottom
+        // stack outwards from the chart area in that order: boxes 28.4, 50.8 and 28.4 tall.
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let parse = |scales: &str| {
+            crate::frontend::chartjs::parse(
+                &format!(
+                    r#"{{"type":"line","data":{{"labels":["Jan","Feb","Mar"],
+                        "datasets":[{{"label":"a","data":[3,5,2]}}]}},
+                        "options":{{"scales":{{{scales}}}}}}}"#
+                ),
+                true,
+            )
+            .unwrap()
+        };
+        let x = r#""x":{"title":{"display":true,"text":"Month"}}"#;
+        let alone = parse(x);
+        let stacked = parse(&format!(
+            r#""x2":{{"axis":"x","labels":["one","two","three"]}},{x},"x3":{{"axis":"x","labels":["a","b"]}}"#
+        ));
+        let (alone_frame, frame) = (compute(&alone, &m), compute(&stacked, &m));
+        assert!((alone_frame.plot_bottom - frame.plot_bottom - 2.0 * 28.4).abs() < 1e-9);
+        assert!((frame.x_axis_offset - 28.4).abs() < 1e-9);
+        let offsets: Vec<f64> = frame.extra_x_axes.iter().map(|axis| axis.offset).collect();
+        assert!((offsets[0] - 0.0).abs() < 1e-9 && (offsets[1] - 28.4 - 50.8).abs() < 1e-9);
+
+        let mut items = Vec::new();
+        draw_frame(&mut items, &stacked, &frame, &m);
+        let text_y = |content: &str| {
+            items.iter().find_map(|item| match item {
+                Prim::Text { y, content: c, .. } if c == content => Some(*y),
+                Prim::StyledText(text) if text.content == content => Some(text.y),
+                _ => None,
+            })
+        };
+        let baseline = |edge: f64| edge + 11.0 + 7.2 + 12.0 * TEXT_BASELINE_RATIO;
+        let bottom = frame.plot_bottom;
+        assert!((text_y("one").unwrap() - baseline(bottom)).abs() < 1e-9);
+        assert!((text_y("Jan").unwrap() - baseline(bottom + 28.4)).abs() < 1e-9);
+        assert!((text_y("Month").unwrap() - (bottom + 2.0 * 28.4 + 4.0 + 7.2)).abs() < 1e-9);
+        assert!((text_y("a").unwrap() - baseline(bottom + 28.4 + 50.8)).abs() < 1e-9);
+        // `x3` has two labels: its ends sit at the plot's edges, as `x`'s first and last.
+        let text_x = |content: &str| {
+            items.iter().find_map(|item| match item {
+                Prim::Text { x, content: c, .. } if c == content => Some(*x),
+                _ => None,
+            })
+        };
+        assert_eq!(text_x("a"), text_x("Jan"));
+        assert_eq!(text_x("b"), text_x("Mar"));
+    }
+
+    #[test]
+    fn a_squeezed_top_x_title_stays_in_its_box() {
+        // A title too large for the canvas: the plot keeps its minimum height, and the
+        // title keeps to the top of the axis box, where Chart.js `drawTitle` puts it.
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let spec = crate::frontend::chartjs::parse(
+            r#"{"type":"line","data":{"labels":["Jan","Feb"],"datasets":[{"data":[3,5]}]},
+              "options":{"plugins":{"legend":{"display":false}},
+                "scales":{"x":{"position":"top",
+                  "title":{"display":true,"text":"Huge","font":{"size":400}}}}}}"#,
+            true,
+        )
+        .unwrap();
+        let frame = compute(&spec, &m);
+        let mut items = Vec::new();
+        draw_frame(&mut items, &spec, &frame, &m);
+        let title = items.iter().find_map(|item| match item {
+            Prim::StyledText(text) if text.content == "Huge" => Some(text.y),
+            _ => None,
+        });
+        assert!(title.unwrap() >= frame.x_box_top + 4.0 + 400.0 * 1.2 / 2.0 - 1e-9);
+    }
+
+    #[test]
+    fn bars_on_two_x_scales_split_each_category() {
+        // Chart.js 4.6.2 `_getAxisCount`: each dataset is alone on its scale, but the
+        // category still holds two bars, the `x2` one second; `x2`'s box sits on top.
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let spec = crate::frontend::chartjs::parse(
+            r#"{"type":"bar","data":{"labels":["Jan","Feb"],"datasets":[
+                {"data":[3,5]},{"data":[2,3],"xAxisID":"x2"}]},
+              "options":{"scales":{"x":{},"x2":{"position":"top","labels":["Q1","Q2"]}}}}"#,
+            true,
+        )
+        .unwrap();
+        let slots = BarSlots::of(&spec);
+        assert_eq!(slots.at(&spec, 0, 0), (0, 2));
+        assert_eq!(slots.at(&spec, 1, 0), (1, 2));
+        let frame = compute(&spec, &m);
+        let mut items = Vec::new();
+        draw_frame(&mut items, &spec, &frame, &m);
+        let label_y = items.iter().find_map(|item| match item {
+            Prim::Text { y, content, .. } if content == "Q1" => Some(*y),
+            _ => None,
+        });
+        let top = frame.plot_top;
+        assert!((label_y.unwrap() - (top - 18.2 + 12.0 * TEXT_BASELINE_RATIO)).abs() < 1e-9);
+        assert!((frame.extra_x_axes[0].offset - 0.0).abs() < 1e-9);
+    }
+
+    #[test]
     fn a_time_axis_without_ticks_keeps_only_the_tick_length() {
         // Chart.js 4.6.2: `unit: day` with two points inside one day has no tick and an
         // x scale 8px tall (the tick length alone).
@@ -5968,6 +6396,7 @@ mod tests {
                 tree: vec![],
                 links: vec![],
                 value_axis: 0,
+                index_scale: 0,
                 color_index_offset: 0,
                 data_label: None,
                 bar_starts: None,
@@ -6024,6 +6453,7 @@ mod tests {
             layout_padding: None,
             chartjs_auto_padding: None,
             chartjs_canvas_fit: None,
+            index_axes: None,
             chartjs_annotations: Vec::new(),
         }
     }
@@ -6607,6 +7037,7 @@ mod tests {
                 tree: vec![],
                 links: vec![],
                 value_axis: 0,
+                index_scale: 0,
                 color_index_offset: 0,
                 data_label: None,
                 bar_starts: None,
@@ -6637,6 +7068,7 @@ mod tests {
                 tree: vec![],
                 links: vec![],
                 value_axis: 0,
+                index_scale: 0,
                 color_index_offset: 0,
                 data_label: None,
                 bar_starts: None,
@@ -6667,6 +7099,7 @@ mod tests {
                 tree: vec![],
                 links: vec![],
                 value_axis: 0,
+                index_scale: 0,
                 color_index_offset: 0,
                 data_label: None,
                 bar_starts: None,

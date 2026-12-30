@@ -1251,6 +1251,7 @@ fn parse_unit_after_aggregate(
         layout_padding: None,
         chartjs_auto_padding: None,
         chartjs_canvas_fit: None,
+        index_axes: None,
         chartjs_annotations: Vec::new(),
     })
 }
@@ -1429,6 +1430,7 @@ fn parse_geoshape_spec(
         layout_padding: None,
         chartjs_auto_padding: None,
         chartjs_canvas_fit: None,
+        index_axes: None,
         chartjs_annotations: Vec::new(),
     })
 }
@@ -3049,6 +3051,7 @@ fn build_categorical(
             tree: vec![],
             links: vec![],
             value_axis: 0,
+            index_scale: 0,
             color_index_offset: 0,
             data_label: None,
             bar_starts: None,
@@ -3394,6 +3397,7 @@ fn build_temporal_line_with_overrides(
             tree: vec![],
             links: vec![],
             value_axis: 0,
+            index_scale: 0,
             color_index_offset: 0,
             data_label: None,
             bar_starts: None,
@@ -3820,6 +3824,7 @@ fn build_scatter(
                 tree: vec![],
                 links: vec![],
                 value_axis: 0,
+                index_scale: 0,
                 color_index_offset: 0,
                 data_label: None,
                 bar_starts: None,
@@ -3955,6 +3960,7 @@ fn build_pie(
         tree: vec![],
         links: vec![],
         value_axis: 0,
+        index_scale: 0,
         color_index_offset: 0,
         data_label: None,
         bar_starts: None,

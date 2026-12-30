@@ -256,6 +256,9 @@ fn build_horizontal(
         y_temporal_ticks: Vec::new(),
         value_axes: Vec::new(),
         chartjs_x_labels: None,
+        x_axis_offset: 0.0,
+        extra_x_axes: Vec::new(),
+        x_box_top: 0.0,
     };
     let index_position = |index: usize| bands.get(index).map_or(f64::NAN, |band| band.0);
     let geometry = LineGeometry {
