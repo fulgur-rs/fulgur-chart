@@ -77,7 +77,13 @@ impl<'a> LabelWriter<'a> {
     fn format(&self, value: TickValue<'_>) -> Option<String> {
         let number = || value.to_value(self.text).to_number(&Meter::new()).ok();
         if let Some(format) = &self.text.time {
-            let millis = super::expr_date::clip(number()?);
+            let millis = match value.to_value(self.text) {
+                V::Str(date) => {
+                    let date = serde_json::Value::from(&*date);
+                    crate::temporal::vega_millis("label", &date).ok()? as f64
+                }
+                _ => super::expr_date::clip(number()?),
+            };
             return (!millis.is_nan()).then(|| format.format(millis as i64));
         }
         let format = self.text.number.as_ref()?;

@@ -512,14 +512,16 @@ quantitative axis a number format needs a linear scale.
 
 `labelExpr` is a [Vega expression](https://vega.github.io/vega/docs/expressions/) for the text of a
 label. It has `datum.value`, `datum.label` and `datum.index` (from 0 to 1 along the ticks), and the
-same functions as `filter`. An array writes several lines. `tickCount` is a number or, on a time
-scale, an interval (`"month"`, `{"interval": "day", "step": 5}`).
+same functions as `filter`. An array writes several lines. A label whose expression fails on a tick
+that is no value of the data keeps its default text. `tickCount` is a number or, on a time
+scale, an interval (`"month"`, `{"interval": "day", "step": 5}`). An interval that needs more than
+1,000 ticks gives way to the default ticks.
 
 Layers that share an axis merge these properties one by one, and the first layer that sets one wins.
 Conditional values are rejected for now.
 
-`config.axis` sets the defaults of these properties for all axes, except `format`, `formatType`
-and `values`. `axisX` and `axisY`, then `axisBottom`, `axisTop`, `axisLeft` and `axisRight`, then
+`config.axis` sets the defaults of these properties for all axes, except `format`, `formatType`,
+`labelExpr` and `values`. `axisX` and `axisY`, then `axisBottom`, `axisTop`, `axisLeft` and `axisRight`, then
 `axisDiscrete`, `axisBand`, `axisPoint`, `axisQuantitative` and `axisTemporal`, and last those of
 one channel (`axisXBand`, `axisYQuantitative`, ...) each override the ones before. `disable: true`
 leaves out the axes. A `title` in `axis`, `axisX`, `axisY` or a side only removes the titles, even

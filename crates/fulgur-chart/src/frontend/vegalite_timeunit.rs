@@ -19,6 +19,7 @@ use crate::temporal::{bounded_error_fragment, vega_millis};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 use time::{Date, Month, OffsetDateTime, PrimitiveDateTime, Time, Weekday};
 
 /// Vega-Lite's base year for parts a time unit leaves out.
@@ -470,6 +471,9 @@ pub(in crate::frontend) struct ColorTimeKeys {
     sources: HashMap<String, (String, String)>,
     /// The time unit of each derived field.
     units: HashMap<String, TimeUnit>,
+    /// What the categories of all position channels stand for that are no strings in the
+    /// data, by label. Views that share a scale show each other's.
+    pub(super) categories: Arc<BTreeMap<String, crate::ir::VegaLabelValue>>,
     /// The budget for the tests of the conditions and the label expressions of the whole spec.
     pub(super) test_meter: Rc<super::expr::Meter>,
 }

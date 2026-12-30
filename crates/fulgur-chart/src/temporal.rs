@@ -802,8 +802,6 @@ pub(crate) fn vega_interval_ticks(
     unit: TimeUnit,
     step: i32,
 ) -> Option<Vec<TemporalTick>> {
-    const MOST: usize = 10_000;
-
     let interval = interval_for_unit(unit, step);
     let (start, stop) = (min_ms.min(max_ms), min_ms.max(max_ms));
     let mut ticks = Vec::new();
@@ -812,7 +810,7 @@ pub(crate) fn vega_interval_ticks(
         .and_then(|from| interval_boundary(from, interval, true))
         .filter(|tick| *tick <= stop)
     {
-        if ticks.len() == MOST {
+        if ticks.len() == MAX_TEMPORAL_TICKS {
             return None;
         }
         ticks.push(TemporalTick {

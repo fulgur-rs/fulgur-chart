@@ -180,3 +180,102 @@ fn bars_label_dates_by_their_unit() {
     let svg = fulgur_chart::render::render_chart(&vegalite::parse(&json, true).unwrap());
     assert!(svg.contains(">Jan<") && svg.contains(">Jul<"), "{svg}");
 }
+
+fn drawn(json: &str) -> String {
+    let spec = vegalite::parse(json, true).unwrap_or_else(|error| panic!("{json}: {error}"));
+    fulgur_chart::render::render_chart(&spec)
+}
+
+/// Views that share a scale show categories of each other.
+#[test]
+fn categories_of_other_views_keep_their_type() {
+    let x = r#"{"field":"n","type":"ordinal","axis":{"labelExpr":"datum.value + 1"}}"#;
+    let facets = drawn(&format!(
+        r#"{{"data":{{"values":[{{"n":3,"g":"a","v":1}},{{"n":2,"g":"b","v":2}}]}},"facet":{{"row":{{"field":"g"}}}},"spec":{{"mark":"point","encoding":{{"x":{x},"y":{V}}}}}}}"#
+    ));
+    assert!(
+        facets.contains(">3<") && !facets.contains(">21<"),
+        "{facets}"
+    );
+
+    let domain = x.replace("\"axis\"", r#""scale":{"domain":[1,2,3]},"axis""#);
+    let more = drawn(&format!(
+        r#"{{"mark":"point","data":{{"values":[{{"n":1,"v":1}},{{"n":2,"v":2}}]}},"encoding":{{"x":{domain},"y":{V}}}}}"#
+    ));
+    assert!(more.contains(">4<") && !more.contains(">31<"), "{more}");
+}
+
+#[test]
+fn null_and_dates_as_text_are_read_as_vega_does() {
+    let view = |axis: &str, first: &str, second: &str| {
+        drawn(&format!(
+            r#"{{"mark":"point","data":{{"values":[{{"n":{first},"v":1}},{{"n":{second},"v":2}}]}},"encoding":{{"x":{{"field":"n","type":"ordinal","axis":{axis}}},"y":{V}}}}}"#
+        ))
+    };
+    let named = view(
+        r#"{"labelExpr":"datum.value == null ? 'none' : datum.label"}"#,
+        "null",
+        "3",
+    );
+    assert!(named.contains(">none<") && named.contains(">3<"), "{named}");
+    assert!(view(r#"{"format":".1f"}"#, "null", "3").contains(">3.0<"));
+    let dates = view(
+        r#"{"formatType":"time","format":"%b %Y"}"#,
+        r#""2012-01-01""#,
+        r#""2013-03-05""#,
+    );
+    assert!(dates.contains(">Jan 2012<") && dates.contains(">Mar 2013<"));
+}
+
+#[test]
+fn config_sets_time_intervals() {
+    let with = |config: &str| {
+        let x = r#"{"field":"t","type":"temporal"}"#;
+        let json = view(x);
+        let open = json.strip_suffix('}').unwrap();
+        drawn(&format!(r#"{open},"config":{config}}}"#))
+    };
+    let yearly = with(r#"{"axis":{"tickCount":"year"}}"#);
+    assert!(yearly.contains(">2013<") && !yearly.contains(">July<"));
+    let json = view(r#"{"field":"t","type":"temporal"}"#).replacen(
+        '{',
+        r#"{"config":{"axisX":{"tickCount":"fortnight"}},"#,
+        1,
+    );
+    assert!(vegalite::parse(&json, false).is_err());
+}
+
+/// Vega-Lite counts ticks by the size of the view unless all layers leave them to Vega.
+#[test]
+fn layers_with_and_without_a_unit_count_ticks_by_size() {
+    let data = r#"{"values":[{"t":"2012-01-01T00:00Z","v":1},{"t":"2012-01-02T18:00Z","v":2}]}"#;
+    let layers = |first: &str, second: &str| {
+        let layer = |unit: &str| {
+            format!(
+                r#"{{"mark":"point","encoding":{{"x":{{{unit}"field":"t","type":"temporal"}},"y":{V}}}}}"#
+            )
+        };
+        let svg = drawn(&format!(
+            r#"{{"width":200,"data":{data},"layer":[{},{}]}}"#,
+            layer(first),
+            layer(second)
+        ));
+        svg.matches("<text").count()
+    };
+    let hours = r#""timeUnit":"hours","#;
+    assert_eq!(layers(hours, ""), layers("", ""));
+    assert_eq!(layers("", hours), layers("", ""));
+    assert!(layers(hours, hours) > layers("", ""));
+}
+
+#[test]
+fn layers_with_their_own_data_keep_the_type_of_categories() {
+    let layer = |n: u32, axis: &str| {
+        format!(
+            r#"{{"mark":"point","data":{{"values":[{{"n":{n},"v":1}}]}},"encoding":{{"x":{{"field":"n","type":"ordinal"{axis}}},"y":{V}}}}}"#
+        )
+    };
+    let first = layer(11, r#","axis":{"labelExpr":"datum.value + 1"}"#);
+    let svg = drawn(&format!(r#"{{"layer":[{first},{}]}}"#, layer(22, "")));
+    assert!(svg.contains(">12<") && svg.contains(">23<"), "{svg}");
+}

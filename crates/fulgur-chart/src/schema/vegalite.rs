@@ -2622,7 +2622,7 @@ pub enum VlAxisFormatType {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum VlAxisTickCount {
-    Count(#[schemars(range(min = 0))] f64),
+    Count(#[schemars(range(min = 0, max = 1_000))] f64),
     Interval(String),
     Every(VlTimeScaleStep),
 }
@@ -2638,10 +2638,6 @@ fn axis_length_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
 
 fn opacity_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({"type": ["number", "null"], "minimum": 0, "maximum": 1})
-}
-
-fn tick_count_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    schemars::json_schema!({"type": ["number", "null"], "minimum": 0, "maximum": 1_000})
 }
 
 /// `encoding.color` of bar, point, circle and square marks: a field channel with an
@@ -6907,8 +6903,7 @@ pub struct VlAxisConfig {
     pub tick_color: Option<String>,
     /// About how many ticks a continuous axis has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(schema_with = "tick_count_schema")]
-    pub tick_count: Option<serde_json::Number>,
+    pub tick_count: Option<VlAxisTickCount>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tick_dash: Option<Vec<f64>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

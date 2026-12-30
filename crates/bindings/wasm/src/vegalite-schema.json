@@ -2855,7 +2855,8 @@
         {
           "type": "number",
           "format": "double",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 1000
         },
         {
           "type": "string"
@@ -5069,12 +5070,14 @@
         },
         "tickCount": {
           "description": "About how many ticks a continuous axis has.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "minimum": 0,
-          "maximum": 1000
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTickCount"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "tickDash": {
           "type": [
