@@ -537,7 +537,8 @@ pub(crate) struct HorizontalBarLayout {
     /// dataset by dataset (empty otherwise). A mixed chart inserts its line datasets there.
     pub series_item_starts: Vec<usize>,
     /// Each stacked bar's visual value by `(series, category)`: its raw value, or the
-    /// length `minBarLength` enlarged it to (Chart.js `_visualValues`).
+    /// length `minBarLength` enlarged it to (Chart.js `_visualValues`). Only a mixed chart,
+    /// whose lines stack on the bars, has them.
     pub stacked_visual_values: std::collections::HashMap<(usize, usize), f64>,
     /// The x (value) scale box's bottom edge: below its ticks, labels and title.
     pub value_axis_bottom: f64,
@@ -545,6 +546,17 @@ pub(crate) struct HorizontalBarLayout {
     /// mixed chart's lines go in between).
     pub datasets_start: usize,
     pub datasets_end: usize,
+}
+
+/// The plot area and value scale of horizontal bars, without the bars themselves.
+#[derive(Clone, Debug)]
+pub(crate) struct HorizontalBarFrame {
+    pub plot_left: f64,
+    pub plot_right: f64,
+    pub plot_top: f64,
+    pub plot_bottom: f64,
+    pub value_ticks: crate::scale::NiceTicks,
+    pub value_scale: crate::scale::ValueScale,
 }
 
 /// The data label targets of horizontal bars whose dataset draws labels.
@@ -1662,7 +1674,7 @@ pub(crate) fn horizontal_axis_scales(
     m: &TextMeasurer,
 ) -> super::vega_axes::ViewScales {
     use super::vega_axes::{AxisScale, ViewScales};
-    let layout = horizontal_bar_layout(spec, m);
+    let layout = lay_out_horizontal(spec, m, None, false).1;
     let (top, bottom) = (layout.plot_top, layout.plot_bottom);
     let y = match layout.index_temporal {
         Some((ticks, scale)) => AxisScale::temporal(ticks, scale),
@@ -1687,12 +1699,22 @@ pub(crate) fn horizontal_axis_scales(
     }
 }
 
-pub(crate) fn horizontal_bar_layout_with_temporal_values(
+/// The frame of [`horizontal_bar_layout`] at a cost that does not grow with the bars. Fitting
+/// a view asks for it many times.
+pub(crate) fn horizontal_bar_frame(
     spec: &ChartSpec,
     m: &TextMeasurer,
-    temporal_values: &[i64],
-) -> HorizontalBarLayout {
-    build_horizontal_with_geometry_using_temporal_values(spec, m, Some(temporal_values)).1
+    temporal_values: Option<&[i64]>,
+) -> HorizontalBarFrame {
+    let layout = lay_out_horizontal(spec, m, temporal_values, false).1;
+    HorizontalBarFrame {
+        plot_left: layout.plot_left,
+        plot_right: layout.plot_right,
+        plot_top: layout.plot_top,
+        plot_bottom: layout.plot_bottom,
+        value_ticks: layout.value_ticks,
+        value_scale: layout.value_scale,
+    }
 }
 
 pub(crate) fn build_horizontal_with_temporal_values(
@@ -1700,7 +1722,7 @@ pub(crate) fn build_horizontal_with_temporal_values(
     m: &TextMeasurer,
     temporal_values: &[i64],
 ) -> Scene {
-    build_horizontal_with_geometry_using_temporal_values(spec, m, Some(temporal_values)).0
+    lay_out_horizontal(spec, m, Some(temporal_values), true).0
 }
 
 /// Whether the horizontal index (y) scale is offset by half a category, as Chart.js
@@ -1829,13 +1851,15 @@ pub(crate) fn build_horizontal_with_geometry(
     spec: &ChartSpec,
     m: &TextMeasurer,
 ) -> (Scene, HorizontalBarLayout) {
-    build_horizontal_with_geometry_using_temporal_values(spec, m, None)
+    lay_out_horizontal(spec, m, None, true)
 }
 
-fn build_horizontal_with_geometry_using_temporal_values(
+/// Lays out horizontal bars. Without `draw`, the scene and the layout's bars stay empty.
+fn lay_out_horizontal(
     spec: &ChartSpec,
     m: &TextMeasurer,
     temporal_values: Option<&[i64]>,
+    draw: bool,
 ) -> (Scene, HorizontalBarLayout) {
     use crate::ir::{ScaleKind, XPositions};
     use crate::layout::common::*;
@@ -2109,8 +2133,35 @@ fn build_horizontal_with_geometry_using_temporal_values(
         ValueScale::Linear(LinearScale::new(ticks.min, ticks.max, x_start, x_end))
     };
 
+    let mut layout = HorizontalBarLayout {
+        plot_left,
+        plot_right,
+        plot_top,
+        plot_bottom,
+        value_ticks: ticks.clone(),
+        value_scale: xs.clone(),
+        value_minor_ticks: minor_ticks.clone(),
+        value_temporal_ticks: x_temporal_ticks.clone(),
+        index_temporal: y_temporal_scale
+            .clone()
+            .map(|scale| (y_temporal_ticks.clone(), scale)),
+        bars: Vec::new(),
+        series_item_starts: Vec::new(),
+        stacked_visual_values: std::collections::HashMap::new(),
+        value_axis_bottom: spec.height - OUTER_PAD - legend_bottom,
+        datasets_start: 0,
+        datasets_end: 0,
+    };
     let mut items: Vec<Prim> = Vec::new();
-    let mut horizontal_bars = Vec::new();
+    if !draw {
+        let scene = Scene {
+            width: spec.width,
+            height: spec.height,
+            items,
+        };
+        return (scene, layout);
+    }
+    let is_mixed = matches!(spec.kind, crate::ir::ChartKind::Mixed { .. });
 
     // 1. タイトル。
     if let Some(title) = &spec.title {
@@ -2325,7 +2376,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
     }
 
     // 4. カテゴリ band と 横棒。
-    let datasets_start = items.len();
+    layout.datasets_start = items.len();
     let n = spec.categories.len().max(1);
     let band_h = (plot_bottom - plot_top) / n as f64;
     let (stack_groups, stack_group_count) = stack_group_indices(spec);
@@ -2358,8 +2409,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
     // they can overlap (wide bars across categories too, stacked or not), so bars are
     // gathered per dataset and painted after the category loop.
     let middle = MiddleStacks::of(spec);
-    let paint_by_series = super::common::bars_may_overlap(spec)
-        || matches!(spec.kind, crate::ir::ChartKind::Mixed { .. });
+    let paint_by_series = super::common::bars_may_overlap(spec) || is_mixed;
     // Without an index offset (a horizontal mixed chart's `y.offset: false`) the end
     // categories sit on the plot edges; like the vertical layout, their bars are clipped to
     // the plot area (Chart.js clips datasets to the chart area).
@@ -2380,7 +2430,6 @@ fn build_horizontal_with_geometry_using_temporal_values(
         }
     };
     let mut series_items: Vec<Vec<Prim>> = spec.series.iter().map(|_| Vec::new()).collect();
-    let mut stacked_visual_values = std::collections::HashMap::new();
     for i in 0..spec.categories.len() {
         let (_, center_y, band_h) = if let (Some(scale), Some(positions)) =
             (&y_temporal_scale, y_temporal_positions)
@@ -2482,7 +2531,9 @@ fn build_horizontal_with_geometry_using_temporal_values(
                         true,
                         (plot_left, plot_right),
                     );
-                    stacked_visual_values.insert((series_index, i), v);
+                    if is_mixed {
+                        layout.stacked_visual_values.insert((series_index, i), v);
+                    }
                     add_visual_sum(&mut visual_sums[stack_group], v);
                     super::mixed::push_stack(&mut zero_raw[stack_group], v);
                     super::mixed::push_stack(&mut zero_visual[stack_group], v);
@@ -2570,7 +2621,11 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     v,
                     visual_value,
                 );
-                stacked_visual_values.insert((series_index, i), visual_value);
+                if is_mixed {
+                    layout
+                        .stacked_visual_values
+                        .insert((series_index, i), visual_value);
+                }
                 add_visual_sum(&mut visual_sums[stack_group], visual_value);
                 super::mixed::push_stack(&mut zero_raw[stack_group], v);
                 super::mixed::push_stack(&mut zero_visual[stack_group], visual_value);
@@ -2609,7 +2664,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
                 } else {
                     &mut items
                 };
-                horizontal_bars.push(HorizontalBarBox {
+                layout.bars.push(HorizontalBarBox {
                     series: segment.series_index,
                     index: i,
                     x: segment.bounds.x,
@@ -2705,7 +2760,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     w,
                     h: bar_height,
                 };
-                horizontal_bars.push(HorizontalBarBox {
+                layout.bars.push(HorizontalBarBox {
                     series: series_index,
                     index: i,
                     x: bounds.x,
@@ -2800,7 +2855,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
                     w,
                     h: bar_height,
                 };
-                horizontal_bars.push(HorizontalBarBox {
+                layout.bars.push(HorizontalBarBox {
                     series: sidx,
                     index: i,
                     x: bounds.x,
@@ -2827,7 +2882,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
         }
     }
 
-    let mut series_item_starts = vec![
+    layout.series_item_starts = vec![
         items.len();
         if paint_by_series {
             spec.series.len()
@@ -2836,17 +2891,17 @@ fn build_horizontal_with_geometry_using_temporal_values(
         }
     ];
     for (series_index, bucket) in series_items.into_iter().enumerate().rev() {
-        if let Some(start) = series_item_starts.get_mut(series_index) {
+        if let Some(start) = layout.series_item_starts.get_mut(series_index) {
             *start = items.len();
         }
         items.extend(bucket);
     }
-    let datasets_end = items.len();
+    layout.datasets_end = items.len();
     // A mixed chart draws its labels after its line datasets (see `mixed::build_horizontal`).
-    if !matches!(spec.kind, crate::ir::ChartKind::Mixed { .. }) {
+    if !is_mixed {
         items.extend(super::datalabels::draw(
             spec,
-            &horizontal_label_targets(spec, &horizontal_bars),
+            &horizontal_label_targets(spec, &layout.bars),
             super::datalabels::Area {
                 left: plot_left,
                 top: plot_top,
@@ -2986,23 +3041,7 @@ fn build_horizontal_with_geometry_using_temporal_values(
             height: spec.height,
             items,
         },
-        HorizontalBarLayout {
-            plot_left,
-            plot_right,
-            plot_top,
-            plot_bottom,
-            value_ticks: ticks,
-            value_scale: xs,
-            value_minor_ticks: minor_ticks,
-            value_temporal_ticks: x_temporal_ticks,
-            index_temporal: y_temporal_scale.map(|scale| (y_temporal_ticks, scale)),
-            bars: horizontal_bars,
-            series_item_starts,
-            stacked_visual_values,
-            value_axis_bottom: spec.height - OUTER_PAD - legend_bottom,
-            datasets_start,
-            datasets_end,
-        },
+        layout,
     )
 }
 
@@ -3202,6 +3241,40 @@ mod geom_tests {
         assert!((bars[2].h / bars[0].h - 4.0).abs() < 1e-9);
         assert!(scene.items.iter().any(|item| matches!(item,
             crate::scene::Prim::Text { content, .. } if content == "1970-01-05")));
+    }
+
+    #[test]
+    fn horizontal_bar_frame_matches_the_drawn_layout() {
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        for options in [
+            r#""indexAxis":"y""#,
+            r#""indexAxis":"y","scales":{"x":{"stacked":true},"y":{"stacked":true}},"plugins":{"legend":{"position":"right"}}"#,
+            r#""indexAxis":"y","scales":{"x":{"type":"logarithmic","title":{"display":true,"text":"value"}}}"#,
+        ] {
+            let json = format!(
+                r#"{{"type":"bar","data":{{"labels":["a","long label"],"datasets":[{{"label":"s","data":[3,40]}},{{"label":"t","data":[null,7]}}]}},"options":{{{options}}}}}"#
+            );
+            let spec = crate::frontend::chartjs::parse(&json, false).unwrap();
+            let layout = super::horizontal_bar_layout(&spec, &m);
+            assert!(!layout.bars.is_empty());
+            let frame = super::horizontal_bar_frame(&spec, &m, None);
+            assert_eq!(
+                [
+                    frame.plot_left,
+                    frame.plot_right,
+                    frame.plot_top,
+                    frame.plot_bottom
+                ],
+                [
+                    layout.plot_left,
+                    layout.plot_right,
+                    layout.plot_top,
+                    layout.plot_bottom
+                ]
+            );
+            assert_eq!(frame.value_ticks.ticks, layout.value_ticks.ticks);
+            assert_eq!(frame.value_scale.map(5.0), layout.value_scale.map(5.0));
+        }
     }
 
     #[test]
