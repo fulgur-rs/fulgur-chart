@@ -355,6 +355,29 @@ fn vertical_tick_label_overhang(spec: &ChartSpec) -> (f64, f64) {
         })
 }
 
+/// How far the end tick labels of Chart.js value axes reach past the plot: half a label
+/// line and the tick padding (Chart.js `_calculatePadding` of a vertical scale). Zero for
+/// other axes.
+fn chartjs_value_label_overhang(spec: &ChartSpec) -> f64 {
+    std::iter::once(&spec.y_axis)
+        .chain(
+            spec.value_axes
+                .iter()
+                .flat_map(|axes| axes.extra.iter().map(|extra| &extra.axis)),
+        )
+        .filter(|axis| !axis.ticks.hide_labels)
+        .filter_map(|axis| {
+            let padding = axis.ticks.label_padding?;
+            let half = tick_label_font(spec, axis) * CHARTJS_LINE_HEIGHT / 2.0;
+            Some(match axis.ticks.align {
+                TickAlign::Start => 2.0 * half + padding,
+                TickAlign::End => padding,
+                TickAlign::Center | TickAlign::Inner => half + padding,
+            })
+        })
+        .fold(0.0, f64::max)
+}
+
 /// The plot's top and bottom edges on a canvas. `plot_top` is the top below the title
 /// and legend bands; `below_plot` is the room under the plot for the x labels, tick marks,
 /// bottom legend and outer padding (not the x title).
@@ -565,13 +588,21 @@ pub(crate) fn y_tick_label_baseline(axis: &AxisSpec, y: f64, font: f64) -> f64 {
     }
 }
 
-/// Baseline of the x tick labels below `plot_bottom`.
+/// Baseline of the x tick labels below `plot_bottom`, or above the axis line at
+/// `plot_bottom` when the axis sits on top ([`AxisSpec::top`]).
 pub(crate) fn x_tick_label_baseline(spec: &ChartSpec, plot_bottom: f64) -> f64 {
     match chartjs_tick_gap(&spec.x_axis) {
-        // Chart.js centres the label line `gap + lineHeight / 2` below the axis.
+        // Chart.js centres the label line `gap + lineHeight / 2` below the axis (above it
+        // on top).
         Some(gap) => {
             let font = tick_label_font(spec, &spec.x_axis);
-            plot_bottom + gap + font * (CHARTJS_LINE_HEIGHT / 2.0 + TEXT_BASELINE_RATIO)
+            let middle = gap + font * CHARTJS_LINE_HEIGHT / 2.0;
+            let middle = if spec.x_axis.top {
+                plot_bottom - middle
+            } else {
+                plot_bottom + middle
+            };
+            middle + font * TEXT_BASELINE_RATIO
         }
         None => plot_bottom + x_label_band(spec) * X_LABEL_CENTER_RATIO,
     }
@@ -873,7 +904,13 @@ pub(crate) fn chartjs_x_label_layout(
     // turned labels ignore it).
     let left_share = |k: usize| anchor_left_share(x_tick_label_anchor(axis, k, kept_count));
     let (left_need, right_need) = if rotation != 0.0 {
-        (cos * width_of(first_kept), sin * line_height)
+        // Turned labels hang left of their ticks below the axis and right of them above
+        // it (Chart.js `labelsBelowTicks`).
+        if spec.x_axis.top {
+            (sin * line_height, cos * width_of(last_kept))
+        } else {
+            (cos * width_of(first_kept), sin * line_height)
+        }
     } else {
         (
             width_of(first_kept) * left_share(0),
@@ -1064,6 +1101,7 @@ fn auto_skip_spacing(major_indices: &[usize], count: usize, limit: f64) -> f64 {
 /// (`_computeLabelItems`).
 pub(crate) fn chartjs_rotated_x_label(
     spec: &ChartSpec,
+    // The axis line: the plot's bottom, or its top for an axis on top.
     plot_bottom: f64,
     rotation: f64,
     tick_x: f64,
@@ -1074,16 +1112,23 @@ pub(crate) fn chartjs_rotated_x_label(
     let line_height = font * CHARTJS_LINE_HEIGHT;
     let (sin, cos) = rotation.to_radians().sin_cos();
     let anchor_x = tick_x - line_height / 2.0 * sin;
-    let anchor_y = plot_bottom + chartjs_tick_gap(&spec.x_axis).unwrap_or(0.0);
+    let gap = chartjs_tick_gap(&spec.x_axis).unwrap_or(0.0);
+    // Chart.js turns a label about its end below the axis; on top it starts there and
+    // its middle line sits half a line above the anchor (`textOffset`).
+    let (anchor_y, middle, anchor) = if spec.x_axis.top {
+        (plot_bottom - gap, -line_height / 2.0, Anchor::Start)
+    } else {
+        (plot_bottom + gap, line_height / 2.0, Anchor::End)
+    };
     // The label's baseline, in the turned frame, below its middle line.
-    let drop = line_height / 2.0 + font * TEXT_BASELINE_RATIO;
+    let drop = middle + font * TEXT_BASELINE_RATIO;
     tick_label_text(
         &spec.x_axis,
         Prim::Text {
             x: anchor_x + drop * sin,
             y: anchor_y + drop * cos,
             size: font,
-            anchor: Anchor::End,
+            anchor,
             fill,
             content: content.to_owned(),
             rotate_deg: Some(-rotation),
@@ -2963,13 +3008,36 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
                     edges
                 }
             };
-            let (plot_top, plot_bottom) = plot_vertical_edges(
-                spec,
-                OUTER_PAD + title_band + legend_top,
-                OUTER_PAD + x_band + legend_bottom + x_tick_margin,
-                legend_bottom,
-                x_title_h,
-            );
+            let (plot_top, plot_bottom) = if spec.x_axis.top {
+                // The x axis box sits between the top boxes and the plot (Chart.js
+                // `position: "top"`); it covers the value axes' top label overhang.
+                let above = OUTER_PAD + title_band + legend_top;
+                let (top, bottom) =
+                    plot_vertical_edges(spec, above, OUTER_PAD + legend_bottom, legend_bottom, 0.0);
+                // The value labels' half line and padding (Chart.js `paddingBottom`) need
+                // room below the plot that a legend, a bottom title or the layout padding
+                // (`outside.bottom`, already off this spec's height) does not give.
+                let bottom = if legend_bottom > 0.0 {
+                    bottom
+                } else {
+                    let kept = spec
+                        .chartjs_auto_padding
+                        .map_or(0.0, |auto| auto.outside.bottom);
+                    let overhang = (chartjs_value_label_overhang(spec) - kept).max(0.0);
+                    bottom.min(spec.height - overhang)
+                };
+                let below_labels = top.max(above + x_band + x_tick_margin).min(bottom);
+                let title = x_title_h.min((bottom - below_labels - MIN_PLOT_HEIGHT).max(0.0));
+                ((below_labels + title).min(bottom), bottom)
+            } else {
+                plot_vertical_edges(
+                    spec,
+                    OUTER_PAD + title_band + legend_top,
+                    OUTER_PAD + x_band + legend_bottom + x_tick_margin,
+                    legend_bottom,
+                    x_title_h,
+                )
+            };
             let (plot_left, plot_top, plot_right, plot_bottom) =
                 chartjs_auto_padded_edges(spec, (plot_left, plot_top, plot_right, plot_bottom));
             (
@@ -3578,7 +3646,13 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
 
     let x_font = tick_label_font(spec, &spec.x_axis);
     let x_ink = tick_label_ink(spec, &spec.x_axis);
-    let x_label_y = x_tick_label_baseline(spec, frame.plot_bottom);
+    // The x axis line, and the way out of the plot from it (Chart.js `position`).
+    let (x_edge, x_out) = if spec.x_axis.top {
+        (frame.plot_top, -1.0)
+    } else {
+        (frame.plot_bottom, 1.0)
+    };
+    let x_label_y = x_tick_label_baseline(spec, x_edge);
     // Category auto-skip step, shared by the grid, the tick marks and the labels so the
     // labels are measured once.
     let category_step = matches!(spec.x_positions, XPositions::Category).then(|| {
@@ -3622,9 +3696,9 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
         for x in category_grid_xs(spec, frame, step) {
             items.push(Prim::Line {
                 x1: x,
-                y1: frame.plot_bottom,
+                y1: x_edge,
                 x2: x,
-                y2: frame.plot_bottom + x_grid.tick_length,
+                y2: x_edge + x_out * x_grid.tick_length,
                 stroke: tick_color,
                 stroke_width: tick_width,
                 dash: Vec::new(),
@@ -3638,9 +3712,9 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
         let border_color = border.color.unwrap_or(ink);
         items.push(Prim::Line {
             x1: frame.plot_left,
-            y1: frame.plot_bottom,
+            y1: x_edge,
             x2: frame.plot_right,
-            y2: frame.plot_bottom,
+            y2: x_edge,
             stroke: border_color,
             stroke_width: border.width,
             dash: border.dash.clone(),
@@ -3694,7 +3768,7 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
                 if let Some(labels) = frame.chartjs_x_labels.filter(|l| l.rotation != 0.0) {
                     items.push(chartjs_rotated_x_label(
                         spec,
-                        frame.plot_bottom,
+                        x_edge,
                         labels.rotation,
                         x,
                         x_font,
@@ -3752,9 +3826,9 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
                     let tick_width = x_grid.resolved_tick_width();
                     items.push(Prim::Line {
                         x1: x,
-                        y1: frame.plot_bottom,
+                        y1: x_edge,
                         x2: x,
-                        y2: frame.plot_bottom + x_grid.tick_length,
+                        y2: x_edge + x_out * x_grid.tick_length,
                         stroke: tick_color,
                         stroke_width: tick_width,
                         dash: Vec::new(),
@@ -3768,7 +3842,7 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
                     if labels.rotation != 0.0 {
                         items.push(chartjs_rotated_x_label(
                             spec,
-                            frame.plot_bottom,
+                            x_edge,
                             labels.rotation,
                             x,
                             x_font,
@@ -3950,20 +4024,28 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
                 ((frame.plot_left + frame.plot_right) / 2.0, Anchor::Middle)
             }
         };
-        let y = x_axis_title_y(
-            spec,
-            title,
-            frame.plot_bottom,
-            frame
-                .chartjs_x_labels
-                .map_or_else(|| x_label_band(spec), |labels| labels.band),
-            frame.scene_height,
-            if has_legend(spec) && spec.legend == LegendPos::Bottom {
-                legend_band_height(spec, m, label_font)
-            } else {
-                0.0
-            },
-        );
+        let label_band = frame
+            .chartjs_x_labels
+            .map_or_else(|| x_label_band(spec), |labels| labels.band);
+        let y = match title.chartjs.filter(|_| spec.x_axis.top) {
+            // Chart.js `drawTitle` on top: the title line sits `padding.top` below the
+            // axis box's top edge, so `padding.bottom` above the labels.
+            Some(metrics) => {
+                frame.plot_top - label_band - metrics.padding_bottom - metrics.line_height / 2.0
+            }
+            None => x_axis_title_y(
+                spec,
+                title,
+                frame.plot_bottom,
+                label_band,
+                frame.scene_height,
+                if has_legend(spec) && spec.legend == LegendPos::Bottom {
+                    legend_band_height(spec, m, label_font)
+                } else {
+                    0.0
+                },
+            ),
+        };
         items.push(axis_title_prim(spec, title, cx, y, anchor, None, ink));
     }
 }
@@ -5568,6 +5650,58 @@ mod tests {
     }
 
     #[test]
+    fn an_x_axis_on_top_draws_its_box_above_the_plot() {
+        // Chart.js 4.6.2, legend on top: the x box (28.4 tall) moves from below
+        // the chart area to above it, and the value labels' half line and padding (10.2)
+        // stay under it.
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let parse = |position: &str| {
+            crate::frontend::chartjs::parse(
+                &format!(
+                    r#"{{"type":"line","data":{{"labels":["Jan","Feb","Mar"],
+                        "datasets":[{{"label":"a","data":[3,5,2]}}]}},
+                        "options":{{"scales":{{"x":{{"position":"{position}",
+                          "title":{{"display":true,"text":"Month"}}}}}}}}}}"#
+                ),
+                true,
+            )
+            .unwrap()
+        };
+        let below = parse("bottom");
+        let above = parse("top");
+        assert!(above.x_axis.top && !below.x_axis.top);
+        let (below_frame, above_frame) = (compute(&below, &m), compute(&above, &m));
+        let label_band = 28.4;
+        let title_band = 22.4;
+        assert!(
+            (above_frame.plot_top - below_frame.plot_top - label_band - title_band).abs() < 1e-9
+        );
+        assert!((above_frame.plot_bottom - (above.height - 10.2)).abs() < 1e-9);
+
+        let mut items = Vec::new();
+        draw_frame(&mut items, &above, &above_frame, &m);
+        let top = above_frame.plot_top;
+        let text_y = |content: &str| {
+            items.iter().find_map(|item| match item {
+                Prim::Text { y, content: c, .. } if c == content => Some(*y),
+                Prim::StyledText(text) if text.content == content => Some(text.y),
+                _ => None,
+            })
+        };
+        // Label middle 18.2 above the chart area (tick 8, padding 3, half line 7.2).
+        let label = text_y("Jan").unwrap();
+        assert!((label - (top - 18.2 + 12.0 * TEXT_BASELINE_RATIO)).abs() < 1e-9);
+        // Title middle `padding.bottom` (4) and half a line (7.2) above the labels.
+        let title = text_y("Month").unwrap();
+        assert!((title - (top - label_band - 4.0 - 7.2)).abs() < 1e-9);
+        // Tick marks rise from the chart area's top edge.
+        assert!(items.iter().any(|item| matches!(
+            item,
+            Prim::Line { y1, y2, .. } if *y1 == top && (*y2 - (top - 8.0)).abs() < 1e-9
+        )));
+    }
+
+    #[test]
     fn a_time_axis_without_ticks_keeps_only_the_tick_length() {
         // Chart.js 4.6.2: `unit: day` with two points inside one day has no tick and an
         // x scale 8px tall (the tick length alone).
@@ -5705,6 +5839,7 @@ mod tests {
                 scale_kind: ScaleKind::Linear,
                 time: None,
                 ticks: crate::ir::AxisTickOptions::default(),
+                top: false,
             },
             y_axis: AxisSpec {
                 title: None,
@@ -5720,6 +5855,7 @@ mod tests {
                 scale_kind: ScaleKind::Linear,
                 time: None,
                 ticks: crate::ir::AxisTickOptions::default(),
+                top: false,
             },
             legend: LegendPos::None,
             legend_options: crate::ir::LegendOptions::default(),

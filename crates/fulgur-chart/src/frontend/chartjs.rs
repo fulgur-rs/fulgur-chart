@@ -4853,6 +4853,32 @@ fn parse_chart(
     } else {
         ScaleKind::Linear
     };
+    // Chart.js `position: "top"` puts the index scale of a vertical chart above the chart
+    // area. Elsewhere only `bottom` is drawn (strict mode rejects the rest).
+    let x_top = match x_opts.and_then(|options| options.position.as_deref()) {
+        None | Some("bottom") => false,
+        Some("top")
+            if matches!(
+                kind,
+                ChartKind::Bar {
+                    horizontal: false,
+                    ..
+                } | ChartKind::Line { .. }
+                    | ChartKind::Mixed {
+                        horizontal: false,
+                        ..
+                    }
+            ) =>
+        {
+            true
+        }
+        Some(other) if strict => {
+            return Err(format!(
+                "options.scales.x.position `{other}` is not supported for this chart"
+            ));
+        }
+        Some(_) => false,
+    };
     // `reverse` runs value scales and scatter / bubble axes backwards. A category or time
     // index scale keeps its order (strict mode rejects `reverse` there).
     let x_reverse_supported = matches!(
@@ -5430,6 +5456,7 @@ fn parse_chart(
                     scale_kind,
                     time: None,
                     ticks: axis_ticks_from(opts.and_then(|a| a.ticks.as_ref())),
+                    top: false,
                 }
                 .hidden_unless_displayed(opts)
                 .reversed_if(opts, true)
@@ -5636,6 +5663,7 @@ fn parse_chart(
             scale_kind: x_axis_scale_kind,
             time: x_time,
             ticks: axis_ticks_from(x_opts.and_then(|a| a.ticks.as_ref())),
+            top: x_top,
         }
         .hidden_unless_displayed(x_opts)
         .reversed_if(x_opts, x_reverse_supported)
@@ -5658,6 +5686,7 @@ fn parse_chart(
             scale_kind: y_axis_scale_kind,
             time: y_time,
             ticks: axis_ticks_from(y_opts.and_then(|a| a.ticks.as_ref())),
+            top: false,
         }
         .hidden_unless_displayed(y_opts)
         .reversed_if(y_opts, y_reverse_supported)
@@ -6805,15 +6834,6 @@ fn check_unknown_keys(
                                 ));
                             }
                         }
-                        if *axis == "x"
-                            && let Some(position) = ax.get("position")
-                            && !position.is_null()
-                            && position.as_str() != Some("bottom")
-                        {
-                            return Err(
-                                "options.scales.x.position: only `bottom` is supported".to_string()
-                            );
-                        }
                         if let Some(ticks) = ax.get("ticks").and_then(|v| v.as_object()) {
                             check_object(
                                 ticks,
@@ -7451,6 +7471,7 @@ fn parse_treemap(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         scale_kind: ScaleKind::Linear,
         time: None,
         ticks: AxisTickOptions::default(),
+        top: false,
     };
 
     let series = vec![Series {
@@ -8007,6 +8028,7 @@ fn parse_matrix(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
             scale_kind: ScaleKind::Linear,
             time: None,
             ticks: AxisTickOptions::default(),
+            top: false,
         },
         y_axis: AxisSpec {
             title: None,
@@ -8025,6 +8047,7 @@ fn parse_matrix(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
             scale_kind: ScaleKind::Linear,
             time: None,
             ticks: AxisTickOptions::default(),
+            top: false,
         },
         legend: legend_pos(&raw.options.plugins.legend),
         legend_options: legend_options(&raw.options.plugins.legend, raw.options.color.as_ref()),
@@ -8698,6 +8721,7 @@ fn zero_axis() -> AxisSpec {
         scale_kind: ScaleKind::Linear,
         time: None,
         ticks: AxisTickOptions::default(),
+        top: false,
     }
 }
 
@@ -10998,9 +11022,11 @@ mod tests {
               "options":{"scales":{"t":{"axis":"y","position":"top"}}}}"#,
             // A second index scale.
             r#"{"type":"line","data":{"labels":["A"],"datasets":[{"data":[1],"xAxisID":"x2"}]}}"#,
-            // An x axis on top.
-            r#"{"type":"line","data":{"labels":["A"],"datasets":[{"data":[1]}]},
+            // An x axis on top of a scatter chart, or in the middle.
+            r#"{"type":"scatter","data":{"datasets":[{"data":[{"x":1,"y":2}]}]},
               "options":{"scales":{"x":{"position":"top"}}}}"#,
+            r#"{"type":"line","data":{"labels":["A"],"datasets":[{"data":[1]}]},
+              "options":{"scales":{"x":{"position":"center"}}}}"#,
             // An undeterminable scale id.
             r#"{"type":"line","data":{"labels":["A"],"datasets":[{"data":[1]}]},
               "options":{"scales":{"other":{}}}}"#,
