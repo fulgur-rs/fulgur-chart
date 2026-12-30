@@ -267,8 +267,8 @@ fn parse_prepared_value(
     }
     // An explicit fill / stroke value replaces the color encoding (vegalite_mark.rs).
     mark::drop_overridden_color(&mut value);
-    color_range::ColorRange::take_scale(&mut value)?;
     aggregate::write_position_types(&mut value);
+    color_range::ColorRange::take_scale(&mut value)?;
     // The view size and the shape and stroke domains read the drawn records
     // (vegalite_missing.rs). Aggregates read the raw ones, so with them the records stay
     // until those are resolved, and only the view size looks ahead.

@@ -571,6 +571,21 @@ fn painted_values_outside_of_the_domain_need_one_order() {
     let mut untyped = bars(swapped, color.clone());
     untyped["encoding"]["y"] = json!({"field": "v"});
     vegalite::parse_value(untyped, false).unwrap();
+    // Numbers across from an aggregate are categories.
+    let across = |records: Value| {
+        let mut spec = bars(records, color.clone());
+        spec["encoding"]["y"] = json!({"field": "k"});
+        spec["encoding"]["x"] = json!({"aggregate": "sum", "field": "v"});
+        spec
+    };
+    let same = json!([[1, "p", 1], [1, "q", 2], [2, "p", 2], [2, "q", 4]]);
+    vegalite::parse_value(across(same), false).unwrap();
+    error(&across(json!([
+        [1, "p", 1],
+        [1, "q", 2],
+        [2, "q", 4],
+        [2, "p", 2]
+    ])));
     let mut unset = bars(mixed.clone(), color.clone());
     unset["encoding"]["xOffset"] = json!(null);
     error(&unset);
