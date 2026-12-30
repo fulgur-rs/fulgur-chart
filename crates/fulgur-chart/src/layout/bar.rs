@@ -2445,7 +2445,12 @@ fn lay_out_horizontal(
             floor: ticks.min,
         }
     } else {
-        ValueScale::Linear(LinearScale::new(ticks.min, ticks.max, x_start, x_end))
+        ValueScale::Linear(LinearScale::of_axis(
+            &spec.x_axis.ticks,
+            (ticks.min, ticks.max),
+            x_start,
+            x_end,
+        ))
     };
     // Each extra value scale's pixel scale, ticks and zero line.
     let extra_scales: Vec<(usize, ValueScale, NiceTicks, f64)> = extra_value_axes

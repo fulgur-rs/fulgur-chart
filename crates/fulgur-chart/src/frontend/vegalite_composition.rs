@@ -2741,7 +2741,9 @@ fn check_composition_dimension(
     Ok(())
 }
 
-fn parsed_leaf_domains(spec: &crate::ir::ChartSpec) -> crate::ir::VegaLeafScaleDomains {
+pub(in crate::frontend) fn parsed_leaf_domains(
+    spec: &crate::ir::ChartSpec,
+) -> crate::ir::VegaLeafScaleDomains {
     use crate::ir::{ChartKind, ErrorMarkOrient, VegaBoxPlotOrient, XPositions};
     let mut domains = crate::ir::VegaLeafScaleDomains::default();
     if let XPositions::Temporal { unix_millis } = &spec.x_positions {
@@ -3388,6 +3390,16 @@ fn set_numeric_scale(
                 if let Some(vega) = axis.ticks.vega.as_mut() {
                     vega.bins = scale.bins;
                 }
+                if scale.bin_step.is_some()
+                    && scale.set.curve() != crate::ir::VegaScaleCurve::Linear
+                {
+                    return Err(format!(
+                        "{}.encoding.{channel}.scale.type is not supported on a binned channel yet",
+                        leaf.path
+                    ));
+                }
+                super::vegalite::scale::check_log_domain(&leaf.spec, channel)
+                    .map_err(|error| format!("{}.{error}", leaf.path))?;
                 super::vegalite::path::follow_axis(&mut leaf.spec);
             }
             return Ok(());

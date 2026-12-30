@@ -84,7 +84,7 @@ fn unsupported_scales_are_rejected_in_both_modes() {
     let cases = [
         spec(
             "bar",
-            r#"{"x":{"field":"a","type":"nominal"},"y":{"field":"b","scale":{"type":"log"}}}"#,
+            r#"{"x":{"field":"a","type":"nominal"},"y":{"field":"b","scale":{"type":"quantile"}}}"#,
         ),
         spec(
             "bar",
@@ -433,6 +433,14 @@ fn typed_schema_accepts_position_scales() {
             "point",
             r#"{"x":{"field":"b","type":"quantitative","scale":{"zero":true}},"y":{"field":"b","type":"quantitative"}}"#,
         ),
+        (
+            "point",
+            r#"{"x":{"field":"b","type":"quantitative","scale":{"type":"log","base":2,"clamp":true}},"y":{"field":"b","type":"quantitative","scale":{"type":"pow","exponent":0.5}}}"#,
+        ),
+        (
+            "point",
+            r#"{"x":{"field":"b","type":"quantitative","scale":{"type":"symlog","constant":10}},"y":{"field":"b","type":"quantitative","scale":{"type":"sqrt"}}}"#,
+        ),
         // Field-less counts take a scale too.
         (
             "line",
@@ -453,7 +461,11 @@ fn typed_schema_accepts_position_scales() {
         let expected: serde_json::Value = serde_json::from_str(encoding).unwrap();
         assert_eq!(serde_json::to_value(&typed).unwrap()["encoding"], expected);
     }
-    for scale in [r#"{"reverse":1}"#, r#"{"type":"log"}"#, r#"{"domain":0}"#] {
+    for scale in [
+        r#"{"reverse":1}"#,
+        r#"{"type":"quantile"}"#,
+        r#"{"domain":0}"#,
+    ] {
         let json = format!(
             r#"{{"mark":"bar","data":{DATA},"encoding":{{"x":{{"field":"a"}},"y":{{"field":"b","scale":{scale}}}}}}}"#
         );
@@ -1227,4 +1239,159 @@ fn band_domains_name_every_category_once() {
     );
     let error = vegalite::parse(&json, false).unwrap_err();
     assert!(error.contains("domain has C twice"), "{error}");
+}
+
+/// Points over `values`, with `scale` and `axis` on their y.
+fn curved(values: &str, scale: &str, axis: &str) -> String {
+    format!(
+        r#"{{"width":300,"height":200,"mark":"point","data":{{"values":{values}}},"encoding":{{"x":{{"field":"a","type":"nominal"}},"y":{{"field":"b","type":"quantitative","scale":{scale},"axis":{axis}}}}}}}"#
+    )
+}
+
+const POWERS: &str = r#"[{"a":"A","b":1},{"a":"B","b":10},{"a":"C","b":100},{"a":"D","b":1000}]"#;
+
+#[test]
+fn log_scales_space_powers_evenly() {
+    let json = curved(POWERS, r#"{"type":"log"}"#, "{}");
+    let marks = centers_y(&json);
+    let gap = 200.0 / 3.0;
+    for pair in marks.windows(2) {
+        assert!((pair[0] - pair[1] - gap).abs() < 1e-6, "{marks:?}");
+    }
+    let labels = y_labels(&json);
+    for power in ["1", "10", "100"] {
+        assert!(labels.iter().any(|label| label == power), "{labels:?}");
+    }
+    // Vega-Lite rounds the domain outwards to whole powers of the base.
+    let widened = curved(
+        r#"[{"a":"A","b":3},{"a":"B","b":60}]"#,
+        r#"{"type":"log","base":2}"#,
+        "{}",
+    );
+    let y = value_axis(&widened);
+    assert_eq!(
+        (y["min"].as_f64(), y["max"].as_f64()),
+        (Some(2.0), Some(64.0))
+    );
+    assert_eq!(
+        y["ticks"],
+        serde_json::json!([2.0, 4.0, 8.0, 16.0, 32.0, 64.0])
+    );
+}
+
+/// The y axis that `inspect` shows.
+fn value_axis(json: &str) -> serde_json::Value {
+    let measurer = fulgur_chart::text::TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
+    let model = fulgur_chart::model::build_model(&parse_both(json), &measurer);
+    serde_json::to_value(&model).unwrap()["axes"]["y"].clone()
+}
+
+/// The y of the marks, in the order of the data.
+fn centers_y(json: &str) -> Vec<f64> {
+    use fulgur_chart::scene::Prim;
+    let measurer = fulgur_chart::text::TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
+    let scene = fulgur_chart::layout::build_scene(&parse_both(json), &measurer);
+    fn visit(items: &[Prim], found: &mut Vec<f64>) {
+        for item in items {
+            match item {
+                Prim::Group { children, .. } => visit(children, found),
+                Prim::Circle { cy, .. } => found.push(*cy),
+                _ => {}
+            }
+        }
+    }
+    let mut found = Vec::new();
+    visit(&scene.items, &mut found);
+    assert!(!found.is_empty(), "no points: {:?}", scene.items);
+    found
+}
+
+#[test]
+fn power_scales_bend_the_axis() {
+    // How far up the view a quarter of the domain is.
+    let quarter = |scale: &str| {
+        let values = r#"[{"a":"A","b":0},{"a":"B","b":25},{"a":"C","b":100}]"#;
+        let marks = centers_y(&curved(values, scale, "{}"));
+        (marks[0] - marks[1]) / (marks[0] - marks[2])
+    };
+    let near = |scale: &str, expected: f64| {
+        let found = quarter(scale);
+        assert!((found - expected).abs() < 1e-6, "{scale}: {found}");
+    };
+    near(r#"{"type":"linear","exponent":2}"#, 0.25);
+    near(r#"{"type":"sqrt"}"#, 0.5);
+    near(r#"{"type":"pow"}"#, 0.25);
+    near(r#"{"type":"pow","exponent":2}"#, 0.0625);
+    near(r#"{"type":"symlog"}"#, 26f64.ln() / 101f64.ln());
+    near(r#"{"type":"symlog","constant":25}"#, 2f64.ln() / 5f64.ln());
+}
+
+#[test]
+fn clamped_marks_stay_in_the_view() {
+    let marks = |scale: &str| centers_y(&curved(POWERS, scale, "{}"));
+    let free = marks(r#"{"domain":[5,500]}"#);
+    let clamped = marks(r#"{"domain":[5,500],"clamp":true}"#);
+    assert!(
+        (clamped[0] - clamped[3] - 200.0).abs() < 1e-6,
+        "{clamped:?}"
+    );
+    assert!(free[0] - free[3] > 390.0, "{free:?}");
+}
+
+#[test]
+fn log_scales_need_numbers_on_one_side_of_zero() {
+    let zero = r#"[{"a":"A","b":0},{"a":"B","b":10}]"#;
+    let negative = r#"[{"a":"A","b":-100},{"a":"B","b":-1}]"#;
+    let mixed = r#"[{"a":"A","b":-100},{"a":"B","b":1}]"#;
+    let log = r#"{"type":"log"}"#;
+    parse_both(&curved(negative, log, "{}"));
+    for (json, reason) in [
+        (curved(zero, log, "{}"), "above zero"),
+        (curved(mixed, log, "{}"), "above zero"),
+        (
+            curved(POWERS, r#"{"type":"log","domain":[0,10]}"#, "{}"),
+            "above zero",
+        ),
+        // Bars stack from zero unless told otherwise.
+        (bars(log), "stack to null"),
+        (curved(POWERS, r#"{"type":"log","base":1}"#, "{}"), "base"),
+        (
+            curved(POWERS, r#"{"type":"pow","exponent":0}"#, "{}"),
+            "exponent",
+        ),
+        (
+            curved(POWERS, r#"{"type":"symlog","constant":-1}"#, "{}"),
+            "constant",
+        ),
+        (curved(POWERS, r#"{"clamp":1}"#, "{}"), "clamp"),
+    ] {
+        for strict in [false, true] {
+            let error = vegalite::parse(&json, strict).expect_err(&json);
+            assert!(error.contains(reason), "{json}: {error}");
+        }
+    }
+}
+
+#[test]
+fn views_share_the_type_of_a_scale() {
+    let layered = |scale: &str| {
+        format!(
+            r#"{{"width":300,"height":200,"data":{{"values":{POWERS}}},"layer":[{{"mark":"point","encoding":{{"x":{{"field":"a","type":"nominal"}},"y":{{"field":"b","type":"quantitative"}}}}}},{{"mark":"point","encoding":{{"x":{{"field":"a","type":"nominal"}},"y":{{"field":"b","type":"quantitative","scale":{scale}}}}}}}]}}"#
+        )
+    };
+    let marks = centers_y(&layered(r#"{"type":"log"}"#));
+    // Both layers are on the log scale.
+    assert_eq!(marks.len(), 8);
+    assert_eq!(marks[..4], marks[4..]);
+    let gap = marks[0] - marks[1];
+    assert!((marks[2] - marks[3] - gap).abs() < 1e-6, "{marks:?}");
+}
+
+#[test]
+fn inspecting_a_log_axis_says_so() {
+    let kind = |scale: &str| value_axis(&curved(POWERS, scale, "{}"));
+    let log = kind(r#"{"type":"log"}"#);
+    assert_eq!(log["kind"], "logarithmic", "{log}");
+    assert!(log["step"].is_null(), "{log}");
+    assert_eq!(kind(r#"{"type":"sqrt"}"#)["kind"], "linear");
 }

@@ -438,8 +438,10 @@ concatenated ones. What it takes depends on the type of the channel:
 
 - **Quantitative**: `domain: [first, last]` (a larger first value turns the axis around),
   `domainMin`, `domainMax`, `zero`, `nice` (a boolean or a tick count), `padding` in pixels,
-  `reverse`, and `type: "linear"`. As in Vega-Lite, an explicit `domain` turns the default `nice`
-  off and, unless it contains zero, the default `zero` too.
+  `reverse`, `clamp`, and `type`: `linear`, `log` (with `base`), `pow` (with `exponent`), `sqrt`
+  or `symlog` (with `constant`). As in Vega-Lite, an explicit `domain` turns the default `nice`
+  off and, unless it contains zero, the default `zero` too. A `log` scale needs data and a domain
+  on one side of zero, and bars and areas on it need `stack: null`.
 - **Temporal**: the same without `zero`. Dates are strings, milliseconds or
   `{"year": 2024, "month": "jan"}` objects, and with a single `timeUnit` also values of it
   (`"domain": [2018, 2024]` for `year`). `nice` also takes an interval (`"month"`,
@@ -452,15 +454,16 @@ Views that share a scale merge these properties one by one: the first view that 
 the scale covers every explicit `domain`.
 
 Marks are drawn outside of a `domain` that is narrower than the data, and the image grows around
-them. `clip: true` on the mark cuts them at the edges of the view. Interval selections with
-`bind: "scales"`, which make a chart pan and zoom, clip the marks of their scales too. Their
-`value` is the first domain in a single view and in its layers; as in Vega-Lite, concatenated and
-faceted views do not start with it.
+them. `clamp: true` on the scale moves them to the ends of the domain. `clip: true` on the mark
+cuts them at the edges of the view. Interval selections with `bind: "scales"`, which make a chart
+pan and zoom, clip the marks of their scales too. Their `value` is the first domain in a single
+view and in its layers; as in Vega-Lite, concatenated and faceted views do not start with it.
 
 Other scale types and properties, `scale: null`, a `domain` that leaves out categories of the
 data, and scales on the temporal axis of a bar chart are rejected for now.
 
 Examples: [a fixed domain](examples/specs/vegalite-scale.json),
+[a log scale](examples/specs/vegalite-scale-log.json),
 [bands](examples/specs/vegalite-scale-band.json) and
 [dates](examples/specs/vegalite-scale-time.json).
 

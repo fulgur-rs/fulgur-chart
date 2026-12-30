@@ -1390,7 +1390,12 @@ fn value_scale_for(axis: &AxisSpec, ticks: &NiceTicks, bottom: f64, top: f64) ->
             floor: ticks.min,
         }
     } else {
-        ValueScale::Linear(LinearScale::new(ticks.min, ticks.max, bottom, top))
+        ValueScale::Linear(LinearScale::of_axis(
+            &axis.ticks,
+            (ticks.min, ticks.max),
+            bottom,
+            top,
+        ))
     }
 }
 
@@ -2211,6 +2216,15 @@ pub(crate) fn resolve_axis_domain(axis: &AxisSpec, data_min: f64, data_max: f64)
         }
     }
 
+    if hi == lo
+        && axis
+            .ticks
+            .vega
+            .is_some_and(|vega| matches!(vega.curve, crate::ir::VegaScaleCurve::Log { .. }))
+    {
+        // `vega_log_ticks` opens it.
+        return (lo, hi);
+    }
     if hi <= lo {
         if min_is_hard || max_is_hard {
             // hard と自動側が交差したら hard 端を維持して自動端を 5% 開く。
@@ -2451,6 +2465,9 @@ pub(crate) fn chartjs_log_horizontal_skip(
 /// 数値軸の目盛ラベル。対数軸は Chart.js の numeric formatter、線形軸は ticks.format を使う。
 /// A Vega axis writes its `ticks` with the decimals their step needs.
 pub(crate) fn format_axis_tick(axis: &AxisSpec, ticks: &NiceTicks, tick: f64) -> String {
+    if let Some(label) = crate::scale::vega_log_label(ticks, &axis.ticks, tick, false) {
+        return label;
+    }
     if axis.scale_kind == ScaleKind::Logarithmic {
         let format = axis.ticks.format.as_ref();
         if ticks.step <= 0.0 {
@@ -3412,7 +3429,12 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
             floor: ticks.min,
         }
     } else {
-        ValueScale::Linear(LinearScale::new(ticks.min, ticks.max, y_start, y_end))
+        ValueScale::Linear(LinearScale::of_axis(
+            &spec.y_axis.ticks,
+            (ticks.min, ticks.max),
+            y_start,
+            y_end,
+        ))
     };
     let temporal_ticks = match (&spec.x_positions, &chartjs_time) {
         (XPositions::Temporal { .. }, Some(time)) => time.kept_ticks(),
@@ -3461,7 +3483,8 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
             let (min, max) = resolve_axis_domain(&spec.x_axis, min, max);
             let ticks = configured_axis_ticks(min, max, &spec.x_axis);
             let (start, end) = oriented(&spec.x_axis, plot_left, plot_right);
-            let scale = LinearScale::new(ticks.min, ticks.max, start, end);
+            let scale =
+                LinearScale::of_axis(&spec.x_axis.ticks, (ticks.min, ticks.max), start, end);
             Some((ticks, scale))
         }
         _ => None,

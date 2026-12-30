@@ -7,7 +7,8 @@
 
 use crate::ir::{
     AxisSpec, BandKind, BandPadding, BarThickness, ChartKind, ChartSpec, TimeUnit, VegaBandOptions,
-    VegaBandSpec, VegaBase, VegaNice, VegaScaleSpec, VegaTimeNice, XPositions,
+    VegaBandSpec, VegaBase, VegaNice, VegaNumericType, VegaScaleCurve, VegaScaleSpec, VegaTimeNice,
+    XPositions,
 };
 use crate::layout::vega_composition::{category_labels, remap_categories};
 use serde_json::{Map, Value};
@@ -26,6 +27,10 @@ const SUPPORTED_KEYS: &[&str] = &[
     "padding",
     "reverse",
     "type",
+    "base",
+    "exponent",
+    "constant",
+    "clamp",
 ];
 
 /// Scale properties of a temporal position channel.
@@ -69,6 +74,12 @@ const IGNORED_BAND_KEYS: &[&str] = &[
 /// The largest `nice` tick count and `padding`.
 const MAX_NICE_COUNT: f64 = 1000.0;
 const MAX_PADDING: f64 = 10_000.0;
+/// The largest `base`, which has as many ticks between two of its powers, and the smallest,
+/// which has as many powers.
+const LOG_BASES: std::ops::RangeInclusive<f64> = 1.01..=100.0;
+/// The `exponent`s whose curve still tells values apart.
+const EXPONENTS: std::ops::RangeInclusive<f64> = 0.01..=100.0;
+const CONSTANTS: std::ops::RangeInclusive<f64> = 1e-100..=1e100;
 
 /// The x / y scales of a unit spec, removed from its channels.
 #[derive(Debug, Default, PartialEq)]
@@ -243,13 +254,76 @@ impl PositionScales {
                 scale.domain.is_some() || scale.domain_min.is_some() || scale.domain_max.is_some();
             // The bins of a binned channel take the place of its data.
             let bins = axis.min.zip(axis.max).filter(|_| scale.domain.is_none());
+            if scale.curve() != VegaScaleCurve::Linear && (vega.binned || bins.is_some()) {
+                return Err(format!(
+                    "encoding.{channel}.scale.type is not supported on a binned channel yet"
+                ));
+            }
             set_scale(axis, scale, zero, vega.nice && !bounded)
                 .and_then(|()| bins.map_or(Ok(()), |bins| cover_bins(axis, bins)))
                 .map_err(|error| format!("encoding.{channel}.scale {error}"))?;
+            check_log_domain(spec, channel)?;
         }
         super::path::follow_axis(spec);
         Ok(())
     }
+}
+
+/// A log scale has no place for zero, nor for numbers of both signs. Vega draws nothing
+/// sensible then.
+pub(in crate::frontend) fn check_log_domain(spec: &ChartSpec, channel: &str) -> Result<(), String> {
+    use crate::ir::VegaScaleDomain;
+    let axis = if channel == "x" {
+        &spec.x_axis
+    } else {
+        &spec.y_axis
+    };
+    let Some(vega) = axis.ticks.vega else {
+        return Ok(());
+    };
+    if !matches!(vega.curve, VegaScaleCurve::Log { .. }) {
+        return Ok(());
+    }
+    if vega.from_zero {
+        return Err(format!(
+            "encoding.{channel}.scale.type \"log\" has no zero for the marks to stack from: \
+             set encoding.{channel}.stack to null"
+        ));
+    }
+    let domains = super::super::vegalite_composition::parsed_leaf_domains(spec);
+    let domain = if channel == "x" { domains.x } else { domains.y };
+    let data = match domain {
+        Some(VegaScaleDomain::Numeric { min, max }) => Some((min, max)),
+        _ => None,
+    };
+    let ends = data.map(|(min, max)| [Some(min), Some(max)]);
+    let mut ends = ends
+        .into_iter()
+        .flatten()
+        .chain([axis.min, axis.max])
+        .flatten();
+    let Some(first) = ends.next() else {
+        return Ok(());
+    };
+    if first == 0.0 || ends.any(|end| end * first.signum() <= 0.0) {
+        return Err(format!(
+            "encoding.{channel}.scale.type \"log\" needs a domain and data above zero: filter \
+             the data"
+        ));
+    }
+    Ok(())
+}
+
+fn is_horizontal_bar(top: &Map<String, Value>, encoding: &Map<String, Value>) -> Option<bool> {
+    let records = top
+        .get("data")
+        .and_then(|data| data.get("values"))
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .filter_map(Value::as_object);
+    // The bar parser reports an invalid `orient`.
+    super::bar_is_horizontal(top.get("mark"), encoding, records).ok()
 }
 
 /// The channel that a bar or area stacks along, as in Vega-Lite's `stack`: by default even
@@ -262,17 +336,7 @@ fn stacked_from_zero(top: &Map<String, Value>) -> Option<&'static str> {
         (!value.is_null()).then_some(value)
     };
     let horizontal = match mark {
-        "bar" => {
-            let records = top
-                .get("data")
-                .and_then(|data| data.get("values"))
-                .and_then(Value::as_array)
-                .map_or(&[][..], Vec::as_slice)
-                .iter()
-                .filter_map(Value::as_object);
-            // The bar parser reports an invalid `orient`.
-            super::bar_is_horizontal(top.get("mark"), encoding, records).ok()?
-        }
+        "bar" => is_horizontal_bar(top, encoding)?,
         "area" => false,
         _ => return None,
     };
@@ -521,6 +585,15 @@ pub(in crate::frontend) fn merge(first: &VegaScaleSpec, second: &VegaScaleSpec) 
         time_nice: first.time_nice.or(second.time_nice),
         utc: first.utc.or(second.utc),
         descending: false,
+        // Any other type goes before a linear one.
+        numeric_type: match (first.numeric_type, second.numeric_type) {
+            (Some(VegaNumericType::Linear), Some(second)) => Some(second),
+            (first, second) => first.or(second),
+        },
+        base: first.base.or(second.base),
+        exponent: first.exponent.or(second.exponent),
+        constant: first.constant.or(second.constant),
+        clamp: first.clamp.or(second.clamp),
     }
 }
 
@@ -538,6 +611,24 @@ fn cover_bins(axis: &mut AxisSpec, bins: (f64, f64)) -> Result<(), String> {
     Ok(())
 }
 
+/// Check the parameter of a scale's type. Those of other types mean nothing.
+fn check_curve(curve: VegaScaleCurve) -> Result<(), String> {
+    let (key, value, allowed) = match curve {
+        VegaScaleCurve::Linear => return Ok(()),
+        VegaScaleCurve::Log { base, .. } => ("base", base, LOG_BASES),
+        VegaScaleCurve::Pow(exponent) => ("exponent", exponent, EXPONENTS),
+        VegaScaleCurve::Symlog(constant) => ("constant", constant, CONSTANTS),
+    };
+    if allowed.contains(&value) {
+        return Ok(());
+    }
+    Err(format!(
+        "{key} must be from {} to {}",
+        crate::d3format::js_to_string(*allowed.start()),
+        crate::d3format::js_to_string(*allowed.end())
+    ))
+}
+
 /// Set a numeric scale. `zero` and `nice` stand for the defaults where the scale says
 /// nothing, and for a shared scale they are the merged defaults.
 pub(in crate::frontend) fn set_scale(
@@ -546,7 +637,10 @@ pub(in crate::frontend) fn set_scale(
     zero: bool,
     nice: bool,
 ) -> Result<(), String> {
-    let zero = scale.zero.unwrap_or(zero);
+    let curve = scale.curve();
+    check_curve(curve)?;
+    let logarithmic = matches!(curve, VegaScaleCurve::Log { .. });
+    let zero = !logarithmic && scale.zero.unwrap_or(zero);
     axis.begin_at_zero = zero;
     let flipped = set_bounds(axis, &scale, zero)?;
     axis.ticks.reverse = scale.reverse.unwrap_or(false) != flipped;
@@ -555,6 +649,8 @@ pub(in crate::frontend) fn set_scale(
         // Vega-Lite's `domainHasZero`.
         vega.base = match scale.domain {
             _ if zero => VegaBase::Zero,
+            _ if logarithmic && flipped => VegaBase::Upper,
+            _ if logarithmic => VegaBase::Lower,
             None => VegaBase::ZeroOrLower,
             Some(_) if flipped && scale.domain_base == VegaBase::Lower => VegaBase::Upper,
             Some(_) => scale.domain_base,
@@ -565,6 +661,8 @@ pub(in crate::frontend) fn set_scale(
             Some(VegaNice::Count(count)) => (true, Some(count)),
         };
         vega.padding = scale.padding.unwrap_or(0.0);
+        vega.curve = curve;
+        vega.clamp = scale.clamp == Some(true);
     }
     axis.ticks.vega_scale = Some(Box::new(scale));
     Ok(())
@@ -640,17 +738,23 @@ fn parse_position_scale(raw: &Value, channel: &str) -> Result<VegaScaleSpec, Str
     if padding.is_some_and(|padding| !(0.0..=MAX_PADDING).contains(&padding)) {
         return Err(format!("{path}.padding must be from 0 to {MAX_PADDING}"));
     }
-    match read("type") {
-        None => {}
-        Some(Value::String(kind)) if kind == "linear" => {}
-        Some(Value::String(kind)) => {
-            return Err(format!(
-                "{path}.type {} is not supported yet",
-                crate::temporal::bounded_error_fragment(kind)
-            ));
-        }
+    let numeric_type = match read("type") {
+        None => None,
+        Some(Value::String(kind)) => Some(match kind.as_str() {
+            "linear" => VegaNumericType::Linear,
+            "log" => VegaNumericType::Log,
+            "pow" => VegaNumericType::Pow,
+            "sqrt" => VegaNumericType::Sqrt,
+            "symlog" => VegaNumericType::Symlog,
+            _ => {
+                return Err(format!(
+                    "{path}.type {} is not supported yet",
+                    crate::temporal::bounded_error_fragment(kind)
+                ));
+            }
+        }),
         Some(_) => return Err(format!("{path}.type must be a string")),
-    }
+    };
     Ok(VegaScaleSpec {
         domain,
         domain_base: match domain {
@@ -664,9 +768,12 @@ fn parse_position_scale(raw: &Value, channel: &str) -> Result<VegaScaleSpec, Str
         nice,
         padding,
         reverse: boolean("reverse")?,
-        time_nice: None,
-        utc: None,
-        descending: false,
+        numeric_type,
+        base: number("base")?,
+        exponent: number("exponent")?,
+        constant: number("constant")?,
+        clamp: boolean("clamp")?,
+        ..Default::default()
     })
 }
 
@@ -946,7 +1053,10 @@ mod tests {
         );
         assert_eq!(
             parse(json!({"type": "linear", "domain": null})).unwrap(),
-            VegaScaleSpec::default()
+            VegaScaleSpec {
+                numeric_type: Some(VegaNumericType::Linear),
+                ..VegaScaleSpec::default()
+            }
         );
     }
 
@@ -957,15 +1067,15 @@ mod tests {
             json!({"nice": "month"}),
             json!({"nice": -1}),
             json!({"padding": -1}),
-            json!({"clamp": true}),
-            json!({"type": "sqrt"}),
+            json!({"clamp": 1}),
+            json!({"type": "identity"}),
+            json!({"type": "log", "base": "10"}),
             json!({"domain": [0]}),
             json!({"domain": [0, 1, 2]}),
             json!({"domain": ["a", "b"]}),
             json!({"domain": "unaggregated"}),
             json!({"domainMin": "0"}),
             json!({"zero": "yes"}),
-            json!({"type": "log"}),
             json!(3),
         ] {
             assert!(parse(scale.clone()).is_err(), "{scale}");

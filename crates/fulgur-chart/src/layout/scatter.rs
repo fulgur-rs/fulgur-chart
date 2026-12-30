@@ -529,7 +529,12 @@ fn axis_scale(
             pixel_max,
         ))
     } else {
-        ValueScale::Linear(LinearScale::new(min, max, pixel_min, pixel_max))
+        ValueScale::Linear(LinearScale::of_axis(
+            &axis.ticks,
+            (min, max),
+            pixel_min,
+            pixel_max,
+        ))
     }
 }
 
