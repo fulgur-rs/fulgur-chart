@@ -123,6 +123,38 @@ pub(crate) fn spline_path(pts: &[(f64, f64)], tension: f64, area: Option<CapArea
     d
 }
 
+/// SVG path data of the part `range` of a Chart.js `tension` curve through all of `pts`:
+/// the points outside `range` are not drawn but shape the control points, like the
+/// neighbors Chart.js keeps past a category window.
+pub(crate) fn spline_path_between(
+    pts: &[(f64, f64)],
+    tension: f64,
+    area: Option<CapArea>,
+    range: std::ops::Range<usize>,
+) -> String {
+    let mut d = String::new();
+    let Some(first) = pts.get(range.start) else {
+        return d;
+    };
+    write!(d, "M {} {} ", fmt_num(first.0), fmt_num(first.1)).unwrap();
+    let controls = spline_controls(pts, tension, area);
+    for i in range.start..range.end.saturating_sub(1) {
+        let ((cp1, cp2), end) = (controls[i], pts[i + 1]);
+        write!(
+            d,
+            "C {} {} {} {} {} {} ",
+            fmt_num(cp1.0),
+            fmt_num(cp1.1),
+            fmt_num(cp2.0),
+            fmt_num(cp2.1),
+            fmt_num(end.0),
+            fmt_num(end.1)
+        )
+        .unwrap();
+    }
+    d
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
