@@ -3642,7 +3642,7 @@
           ]
         },
         "reverse": {
-          "description": "Run the scale backwards (minimum at the top or right end). Supported on value\nscales and on scatter / bubble axes, not on a category or time index scale.",
+          "description": "Run the scale backwards (minimum at the top or right end, last category first).\nSupported on value scales, category index scales and scatter / bubble axes, not on a\ntime index scale.",
           "type": [
             "boolean",
             "null"

@@ -1983,6 +1983,12 @@ fn horizontal_category_position(
             .position(index, count, plot_top, plot_bottom)
     } else {
         let interval = height / (count - 1) as f64;
+        // Chart.js `reverse` runs the categories up from the bottom edge.
+        let index = if spec.y_axis.band_padding.reverse {
+            count - 1 - index.min(count - 1)
+        } else {
+            index
+        };
         (plot_top + index as f64 * interval, interval)
     }
 }

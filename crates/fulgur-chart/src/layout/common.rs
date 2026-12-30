@@ -567,6 +567,17 @@ pub(crate) fn x_tick_label_anchor(axis: &AxisSpec, index: usize, count: usize) -
     }
 }
 
+/// The left-to-right position of the `index`-th of `count` ticks of a category index
+/// scale: Chart.js `_computeLabelItems` aligns a reversed scale's first tick, which sits on
+/// the right, as the rightmost (`firstTickOnRight`).
+pub(crate) fn visual_tick_index(axis: &AxisSpec, index: usize, count: usize) -> usize {
+    if axis.band_padding.reverse {
+        count.saturating_sub(1).saturating_sub(index)
+    } else {
+        index
+    }
+}
+
 /// Share of a label's width that lies left of its anchor point.
 pub(crate) fn anchor_left_share(anchor: Anchor) -> f64 {
     match anchor {
@@ -654,14 +665,18 @@ pub(crate) fn chartjs_x_labels(
     }
     let n = spec.categories.len();
     let offset = x_category_offset(spec);
+    let reverse = spec.x_axis.band_padding.reverse;
     let fraction = |index: usize| {
-        if offset {
+        let fraction = if offset {
             (index as f64 + 0.5) / n as f64
         } else if n > 1 {
             index as f64 / (n - 1) as f64
         } else {
             0.5
-        }
+        };
+        // Chart.js `reverse` mirrors `getPixelForDecimal`: the first tick sits on the
+        // right, so `_calculatePadding` measures it against the right edge.
+        if reverse { 1.0 - fraction } else { fraction }
     };
     let input = XLabelTicks {
         labels: &spec.categories,
@@ -938,7 +953,9 @@ pub(crate) fn chartjs_x_label_layout(
             if rotation != 0.0 {
                 (cos.abs(), 0.0)
             } else {
-                (left_share(k), 1.0 - left_share(k))
+                // Placed labels run left to right, so a reversed scale counts from its end.
+                let share = left_share(visual_tick_index(axis, k, kept_count));
+                (share, 1.0 - share)
             }
         };
         let mut exact_widest = 0.0_f64;
@@ -3928,6 +3945,9 @@ pub(crate) fn category_x(spec: &ChartSpec, frame: &Frame, i: usize, n: usize) ->
             .band_padding
             .position(i, n, frame.plot_left, frame.plot_right)
             .0
+    } else if spec.x_axis.band_padding.reverse {
+        // Chart.js `reverse` runs the categories from the right edge.
+        category_edge_x(frame, n.saturating_sub(1).saturating_sub(i), n)
     } else {
         category_edge_x(frame, i, n)
     }
@@ -4254,7 +4274,11 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
                         x,
                         y: x_label_y,
                         size: x_font,
-                        anchor: x_tick_label_anchor(&spec.x_axis, i / step, shown_count),
+                        anchor: x_tick_label_anchor(
+                            &spec.x_axis,
+                            visual_tick_index(&spec.x_axis, i / step, shown_count),
+                            shown_count,
+                        ),
                         fill: x_ink,
                         content: cat.clone(),
                         rotate_deg: None,
