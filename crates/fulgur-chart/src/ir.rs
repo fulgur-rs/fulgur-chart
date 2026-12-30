@@ -1354,6 +1354,10 @@ pub struct AxisTickOptions {
     pub vega_stack: Option<VegaStack>,
     /// The same for a discrete position scale.
     pub vega_band: Option<Box<VegaBandSpec>>,
+    /// The range of the stacks that points and texts stand in, which the scale takes in.
+    pub vega_range: Option<(f64, f64)>,
+    /// The place of all points and texts, whatever their values on this axis are.
+    pub vega_fixed: Option<VegaFixedPosition>,
     /// The parts of a Vega axis that the layout has put aside to draw around the view.
     pub(crate) vega_parts: Option<Box<VegaAxisParts>>,
 }
@@ -1809,6 +1813,17 @@ impl VegaStack {
     }
 }
 
+/// Where Vega-Lite puts marks whose channel has no scale.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum VegaFixedPosition {
+    /// In the middle of the view, for want of a position.
+    Middle,
+    /// This many pixels from the left or the top of the view.
+    Pixels(f64),
+    /// On the right or the bottom edge of the view: `"width"` or `"height"`.
+    End,
+}
+
 /// How a numeric Vega scale spreads its domain.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum VegaScaleCurve {
@@ -1904,6 +1919,9 @@ pub struct TickLabelLayout {
     pub auto_skip: bool,
     /// Extra room in pixels kept between labels when auto-skipping.
     pub auto_skip_padding: f64,
+    /// Chart.js `ticks.sampleSize`: how many evenly spaced labels are measured to size
+    /// the labels (`None` measures them all).
+    pub sample_size: Option<usize>,
 }
 
 impl Default for TickLabelLayout {
@@ -1914,6 +1932,7 @@ impl Default for TickLabelLayout {
             max_rotation: 50.0,
             auto_skip: true,
             auto_skip_padding: 3.0,
+            sample_size: None,
         }
     }
 }
@@ -3023,6 +3042,8 @@ pub struct VegaTextMark {
     pub angle: Option<f64>,
     pub dx: f64,
     pub dy: f64,
+    /// `mark.xOffset` and `mark.yOffset`, which move the text without turning with it.
+    pub offset: [f64; 2],
     pub font_family: Option<String>,
     pub font_weight: Option<String>,
     pub font_style: Option<String>,

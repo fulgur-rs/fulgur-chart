@@ -191,7 +191,7 @@ fn position_options_that_move_the_data_are_rejected() {
     for (mark, channel, key, value) in [
         ("line", "y", "impute", json!({"value": 0})),
         ("line", "y", "stack", json!("zero")),
-        ("point", "y", "stack", json!(true)),
+        ("point", "y", "stack", json!("center")),
         ("rect", "x", "aggregate", json!("max")),
         ("arc", "theta", "scale", json!({"range": [0, 3]})),
     ] {
@@ -212,6 +212,7 @@ fn position_options_that_move_the_data_are_rejected() {
         ("area", json!("normalize")),
         ("area", json!("center")),
         ("area", json!(true)),
+        ("point", json!(true)),
     ] {
         let mut spec = xy(mark);
         spec["encoding"]["y"]["stack"] = stack;
@@ -246,6 +247,7 @@ fn definitions_that_change_nothing_are_accepted() {
     for (mark, stack) in [
         ("line", "zero"),
         ("point", "zero"),
+        ("point", "center"),
         ("line", "center"),
         ("area", "normalize"),
     ] {
@@ -258,7 +260,7 @@ fn definitions_that_change_nothing_are_accepted() {
             json!({"aggregate": "sum", "field": "v", "type": "quantitative", "stack": stack});
         accept(spec.clone());
         spec["encoding"]["color"] = json!({"field": "g", "type": "nominal"});
-        if mark == "area" {
+        if mark == "area" || (mark, stack) == ("point", "zero") {
             accept(spec.clone());
         } else {
             assert!(error(spec.clone()).starts_with("encoding.y.stack "));

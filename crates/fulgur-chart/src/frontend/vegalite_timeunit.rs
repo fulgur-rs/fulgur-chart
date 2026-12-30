@@ -522,6 +522,12 @@ impl ColorTimeKeys {
         Some((labels, dated.direction))
     }
 
+    /// The date behind a label of the derived color `field`.
+    pub(super) fn color_date(&self, field: &str, label: &str) -> Option<PrimitiveDateTime> {
+        let mut keys = self.colors.iter().filter(|key| key.field == field);
+        keys.find_map(|key| key.date(label))
+    }
+
     /// Whether the x channel of a unit spec draws a time unit.
     pub(super) fn has_x_time_unit(&self, value: &Value) -> bool {
         value

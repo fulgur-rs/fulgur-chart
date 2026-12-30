@@ -598,6 +598,7 @@ mod tests {
             .filter_map(|fragment| fragment.rsplit_once('>').map(|(_, text)| text))
             .filter(|text| text.parse::<f64>().is_ok())
             .count();
-        assert_eq!(label_count, 64);
+        // 32 y labels, and the 16 of the 32 wide x labels Chart.js auto-skip keeps.
+        assert_eq!(label_count, 48);
     }
 }

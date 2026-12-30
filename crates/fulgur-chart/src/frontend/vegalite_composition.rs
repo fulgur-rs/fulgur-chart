@@ -800,8 +800,14 @@ fn shared_domain<'a>(
     let (mut records, measure, layers) = match summary {
         Some(summary) => (summary.rows, Some(summary.measure), summary.layers),
         None => {
-            // The leaf's scales come from the spec without its aggregates.
-            let stacked = scales.stacked.filter(|measure| {
+            // The leaf's scales come from the spec without its aggregates and the stacks of
+            // points.
+            let stacked = encoding
+                .filter(|_| super::vegalite::point_stack::is_placed_mark(mark))
+                .and_then(|encoding| {
+                    super::vegalite::point_stack::stacked_channel(encoding, channel)
+                });
+            let stacked = stacked.or(scales.stacked).filter(|measure| {
                 !encoding.is_some_and(|encoding| {
                     super::vegalite::draws_one_row_per_group(encoding, measure)
                 })
@@ -2813,10 +2819,22 @@ pub(in crate::frontend) fn parsed_leaf_domains(
             );
         }
         ChartKind::VegaText(data) => {
-            domains.x =
-                point_position_domain(&spec.x_axis, data.marks.iter().map(|mark| mark.point.x));
-            domains.y =
-                point_position_domain(&spec.y_axis, data.marks.iter().map(|mark| mark.point.y));
+            domains.x = point_position_domain(
+                &spec.x_axis,
+                data.marks
+                    .iter()
+                    .map(|mark| mark.point.x)
+                    .chain(spec.x_axis.min)
+                    .chain(spec.x_axis.max),
+            );
+            domains.y = point_position_domain(
+                &spec.y_axis,
+                data.marks
+                    .iter()
+                    .map(|mark| mark.point.y)
+                    .chain(spec.y_axis.min)
+                    .chain(spec.y_axis.max),
+            );
         }
         ChartKind::VegaRule(data) => {
             let x_values = data
@@ -2943,6 +2961,15 @@ pub(in crate::frontend) fn parsed_leaf_domains(
         (&spec.x_axis, &mut domains.x),
         (&spec.y_axis, &mut domains.y),
     ] {
+        // Marks at a fixed place have no scale.
+        if axis.ticks.vega_fixed.is_some() {
+            *domain = None;
+        }
+        if let (Some(range), Some(crate::ir::VegaScaleDomain::Numeric { min, max })) =
+            (axis.ticks.vega_range, domain.as_mut())
+        {
+            (*min, *max) = (min.min(range.0), max.max(range.1));
+        }
         if let Some(explicit) = axis
             .ticks
             .vega_band
@@ -3843,6 +3870,7 @@ fn expand_node(
         super::vegalite::stroke_dash::reject_composed_line_stroke(&effective)?;
         super::vegalite::shape::reject_composed_shape(&effective)?;
         super::vegalite::mark::drop_overridden_color(&mut effective);
+        super::vegalite::aggregate::write_position_types(&mut effective);
         let position_axes = PositionAxes::take(&mut effective, color_time_keys, strict)
             .map_err(|error| prefix_path(path, error))?;
         let position_scales = PositionScales::take(&mut effective, &color_time_keys.scales)
@@ -3850,9 +3878,10 @@ fn expand_node(
         let color_legend = super::vegalite::legend::take_color_legend(&mut effective)
             .map_err(|error| prefix_path(path, error))?;
         let raw_spec = (has_encoding_aggregate(&effective)
-            || effective
-                .as_object()
-                .is_some_and(super::vegalite::missing::has_missing_values))
+            || effective.as_object().is_some_and(|effective| {
+                super::vegalite::missing::has_missing_values(effective)
+                    || super::vegalite::point_stack::has_stack(effective)
+            }))
         .then(|| effective.clone());
         let share_axes = super::vegalite::axis_defaults::share_axes(&effective);
         let effective_object = effective.as_object_mut().expect("object checked above");
@@ -3901,7 +3930,8 @@ fn expand_node(
             .map_err(|error| prefix_path(path, error))?;
             super::vegalite::channels::strip_channels(&mut checked)
                 .map_err(|error| prefix_path(path, error))?;
-            super::vegalite::point_scale::strip_bins(&mut checked);
+            super::vegalite::point_scale::strip_places(&mut checked)
+                .map_err(|error| prefix_path(path, error))?;
             super::vegalite::check_unknown_value(&checked)
                 .map_err(|error| prefix_path(path, error))?;
         }

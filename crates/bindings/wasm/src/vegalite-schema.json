@@ -12161,6 +12161,50 @@
             "boolean",
             "null"
           ]
+        },
+        "x": {
+          "description": "Where the marks stand without `encoding.x`: pixels from the left, or `\"width\"`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlHorizontalPlace"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "y": {
+          "description": "Where the marks stand without `encoding.y`: pixels from the top, or `\"height\"`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlVerticalPlace"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "xOffset": {
+          "description": "Moves the labels by pixels, whatever their angle.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "yOffset": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "aria": {
+          "description": "Accepted and not drawn.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
@@ -12182,14 +12226,66 @@
         }
       ]
     },
+    "VlHorizontalPlace": {
+      "description": "A constant position: pixels from the left or the top of the view, or its far side.",
+      "anyOf": [
+        {
+          "type": "number",
+          "format": "double"
+        },
+        {
+          "$ref": "#/$defs/VlWidthEnd"
+        }
+      ]
+    },
+    "VlWidthEnd": {
+      "type": "string",
+      "enum": [
+        "width"
+      ]
+    },
+    "VlVerticalPlace": {
+      "description": "See [`VlHorizontalPlace`].",
+      "anyOf": [
+        {
+          "type": "number",
+          "format": "double"
+        },
+        {
+          "$ref": "#/$defs/VlHeightEnd"
+        }
+      ]
+    },
+    "VlHeightEnd": {
+      "type": "string",
+      "enum": [
+        "height"
+      ]
+    },
     "VlTextEncoding": {
       "type": "object",
       "properties": {
         "x": {
-          "$ref": "#/$defs/VlTextPositionChannel"
+          "description": "Without it the labels stand in the middle, or at `mark.x`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPlace"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "y": {
-          "$ref": "#/$defs/VlTextPositionChannel"
+          "description": "Without it the labels stand in the middle, or at `mark.y`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPlace2"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "text": {
           "anyOf": [
@@ -12230,12 +12326,33 @@
               "type": "null"
             }
           ]
+        },
+        "detail": {
+          "description": "Fields that divide the records without looks of their own.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlDetails"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
-      "additionalProperties": false,
-      "required": [
-        "x",
-        "y"
+      "additionalProperties": false
+    },
+    "VlPlace": {
+      "description": "The position of a point, circle, square or text mark: a field, a count of records or a\nconstant.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlTextPositionChannel"
+        },
+        {
+          "$ref": "#/$defs/VlPlaceCountChannel"
+        },
+        {
+          "$ref": "#/$defs/VlPlaceValue"
+        }
       ]
     },
     "VlTextPositionChannel": {
@@ -12263,6 +12380,48 @@
             "string",
             "null"
           ]
+        },
+        "bin": {
+          "description": "Draws the labels in the middle of their bin.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBin"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "aggregate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAggregate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stack": {
+          "description": "Puts the marks at the ends of their parts of a stack: \"zero\" / true or \"normalize\".\nUnlike bars, these marks do not stack unless told to.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPlaceStack"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bandPosition": {
+          "description": "Where between the start (0) and the end (1, the default) of its part a mark stands.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
         },
         "sort": {
           "description": "Discrete sort: \"ascending\" (default) / \"descending\", null (data order), an\narray of values, \"x\" / \"-y\" (by another channel) or `{field, op, order}`.",
@@ -12314,6 +12473,152 @@
         "field"
       ]
     },
+    "VlPlaceStack": {
+      "description": "`stack` on the position of a point, circle, square or text mark.",
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/VlPlaceStackMode"
+        }
+      ]
+    },
+    "VlPlaceStackMode": {
+      "type": "string",
+      "enum": [
+        "zero",
+        "normalize"
+      ]
+    },
+    "VlPlaceCountChannel": {
+      "description": "Field-less count on the position of a point, circle, square or text mark.",
+      "type": "object",
+      "properties": {
+        "aggregate": {
+          "$ref": "#/$defs/VlCountOp"
+        },
+        "type": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlQuantitativeType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stack": {
+          "description": "Puts the marks at the ends of their parts of a stack: \"zero\" / true or \"normalize\".\nUnlike bars, these marks do not stack unless told to.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPlaceStack"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bandPosition": {
+          "description": "Where between the start (0) and the end (1, the default) of its part a mark stands.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "scale": {
+          "description": "Quantitative position scale (see [`VlPositionScale`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionScale"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axis": {
+          "description": "The axis: `null` for none (see [`VlPositionAxis`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "description": "Axis title: a string, or `null` for none. The default names the field.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sort": {
+          "description": "`\"descending\"` reverses the scale.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlScaleSort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "aggregate"
+      ]
+    },
+    "VlPlaceValue": {
+      "description": "`{\"value\": ...}` on a position channel, which then has no axis.",
+      "type": "object",
+      "properties": {
+        "value": {
+          "$ref": "#/$defs/VlHorizontalPlace"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "value"
+      ]
+    },
+    "VlPlace2": {
+      "description": "The position of a point, circle, square or text mark: a field, a count of records or a\nconstant.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlTextPositionChannel"
+        },
+        {
+          "$ref": "#/$defs/VlPlaceCountChannel"
+        },
+        {
+          "$ref": "#/$defs/VlPlaceValue2"
+        }
+      ]
+    },
+    "VlPlaceValue2": {
+      "description": "`{\"value\": ...}` on a position channel, which then has no axis.",
+      "type": "object",
+      "properties": {
+        "value": {
+          "$ref": "#/$defs/VlVerticalPlace"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "value"
+      ]
+    },
     "VlTextTextChannel": {
       "description": "`encoding.text` of a text mark: a field (with `type` and `format`) or a literal `value`.",
       "type": "object",
@@ -12322,6 +12627,17 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "aggregate": {
+          "description": "Labels with an aggregate, `count` without a field.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAggregate"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "timeUnit": {
@@ -12348,6 +12664,9 @@
             "string",
             "null"
           ]
+        },
+        "title": {
+          "description": "Shown nowhere but in tooltips. Accepted and not drawn."
         }
       },
       "additionalProperties": false
@@ -12360,6 +12679,16 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "aggregate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlArgAggregate"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "timeUnit": {
@@ -12430,6 +12759,16 @@
             "null"
           ]
         },
+        "aggregate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAggregate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "timeUnit": {
           "description": "Time unit that truncates a temporal field (see [`VlTimeUnit`]).",
           "anyOf": [
@@ -12461,6 +12800,20 @@
         }
       },
       "additionalProperties": false
+    },
+    "VlDetails": {
+      "description": "One `detail` field or several.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlDetailChannel"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VlDetailChannel"
+          }
+        }
+      ]
     },
     "VlPointSpec": {
       "type": "object",
@@ -12693,6 +13046,28 @@
             "null"
           ],
           "format": "double"
+        },
+        "x": {
+          "description": "Where the marks stand without `encoding.x`: pixels from the left, or `\"width\"`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlHorizontalPlace"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "y": {
+          "description": "Where the marks stand without `encoding.y`: pixels from the top, or `\"height\"`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlVerticalPlace"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -12718,10 +13093,37 @@
       "type": "object",
       "properties": {
         "x": {
-          "$ref": "#/$defs/VlMeasure6"
+          "description": "Without it the marks stand in the middle, or at `mark.x`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPlace3"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "y": {
-          "$ref": "#/$defs/VlMeasure6"
+          "description": "Without it the marks stand in the middle, or at `mark.y`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPlace4"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "detail": {
+          "description": "Fields that divide the records of aggregates and stacks without looks of their own.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlDetails"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "x2": {
           "description": "The ends of the bins of `x` with `bin: \"binned\"`.",
@@ -12849,10 +13251,6 @@
         }
       },
       "additionalProperties": false,
-      "required": [
-        "x",
-        "y"
-      ],
       "allOf": [
         {
           "if": {
@@ -12948,14 +13346,17 @@
         }
       ]
     },
-    "VlMeasure6": {
-      "description": "A quantitative measure channel: either a field channel (optionally aggregated)\nor a field-less `{\"aggregate\": \"count\"}`.",
+    "VlPlace3": {
+      "description": "The position of a point, circle, square or text mark: a field, a count of records or a\nconstant.",
       "anyOf": [
         {
           "$ref": "#/$defs/VlPointMeasureChannel"
         },
         {
-          "$ref": "#/$defs/VlPositionCountChannel"
+          "$ref": "#/$defs/VlPlaceCountChannel"
+        },
+        {
+          "$ref": "#/$defs/VlPlaceValue"
         }
       ]
     },
@@ -13006,6 +13407,27 @@
             }
           ]
         },
+        "stack": {
+          "description": "Puts the marks at the ends of their parts of a stack: \"zero\" / true or \"normalize\".\nUnlike bars, these marks do not stack unless told to.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPlaceStack"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bandPosition": {
+          "description": "Where between the start (0) and the end (1, the default) of its part a mark stands.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
         "scale": {
           "description": "Scale of the channel's type (see [`VlAnyPositionScale`]).",
           "anyOf": [
@@ -13054,6 +13476,20 @@
       "additionalProperties": false,
       "required": [
         "field"
+      ]
+    },
+    "VlPlace4": {
+      "description": "The position of a point, circle, square or text mark: a field, a count of records or a\nconstant.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlPointMeasureChannel"
+        },
+        {
+          "$ref": "#/$defs/VlPlaceCountChannel"
+        },
+        {
+          "$ref": "#/$defs/VlPlaceValue2"
+        }
       ]
     },
     "VlFieldOrValue7": {
@@ -14015,6 +14451,28 @@
             "null"
           ],
           "format": "double"
+        },
+        "x": {
+          "description": "Where the marks stand without `encoding.x`: pixels from the left, or `\"width\"`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlHorizontalPlace"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "y": {
+          "description": "Where the marks stand without `encoding.y`: pixels from the top, or `\"height\"`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlVerticalPlace"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -14027,10 +14485,37 @@
       "type": "object",
       "properties": {
         "x": {
-          "$ref": "#/$defs/VlMeasure6"
+          "description": "Without it the marks stand in the middle, or at `mark.x`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPlace3"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "y": {
-          "$ref": "#/$defs/VlMeasure6"
+          "description": "Without it the marks stand in the middle, or at `mark.y`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPlace4"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "detail": {
+          "description": "Fields that divide the records of aggregates and stacks without looks of their own.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlDetails"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "x2": {
           "description": "The ends of the bins of `x` with `bin: \"binned\"`.",
@@ -14147,10 +14632,6 @@
         }
       },
       "additionalProperties": false,
-      "required": [
-        "x",
-        "y"
-      ],
       "allOf": [
         {
           "if": {
@@ -14466,6 +14947,28 @@
             "null"
           ],
           "format": "double"
+        },
+        "x": {
+          "description": "Where the marks stand without `encoding.x`: pixels from the left, or `\"width\"`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlHorizontalPlace"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "y": {
+          "description": "Where the marks stand without `encoding.y`: pixels from the top, or `\"height\"`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlVerticalPlace"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -14478,10 +14981,37 @@
       "type": "object",
       "properties": {
         "x": {
-          "$ref": "#/$defs/VlMeasure6"
+          "description": "Without it the marks stand in the middle, or at `mark.x`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPlace3"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "y": {
-          "$ref": "#/$defs/VlMeasure6"
+          "description": "Without it the marks stand in the middle, or at `mark.y`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPlace4"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "detail": {
+          "description": "Fields that divide the records of aggregates and stacks without looks of their own.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlDetails"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "x2": {
           "description": "The ends of the bins of `x` with `bin: \"binned\"`.",
@@ -14598,10 +15128,6 @@
         }
       },
       "additionalProperties": false,
-      "required": [
-        "x",
-        "y"
-      ],
       "allOf": [
         {
           "if": {
@@ -14894,7 +15420,7 @@
         "theta": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMeasure7"
+              "$ref": "#/$defs/VlMeasure6"
             },
             {
               "type": "null"
@@ -14978,7 +15504,7 @@
       },
       "additionalProperties": false
     },
-    "VlMeasure7": {
+    "VlMeasure6": {
       "description": "A quantitative measure channel: either a field channel (optionally aggregated)\nor a field-less `{\"aggregate\": \"count\"}`.",
       "anyOf": [
         {
@@ -18090,7 +18616,7 @@
         "theta": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMeasure7"
+              "$ref": "#/$defs/VlMeasure6"
             },
             {
               "type": "null"

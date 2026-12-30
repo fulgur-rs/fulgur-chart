@@ -839,7 +839,9 @@ pub(crate) fn chartjs_x_label_layout(
     let width_of = |index: usize| finite_label_width(m, &labels[index], font);
     let offset = input.offset;
     let max_width = max_width.max(0.0);
-    let widest = widest_label_width(m, labels.iter().map(String::as_str), font);
+    let every_tick: Vec<usize> = (0..n).collect();
+    // Chart.js `_getLabelSizes` over every tick sizes the rotation and the auto-skip step.
+    let widest = chartjs_label_sizes(m, labels, &every_tick, font, layout, axis).widest;
 
     // calculateLabelRotation
     let mut rotation = layout.min_rotation;
@@ -898,11 +900,9 @@ pub(crate) fn chartjs_x_label_layout(
         [first, second, ..] => second - first,
         _ => n.max(1),
     };
-    let kept_widest = if kept.len() == n {
-        widest
-    } else {
-        widest_label_width(m, kept.iter().map(|&index| labels[index].as_str()), font)
-    };
+    // `fit` sizes the labels again over the ticks auto-skip kept.
+    let kept_sizes = chartjs_label_sizes(m, labels, &kept, font, layout, axis);
+    let kept_widest = kept_sizes.widest;
     let (sin, cos) = rotation.to_radians().sin_cos();
     // Negative rotations turn the labels up into the plot; they never shrink the band
     // below a flat label's (Chart.js would push the axis past the canvas).
@@ -922,14 +922,21 @@ pub(crate) fn chartjs_x_label_layout(
         // Turned labels hang left of their ticks below the axis and right of them above
         // it (Chart.js `labelsBelowTicks`).
         if spec.x_axis.top {
-            (sin * line_height, cos * width_of(last_kept))
+            (sin * line_height, cos * kept_sizes.last)
         } else {
-            (cos * width_of(first_kept), sin * line_height)
+            (
+                cos * kept_sizes.first,
+                if kept_sizes.last_measured {
+                    sin * line_height
+                } else {
+                    0.0
+                },
+            )
         }
     } else {
         (
-            width_of(first_kept) * left_share(0),
-            width_of(last_kept) * (1.0 - left_share(kept_count - 1)),
+            kept_sizes.first * left_share(0),
+            kept_sizes.last * (1.0 - left_share(kept_count - 1)),
         )
     };
     let tick_x = |index: usize| (input.fraction)(index) * max_width;
@@ -1151,6 +1158,81 @@ pub(crate) fn chartjs_rotated_x_label(
             rotate_deg: Some(-rotation),
         },
     )
+}
+
+/// Chart.js `_getLabelSizes` of a scale's ticks: the widest label and the first and last
+/// ones, which set the edge padding.
+pub(crate) struct LabelSizes {
+    pub(crate) widest: f64,
+    pub(crate) first: f64,
+    pub(crate) last: f64,
+    /// Whether the last label was measured; an unmeasured one has no width or height.
+    pub(crate) last_measured: bool,
+}
+
+/// Chart.js `_getLabelSizes` over the ticks `ticks` (indices into `labels`). With
+/// `ticks.sampleSize`, only that many evenly spaced ticks are measured (`sample`), and of
+/// those only every `length / maxTicksLimit`-th one (`_computeLabelSizes`). The last size
+/// then reads past the measured ones, so it is 0 unless every sampled tick was measured.
+pub(crate) fn chartjs_label_sizes<S: AsRef<str>>(
+    m: &TextMeasurer,
+    labels: &[S],
+    ticks: &[usize],
+    font: f64,
+    layout: crate::ir::TickLabelLayout,
+    axis: &AxisSpec,
+) -> LabelSizes {
+    let sampled: Vec<usize> = match layout.sample_size {
+        Some(size) if size < ticks.len() => {
+            // Chart.js `sample`: `numItems` picks `length / numItems` apart.
+            let step = ticks.len() as f64 / size as f64;
+            if step.is_finite() {
+                let mut picked = Vec::with_capacity(size);
+                let mut at = 0.0_f64;
+                while at < ticks.len() as f64 {
+                    picked.push(ticks[at as usize]);
+                    at += step;
+                }
+                picked
+            } else {
+                ticks.iter().copied().take(1).collect()
+            }
+        }
+        _ => ticks.to_vec(),
+    };
+    let length = sampled.len();
+    if length == 0 {
+        return LabelSizes {
+            widest: 0.0,
+            first: 0.0,
+            last: 0.0,
+            last_measured: false,
+        };
+    }
+    let limit = axis
+        .ticks
+        .auto_skip_limit
+        .map_or(length, |limit| limit.min(length))
+        .max(1);
+    let increment = (length / limit).max(1);
+    let width_of = |index: usize| finite_label_width(m, labels[index].as_ref(), font);
+    LabelSizes {
+        widest: widest_label_width(
+            m,
+            sampled
+                .iter()
+                .step_by(increment)
+                .map(|&index| labels[index].as_ref()),
+            font,
+        ),
+        first: width_of(sampled[0]),
+        last: if increment == 1 {
+            width_of(sampled[length - 1])
+        } else {
+            0.0
+        },
+        last_measured: increment == 1,
+    }
 }
 
 /// Labels measured one by one before [`widest_label_width`] narrows to candidates.

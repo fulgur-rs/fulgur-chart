@@ -420,7 +420,11 @@ mod tests {
             .filter_map(|fragment| fragment.rsplit_once('>').map(|(_, text)| text))
             .filter(|text| text.parse::<f64>().is_ok())
             .collect();
-        assert_eq!(labels.len(), 2 * MAX_RENDER_AXIS_TICKS);
+        // Every y label, and the x labels Chart.js auto-skip keeps over the width.
+        assert_eq!(
+            labels.len(),
+            MAX_RENDER_AXIS_TICKS + MAX_RENDER_AXIS_TICKS / 2
+        );
         assert!(labels.iter().all(|label| {
             label.split_once('.').is_none_or(|(_, fraction)| {
                 fraction.len() <= MAX_RENDER_AXIS_FRACTION_DIGITS as usize

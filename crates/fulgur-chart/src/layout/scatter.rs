@@ -57,6 +57,9 @@ pub struct ScatterLayout {
     pub y_axis_width: f64,
     /// Turning and skipping of the labels of a Chart.js category x axis.
     pub chartjs_x_labels: Option<super::common::ChartjsXLabels>,
+    /// The x tick labels a Chart.js linear x axis keeps after auto-skip: Chart.js formats
+    /// them over every tick before it skips any. `None` on other x axes.
+    pub x_tick_texts: Option<Vec<String>>,
 }
 
 /// scatter/bubble/square チャートのフレームを計算して返す。
@@ -214,9 +217,41 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
     let base_left = (OUTER_PAD + y_axis_w + legend_left)
         .min(base_right - super::bar::MIN_HORIZONTAL_PLOT_WIDTH)
         .max(0.0);
-    let chartjs_x_labels = (is_matrix && !spec.x_axis.ticks.point_labels.is_empty())
-        .then(|| super::common::chartjs_x_labels(spec, m, base_right - base_left))
-        .flatten();
+    let mut x_kept: Option<(Vec<usize>, Vec<String>)> = None;
+    let chartjs_x_labels = if is_matrix && !spec.x_axis.ticks.point_labels.is_empty() {
+        super::common::chartjs_x_labels(spec, m, base_right - base_left)
+    } else if uses_chartjs_linear_x_labels(spec, &x_temporal_ticks) {
+        // Chart.js `calculateLabelRotation` and `autoSkip` run over a linear x scale's
+        // ticks as over a category scale's labels.
+        let texts = x_tick_labels(spec, &x_ticks, &x_temporal_ticks);
+        // Chart.js `buildTicks` reverses a reversed scale's ticks, so they always run left
+        // to right: the layout sees them in that order.
+        let count = texts.len();
+        let reverse = spec.x_axis.ticks.reverse;
+        let tick_index = |visual: usize| if reverse { count - 1 - visual } else { visual };
+        let visual_texts: Vec<String> = (0..count)
+            .map(|visual| texts[tick_index(visual)].clone())
+            .collect();
+        let unit = axis_scale(&spec.x_axis, x_range, &x_values, 0.0, 1.0);
+        let fraction = |visual: usize| unit.map(x_ticks.ticks[tick_index(visual)]);
+        let layout = spec.x_axis.ticks.label_layout.unwrap_or_default();
+        let input = super::common::XLabelTicks {
+            labels: &visual_texts,
+            majors: None,
+            fraction: &fraction,
+            offset: spec.x_axis.offset,
+            auto_skip: layout.auto_skip,
+        };
+        let (labels, kept) =
+            super::common::chartjs_x_label_layout(spec, m, base_right - base_left, &input);
+        let mut kept: Vec<usize> = kept.into_iter().map(tick_index).collect();
+        kept.sort_unstable();
+        let kept_texts = kept.iter().map(|&index| texts[index].clone()).collect();
+        x_kept = Some((kept, kept_texts));
+        Some(labels)
+    } else {
+        None
+    };
     // How far the outer ticks sit inside the plot edges.
     let (left_inset, right_inset) = if is_matrix {
         let width = (base_right - base_left).max(0.0);
@@ -272,7 +307,14 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
         }
         ticks
     };
-    let x_ticks = keep(x_ticks, chartjs_x_labels.map_or(1, |labels| labels.step));
+    let (x_kept, x_tick_texts) = x_kept.unzip();
+    let x_ticks = match x_kept {
+        Some(kept) => NiceTicks {
+            ticks: kept.iter().map(|&index| x_ticks.ticks[index]).collect(),
+            ..x_ticks
+        },
+        None => keep(x_ticks, chartjs_x_labels.map_or(1, |labels| labels.step)),
+    };
     let y_ticks = if is_matrix && !spec.y_axis.ticks.point_labels.is_empty() {
         let step = y_label_step(spec, plot_bottom - plot_top);
         keep(y_ticks, step)
@@ -294,9 +336,19 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
         y_minor_ticks,
         plot_bottom - plot_top,
     );
+    let fixed = |axis: &AxisSpec, start: f64, end: f64| {
+        let pixel = match axis.ticks.vega_fixed? {
+            crate::ir::VegaFixedPosition::Middle => start / 2.0 + end / 2.0,
+            crate::ir::VegaFixedPosition::Pixels(pixels) => start + pixels,
+            crate::ir::VegaFixedPosition::End => end,
+        };
+        Some(ValueScale::Linear(LinearScale::new(0.0, 1.0, pixel, pixel)))
+    };
     ScatterLayout {
-        xs: axis_scale(&spec.x_axis, x_range, &x_values, plot_left, plot_right),
-        ys: axis_scale(&spec.y_axis, y_range, &y_values, plot_bottom, plot_top),
+        xs: fixed(&spec.x_axis, plot_left, plot_right)
+            .unwrap_or_else(|| axis_scale(&spec.x_axis, x_range, &x_values, plot_left, plot_right)),
+        ys: fixed(&spec.y_axis, plot_top, plot_bottom)
+            .unwrap_or_else(|| axis_scale(&spec.y_axis, y_range, &y_values, plot_bottom, plot_top)),
         x_ticks,
         y_ticks,
         x_minor_ticks,
@@ -310,6 +362,7 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
         y_label_width: max_y_w as f64,
         y_axis_width: y_axis_w,
         chartjs_x_labels,
+        x_tick_texts,
     }
 }
 
@@ -374,6 +427,18 @@ fn y_label_step(spec: &ChartSpec, length: f64) -> usize {
     } else {
         count.max(1)
     }
+}
+
+/// Whether a scatter / bubble x axis is a Chart.js linear scale, whose tick labels turn
+/// and thin out the Chart.js way.
+fn uses_chartjs_linear_x_labels(spec: &ChartSpec, temporal_ticks: &[TemporalTick]) -> bool {
+    let axis = &spec.x_axis;
+    axis.scale_kind == ScaleKind::Linear
+        && temporal_ticks.is_empty()
+        && axis.ticks.vega.is_none()
+        && axis.ticks.point_labels.is_empty()
+        && axis.ticks.label_layout.is_some()
+        && axis.ticks.label_padding.is_some()
 }
 
 fn x_tick_labels(
@@ -856,8 +921,10 @@ pub(crate) fn axis_domain(
         );
     }
 
-    let mut lo = f64::INFINITY;
-    let mut hi = f64::NEG_INFINITY;
+    let (mut lo, mut hi) = axis_spec
+        .ticks
+        .vega_range
+        .unwrap_or((f64::INFINITY, f64::NEG_INFINITY));
     for s in &spec.series {
         for p in &s.points {
             let v = select(p);
@@ -1071,7 +1138,10 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             index
         }
     };
-    let x_labels = x_tick_labels(spec, x_ticks, &layout.x_temporal_ticks);
+    let x_labels = layout
+        .x_tick_texts
+        .clone()
+        .unwrap_or_else(|| x_tick_labels(spec, x_ticks, &layout.x_temporal_ticks));
     for (index, &t) in x_ticks.ticks.iter().enumerate() {
         let x = xs.map(t);
         if x_grid_cfg.display {
@@ -1386,7 +1456,10 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             spec,
             title,
             plot_bottom,
-            super::common::x_label_band(spec),
+            // Turned Chart.js labels take a taller band than a flat line.
+            layout
+                .chartjs_x_labels
+                .map_or_else(|| super::common::x_label_band(spec), |labels| labels.band),
             spec.height,
             if spec.legend == LegendPos::Bottom {
                 color_legend_height

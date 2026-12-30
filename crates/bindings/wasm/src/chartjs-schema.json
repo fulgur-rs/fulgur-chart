@@ -4238,6 +4238,15 @@
           ],
           "format": "double"
         },
+        "sampleSize": {
+          "description": "Measure only this many evenly spaced labels when sizing the labels (rotation,\nlabel band, edge padding). Default: every label.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
         "mirror": {
           "description": "Draw the tick labels of a vertical axis inside the chart area (default false).",
           "type": [

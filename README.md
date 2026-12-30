@@ -376,18 +376,27 @@ Examples: [bar and line layer](examples/specs/vegalite-layer.json),
 
 ### Text marks
 
-Text marks accept inline `data.values` with quantitative `x` and `y`, either `encoding.text.field`,
-`encoding.text.value`, or a constant `mark.text`. They render as standalone charts and as leaves in
+Text marks accept inline `data.values` and either `encoding.text.field`, `encoding.text.value`, or a
+constant `mark.text`. Numbers show up to twelve digits unless `encoding.text.format` says otherwise.
+`encoding.text` can also aggregate, such as `{"aggregate": "sum", "field": "v"}`. They render as standalone charts and as leaves in
 Cartesian `layer` views. `encoding.color` accepts a nominal field or constant value; `encoding.size`
 and `encoding.opacity` accept quantitative fields or constant values. Quantitative size fields map
 font size to 8–40 px and opacity fields map to 0.3–0.8. Mark properties include `font`, `fontSize`,
-`fontWeight`, `fontStyle`, `align`, `baseline`, `angle`, `dx`, and `dy`.
+`fontWeight`, `fontStyle`, `align`, `baseline`, `angle`, `dx` and `dy` (which turn with the text), and
+`xOffset` and `yOffset` (which do not).
+
+`text`, `point`, `circle` and `square` marks need neither `x` nor `y`. Without a channel they stand at
+`mark.x` or `mark.y`, else in the middle of the view, and `{"value": ...}` puts them at a number of
+pixels from the left or the top, or at `"width"` or `"height"`. They stack only if `stack` is `"zero"`,
+`true` or `"normalize"`: each mark then stands at the end of its part, or at `bandPosition` between
+the start (0) and the end (1), so `0.5` puts a label in the middle of a segment of a stacked bar.
+`detail` divides their aggregates and stacks.
+
 Raster output uses the supplied font face for text marks. An explicit `mark.font` must match that
 font's family; the bundled Noto Sans JP font also accepts `sans-serif`. Incompatible families
 return an error instead of being silently ignored. SVG output retains the requested CSS family.
 
-Categorical or temporal positions, custom text formats, multiline labels, truncation,
-and URL data are rejected. Native and WASM use the same Scene for SVG and PNG output.
+Native and WASM use the same Scene for SVG and PNG output.
 See the [text mark example](examples/specs/vegalite_text.json).
 
 ### Tick marks

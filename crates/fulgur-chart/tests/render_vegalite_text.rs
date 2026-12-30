@@ -137,8 +137,10 @@ fn vegalite_text_scene_applies_baseline_and_offsets() {
 
     assert_eq!(labels.len(), 2);
     let label = labels[0];
-    assert!((label.x - (left + 6.0)).abs() < 1e-9);
-    assert!((label.y - (bottom - 4.0)).abs() < 1e-9);
+    // `dx` and `dy` turn with the text.
+    let (sin, cos) = 30.0_f64.to_radians().sin_cos();
+    assert!((label.x - (left + 6.0 * cos + 4.0 * sin)).abs() < 1e-9);
+    assert!((label.y - (bottom + 6.0 * sin - 4.0 * cos)).abs() < 1e-9);
     assert_eq!(label.anchor, Anchor::End);
     assert_eq!(label.rotate_deg, Some(30.0));
     assert_eq!(label.baseline, fulgur_chart::ir::TextBaseline::Top);
