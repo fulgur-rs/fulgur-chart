@@ -2756,6 +2756,17 @@ fn parsed_leaf_domains(spec: &crate::ir::ChartSpec) -> crate::ir::VegaLeafScaleD
             domains.y = category_domain(labels);
         }
     }
+    // The data of stacked marks hold both of their ends.
+    for (axis, domain) in [
+        (&spec.x_axis, &mut domains.x),
+        (&spec.y_axis, &mut domains.y),
+    ] {
+        if axis.ticks.vega.is_some_and(|vega| vega.from_zero)
+            && let Some(crate::ir::VegaScaleDomain::Numeric { min, max }) = domain
+        {
+            (*min, *max) = (min.min(0.0), max.max(0.0));
+        }
+    }
     domains
 }
 

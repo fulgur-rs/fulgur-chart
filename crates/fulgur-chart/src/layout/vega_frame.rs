@@ -843,11 +843,23 @@ fn is_bold(weight: Option<&str>) -> bool {
 
 /// A text line's box as Vega bounds it: `size` tall, with the baseline 0.8 of it down.
 pub(super) fn text_bounds(
-    (x, y): (f64, f64),
+    at: (f64, f64),
     size: f64,
     anchor: Anchor,
     baseline: TextBaseline,
     width: f64,
+    rotate_deg: f64,
+) -> Bounds {
+    text_block_bounds(at, size, anchor, baseline, (width, size), rotate_deg)
+}
+
+/// [`text_bounds`] of several lines, `width` wide and `height` tall together.
+pub(super) fn text_block_bounds(
+    (x, y): (f64, f64),
+    size: f64,
+    anchor: Anchor,
+    baseline: TextBaseline,
+    (width, height): (f64, f64),
     rotate_deg: f64,
 ) -> Bounds {
     let left = match anchor {
@@ -861,8 +873,8 @@ pub(super) fn text_bounds(
         [
             (left, top),
             (left + width, top),
-            (left, top + size),
-            (left + width, top + size),
+            (left, top + height),
+            (left + width, top + height),
         ]
         .map(|(dx, dy)| (x + dx * cos - dy * sin, y + dx * sin + dy * cos)),
     )

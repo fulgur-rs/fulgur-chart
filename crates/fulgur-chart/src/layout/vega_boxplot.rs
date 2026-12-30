@@ -299,8 +299,8 @@ fn draw_box(
     let (x1, y1) = center_point(data, frame, group, group.summary.q1);
     let (x2, y2) = center_point(data, frame, group, group.summary.q3);
     let (x, y, w, h) = match data.orient {
-        VegaBoxPlotOrient::Vertical => (x1 - width / 2.0, y2, width, (y1 - y2).max(0.0)),
-        VegaBoxPlotOrient::Horizontal => (x1, y1 - width / 2.0, (x2 - x1).max(0.0), width),
+        VegaBoxPlotOrient::Vertical => (x1 - width / 2.0, y1.min(y2), width, (y1 - y2).abs()),
+        VegaBoxPlotOrient::Horizontal => (x1.min(x2), y1 - width / 2.0, (x2 - x1).abs(), width),
     };
     items.push(Prim::Rect {
         x,

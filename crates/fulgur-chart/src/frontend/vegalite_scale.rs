@@ -5,7 +5,7 @@
 //! [`merge`]. Other scale properties, and scales on discrete or temporal axes, are rejected
 //! rather than silently ignored.
 
-use crate::ir::{AxisSpec, ChartSpec, VegaNice, VegaScaleSpec};
+use crate::ir::{AxisSpec, ChartSpec, VegaBase, VegaNice, VegaScaleSpec};
 use serde_json::{Map, Value};
 
 /// Marks without x and y scales.
@@ -200,6 +200,14 @@ pub(in crate::frontend) fn set_scale(
     }
     axis.ticks.reverse = scale.reverse.unwrap_or(false) != flipped;
     if let Some(vega) = axis.ticks.vega.as_mut() {
+        // Vega-Lite's `domainHasZero`.
+        vega.base = match scale.domain {
+            _ if zero => VegaBase::Zero,
+            None => VegaBase::ZeroOrLower,
+            Some((first, last)) if first <= 0.0 && last >= 0.0 => VegaBase::Zero,
+            Some(_) if flipped => VegaBase::Upper,
+            Some(_) => VegaBase::Lower,
+        };
         (vega.nice, vega.nice_count) = match scale.nice {
             None => (nice, None),
             Some(VegaNice::Off) => (false, None),

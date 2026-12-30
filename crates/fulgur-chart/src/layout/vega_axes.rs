@@ -972,8 +972,9 @@ pub(crate) fn axis_body(axis: &ViewAxis<'_>, plot: PlotRect, m: &TextMeasurer) -
         let size = common::axis_title_font(axis.spec, title);
         let fill = title.color.unwrap_or(theme.text_color);
         let mut lines = Vec::new();
-        for (text, bounds) in place_title(axis, title, extent, range, m, &point) {
-            farthest = farthest.max(reach(bounds));
+        let (texts, bounds) = place_title(axis, title, extent, range, m, &point);
+        farthest = farthest.max(reach(bounds));
+        for text in texts {
             let (x, y) = text.baseline_point(size);
             lines.push(Prim::StyledText(Box::new(StyledText {
                 x,
@@ -1276,7 +1277,7 @@ fn place_title(
     range: (f64, f64),
     m: &TextMeasurer,
     point: &impl Fn(f64, f64) -> (f64, f64),
-) -> Vec<(PlacedText, Bounds)> {
+) -> (Vec<PlacedText>, Bounds) {
     let look = axis.look();
     let look = &look.title;
     let horizontal = axis.horizontal;
@@ -1326,22 +1327,34 @@ fn place_title(
     });
     let limit = look.limit.unwrap_or(0.0);
     let (sin, cos) = super::vega_frame::sin_cos(angle);
+    let anchor = anchor_of(look.align.unwrap_or(align));
     let place = |(index, line): (usize, &&str)| {
         let down = index as f64 * line_height;
-        let text = PlacedText {
+        PlacedText {
             x: x - down * sin,
             y: y + down * cos,
-            anchor: anchor_of(look.align.unwrap_or(align)),
+            anchor,
             baseline,
             angle,
             content: super::vega_text::truncate_to(line, limit, None, size, m),
-        };
-        let width =
-            super::vega_frame::styled_width(&text.content, size, title.font_weight.as_deref(), m);
-        let bounds = text.bounds(size, width);
-        (text, bounds)
+        }
     };
-    lines.iter().enumerate().map(place).collect()
+    let texts: Vec<PlacedText> = lines.iter().enumerate().map(place).collect();
+    let weight = title.font_weight.as_deref();
+    let width = texts
+        .iter()
+        .map(|text| super::vega_frame::styled_width(&text.content, size, weight, m))
+        .fold(0.0, f64::max);
+    let height = size + (lines.len() - 1) as f64 * line_height;
+    let bounds = super::vega_frame::text_block_bounds(
+        (x, y),
+        size,
+        anchor,
+        baseline,
+        (width, height),
+        angle,
+    );
+    (texts, bounds)
 }
 
 #[cfg(test)]

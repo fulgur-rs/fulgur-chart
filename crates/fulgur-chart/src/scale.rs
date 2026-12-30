@@ -79,11 +79,8 @@ pub enum Overflow {
     /// They end at the edge of the plot (Chart.js).
     #[default]
     Cut,
-    /// They reach out of the view (Vega). Bars and areas that do not stack start at zero or,
-    /// if the domain leaves that out, at `base`, the domain's first value.
+    /// They reach out of the view (Vega). Bars and areas start at `base` in place of zero.
     Shown { base: f64 },
-    /// Like `Shown`, with stacked bars and areas that start at zero wherever that is.
-    ShownFromZero,
 }
 
 fn expand_finite_degenerate_domain(value: f64) -> (f64, f64) {
@@ -1229,18 +1226,15 @@ fn vega_ticks(
         expand_finite_degenerate_domain(data_min)
     };
     let (min, max) = vega_scale_domain(min, max, vega);
-    let flipped = options
-        .vega_scale
-        .as_ref()
-        .and_then(|scale| scale.domain)
-        .is_some_and(|(first, last)| first > last);
-    let overflow = if vega.from_zero {
-        Overflow::ShownFromZero
-    } else {
-        Overflow::Shown {
-            base: if flipped { max } else { min },
-        }
+    use crate::ir::VegaBase;
+    let base = match vega.base {
+        _ if vega.from_zero => 0.0,
+        VegaBase::Zero => 0.0,
+        VegaBase::ZeroOrLower if (min..=max).contains(&0.0) => 0.0,
+        VegaBase::ZeroOrLower | VegaBase::Lower => min,
+        VegaBase::Upper => max,
     };
+    let overflow = Overflow::Shown { base };
     let empty = NiceTicks {
         min,
         max,

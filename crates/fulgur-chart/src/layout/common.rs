@@ -2489,11 +2489,7 @@ pub(crate) fn clip_axis_value(value: f64, ticks: &NiceTicks) -> f64 {
 /// [`clip_axis_value`] of the value where a bar or area starts.
 pub(crate) fn clip_base_value(value: f64, ticks: &NiceTicks) -> f64 {
     match ticks.overflow {
-        crate::scale::Overflow::Shown { base }
-            if value == 0.0 && !(ticks.min..=ticks.max).contains(&value) =>
-        {
-            base
-        }
+        crate::scale::Overflow::Shown { base } if value == 0.0 => base,
         _ => clip_axis_value(value, ticks),
     }
 }

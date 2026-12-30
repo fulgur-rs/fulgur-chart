@@ -1510,6 +1510,21 @@ pub enum VegaNice {
     Count(f64),
 }
 
+/// Where a mark without a range starts on a linear Vega-Lite scale. The properties of the
+/// scale decide it, not its final domain.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VegaBase {
+    /// At zero if the domain holds it, else at the lower end.
+    #[default]
+    ZeroOrLower,
+    /// At zero, wherever that is.
+    Zero,
+    /// At the lower end of the domain.
+    Lower,
+    /// At the upper end of the domain: the first value of a descending one.
+    Upper,
+}
+
 /// Vega's linear scale and axis ticks: d3's `nice` (about ten steps) rounds the domain,
 /// and the axis asks d3 for one tick per 40 px of the view.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -1520,6 +1535,8 @@ pub struct VegaTicks {
     pub nice_count: Option<f64>,
     /// The marks stack from zero, so their data always includes it.
     pub from_zero: bool,
+    /// Where bars, areas and rules that do not stack start.
+    pub base: VegaBase,
     /// Pixels that the domain leaves free at both ends, before it is rounded.
     pub padding: f64,
     /// The view's side along the axis in px, which Vega-Lite's default tick count

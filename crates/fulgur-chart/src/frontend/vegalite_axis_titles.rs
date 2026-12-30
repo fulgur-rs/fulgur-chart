@@ -168,13 +168,16 @@ impl ChannelTitle {
 /// Vega-Lite's `mergeTitle`: equal or empty titles collapse. A title that would make the
 /// merged one too long to draw is left out.
 fn merge_texts(first: String, second: String) -> String {
-    let fits = first.len() + 2 + second.len() <= crate::guard::DEFAULT_MAX_LABEL_BYTES;
+    let lines = [&first, &second].map(|title| title.matches('\n').count());
+    let lines: usize = lines.iter().sum();
+    let fits = first.len() + 2 + second.len() + lines <= crate::guard::DEFAULT_MAX_LABEL_BYTES;
     if first == second || second.is_empty() || !(fits || first.is_empty()) {
         first
     } else if first.is_empty() {
         second
     } else {
-        format!("{first}, {second}")
+        // The lines of an array count as titles of their own.
+        format!("{first}, {second}").replace('\n', ", ")
     }
 }
 

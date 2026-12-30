@@ -442,3 +442,99 @@ fn dashes_far_outside_of_a_clipped_view_are_limited() {
         assert!(fulgur_chart::layout::build_scene_checked(&chart, &measurer).is_err());
     }
 }
+
+/// The tops and bottoms of the blue rectangles of a chart.
+fn mark_spans(json: &str) -> Vec<(f64, f64)> {
+    let measurer = fulgur_chart::text::TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
+    let mut spans = Vec::new();
+    let mut pending = fulgur_chart::layout::build_scene(&parse_both(json), &measurer).items;
+    pending.reverse();
+    while let Some(item) = pending.pop() {
+        match item {
+            fulgur_chart::scene::Prim::Group { children, .. } => {
+                pending.extend(children.into_iter().rev());
+            }
+            fulgur_chart::scene::Prim::Rect { y, h, fill, .. }
+                if (fill.r, fill.g, fill.b) == (0x4c, 0x78, 0xa8) =>
+            {
+                spans.push((y, y + h));
+            }
+            _ => {}
+        }
+    }
+    spans
+}
+
+#[test]
+fn unstacked_bars_start_where_the_scale_says() {
+    // Two bars on a view of 100 px, one of them twice as high as the other.
+    let spans = |scale: &str| {
+        mark_spans(&format!(
+            r#"{{"height":100,"mark":"bar","data":{{"values":[{{"a":"p","b":30}},{{"a":"q","b":60}}]}},"encoding":{{"x":{{"field":"a","type":"nominal"}},"y":{{"field":"b","type":"quantitative","stack":null,"scale":{scale}}}}}}}"#
+        ))
+    };
+    let heights = |scale: &str| -> Vec<f64> {
+        let spans = spans(scale);
+        spans.iter().map(|(top, end)| (end - top).round()).collect()
+    };
+    // Zero is outside of the view, but the scale has it.
+    assert_eq!(heights(r#"{"domainMin":20,"nice":false}"#), [75.0, 150.0]);
+    // A domain without zero starts at its first value, also when that is the last one.
+    assert_eq!(heights(r#"{"domain":[20,60]}"#), [25.0, 100.0]);
+    assert_eq!(heights(r#"{"domain":[100,0]}"#), [70.0, 40.0]);
+    // The bounds decide which value comes first.
+    assert_eq!(
+        heights(r#"{"domain":[60,20],"domainMax":120}"#),
+        [50.0, 0.0]
+    );
+}
+
+#[test]
+fn stacks_in_a_composition_keep_their_zero() {
+    let view = r#"{"mark":"bar","data":{"values":[{"a":"p","b":30},{"a":"q","b":60}]},"encoding":{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative","scale":{"zero":false}}}}"#;
+    for json in [
+        view.to_owned(),
+        format!(r#"{{"hconcat":[{view}]}}"#),
+        format!(r#"{{"layer":[{view}]}}"#),
+    ] {
+        assert_eq!(y_labels(&json).last().unwrap(), "0", "{json}");
+    }
+}
+
+#[test]
+fn padding_must_leave_room_for_the_scale() {
+    let measurer = fulgur_chart::text::TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
+    for (padding, valid) in [(20, true), (100, false), (300, false)] {
+        let chart = parse_both(&bars(&format!(r#"{{"padding":{padding}}}"#)));
+        let scene = fulgur_chart::layout::build_scene_checked(&chart, &measurer);
+        assert_eq!(scene.is_ok(), valid, "{padding}");
+    }
+}
+
+#[test]
+fn error_marks_leave_a_narrow_domain_unless_clipped() {
+    for mark in ["errorbar", "errorband"] {
+        let mark = |clip: bool| {
+            format!(
+                r#"{{"height":100,"mark":{{"type":"{mark}","clip":{clip}}},"data":{{"values":[{{"a":"p","lo":0,"hi":40}},{{"a":"q","lo":0,"hi":40}}]}},"encoding":{{"x":{{"field":"a","type":"nominal"}},"y":{{"field":"lo","type":"quantitative","scale":{{"domain":[10,20]}}}},"y2":{{"field":"hi"}}}}}}"#
+            )
+        };
+        // The marks span 400 px around the view of 100.
+        let grown = height(&mark(false)) - height(&mark(true));
+        assert!((grown - 300.0).abs() < 40.0, "{grown}");
+    }
+}
+
+#[test]
+fn a_reversed_boxplot_keeps_its_box() {
+    let plot = |scale: &str| {
+        mark_spans(&format!(
+            r#"{{"height":100,"mark":"boxplot","data":{{"values":[{{"v":10}},{{"v":20}},{{"v":30}},{{"v":40}},{{"v":50}}]}},"encoding":{{"y":{{"field":"v","type":"quantitative","scale":{scale}}}}}}}"#
+        ))
+    };
+    let (straight, reversed) = (plot("{}"), plot(r#"{"reverse":true}"#));
+    assert_eq!((straight.len(), reversed.len()), (1, 1));
+    let height = |(top, end): (f64, f64)| end - top;
+    assert!((height(straight[0]) - 40.0).abs() < 1e-6);
+    assert!((height(reversed[0]) - 40.0).abs() < 1e-6);
+}

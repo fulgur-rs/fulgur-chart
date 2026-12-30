@@ -1924,7 +1924,7 @@ mod tests {
         assert!(build_checked(&log_independent, &measurer(), 100).is_err());
 
         let mut clipped = parse(
-            r##"{"width":320,"height":220,"mark":{"type":"errorbar","color":"red"},"data":{"values":[{"x":"A","lo":-5,"hi":10}]},"encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"lo","type":"quantitative"},"y2":{"field":"hi"}}}"##,
+            r##"{"width":320,"height":220,"mark":{"type":"errorbar","clip":true,"color":"red"},"data":{"values":[{"x":"A","lo":-5,"hi":10}]},"encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"lo","type":"quantitative"},"y2":{"field":"hi"}}}"##,
         );
         clipped.y_axis.min = Some(0.0);
         clipped.y_axis.max = Some(5.0);
@@ -1959,7 +1959,7 @@ mod tests {
     #[test]
     fn errorbar_extreme_endpoint_clips_before_pixel_mapping() {
         let mut spec = parse(
-            r##"{"width":320,"height":220,"mark":{"type":"errorbar","color":"red"},"data":{"values":[{"x":"A","lo":1,"hi":1e308}]},"encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"lo","type":"quantitative"},"y2":{"field":"hi"}}}"##,
+            r##"{"width":320,"height":220,"mark":{"type":"errorbar","clip":true,"color":"red"},"data":{"values":[{"x":"A","lo":1,"hi":1e308}]},"encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"lo","type":"quantitative"},"y2":{"field":"hi"}}}"##,
         );
         spec.y_axis.min = Some(1.0);
         spec.y_axis.max = Some(2.0);
@@ -1988,7 +1988,7 @@ mod tests {
     #[test]
     fn errorbar_clipping_does_not_pin_an_out_of_domain_tick_to_plot_edge() {
         let mut spec = parse(
-            r##"{"width":320,"height":220,"mark":{"type":"errorbar","color":"blue","ticks":{"stroke":"red"}},"data":{"values":[{"x":"A","lo":1,"hi":10}]},"encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"lo","type":"quantitative"},"y2":{"field":"hi"}}}"##,
+            r##"{"width":320,"height":220,"mark":{"type":"errorbar","clip":true,"color":"blue","ticks":{"stroke":"red"}},"data":{"values":[{"x":"A","lo":1,"hi":10}]},"encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"lo","type":"quantitative"},"y2":{"field":"hi"}}}"##,
         );
         spec.y_axis.min = Some(0.0);
         spec.y_axis.max = Some(5.0);
@@ -2032,7 +2032,7 @@ mod tests {
     #[test]
     fn errorband_extreme_endpoint_clips_before_pixel_mapping() {
         let mut spec = parse(
-            r##"{"width":320,"height":220,"mark":"errorband","data":{"values":[{"x":0,"lo":1,"hi":1e308},{"x":1,"lo":1,"hi":1e308}]},"encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"lo","type":"quantitative"},"y2":{"field":"hi"}}}"##,
+            r##"{"width":320,"height":220,"mark":{"type":"errorband","clip":true},"data":{"values":[{"x":0,"lo":1,"hi":1e308},{"x":1,"lo":1,"hi":1e308}]},"encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"lo","type":"quantitative"},"y2":{"field":"hi"}}}"##,
         );
         spec.y_axis.min = Some(1.0);
         spec.y_axis.max = Some(2.0);

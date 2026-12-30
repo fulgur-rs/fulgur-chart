@@ -1068,7 +1068,7 @@ fn parse_style(
 ) -> Result<ErrorMarkStyle, String> {
     let clip = mark_value(mark, "clip")
         .and_then(Value::as_bool)
-        .unwrap_or(true);
+        .unwrap_or(false);
     let hidden = || ErrorPartStyle {
         visible: false,
         fill: None,
