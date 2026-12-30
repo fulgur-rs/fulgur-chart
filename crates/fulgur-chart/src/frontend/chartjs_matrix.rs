@@ -563,10 +563,10 @@ impl Lowered {
             series.line_style = None;
             series.point_fill = None;
             series.legend_stroke = dataset.first().and_then(|cell| {
-                Some(LegendBoxStroke {
-                    color: cell.stroke?,
-                    width: cell.border.iter().sum::<f64>() / 4.0,
-                })
+                Some(LegendBoxStroke::solid(
+                    cell.stroke?,
+                    cell.border.iter().sum::<f64>() / 4.0,
+                ))
             });
             cells.push(dataset);
         }

@@ -146,6 +146,14 @@ impl ErrorMarkFrame {
                 ErrorAxis::X => self.plot_right,
                 ErrorAxis::Y => self.plot_bottom,
             }),
+            VegaRulePosition::Baseline => {
+                let ticks = match axis {
+                    ErrorAxis::X => &self.x.nice_ticks,
+                    ErrorAxis::Y => &self.y.nice_ticks,
+                };
+                let base = super::common::clip_base_value(0.0, ticks);
+                self.map_position(axis, ErrorPosition::Quantitative(base))
+            }
             VegaRulePosition::Category(index) => {
                 self.map_position(axis, ErrorPosition::Category(index))
             }
@@ -311,6 +319,7 @@ fn axis_domain_for_positions(
                         max: count as f64,
                         step: 1.0,
                         ticks: (0..count).map(|index| index as f64).collect(),
+                        overflow: Default::default(),
                     },
                     temporal_values: Vec::new(),
                 },
@@ -330,6 +339,7 @@ fn axis_domain_for_positions(
                     max: 1.0,
                     step: 1.0,
                     ticks: Vec::new(),
+                    overflow: Default::default(),
                 },
                 temporal_values: Vec::new(),
             },
@@ -364,6 +374,7 @@ fn axis_domain_for_positions(
                 max,
                 step: 0.0,
                 ticks: ticks.iter().map(|tick| tick.unix_millis as f64).collect(),
+                overflow: Default::default(),
             };
             AxisDomain {
                 info: ErrorAxisInfo {
@@ -461,6 +472,7 @@ fn build_mapper(domain: &AxisDomain, start: f64, end: f64, axis: &AxisSpec) -> A
         },
         AxisMapperKind::FullAxis => AxisMapper::FullAxis,
         AxisMapperKind::Continuous => {
+            let (start, end) = super::common::oriented(axis, start, end);
             let ticks = &domain.info.nice_ticks;
             let scale = if domain.info.kind == ErrorAxisKind::Temporal {
                 ValueScale::Temporal(TemporalScale::with_domain(
@@ -657,9 +669,12 @@ fn map_position_with_clip(
                 .ok_or_else(|| format!("error mark {axis:?} axis has no upper domain bound"))?;
             // Keep coordinates finite without moving out-of-domain endpoints onto the plot edge.
             // Segment/path clipping then removes caps and boundaries that lie wholly outside.
+            // The ends stay so far away that the edges of a band keep their slope, but within the
+            // coordinates that the rasterizer takes.
             let span = max - min;
+            let (start, end) = frame.full_axis_extent(axis);
             let pad = if span.is_finite() && span > 0.0 {
-                span
+                span * (400_000.0 / (end - start).abs().max(1.0)).min(500.0)
             } else {
                 min.abs().max(max.abs()).max(1.0) / 4.0
             };
@@ -1912,7 +1927,7 @@ mod tests {
         assert!(build_checked(&log_independent, &measurer(), 100).is_err());
 
         let mut clipped = parse(
-            r##"{"width":320,"height":220,"mark":{"type":"errorbar","color":"red"},"data":{"values":[{"x":"A","lo":-5,"hi":10}]},"encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"lo","type":"quantitative"},"y2":{"field":"hi"}}}"##,
+            r##"{"width":320,"height":220,"mark":{"type":"errorbar","clip":true,"color":"red"},"data":{"values":[{"x":"A","lo":-5,"hi":10}]},"encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"lo","type":"quantitative"},"y2":{"field":"hi"}}}"##,
         );
         clipped.y_axis.min = Some(0.0);
         clipped.y_axis.max = Some(5.0);
@@ -1947,7 +1962,7 @@ mod tests {
     #[test]
     fn errorbar_extreme_endpoint_clips_before_pixel_mapping() {
         let mut spec = parse(
-            r##"{"width":320,"height":220,"mark":{"type":"errorbar","color":"red"},"data":{"values":[{"x":"A","lo":1,"hi":1e308}]},"encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"lo","type":"quantitative"},"y2":{"field":"hi"}}}"##,
+            r##"{"width":320,"height":220,"mark":{"type":"errorbar","clip":true,"color":"red"},"data":{"values":[{"x":"A","lo":1,"hi":1e308}]},"encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"lo","type":"quantitative"},"y2":{"field":"hi"}}}"##,
         );
         spec.y_axis.min = Some(1.0);
         spec.y_axis.max = Some(2.0);
@@ -1976,7 +1991,7 @@ mod tests {
     #[test]
     fn errorbar_clipping_does_not_pin_an_out_of_domain_tick_to_plot_edge() {
         let mut spec = parse(
-            r##"{"width":320,"height":220,"mark":{"type":"errorbar","color":"blue","ticks":{"stroke":"red"}},"data":{"values":[{"x":"A","lo":1,"hi":10}]},"encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"lo","type":"quantitative"},"y2":{"field":"hi"}}}"##,
+            r##"{"width":320,"height":220,"mark":{"type":"errorbar","clip":true,"color":"blue","ticks":{"stroke":"red"}},"data":{"values":[{"x":"A","lo":1,"hi":10}]},"encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"lo","type":"quantitative"},"y2":{"field":"hi"}}}"##,
         );
         spec.y_axis.min = Some(0.0);
         spec.y_axis.max = Some(5.0);
@@ -2020,7 +2035,7 @@ mod tests {
     #[test]
     fn errorband_extreme_endpoint_clips_before_pixel_mapping() {
         let mut spec = parse(
-            r##"{"width":320,"height":220,"mark":"errorband","data":{"values":[{"x":0,"lo":1,"hi":1e308},{"x":1,"lo":1,"hi":1e308}]},"encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"lo","type":"quantitative"},"y2":{"field":"hi"}}}"##,
+            r##"{"width":320,"height":220,"mark":{"type":"errorband","clip":true},"data":{"values":[{"x":0,"lo":1,"hi":1e308},{"x":1,"lo":1,"hi":1e308}]},"encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"lo","type":"quantitative"},"y2":{"field":"hi"}}}"##,
         );
         spec.y_axis.min = Some(1.0);
         spec.y_axis.max = Some(2.0);

@@ -935,7 +935,7 @@ fn area_target_y(
     }
     match fill.target {
         AreaFillTarget::Origin => {
-            let value = 0.0_f64.clamp(frame.ticks.min, frame.ticks.max);
+            let value = common::clip_base_value(0.0, &frame.ticks);
             Some(frame.ys.map(value))
         }
         AreaFillTarget::Start => Some(frame.plot_bottom),
@@ -1869,9 +1869,7 @@ pub(crate) fn build_checked_with_limits(
                     FillGeometry::default(),
                 )?);
             } else {
-                let baseline_y = frame
-                    .ys
-                    .map(0.0_f64.clamp(frame.ticks.min, frame.ticks.max));
+                let baseline_y = frame.ys.map(common::clip_base_value(0.0, &frame.ticks));
                 for seg in &segments {
                     if seg.is_empty() {
                         continue;
@@ -1885,7 +1883,7 @@ pub(crate) fn build_checked_with_limits(
                             .iter()
                             .map(|&(x, _, cat)| {
                                 let base = own.map_or(baseline_y, |offsets| {
-                                    frame.ys.map(common::clip_axis_value(
+                                    frame.ys.map(common::clip_base_value(
                                         offsets[si][cat].0,
                                         &frame.ticks,
                                     ))
@@ -1918,7 +1916,7 @@ pub(crate) fn build_checked_with_limits(
                             .map(|&(x, _, cat)| {
                                 (
                                     x,
-                                    frame.ys.map(common::clip_axis_value(
+                                    frame.ys.map(common::clip_base_value(
                                         offsets[si][cat].0,
                                         &frame.ticks,
                                     )),
@@ -1963,17 +1961,11 @@ pub(crate) fn build_checked_with_limits(
         for seg in &segments {
             if is_trail {
                 if let Some(d) = trail_outline_path(seg, ser.trail_widths_slice()) {
-                    items.push(Prim::ClippedPath {
+                    items.push(Prim::Path {
                         d,
                         fill: Some(ser.fill_at(0)),
                         stroke: None,
                         stroke_width: 0.0,
-                        clip: Box::new(ClipRect {
-                            x: frame.plot_left,
-                            y: frame.plot_top,
-                            w: frame.plot_right - frame.plot_left,
-                            h: frame.plot_bottom - frame.plot_top,
-                        }),
                     });
                 }
                 continue;
@@ -3734,6 +3726,7 @@ mod tests {
             height: 400.0,
             size_mode: SizeMode::Canvas,
             view_frame: None,
+            clip_marks: false,
             data_labels: false,
             theme: Theme::default(),
             decimation: Decimation::default(),
@@ -3742,6 +3735,7 @@ mod tests {
             value_axes: None,
             layout_padding: None,
             chartjs_auto_padding: None,
+            chartjs_declaration_indices: Vec::new(),
             chartjs_canvas_fit: None,
             index_axes: None,
             chartjs_annotations: Vec::new(),
@@ -4209,7 +4203,7 @@ mod tests {
         }
     }
     #[test]
-    fn trail_renders_one_filled_clipped_path_without_stroke_or_markers() {
+    fn trail_renders_one_filled_path_without_stroke_or_markers() {
         let scene = trail_scene_for(
             r##"{"mark":"trail","width":320,"height":220,
                 "data":{"values":[{"x":"a","y":1},{"x":"b","y":4},{"x":"c","y":2}]},
@@ -4220,13 +4214,12 @@ mod tests {
             .items
             .iter()
             .filter_map(|prim| match prim {
-                Prim::ClippedPath {
+                Prim::Path {
                     d,
                     fill,
                     stroke,
                     stroke_width,
-                    clip,
-                } => Some((d, fill, stroke, stroke_width, clip)),
+                } => Some((d, fill, stroke, stroke_width)),
                 _ => None,
             })
             .collect();
@@ -4246,17 +4239,6 @@ mod tests {
                            "y":{"field":"y","type":"quantitative"}}}"##,
         );
         assert_eq!(*trails[0].1, Some(spec.series[0].fill_at(0)));
-        let frame = common::compute(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap());
-        let clip = trails[0].4;
-        assert_eq!(
-            (clip.x, clip.y, clip.w, clip.h),
-            (
-                frame.plot_left,
-                frame.plot_top,
-                frame.plot_right - frame.plot_left,
-                frame.plot_bottom - frame.plot_top,
-            )
-        );
         assert!(
             !scene.items.iter().any(|prim| matches!(
                 prim,
@@ -4285,7 +4267,7 @@ mod tests {
             .items
             .iter()
             .find_map(|prim| match prim {
-                Prim::ClippedPath { d, .. } => Some(d),
+                Prim::Path { d, .. } => Some(d),
                 _ => None,
             })
             .expect("encoded trail path");
@@ -4409,7 +4391,7 @@ mod tests {
             .items
             .iter()
             .find_map(|prim| match prim {
-                Prim::ClippedPath {
+                Prim::Path {
                     d, fill: Some(_), ..
                 } => Some(d),
                 _ => None,

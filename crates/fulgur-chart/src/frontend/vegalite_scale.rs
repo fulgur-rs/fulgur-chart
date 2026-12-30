@@ -1,103 +1,260 @@
 //! Vega-Lite `encoding.<x|y>.scale` on quantitative position channels.
 //!
-//! Supported for unit bar, line, area, trail, point, circle and square marks:
-//!
-//! - `domain: [min, max]` fixes both ends of the scale (and, as in Vega-Lite, turns
-//!   the default `zero` off);
-//! - `domainMin` / `domainMax` fix one end;
-//! - `zero` includes (or stops including) zero in the domain;
-//! - `type: "linear"` (the default).
-//!
 //! The scale is taken out of the channel before the mark is parsed and applied to the
-//! axis of the parsed chart. Other scale properties, scales on discrete or temporal
-//! axes, and scales in composed views are rejected rather than silently ignored.
+//! axis of the parsed chart. Views that share a scale merge the properties they set, see
+//! [`merge`]. Other scale properties, and scales on discrete or temporal axes, are rejected
+//! rather than silently ignored.
 
-use crate::ir::{AxisSpec, ChartKind, ChartSpec};
+use crate::ir::{AxisSpec, ChartSpec, VegaBase, VegaNice, VegaScaleSpec};
 use serde_json::{Map, Value};
 
-/// Marks whose x / y scales this module handles. Other marks parse (or reject) their
-/// own scales.
-const SCALED_MARKS: &[&str] = &["bar", "line", "area", "trail", "point", "circle", "square"];
+/// Marks without x and y scales.
+const OTHER_MARKS: &[&str] = &["arc", "geoshape"];
 
 /// Scale properties accepted on a position channel.
-const SUPPORTED_KEYS: &[&str] = &["domain", "domainMin", "domainMax", "zero", "type"];
+const SUPPORTED_KEYS: &[&str] = &[
+    "domain",
+    "domainMin",
+    "domainMax",
+    "zero",
+    "nice",
+    "padding",
+    "reverse",
+    "type",
+];
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(super) struct PositionScale {
-    min: Option<f64>,
-    max: Option<f64>,
-    zero: Option<bool>,
-}
+/// The largest `nice` tick count and `padding`.
+const MAX_NICE_COUNT: f64 = 1000.0;
+const MAX_PADDING: f64 = 10_000.0;
 
 /// The x / y scales of a unit spec, removed from its channels.
-#[derive(Debug, Default)]
-pub(super) struct PositionScales {
-    x: Option<PositionScale>,
-    y: Option<PositionScale>,
+#[derive(Debug, Default, PartialEq)]
+pub(in crate::frontend) struct PositionScales {
+    x: Option<VegaScaleSpec>,
+    y: Option<VegaScaleSpec>,
+    /// The channel whose values the mark stacks from zero.
+    stacked: Option<&'static str>,
 }
 
 impl PositionScales {
-    /// Whether a scale takes a bound from the data without extending it to zero.
-    pub(super) fn fit_nonzero_data(&self) -> bool {
-        [self.x, self.y]
-            .into_iter()
-            .flatten()
-            .any(|scale| scale.zero == Some(false) && (scale.min.is_none() || scale.max.is_none()))
-    }
-}
-
-/// Take `encoding.x.scale` / `encoding.y.scale` out of a unit spec whose mark this
-/// module handles. Specs with other marks, or ranged (x2 / y2) specs, are left alone.
-pub(super) fn take_position_scales(value: &mut Value) -> Result<PositionScales, String> {
-    let mut scales = PositionScales::default();
-    let Some(top) = value.as_object_mut() else {
-        return Ok(scales);
-    };
-    if !super::read_mark_name(top).is_some_and(|mark| SCALED_MARKS.contains(&mark)) {
-        return Ok(scales);
-    }
-    // A null secondary channel means the same as an omitted one. The one of a path only ends
-    // the bins that it goes through the middle of.
-    let secondary: &[&str] = match super::read_mark_name(top) {
-        Some("line" | "area" | "trail") => &["y2"],
-        _ => &["x2", "y2"],
-    };
-    let Some(Value::Object(encoding)) = top.get_mut("encoding") else {
-        return Ok(scales);
-    };
-    if secondary
-        .iter()
-        .any(|channel| encoding.get(*channel).is_some_and(|value| !value.is_null()))
-    {
-        return Ok(scales);
-    }
-    for (name, slot) in [("x", &mut scales.x), ("y", &mut scales.y)] {
-        let Some(channel) = encoding.get_mut(name).and_then(Value::as_object_mut) else {
-            continue;
+    /// Take `encoding.x.scale` / `encoding.y.scale` out of a unit spec whose mark this
+    /// module handles. Specs with other marks are left alone.
+    pub(in crate::frontend) fn take(value: &mut Value) -> Result<Self, String> {
+        let mut scales = Self::default();
+        let Some(top) = value.as_object_mut() else {
+            return Ok(scales);
         };
-        if let Some(raw) = channel.remove("scale") {
-            *slot = parse_position_scale(&raw, name)?;
+        if super::read_mark_name(top).is_none_or(|mark| OTHER_MARKS.contains(&mark)) {
+            return Ok(scales);
+        }
+        scales.stacked = stacked_from_zero(top);
+        let Some(Value::Object(encoding)) = top.get_mut("encoding") else {
+            return Ok(scales);
+        };
+        for (name, slot) in [("x", &mut scales.x), ("y", &mut scales.y)] {
+            let Some(channel) = encoding.get_mut(name).and_then(Value::as_object_mut) else {
+                continue;
+            };
+            let Some(raw) = channel.remove("scale") else {
+                continue;
+            };
+            if raw.is_null() {
+                // The values are pixels.
+                return Err(format!("encoding.{name}.scale null is not supported yet"));
+            }
+            *slot = Some(parse_position_scale(&raw, name)?);
             // The chart kind cannot tell a point's nominal or temporal channel from a
             // quantitative one, so check the declared type here.
-            if slot.is_some()
-                && let Some(kind) = channel.get("type").filter(|kind| !kind.is_null())
+            if let Some(kind) = channel.get("type").filter(|kind| !kind.is_null())
                 && kind.as_str() != Some("quantitative")
             {
-                return Err(format!(
-                    "encoding.{name}.scale is only supported on quantitative position channels yet"
-                ));
+                return Err(only_quantitative(name));
             }
         }
+        Ok(scales)
     }
-    Ok(scales)
+
+    /// Apply the scales to the parsed chart's axes.
+    pub(in crate::frontend) fn apply(self, spec: &mut ChartSpec) -> Result<(), String> {
+        let numeric = super::axis_defaults::numeric_axes(spec);
+        for (channel, scale, numeric, axis) in [
+            ("x", self.x, numeric.0, &mut spec.x_axis),
+            ("y", self.y, numeric.1, &mut spec.y_axis),
+        ] {
+            if let Some(vega) = axis.ticks.vega.as_mut() {
+                vega.from_zero = numeric && self.stacked == Some(channel);
+            }
+            let Some(scale) = scale else {
+                continue;
+            };
+            let Some(vega) = axis.ticks.vega.filter(|_| numeric) else {
+                return Err(only_quantitative(channel));
+            };
+            let zero = scale.zero.unwrap_or(match scale.domain {
+                Some((first, last)) => first <= 0.0 && last >= 0.0,
+                None => axis.begin_at_zero,
+            });
+            let bounded =
+                scale.domain.is_some() || scale.domain_min.is_some() || scale.domain_max.is_some();
+            // The bins of a binned channel take the place of its data.
+            let bins = axis.min.zip(axis.max).filter(|_| scale.domain.is_none());
+            set_scale(axis, scale, zero, vega.nice && !bounded)
+                .and_then(|()| bins.map_or(Ok(()), |bins| cover_bins(axis, bins)))
+                .map_err(|error| format!("encoding.{channel}.scale {error}"))?;
+        }
+        Ok(())
+    }
 }
 
-fn parse_position_scale(raw: &Value, channel: &str) -> Result<Option<PositionScale>, String> {
+/// The channel that a bar or area stacks along, as in Vega-Lite's `stack`: by default even
+/// marks without a series, unless they are aggregated.
+fn stacked_from_zero(top: &Map<String, Value>) -> Option<&'static str> {
+    let mark = super::read_mark_name(top)?;
+    let encoding = top.get("encoding")?.as_object()?;
+    let set = |channel: &str, key: &str| {
+        let value = encoding.get(channel)?.get(key)?;
+        (!value.is_null()).then_some(value)
+    };
+    let horizontal = match mark {
+        "bar" => {
+            let records = top
+                .get("data")
+                .and_then(|data| data.get("values"))
+                .and_then(Value::as_array)
+                .map_or(&[][..], Vec::as_slice)
+                .iter()
+                .filter_map(Value::as_object);
+            // The bar parser reports an invalid `orient`.
+            super::bar_is_horizontal(top.get("mark"), encoding, records).ok()?
+        }
+        "area" => false,
+        _ => return None,
+    };
+    let (channel, dimension, offset) = if horizontal {
+        ("x", "y", "yOffset")
+    } else {
+        ("y", "x", "xOffset")
+    };
+    let given = |name: &str| encoding.get(name).is_some_and(|channel| !channel.is_null());
+    // The `x2` of an area only ends the bins that it goes through the middle of.
+    if given("y2") || mark != "area" && given("x2") {
+        return None;
+    }
+    if let Some(stack) = encoding.get(channel)?.get("stack")
+        && matches!(stack, Value::Null | Value::Bool(false))
+    {
+        return None;
+    }
+    let aggregated = encoding.keys().any(|name| set(name, "aggregate").is_some());
+    let series = encoding.keys().any(|name| {
+        !matches!(name.as_str(), "x" | "y" | "xOffset" | "yOffset" | "tooltip")
+            && set(name, "aggregate").is_none()
+            && set(name, "field").is_some_and(|field| {
+                // Vega-Lite groups the stacks by these.
+                Some(field) != set(dimension, "field") && Some(field) != set(offset, "field")
+            })
+    });
+    (series || !aggregated).then_some(channel)
+}
+
+const EMPTY_DOMAIN: &str = "domain minimum must be below its maximum, at a finite distance";
+
+fn only_quantitative(channel: &str) -> String {
+    format!("encoding.{channel}.scale is only supported on quantitative position channels yet")
+}
+
+/// Merge what a view and a later one set on the scale they share, as Vega-Lite does: the
+/// first value wins, and a scale covers all explicit domains.
+pub(in crate::frontend) fn merge(first: &VegaScaleSpec, second: &VegaScaleSpec) -> VegaScaleSpec {
+    VegaScaleSpec {
+        domain: match (first.domain, second.domain) {
+            (Some(a), Some(b)) if a != b => Some((
+                a.0.min(a.1).min(b.0).min(b.1),
+                a.0.max(a.1).max(b.0).max(b.1),
+            )),
+            (a, b) => a.or(b),
+        },
+        // One domain with zero is enough, even if a bound cuts it off.
+        domain_base: match (first.domain, second.domain) {
+            (Some(_), Some(_)) if second.domain_base == VegaBase::Zero => VegaBase::Zero,
+            (None, _) => second.domain_base,
+            _ => first.domain_base,
+        },
+        domain_min: first.domain_min.or(second.domain_min),
+        domain_max: first.domain_max.or(second.domain_max),
+        zero: first.zero.or(second.zero),
+        nice: first.nice.or(second.nice),
+        padding: first.padding.or(second.padding),
+        reverse: first.reverse.or(second.reverse),
+    }
+}
+
+/// Extend the domain to all bins, except where the scale sets a bound.
+fn cover_bins(axis: &mut AxisSpec, bins: (f64, f64)) -> Result<(), String> {
+    let (mut min, mut max) = bins;
+    if axis.begin_at_zero {
+        (min, max) = (min.min(0.0), max.max(0.0));
+    }
+    let (min, max) = (axis.min.unwrap_or(min), axis.max.unwrap_or(max));
+    if !(min < max && (max - min).is_finite()) {
+        return Err(EMPTY_DOMAIN.into());
+    }
+    (axis.min, axis.max) = (Some(min), Some(max));
+    Ok(())
+}
+
+/// Set a numeric scale. `zero` and `nice` stand for the defaults where the scale says
+/// nothing, and for a shared scale they are the merged defaults.
+pub(in crate::frontend) fn set_scale(
+    axis: &mut AxisSpec,
+    scale: VegaScaleSpec,
+    zero: bool,
+    nice: bool,
+) -> Result<(), String> {
+    let zero = scale.zero.unwrap_or(zero);
+    axis.begin_at_zero = zero;
+    (axis.min, axis.max) = (scale.domain_min, scale.domain_max);
+    let mut flipped = false;
+    if let Some((mut first, mut last)) = scale.domain {
+        // Vega's order: zero, then the bounds.
+        if zero {
+            first = first.min(0.0);
+            last = last.max(0.0);
+        }
+        first = scale.domain_min.unwrap_or(first);
+        last = scale.domain_max.unwrap_or(last);
+        flipped = first > last;
+        (axis.min, axis.max) = (Some(first.min(last)), Some(first.max(last)));
+    }
+    if let (Some(min), Some(max)) = (axis.min, axis.max)
+        && !(min < max && (max - min).is_finite())
+    {
+        return Err(EMPTY_DOMAIN.into());
+    }
+    axis.ticks.reverse = scale.reverse.unwrap_or(false) != flipped;
+    if let Some(vega) = axis.ticks.vega.as_mut() {
+        // Vega-Lite's `domainHasZero`.
+        vega.base = match scale.domain {
+            _ if zero => VegaBase::Zero,
+            None => VegaBase::ZeroOrLower,
+            Some(_) if flipped && scale.domain_base == VegaBase::Lower => VegaBase::Upper,
+            Some(_) => scale.domain_base,
+        };
+        (vega.nice, vega.nice_count) = match scale.nice {
+            None => (nice, None),
+            Some(VegaNice::Off) => (false, None),
+            Some(VegaNice::Count(count)) => (true, Some(count)),
+        };
+        vega.padding = scale.padding.unwrap_or(0.0);
+    }
+    axis.ticks.vega_scale = Some(Box::new(scale));
+    Ok(())
+}
+
+fn parse_position_scale(raw: &Value, channel: &str) -> Result<VegaScaleSpec, String> {
     let path = format!("encoding.{channel}.scale");
-    let scale = match raw {
-        Value::Null => return Ok(None),
-        Value::Object(scale) => scale,
-        _ => return Err(format!("{path} must be an object")),
+    let Value::Object(scale) = raw else {
+        return Err(format!("{path} must be an object"));
     };
     for key in scale.keys() {
         if !SUPPORTED_KEYS.contains(&key.as_str()) {
@@ -107,29 +264,31 @@ fn parse_position_scale(raw: &Value, channel: &str) -> Result<Option<PositionSca
             ));
         }
     }
-    let mut parsed = PositionScale::default();
-    match scale.get("domain") {
-        None | Some(Value::Null) => {}
+    let read = |key: &str| scale.get(key).filter(|value| !value.is_null());
+    let number = |key: &str| finite(scale, key, &path);
+    let boolean = |key: &str| {
+        read(key)
+            .map(|value| {
+                value
+                    .as_bool()
+                    .ok_or_else(|| format!("{path}.{key} must be a boolean"))
+            })
+            .transpose()
+    };
+    let domain = match read("domain") {
+        None => None,
         Some(Value::Array(bounds)) => {
-            let [Some(min), Some(max)] = [bounds.first(), bounds.get(1)].map(|bound| {
-                bound
-                    .and_then(Value::as_f64)
-                    .filter(|value| value.is_finite())
-            }) else {
-                return Err(format!("{path}.domain must be two finite numbers"));
-            };
-            if bounds.len() != 2 {
-                return Err(format!("{path}.domain must be two finite numbers"));
+            let bounds: Vec<f64> = bounds
+                .iter()
+                .filter_map(|bound| bound.as_f64().filter(|value| value.is_finite()))
+                .take(bounds.len().min(3))
+                .collect();
+            match bounds[..] {
+                [first, last] if scale["domain"].as_array().map(Vec::len) == Some(2) => {
+                    Some((first, last))
+                }
+                _ => return Err(format!("{path}.domain must be two finite numbers")),
             }
-            if min >= max {
-                return Err(format!(
-                    "{path}.domain must be increasing; reversed scales are not supported yet"
-                ));
-            }
-            parsed.min = Some(min);
-            parsed.max = Some(max);
-            // Vega-Lite: an explicit domain turns the default `zero` off.
-            parsed.zero = Some(false);
         }
         Some(Value::String(_)) => {
             return Err(format!(
@@ -137,44 +296,33 @@ fn parse_position_scale(raw: &Value, channel: &str) -> Result<Option<PositionSca
             ));
         }
         Some(_) => return Err(format!("{path}.domain must be an array of two numbers")),
-    }
-    match scale.get("zero") {
-        None | Some(Value::Null) => {}
-        Some(Value::Bool(zero)) => parsed.zero = Some(*zero),
-        Some(_) => return Err(format!("{path}.zero must be a boolean")),
-    }
-    // As in Vega, an explicit `zero: true` still widens a `domain` to include zero;
-    // `domainMin` / `domainMax` below override either end afterwards.
-    if parsed.zero == Some(true) {
-        if let Some(min) = parsed.min.as_mut() {
-            *min = min.min(0.0);
-        }
-        if let Some(max) = parsed.max.as_mut() {
-            *max = max.max(0.0);
-        }
-    }
-    for (key, slot) in [
-        ("domainMin", &mut parsed.min),
-        ("domainMax", &mut parsed.max),
-    ] {
-        match scale.get(key) {
-            None | Some(Value::Null) => {}
-            Some(value) => {
-                let bound = value
-                    .as_f64()
-                    .filter(|bound| bound.is_finite())
-                    .ok_or_else(|| format!("{path}.{key} must be a finite number"))?;
-                *slot = Some(bound);
+    };
+    let nice = match read("nice") {
+        None => None,
+        Some(Value::Bool(true)) => Some(VegaNice::Count(10.0)),
+        Some(Value::Bool(false)) => Some(VegaNice::Off),
+        Some(Value::Number(count)) => match count.as_f64() {
+            // Vega reads 0 as false.
+            Some(0.0) => Some(VegaNice::Off),
+            Some(count) if (0.0..=MAX_NICE_COUNT).contains(&count) => Some(VegaNice::Count(count)),
+            _ => {
+                return Err(format!(
+                    "{path}.nice must be a number of ticks from 0 to {MAX_NICE_COUNT}"
+                ));
             }
+        },
+        Some(_) => {
+            return Err(format!(
+                "{path}.nice must be a boolean or a number of ticks"
+            ));
         }
+    };
+    let padding = number("padding")?;
+    if padding.is_some_and(|padding| !(0.0..=MAX_PADDING).contains(&padding)) {
+        return Err(format!("{path}.padding must be from 0 to {MAX_PADDING}"));
     }
-    if let (Some(min), Some(max)) = (parsed.min, parsed.max)
-        && min >= max
-    {
-        return Err(format!("{path} domain minimum must be below its maximum"));
-    }
-    match scale.get("type") {
-        None | Some(Value::Null) => {}
+    match read("type") {
+        None => {}
         Some(Value::String(kind)) if kind == "linear" => {}
         Some(Value::String(kind)) => {
             return Err(format!(
@@ -184,103 +332,31 @@ fn parse_position_scale(raw: &Value, channel: &str) -> Result<Option<PositionSca
         }
         Some(_) => return Err(format!("{path}.type must be a string")),
     }
-    Ok(Some(parsed))
+    Ok(VegaScaleSpec {
+        domain,
+        domain_base: match domain {
+            Some((first, last)) if first <= 0.0 && last >= 0.0 => VegaBase::Zero,
+            Some(_) => VegaBase::Lower,
+            None => VegaBase::default(),
+        },
+        domain_min: number("domainMin")?,
+        domain_max: number("domainMax")?,
+        zero: boolean("zero")?,
+        nice,
+        padding,
+        reverse: boolean("reverse")?,
+    })
 }
 
-/// Apply the scales taken by [`take_position_scales`] to the parsed chart's axes.
-pub(super) fn apply_position_scales(
-    spec: &mut ChartSpec,
-    scales: PositionScales,
-) -> Result<(), String> {
-    if scales.x.is_none() && scales.y.is_none() {
-        return Ok(());
+fn finite(scale: &Map<String, Value>, key: &str, path: &str) -> Result<Option<f64>, String> {
+    match scale.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => value
+            .as_f64()
+            .filter(|number| number.is_finite())
+            .map(Some)
+            .ok_or_else(|| format!("{path}.{key} must be a finite number")),
     }
-    // Which axes are quantitative for each chart kind.
-    let (x_numeric, y_numeric) = match &spec.kind {
-        ChartKind::Bar { horizontal, .. } => (*horizontal, !*horizontal),
-        ChartKind::Line { .. } | ChartKind::Trail => (
-            matches!(spec.x_positions, crate::ir::XPositions::Linear { .. }),
-            true,
-        ),
-        ChartKind::Scatter | ChartKind::Bubble | ChartKind::Square => (true, true),
-        _ => (false, false),
-    };
-    for (channel, scale, numeric, axis) in [
-        ("x", scales.x, x_numeric, &mut spec.x_axis),
-        ("y", scales.y, y_numeric, &mut spec.y_axis),
-    ] {
-        let Some(scale) = scale else {
-            continue;
-        };
-        if !numeric || axis.time.is_some() {
-            return Err(format!(
-                "encoding.{channel}.scale is only supported on quantitative position channels yet"
-            ));
-        }
-        apply_to_axis(axis, scale);
-    }
-    Ok(())
-}
-
-fn apply_to_axis(axis: &mut AxisSpec, scale: PositionScale) {
-    if scale.min.is_some() || scale.max.is_some() {
-        // Vega-Lite keeps its ticks on the nice step inside an explicit domain.
-        axis.ticks.omit_bound_ticks = true;
-        if let Some(vega) = axis.ticks.vega.as_mut() {
-            vega.nice = false;
-        }
-    }
-    if scale.min.is_some() {
-        axis.min = scale.min;
-    }
-    if scale.max.is_some() {
-        axis.max = scale.max;
-    }
-    if let Some(zero) = scale.zero {
-        axis.begin_at_zero = zero;
-    }
-}
-
-/// Composed views do not apply position scales yet: reject them instead of drawing
-/// the default domain. Only marks this module handles (and layer-level encodings,
-/// which those marks inherit) are checked; other marks keep their own handling.
-pub(super) fn reject_composed_position_scales(value: &Value) -> Result<(), String> {
-    let Some(object) = value.as_object() else {
-        return Ok(());
-    };
-    let handled = match super::read_mark_name(object) {
-        Some(mark) => SCALED_MARKS.contains(&mark),
-        None => true,
-    };
-    if handled && let Some(Value::Object(encoding)) = object.get("encoding") {
-        reject_scales_in(encoding)?;
-    }
-    for key in ["layer", "hconcat", "vconcat", "concat"] {
-        if let Some(Value::Array(children)) = object.get(key) {
-            for child in children {
-                reject_composed_position_scales(child)?;
-            }
-        }
-    }
-    if let Some(child) = object.get("spec") {
-        reject_composed_position_scales(child)?;
-    }
-    Ok(())
-}
-
-fn reject_scales_in(encoding: &Map<String, Value>) -> Result<(), String> {
-    for channel in ["x", "y"] {
-        if encoding
-            .get(channel)
-            .and_then(|channel| channel.get("scale"))
-            .is_some_and(|scale| !scale.is_null())
-        {
-            return Err(format!(
-                "encoding.{channel}.scale is not supported in layered or concatenated views yet"
-            ));
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -288,42 +364,47 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn parse(scale: Value) -> Result<Option<PositionScale>, String> {
+    fn parse(scale: Value) -> Result<VegaScaleSpec, String> {
         parse_position_scale(&scale, "y")
     }
 
     #[test]
     fn parses_domains_zero_and_type() {
         assert_eq!(
-            parse(json!({"domain": [0, 100]})).unwrap(),
-            Some(PositionScale {
-                min: Some(0.0),
-                max: Some(100.0),
-                zero: Some(false),
-            })
+            parse(json!({"domain": [100, 0], "nice": 5, "padding": 3})).unwrap(),
+            VegaScaleSpec {
+                domain: Some((100.0, 0.0)),
+                domain_base: VegaBase::Lower,
+                nice: Some(VegaNice::Count(5.0)),
+                padding: Some(3.0),
+                ..VegaScaleSpec::default()
+            }
         );
         assert_eq!(
-            parse(json!({"domainMax": 10, "zero": true})).unwrap(),
-            Some(PositionScale {
-                max: Some(10.0),
+            parse(json!({"domainMax": 10, "zero": true, "nice": false, "reverse": true})).unwrap(),
+            VegaScaleSpec {
+                domain_max: Some(10.0),
                 zero: Some(true),
-                ..PositionScale::default()
-            })
+                nice: Some(VegaNice::Off),
+                reverse: Some(true),
+                ..VegaScaleSpec::default()
+            }
         );
         assert_eq!(
-            parse(json!({"type": "linear"})).unwrap(),
-            Some(PositionScale::default())
+            parse(json!({"type": "linear", "domain": null})).unwrap(),
+            VegaScaleSpec::default()
         );
-        assert_eq!(parse(Value::Null).unwrap(), None);
     }
 
     #[test]
     fn rejects_unsupported_or_invalid_scales() {
         for scale in [
-            json!({"reverse": true}),
-            json!({"nice": false}),
+            json!({"reverse": 1}),
+            json!({"nice": "month"}),
+            json!({"nice": -1}),
+            json!({"padding": -1}),
+            json!({"clamp": true}),
             json!({"type": "sqrt"}),
-            json!({"domain": [10, 0]}),
             json!({"domain": [0]}),
             json!({"domain": [0, 1, 2]}),
             json!({"domain": ["a", "b"]}),

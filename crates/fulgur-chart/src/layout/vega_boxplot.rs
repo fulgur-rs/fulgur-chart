@@ -19,6 +19,8 @@ pub(crate) struct VegaBoxPlotFrame {
     pub plot_top: f64,
     pub plot_bottom: f64,
     pub value_ticks: NiceTicks,
+    /// The scale runs from its high end to its low one.
+    pub reversed: bool,
     pub value_min: f64,
     pub value_max: f64,
     /// The padding of the category band scale.
@@ -91,24 +93,21 @@ pub(crate) fn compute_frame(spec: &ChartSpec) -> VegaBoxPlotFrame {
             VegaBoxPlotOrient::Vertical => spec.x_axis.band_padding,
             VegaBoxPlotOrient::Horizontal => spec.y_axis.band_padding,
         },
+        reversed: axis.ticks.reverse,
     }
 }
 
 fn value_scale(frame: &VegaBoxPlotFrame, orient: VegaBoxPlotOrient) -> LinearScale {
-    match orient {
-        VegaBoxPlotOrient::Vertical => LinearScale::new(
-            frame.value_min,
-            frame.value_max,
-            frame.plot_bottom,
-            frame.plot_top,
-        ),
-        VegaBoxPlotOrient::Horizontal => LinearScale::new(
-            frame.value_min,
-            frame.value_max,
-            frame.plot_left,
-            frame.plot_right,
-        ),
-    }
+    let (start, end) = match orient {
+        VegaBoxPlotOrient::Vertical => (frame.plot_bottom, frame.plot_top),
+        VegaBoxPlotOrient::Horizontal => (frame.plot_left, frame.plot_right),
+    };
+    let (start, end) = if frame.reversed {
+        (end, start)
+    } else {
+        (start, end)
+    };
+    LinearScale::new(frame.value_min, frame.value_max, start, end)
 }
 
 /// Vega-Lite centers every group on its category, so color groups of one category overlap.
@@ -300,8 +299,8 @@ fn draw_box(
     let (x1, y1) = center_point(data, frame, group, group.summary.q1);
     let (x2, y2) = center_point(data, frame, group, group.summary.q3);
     let (x, y, w, h) = match data.orient {
-        VegaBoxPlotOrient::Vertical => (x1 - width / 2.0, y2, width, (y1 - y2).max(0.0)),
-        VegaBoxPlotOrient::Horizontal => (x1, y1 - width / 2.0, (x2 - x1).max(0.0), width),
+        VegaBoxPlotOrient::Vertical => (x1 - width / 2.0, y1.min(y2), width, (y1 - y2).abs()),
+        VegaBoxPlotOrient::Horizontal => (x1.min(x2), y1 - width / 2.0, (x2 - x1).abs(), width),
     };
     items.push(Prim::Rect {
         x,

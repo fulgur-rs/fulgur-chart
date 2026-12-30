@@ -243,7 +243,9 @@ fn rule_rejects_unsupported_encodings_and_accepts_optional_endpoints() {
         .filter(|line| is_red(line.4))
         .collect::<Vec<_>>();
     assert_eq!(rules.len(), 1);
-    assert_eq!((rules[0].0, rules[0].1), (rules[0].2, rules[0].3));
+    // It stands on the baseline of its measure, as in Vega-Lite.
+    assert_eq!(rules[0].0, rules[0].2);
+    assert_eq!((rules[0].1 - rules[0].3).abs(), 300.0);
 }
 
 #[test]
@@ -349,4 +351,32 @@ fn rule_rejects_category_labels_that_collide_across_json_value_types() {
             );
         }
     }
+}
+
+#[test]
+fn rules_with_both_positions_run_along_their_orientation() {
+    // (width, height) of the rule in a view of 200 by 100 px. Each axis has one category.
+    let size = |mark: &str, x: &str, y: &str| {
+        let json = format!(
+            r##"{{"width":200,"height":100,"mark":{{"type":"rule","color":"red"{mark}}},"data":{{"values":[{{"n":"a","q":4}}]}},"encoding":{{"x":{x},"y":{y}}}}}"##
+        );
+        let spec = vegalite::parse(&json, true).unwrap();
+        let scene = support::build_chart(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap()).unwrap();
+        let line = lines(&scene).into_iter().find(|line| is_red(line.4));
+        let line = line.expect("a rule");
+        (
+            (line.2 - line.0).abs().round(),
+            (line.3 - line.1).abs().round(),
+        )
+    };
+    let nominal = r#"{"field":"n","type":"nominal"}"#;
+    let number = r#"{"field":"q","type":"quantitative"}"#;
+    let (horizontal, vertical) = (r#","orient":"horizontal""#, r#","orient":"vertical""#);
+    assert_eq!(size("", nominal, number), (0.0, 100.0));
+    assert_eq!(size("", number, nominal), (200.0, 0.0));
+    // Along categories, a rule starts at the edge of the view.
+    assert_eq!(size(horizontal, nominal, number), (100.0, 0.0));
+    assert_eq!(size(vertical, number, nominal), (0.0, 50.0));
+    // Without a direction it runs along both.
+    assert_eq!(size("", nominal, nominal), (100.0, 50.0));
 }

@@ -303,7 +303,9 @@ fn a_shared_domain_moves_trail_widths_with_their_records() {
     let outline: Vec<(f64, f64)> = flatten(&scene.items)
         .into_iter()
         .find_map(|item| match item {
-            Prim::ClippedPath { d, .. } => Some(
+            Prim::Path {
+                d, fill: Some(_), ..
+            } if d.ends_with('Z') => Some(
                 d.split_whitespace()
                     .filter_map(|token| token.parse().ok())
                     .collect::<Vec<f64>>()

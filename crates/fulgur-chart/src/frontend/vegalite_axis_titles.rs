@@ -168,13 +168,16 @@ impl ChannelTitle {
 /// Vega-Lite's `mergeTitle`: equal or empty titles collapse. A title that would make the
 /// merged one too long to draw is left out.
 fn merge_texts(first: String, second: String) -> String {
-    let fits = first.len() + 2 + second.len() <= crate::guard::DEFAULT_MAX_LABEL_BYTES;
+    let lines = [&first, &second].map(|title| title.matches('\n').count());
+    let lines: usize = lines.iter().sum();
+    let fits = first.len() + 2 + second.len() + lines <= crate::guard::DEFAULT_MAX_LABEL_BYTES;
     if first == second || second.is_empty() || !(fits || first.is_empty()) {
         first
     } else if first.is_empty() {
         second
     } else {
-        format!("{first}, {second}")
+        // The lines of an array count as titles of their own.
+        format!("{first}, {second}").replace('\n', ", ")
     }
 }
 
@@ -205,13 +208,15 @@ fn channel_title(
                     explicit: true,
                 });
             }
-            Some(Value::String(text)) => {
-                return Ok(ChannelTitle::Text {
-                    text: Some(text.clone()),
-                    explicit: true,
-                });
+            Some(title) => {
+                if let Some(text) = title_text(title) {
+                    return Ok(ChannelTitle::Text {
+                        text: Some(text),
+                        explicit: true,
+                    });
+                }
             }
-            _ => {}
+            None => {}
         },
         _ => {}
     }
@@ -287,8 +292,20 @@ fn takes_range(top: &Map<String, Value>, encoding: &Map<String, Value>, channel:
     }
 }
 
-/// The channel's own `title`: `Some(None)` for an explicit `null`. The lines of an array
-/// are written on one line.
+/// The text of a title: a string, or the lines of an array with line breaks between them.
+fn title_text(title: &Value) -> Option<String> {
+    // A line break inside a string does not start a line in Vega.
+    let line = |line: &Value| Some(line.as_str()?.replace('\n', " "));
+    match title {
+        Value::Array(lines) if !lines.is_empty() => {
+            let lines: Option<Vec<String>> = lines.iter().map(line).collect();
+            Some(lines?.join("\n"))
+        }
+        title => line(title),
+    }
+}
+
+/// The channel's own `title`: `Some(None)` for an explicit `null`.
 fn own_title(
     definition: &Map<String, Value>,
     channel: &str,
@@ -297,12 +314,8 @@ fn own_title(
     match definition.get("title") {
         None => Ok(None),
         Some(Value::Null) => Ok(Some(None)),
-        Some(Value::String(text)) => Ok(Some(Some(text.clone()))),
-        Some(Value::Array(lines))
-            if !strict && !lines.is_empty() && lines.iter().all(Value::is_string) =>
-        {
-            let lines: Vec<&str> = lines.iter().filter_map(Value::as_str).collect();
-            Ok(Some(Some(lines.join(" "))))
+        Some(title @ (Value::String(_) | Value::Array(_))) if title_text(title).is_some() => {
+            Ok(Some(title_text(title)))
         }
         Some(_) if !strict => Ok(None),
         Some(value) => Err(format!(
@@ -460,10 +473,13 @@ mod tests {
     fn titles_that_are_not_strings_fail_only_in_strict_mode() {
         let titles = |title: Value| {
             let spec = json!({"mark": "bar", "encoding": {"x": {"field": "c", "title": title}}});
-            assert!(AxisTitles::from_unit(&spec, true).is_err());
+            assert_eq!(
+                AxisTitles::from_unit(&spec, true).is_err(),
+                !spec["encoding"]["x"]["title"].is_array()
+            );
             text(&AxisTitles::from_unit(&spec, false).unwrap())[0].clone()
         };
-        assert_eq!(titles(json!(["two", "lines"])), some("two lines"));
+        assert_eq!(titles(json!(["two", "lines"])), some("two\nlines"));
         assert_eq!(titles(json!(3)), some("c"));
         assert_eq!(titles(json!({"signal": "s"})), some("c"));
     }

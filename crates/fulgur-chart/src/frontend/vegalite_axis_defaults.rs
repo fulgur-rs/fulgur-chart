@@ -221,6 +221,13 @@ pub(super) fn continuous_axes(spec: &ChartSpec) -> (bool, bool) {
     )
 }
 
+/// Whether the x and y axes of a chart stand for a linear scale.
+pub(super) fn numeric_axes(spec: &ChartSpec) -> (bool, bool) {
+    let (x, y) = quantitative_axes(spec);
+    let linear = |axis: &AxisSpec| axis.time.is_none() && axis.ticks.point_labels.is_empty();
+    (x && linear(&spec.x_axis), y && linear(&spec.y_axis))
+}
+
 fn quantitative_axes(spec: &ChartSpec) -> (bool, bool) {
     match &spec.kind {
         ChartKind::Bar { horizontal, .. } => (*horizontal, !*horizontal),

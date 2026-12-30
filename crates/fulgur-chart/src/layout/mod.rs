@@ -488,7 +488,7 @@ fn build_marks_scene(
     m: &TextMeasurer,
     limits: &crate::guard::InputLimits,
 ) -> Result<Scene, String> {
-    let scene = match spec.kind {
+    let mut scene = match spec.kind {
         ChartKind::Bar { .. } => bar::build(spec, m),
         ChartKind::Line { .. } | ChartKind::Trail => {
             line::build_checked_with_limits(spec, m, limits)?
@@ -531,5 +531,65 @@ fn build_marks_scene(
         ChartKind::WordCloud { .. } => wordcloud::build(spec, m),
         ChartKind::Sankey { .. } => sankey::build(spec, m),
     };
+    if let ChartKind::VegaRule(_) | ChartKind::ErrorMark(_) | ChartKind::VegaBoxPlot(_) = spec.kind
+    {
+        // These clip their own marks.
+        for item in &scene.items {
+            if let Prim::Group {
+                clip: Some(clip),
+                children,
+                ..
+            } = item
+            {
+                crate::guard::validate_clipped_dashes(children, (clip.w, clip.h))?;
+            }
+        }
+    }
+    for (channel, axis) in [("x", &spec.x_axis), ("y", &spec.y_axis)] {
+        if let Some(vega) = axis.ticks.vega
+            && vega.padding > 0.0
+            && vega
+                .extent
+                .is_some_and(|extent| extent <= 2.0 * vega.padding)
+        {
+            return Err(format!(
+                "encoding.{channel}.scale.padding leaves no room for the scale in the view"
+            ));
+        }
+    }
+    if spec.clip_marks
+        && let Some(view) = vega_view::plot_rect(spec, m)
+    {
+        let (w, h) = (view.right - view.left, view.bottom - view.top);
+        // Symbols far outside of the view are too far away for the rasterizer.
+        scene.items.retain(|item| match *item {
+            Prim::Circle {
+                cx,
+                cy,
+                r,
+                stroke_width,
+                ..
+            } => {
+                let reach = r + stroke_width;
+                cx + reach >= view.left
+                    && cx - reach <= view.right
+                    && cy + reach >= view.top
+                    && cy - reach <= view.bottom
+            }
+            _ => true,
+        });
+        crate::guard::validate_clipped_dashes(&scene.items, (w, h))?;
+        scene.items = vec![Prim::Group {
+            translate_x: 0.0,
+            translate_y: 0.0,
+            clip: Some(Box::new(crate::scene::ClipRect {
+                x: view.left,
+                y: view.top,
+                w,
+                h,
+            })),
+            children: scene.items,
+        }];
+    }
     Ok(scene)
 }

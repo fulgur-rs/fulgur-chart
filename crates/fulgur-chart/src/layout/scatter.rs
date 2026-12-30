@@ -414,6 +414,7 @@ fn axis_ticks(
                 max: min + axis.band_padding.span(point_count),
                 step: 1.0,
                 ticks: (0..point_count).map(|index| index as f64).collect(),
+                overflow: Default::default(),
             },
             Vec::new(),
             Vec::new(),
@@ -444,6 +445,7 @@ fn axis_ticks(
                     .iter()
                     .map(|tick| tick.unix_millis as f64)
                     .collect(),
+                overflow: Default::default(),
             },
             Vec::new(),
             temporal_ticks,
@@ -1467,6 +1469,7 @@ mod tests {
             height: 400.0,
             size_mode: SizeMode::Canvas,
             view_frame: None,
+            clip_marks: false,
             data_labels: false,
             theme: crate::ir::Theme::default(),
             decimation: crate::ir::Decimation::default(),
@@ -1475,6 +1478,7 @@ mod tests {
             value_axes: None,
             layout_padding: None,
             chartjs_auto_padding: None,
+            chartjs_declaration_indices: Vec::new(),
             chartjs_canvas_fit: None,
             index_axes: None,
             chartjs_annotations: Vec::new(),

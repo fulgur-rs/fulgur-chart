@@ -80,13 +80,13 @@ fn vegalite_text_scene_maps_coordinates_and_styles_labels() {
     let (left, right, top, bottom) = view(&scene);
     let labels = styled_texts(&scene);
 
-    assert_eq!(labels.len(), 3, "each input row should produce one label");
+    assert_eq!(labels.len(), 4, "each input row should produce one label");
     assert_eq!(
         labels
             .iter()
             .map(|label| label.content.as_str())
             .collect::<Vec<_>>(),
-        ["Zero", "Middle", "Ten"]
+        ["Zero", "Middle", "Ten", "Outside"]
     );
     for (label, mark) in labels.iter().zip(&data.marks) {
         assert!((label.x - (left + (right - left) * mark.point.x / 10.0)).abs() < 1e-9);
@@ -108,7 +108,7 @@ fn vegalite_text_scene_maps_coordinates_and_styles_labels() {
     assert_eq!(model.meta.r#type, "text");
     assert_eq!(model.counts.datasets, 1);
     assert_eq!(model.axes.as_ref().unwrap().x.kind, "linear");
-    assert_eq!(model.geometry.as_ref().unwrap().elements.len(), 3);
+    assert_eq!(model.geometry.as_ref().unwrap().elements.len(), 4);
 }
 
 #[test]

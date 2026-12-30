@@ -655,10 +655,15 @@ fn a_binned_path_takes_the_scales_of_its_axes() {
         paths(&vegalite::parse_value(unit(json!("line"), json!({"x": bin})), false).unwrap());
     let mut scaled = bin.clone();
     scaled["scale"] = json!({"domain": [-100, 100]});
-    let x = json!({"x": scaled});
-    let narrow = paths(&vegalite::parse_value(unit(json!("line"), x), false).unwrap());
+    let narrow = paths(&parse(unit(json!("line"), json!({"x": scaled}))));
     let width = |path: &[(f64, f64)]| path.last().unwrap().0 - path[0].0;
     assert!(width(&narrow[0]) < width(&plain[0]) / 2.0);
+
+    // An area stands on zero even if its scale would do without.
+    let mut area = unit(json!("area"), json!({"x": bin}));
+    let expected = paths(&parse(area.clone()));
+    area["encoding"]["y"]["scale"] = json!({"zero": false});
+    assert_eq!(paths(&parse(area)), expected);
 
     let y = json!({"field": "a", "type": QUANTITATIVE, "bin": true});
     let error = error(unit(json!("line"), json!({"y": y})));

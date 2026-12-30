@@ -3,6 +3,7 @@ use super::vegalite::color_range::ColorRange;
 use super::vegalite::composed_legends::LeafLegends;
 use super::vegalite::guides::LegendContext;
 use super::vegalite::legend::ColorLegend;
+use super::vegalite::scale::PositionScales;
 use super::vegalite::view_size::ViewDefaults;
 use crate::ir::{ChartJsTitleAlign, VegaTitle};
 use serde_json::Value;
@@ -38,6 +39,7 @@ struct ExpandedUnitSpec {
     raw_spec: Option<Value>,
     /// Read before aggregates rename the fields.
     position_axes: PositionAxes,
+    position_scales: PositionScales,
     path: String,
     /// What the unit says about its legends, read before its channels are rewritten.
     legends: LegendContext,
@@ -81,8 +83,6 @@ pub(super) struct VegaUnitScaleOverrides {
     pub(super) color_range: ColorRange,
     /// The steps between categories on x and y.
     pub(super) steps: Option<(f64, f64)>,
-    /// Whether a bar without a record is a zero, which its value scale then covers.
-    pub(super) absent_bars_are_zero: bool,
 }
 
 impl VegaUnitScaleOverrides {
@@ -1770,6 +1770,9 @@ fn parse_resolved_node(
                 &unit.path,
             )
             .map_err(|error| prefix_path(&unit.path, error))?;
+            unit.position_scales
+                .apply(&mut spec)
+                .map_err(|error| prefix_path(&unit.path, error))?;
             unit.position_axes
                 .apply(&mut spec)
                 .map_err(|error| prefix_path(&unit.path, error))?;
@@ -2781,7 +2784,8 @@ fn parsed_leaf_domains(spec: &crate::ir::ChartSpec) -> crate::ir::VegaLeafScaleD
             ..
         } => {
             domains.x = category_domain(spec.categories.clone());
-            domains.y = series_value_domain(&spec.series, *value_stacked);
+            let stacked = *value_stacked && holds_stacks(&spec.y_axis);
+            domains.y = series_value_domain(&spec.series, stacked);
         }
         // Horizontal bars put the categories on y and the values on x.
         ChartKind::Bar {
@@ -2789,7 +2793,8 @@ fn parsed_leaf_domains(spec: &crate::ir::ChartSpec) -> crate::ir::VegaLeafScaleD
             value_stacked,
             ..
         } => {
-            domains.x = series_value_domain(&spec.series, *value_stacked);
+            let stacked = *value_stacked && holds_stacks(&spec.x_axis);
+            domains.x = series_value_domain(&spec.series, stacked);
             domains.y = category_domain(spec.categories.clone());
         }
         ChartKind::Line { stacked, .. } => {
@@ -2819,6 +2824,17 @@ fn parsed_leaf_domains(spec: &crate::ir::ChartSpec) -> crate::ir::VegaLeafScaleD
             let mut labels = spec.y_axis.ticks.point_labels.clone();
             labels.reverse();
             domains.y = category_domain(labels);
+        }
+    }
+    // The data of stacked marks hold both of their ends.
+    for (axis, domain) in [
+        (&spec.x_axis, &mut domains.x),
+        (&spec.y_axis, &mut domains.y),
+    ] {
+        if axis.ticks.vega.is_some_and(|vega| vega.from_zero)
+            && let Some(crate::ir::VegaScaleDomain::Numeric { min, max }) = domain
+        {
+            (*min, *max) = (min.min(0.0), max.max(0.0));
         }
     }
     domains
@@ -2935,6 +2951,12 @@ fn error_position_domain(
         .max()
         .map_or(0, |index| index + 1);
     category_domain(categories.iter().take(category_count).cloned().collect())
+}
+
+/// Whether bars stack from zero on this axis. Single aggregates do not, and their domain
+/// can leave out zero.
+fn holds_stacks(axis: &crate::ir::AxisSpec) -> bool {
+    axis.ticks.vega.is_none_or(|vega| vega.from_zero)
 }
 
 fn series_value_domain(
@@ -3135,8 +3157,11 @@ fn apply_shared_position_domains(
             if matches!(domain, crate::ir::VegaScaleDomain::Numeric { .. })
                 && let Some(scale) = shared_numeric_scale(children, channel)
             {
+                if let Some(explicit) = &scale.set.domain {
+                    domain = numeric_domain([explicit.0, explicit.1]).unwrap_or(domain);
+                }
                 for child in children.iter_mut() {
-                    set_numeric_scale(child, channel, scale);
+                    set_numeric_scale(child, channel, &scale)?;
                 }
             }
             for child in children.iter_mut() {
@@ -3148,11 +3173,14 @@ fn apply_shared_position_domains(
 }
 
 /// The scale properties views share with a numeric position scale.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct SharedNumericScale {
+    /// What the views set themselves.
+    set: crate::ir::VegaScaleSpec,
     zero: bool,
     nice: bool,
     bin_step: Option<f64>,
+    bins: Option<(f64, f64)>,
 }
 
 /// Merge the default scale properties of the views sharing a numeric scale as Vega-Lite
@@ -3178,9 +3206,11 @@ fn shared_numeric_scale(
         };
         merged = match (merged, scale) {
             (Some(first), Some(scale)) => Some(SharedNumericScale {
+                set: super::vegalite::scale::merge(&first.set, &scale.set),
                 zero: first.zero,
                 nice: first.nice || scale.nice,
                 bin_step: first.bin_step.or(scale.bin_step),
+                bins: first.bins.or(scale.bins),
             }),
             (first, scale) => first.or(scale),
         };
@@ -3201,9 +3231,16 @@ fn numeric_scale(
         return None;
     }
     axis.ticks.vega.map(|vega| SharedNumericScale {
+        set: axis
+            .ticks
+            .vega_scale
+            .as_deref()
+            .cloned()
+            .unwrap_or_default(),
         zero: axis.begin_at_zero,
         nice: vega.nice,
         bin_step: axis.ticks.step_size,
+        bins: vega.bins,
     })
 }
 
@@ -3211,8 +3248,8 @@ fn numeric_scale(
 fn set_numeric_scale(
     node: &mut crate::ir::VegaCompositionNode,
     channel: &str,
-    scale: SharedNumericScale,
-) {
+    scale: &SharedNumericScale,
+) -> Result<(), String> {
     let children = match node {
         crate::ir::VegaCompositionNode::Unit(leaf) => {
             let axis = if channel == "x" {
@@ -3220,12 +3257,15 @@ fn set_numeric_scale(
             } else {
                 &mut leaf.spec.y_axis
             };
-            if let Some(vega) = axis.ticks.vega.as_mut() {
-                vega.nice = scale.nice;
-                axis.begin_at_zero = scale.zero;
+            if axis.ticks.vega.is_some() {
+                super::vegalite::scale::set_scale(axis, scale.set.clone(), scale.zero, scale.nice)
+                    .map_err(|error| format!("{}.encoding.{channel}.scale {error}", leaf.path))?;
                 axis.ticks.step_size = scale.bin_step;
+                if let Some(vega) = axis.ticks.vega.as_mut() {
+                    vega.bins = scale.bins;
+                }
             }
-            return;
+            return Ok(());
         }
         crate::ir::VegaCompositionNode::Layer(layer)
             if scale_mode(&layer.resolve, channel) == crate::ir::VegaResolutionMode::Shared =>
@@ -3237,11 +3277,12 @@ fn set_numeric_scale(
         {
             &mut concat.children
         }
-        _ => return,
+        _ => return Ok(()),
     };
     for child in children {
-        set_numeric_scale(child, channel, scale);
+        set_numeric_scale(child, channel, scale)?;
     }
+    Ok(())
 }
 
 fn position_axis<'a>(spec: &'a crate::ir::ChartSpec, channel: &str) -> &'a crate::ir::AxisSpec {
@@ -3538,6 +3579,8 @@ fn expand_node(
         super::vegalite::mark::drop_overridden_color(&mut effective);
         let position_axes =
             PositionAxes::take(&mut effective, strict).map_err(|error| prefix_path(path, error))?;
+        let position_scales =
+            PositionScales::take(&mut effective).map_err(|error| prefix_path(path, error))?;
         let color_legend = super::vegalite::legend::take_color_legend(&mut effective)
             .map_err(|error| prefix_path(path, error))?;
         let raw_spec = (has_encoding_aggregate(&effective)
@@ -3599,6 +3642,7 @@ fn expand_node(
             effective_spec: effective,
             raw_spec,
             position_axes,
+            position_scales,
             path: path.to_string(),
             legends,
             color_legend,
@@ -3773,21 +3817,27 @@ fn merge_encoding(
         // under a child that re-encodes `x`).
         if definition.is_null() {
             merged.remove(channel);
-        } else {
-            let mut definition = definition.clone();
-            // The scale and the like of a symbol's channel come from the enclosing layer too.
-            // Other channels still replace the whole definition.
-            if super::vegalite::channels::NUMBER_CHANNELS.contains(&channel.as_str())
-                && let Some(own) = definition.as_object_mut()
-                && (own.get("field").is_some_and(|field| !field.is_null())
-                    || own.get("aggregate").and_then(Value::as_str) == Some("count"))
-                && let Some(Value::Object(inherited)) = merged.get(channel)
-            {
-                for (key, value) in inherited.iter().filter(|(key, _)| *key != "value") {
-                    own.entry(key.clone()).or_insert_with(|| value.clone());
+            continue;
+        }
+        // A field takes over the properties that it does not set itself.
+        let has = |key: &str| definition.get(key).is_some_and(|value| !value.is_null());
+        let is_field = has("field")
+            || definition.get("datum").is_some()
+            || definition.get("aggregate").and_then(Value::as_str) == Some("count");
+        match (merged.get_mut(channel), definition) {
+            (Some(Value::Object(inherited)), Value::Object(own)) if is_field => {
+                inherited.remove("value");
+                inherited.extend(own.clone());
+                // These say nothing, but not every reader of a merged channel takes null.
+                for key in ["aggregate", "bin", "timeUnit"] {
+                    if inherited.get(key).is_some_and(Value::is_null) {
+                        inherited.remove(key);
+                    }
                 }
             }
-            merged.insert(channel.clone(), definition);
+            _ => {
+                merged.insert(channel.clone(), definition.clone());
+            }
         }
     }
     Ok(Some(Value::Object(merged)))
@@ -4365,7 +4415,6 @@ mod tests {
             }
         });
         let overrides = VegaUnitScaleOverrides {
-            absent_bars_are_zero: false,
             color_categories: Some(vec!["red".into(), "blue".into()]),
             color_numeric_domain: None,
             size_numeric_domain: Some((0.0, 10.0)),
@@ -4449,7 +4498,6 @@ mod tests {
             }
         });
         let overrides = VegaUnitScaleOverrides {
-            absent_bars_are_zero: false,
             color_categories: None,
             color_numeric_domain: Some((0.0, 20.0)),
             size_numeric_domain: None,

@@ -224,7 +224,7 @@ fn other_modes_than_strict_draw_titles_that_are_not_strings() {
     };
     assert_eq!(
         titles_lenient(&json(r#"["Two","lines"]"#)),
-        ["Two lines", "a"]
+        ["Two", "a", "lines"]
     );
     assert_eq!(titles_lenient(&json(r#"{"signal":"s"}"#)), ["a", "c"]);
     assert!(vegalite::parse(&json("3"), true).is_err());

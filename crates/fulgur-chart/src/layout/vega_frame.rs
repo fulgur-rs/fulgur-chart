@@ -751,6 +751,12 @@ fn prim_bounds(prim: &Prim, strokes: Strokes, m: &TextMeasurer) -> Option<Bounds
             clip,
             children,
         } => {
+            if clip.is_none()
+                && (*translate_x, *translate_y) == (0.0, 0.0)
+                && let Some(bounds) = turned_lines_bounds(children, m)
+            {
+                return Some(bounds).filter(Bounds::is_drawn);
+            }
             let mut bounds = Bounds::EMPTY;
             bounds.add_prims(children, strokes, (0.0, 0.0), m);
             if let Some(clip) = clip {
@@ -773,6 +779,42 @@ fn prim_bounds(prim: &Prim, strokes: Strokes, m: &TextMeasurer) -> Option<Bounds
         }
     };
     Some(bounds).filter(Bounds::is_drawn)
+}
+
+/// The bounds of a rotated text with several lines: Vega rotates the box around all of them.
+/// `None` for any other content.
+fn turned_lines_bounds(prims: &[Prim], m: &TextMeasurer) -> Option<Bounds> {
+    let angle = match prims {
+        [Prim::StyledText(first), _, ..] => first.rotate_deg?,
+        _ => return None,
+    };
+    let (sin, cos) = sin_cos(angle);
+    let mut upright = Bounds::EMPTY;
+    for prim in prims {
+        let Prim::StyledText(text) = prim else {
+            return None;
+        };
+        if text.rotate_deg != Some(angle) {
+            return None;
+        }
+        upright.union(text_bounds(
+            (text.x * cos + text.y * sin, text.y * cos - text.x * sin),
+            text.size,
+            text.anchor,
+            text.baseline,
+            styled_width(&text.content, text.size, text.font_weight.as_deref(), m),
+            0.0,
+        ));
+    }
+    let corners = [
+        (upright.left, upright.top),
+        (upright.right, upright.top),
+        (upright.left, upright.bottom),
+        (upright.right, upright.bottom),
+    ];
+    Some(Bounds::of_points(
+        corners.map(|(x, y)| (x * cos - y * sin, x * sin + y * cos)),
+    ))
 }
 
 /// Whether a primitive at an offset is the grid lines of an axis of `view`. Vega does not
@@ -843,11 +885,23 @@ fn is_bold(weight: Option<&str>) -> bool {
 
 /// A text line's box as Vega bounds it: `size` tall, with the baseline 0.8 of it down.
 pub(super) fn text_bounds(
-    (x, y): (f64, f64),
+    at: (f64, f64),
     size: f64,
     anchor: Anchor,
     baseline: TextBaseline,
     width: f64,
+    rotate_deg: f64,
+) -> Bounds {
+    text_block_bounds(at, size, anchor, baseline, (width, size), rotate_deg)
+}
+
+/// [`text_bounds`] of several lines, `width` wide and `height` tall together.
+pub(super) fn text_block_bounds(
+    (x, y): (f64, f64),
+    size: f64,
+    anchor: Anchor,
+    baseline: TextBaseline,
+    (width, height): (f64, f64),
     rotate_deg: f64,
 ) -> Bounds {
     let left = match anchor {
@@ -861,8 +915,8 @@ pub(super) fn text_bounds(
         [
             (left, top),
             (left + width, top),
-            (left, top + size),
-            (left + width, top + size),
+            (left, top + height),
+            (left + width, top + height),
         ]
         .map(|(dx, dy)| (x + dx * cos - dy * sin, y + dx * sin + dy * cos)),
     )

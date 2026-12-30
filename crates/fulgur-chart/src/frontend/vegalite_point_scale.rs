@@ -330,10 +330,11 @@ impl PointAxes {
     /// are as precise as bins need.
     pub(super) fn finish(&self, spec: &mut ChartSpec) {
         for (axis, plan) in [(&mut spec.x_axis, &self.x), (&mut spec.y_axis, &self.y)] {
-            if let Some(PointAxis::Binned { derived, .. }) = plan {
+            if let Some(PointAxis::Binned { derived, bins, .. }) = plan {
                 axis.grid.display = false;
                 if let Some(vega) = axis.ticks.vega.as_mut() {
                     vega.binned = *derived;
+                    vega.bins = derived.then_some(bins.extent);
                 }
             }
         }

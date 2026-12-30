@@ -1324,6 +1324,8 @@ pub struct AxisTickOptions {
     /// Vega-Lite `axis` properties without a field of their own here. `None` leaves all of
     /// them at Vega's defaults.
     pub vega_look: Option<Box<VegaAxisLook>>,
+    /// The Vega-Lite `scale` properties that the spec sets, for scales that views share.
+    pub vega_scale: Option<Box<VegaScaleSpec>>,
     /// The parts of a Vega axis that the layout has put aside to draw around the view.
     pub(crate) vega_parts: Option<Box<VegaAxisParts>>,
 }
@@ -1516,17 +1518,67 @@ impl AxisTickOptions {
     }
 }
 
+/// The properties of a Vega-Lite position scale that a spec sets.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct VegaScaleSpec {
+    /// `domain`; the first number of a reversed one is the larger.
+    pub domain: Option<(f64, f64)>,
+    /// Where marks start on the explicit `domain`: what the domains that views share say
+    /// together. `Lower` stands for its first value.
+    pub domain_base: VegaBase,
+    pub domain_min: Option<f64>,
+    pub domain_max: Option<f64>,
+    pub zero: Option<bool>,
+    pub nice: Option<VegaNice>,
+    /// `padding` of a continuous scale, in pixels.
+    pub padding: Option<f64>,
+    pub reverse: Option<bool>,
+}
+
+/// Vega-Lite `scale.nice`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum VegaNice {
+    Off,
+    /// Round the domain to the steps of about this many ticks.
+    Count(f64),
+}
+
+/// Where a mark without a range starts on a linear Vega-Lite scale. The properties of the
+/// scale decide it, not its final domain.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VegaBase {
+    /// At zero if the domain holds it, else at the lower end.
+    #[default]
+    ZeroOrLower,
+    /// At zero, wherever that is.
+    Zero,
+    /// At the lower end of the domain.
+    Lower,
+    /// At the upper end of the domain: the first value of a descending one.
+    Upper,
+}
+
 /// Vega's linear scale and axis ticks: d3's `nice` (about ten steps) rounds the domain,
 /// and the axis asks d3 for one tick per 40 px of the view.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct VegaTicks {
     /// Vega-Lite `scale.nice`: round an automatic domain outwards to tick steps.
     pub nice: bool,
+    /// The number of ticks that `nice` rounds for, in place of ten.
+    pub nice_count: Option<f64>,
+    /// The marks stack from zero, so their data always includes it.
+    pub from_zero: bool,
+    /// Where bars, areas and rules that do not stack start.
+    pub base: VegaBase,
+    /// Pixels that the domain leaves free at both ends, before it is rounded.
+    pub padding: f64,
     /// The view's side along the axis in px, which Vega-Lite's default tick count
     /// (`ceil(side / 40)`) reads. `None` until the layout has resolved the plot area.
     pub extent: Option<f64>,
     /// The channel bins its field, which makes the labels as precise as a denser axis.
     pub binned: bool,
+    /// The first and last bin boundary, outside which the axis has no ticks.
+    pub bins: Option<(f64, f64)>,
     /// Vega-Lite `axis.tickCount`, in place of the count that the side asks for.
     pub count: Option<f64>,
     /// Vega-Lite `axis.tickMinStep`: ticks are at least this far apart.
@@ -2076,10 +2128,31 @@ pub struct HiddenLegendEntry {
 }
 
 /// The outline of a Chart.js legend box.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct LegendBoxStroke {
     pub color: Color,
     pub width: f64,
+    /// The dataset's `borderDash` / `borderDashOffset` (Chart.js `lineDash`,
+    /// `lineDashOffset`); empty for a solid outline.
+    pub dash: Vec<f64>,
+    pub dash_offset: f64,
+    /// `borderCapStyle` / `borderJoinStyle` (Chart.js `lineCap`, `lineJoin`).
+    pub cap: LineCap,
+    pub join: LineJoin,
+}
+
+impl LegendBoxStroke {
+    /// A solid outline with butt caps and miter joins.
+    pub fn solid(color: Color, width: f64) -> Self {
+        Self {
+            color,
+            width,
+            dash: Vec::new(),
+            dash_offset: 0.0,
+            cap: LineCap::default(),
+            join: LineJoin::default(),
+        }
+    }
 }
 
 /// Chart.js `labels.textAlign`.
@@ -2637,6 +2710,9 @@ pub enum VegaRulePosition {
     /// The center of the plot area on an axis without an explicit position channel.
     FullAxisCenter,
     FullAxisEnd,
+    /// Zero on a quantitative axis, or the first value of a domain without it. It does not
+    /// count as data.
+    Baseline,
     Category(usize),
     Quantitative(f64),
     Temporal(i64),
@@ -3243,6 +3319,8 @@ pub struct ChartSpec {
     /// The image around a Vega-Lite unit view: the canvas is fitted to everything drawn and
     /// `padding` is added. `None` keeps the margins of the chart's own layout.
     pub view_frame: Option<ViewFrame>,
+    /// Vega-Lite `mark.clip`: cut the marks off at the edges of the view.
+    pub clip_marks: bool,
     /// データラベルを描画するか(frontend で解決済み)。
     pub data_labels: bool,
     /// 視覚トークンのテーマ(frontend で解決済み)。
@@ -3265,6 +3343,11 @@ pub struct ChartSpec {
     /// dataset overflow (`getMaxOverflow`) from each edge of the chart. `None` keeps no
     /// such room.
     pub chartjs_auto_padding: Option<ChartJsAutoPadding>,
+    /// Each series' index in Chart.js `data.datasets`, where dataset `order` sorted the
+    /// series. Empty when the series keep their declaration order. Chart.js updates
+    /// controllers in declaration order, so a stacked dataset sees the `minBarLength`
+    /// visual value only of bars declared before it ([`ChartSpec::declared_before`]).
+    pub chartjs_declaration_indices: Vec<usize>,
     /// Chart.js `maintainAspectRatio` sizing: the container the chart is fitted into.
     /// `None` uses `width` / `height` as they are.
     pub chartjs_canvas_fit: Option<ChartJsCanvasFit>,
@@ -3517,6 +3600,18 @@ impl ChartSpec {
                 .get(k - 1)
                 .map_or(&self.y_axis, |extra| &extra.axis),
         }
+    }
+
+    /// Whether Chart.js declared series `earlier` before series `later` in `data.datasets`
+    /// (see [`ChartSpec::chartjs_declaration_indices`]).
+    pub fn declared_before(&self, earlier: usize, later: usize) -> bool {
+        let index = |series: usize| {
+            self.chartjs_declaration_indices
+                .get(series)
+                .copied()
+                .unwrap_or(series)
+        };
+        index(earlier) < index(later)
     }
 
     /// Whether `series` accumulates onto the other series of its stack: the chart-wide
@@ -3870,6 +3965,7 @@ mod radial_axis_tests {
             height: 400.0,
             size_mode: SizeMode::default(),
             view_frame: None,
+            clip_marks: false,
             data_labels: false,
             theme: Theme::default(),
             decimation: Decimation::default(),
@@ -3878,6 +3974,7 @@ mod radial_axis_tests {
             value_axes: None,
             layout_padding: None,
             chartjs_auto_padding: None,
+            chartjs_declaration_indices: Vec::new(),
             chartjs_canvas_fit: None,
             index_axes: None,
             chartjs_annotations: Vec::new(),

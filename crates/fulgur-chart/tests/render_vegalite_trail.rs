@@ -14,27 +14,24 @@ fn example_spec(name: &str) -> fulgur_chart::ir::ChartSpec {
     vegalite::parse(&json, true).expect("trail example should parse")
 }
 
-fn clipped_trails(
-    scene: &fulgur_chart::scene::Scene,
-) -> Vec<(&str, fulgur_chart::scene::ClipRect)> {
+fn trails(scene: &fulgur_chart::scene::Scene) -> Vec<&str> {
     scene
         .items
         .iter()
         .filter_map(|prim| match prim {
-            Prim::ClippedPath {
+            Prim::Path {
                 d,
                 fill: Some(_),
                 stroke: None,
-                clip,
                 ..
-            } => Some((d.as_str(), **clip)),
+            } => Some(d.as_str()),
             _ => None,
         })
         .collect()
 }
 
 #[test]
-fn trail_scene_splits_gaps_and_clips_to_plot() {
+fn trail_scene_splits_gaps() {
     let mut spec = example_spec("vegalite-trail-temporal");
     assert!(matches!(spec.x_positions, XPositions::Temporal { .. }));
     // The chart title wraps the plot in a translated group; compare the plot alone.
@@ -46,25 +43,13 @@ fn trail_scene_splits_gaps_and_clips_to_plot() {
 
     let measurer = TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
     let scene = support::build_chart(&spec, &measurer).unwrap();
-    let trails = clipped_trails(&scene);
+    let trails = trails(&scene);
 
     assert_eq!(
         trails.len(),
         4,
         "each color group has two segments around its gap"
     );
-    for (_, clip) in trails {
-        assert_eq!((clip.w, clip.h), (spec.width, spec.height));
-        // The x axis line, half a pixel to the right, runs along the bottom of the plot.
-        assert!(scene.items.iter().any(|prim| matches!(
-            prim,
-            Prim::Line { x1, x2, y1, y2, .. }
-                if y1 == y2
-                    && *y1 == clip.y + clip.h + 0.5
-                    && x1.min(*x2) == clip.x + 0.5
-                    && x1.max(*x2) == clip.x + clip.w + 0.5
-        )));
-    }
     assert!(!scene.items.iter().any(|prim| matches!(
         prim,
         Prim::Polyline { .. } | Prim::StyledPolyline { .. } | Prim::Circle { .. }
@@ -94,20 +79,18 @@ fn trail_decimation_keeps_widths_aligned() {
 
     let measurer = TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
     let decimated_scene = support::build_chart(&spec, &measurer).unwrap();
-    let decimated_path = clipped_trails(&decimated_scene)
+    let decimated_path = trails(&decimated_scene)
         .into_iter()
         .next()
         .expect("decimated trail should render")
-        .0
         .to_owned();
     let mut full_spec = spec.clone();
     full_spec.decimation.enabled = false;
     let full_scene = support::build_chart(&full_spec, &measurer).unwrap();
-    let full_path = clipped_trails(&full_scene)
+    let full_path = trails(&full_scene)
         .into_iter()
         .next()
         .expect("full trail should render")
-        .0
         .to_owned();
 
     assert!(decimated_path.len() < full_path.len());
