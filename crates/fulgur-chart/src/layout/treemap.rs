@@ -531,7 +531,8 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         let y = pixel(node.rect.y, top, height, offset_y);
         let w = pixel(node.rect.x + node.rect.w, left, width, offset_x) - x;
         let h = pixel(node.rect.y + node.rect.h, top, height, offset_y) - y;
-        if 2.0 * sp > w || 2.0 * sp > h {
+        // Canvas draws nothing for a NaN rectangle (sums that underflow or overflow).
+        if 2.0 * sp > w || 2.0 * sp > h || ![x, y, w, h].iter().all(|v| v.is_finite()) {
             continue;
         }
         let outer = TreemapRect {
@@ -736,6 +737,21 @@ mod tests {
             .filter(|p| matches!(p, Prim::Rect { fill, .. } if fill.b == 255 && fill.r == 0))
             .count();
         assert_eq!(blue, 8, "four strips per rectangle");
+    }
+
+    #[test]
+    fn non_finite_sums_draw_nothing_instead_of_nan() {
+        // As in the plugin: `[1e308, 1e308]` sums to Infinity (every rectangle empty) and
+        // subnormal values make the ratio infinite (NaN rectangles, which canvas skips).
+        for tree in ["[1e308, 1e308]", "[1e-320, 1e-320]"] {
+            let spec = treemap_spec(&format!(
+                r#"{{"type":"treemap","data":{{"datasets":[{{"tree":{tree}}}]}}}}"#
+            ));
+            let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+            let scene = build(&spec, &m);
+            assert!(!format!("{:?}", scene.items).contains("NaN"), "{tree}");
+            assert!(cells(&scene).is_empty(), "{tree}");
+        }
     }
 
     #[test]
