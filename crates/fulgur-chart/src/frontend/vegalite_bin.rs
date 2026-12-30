@@ -363,7 +363,8 @@ fn block_inherited_endpoint(view: &mut Map<String, Value>, channel: &str, second
     }
 }
 
-/// Holds the first bin's start, the last one's end and the step in a derived end channel:
+/// Holds the first bin's start, the last one's end and the step in a derived end channel,
+/// or only the step in the start channel of bins that came with the data:
 /// the scale covers the bins without a record too.
 pub(super) const RANGE_KEY: &str = "\u{0}bins";
 
@@ -372,6 +373,11 @@ pub(super) fn derived_range(end: &Map<String, Value>) -> Option<((f64, f64), f64
     let numbers = end.get(RANGE_KEY)?.as_array()?;
     let number = |index: usize| numbers.get(index).and_then(Value::as_f64);
     Some(((number(0)?, number(1)?), number(2)?))
+}
+
+/// Take the step out of the start channel of bins that came with the data.
+pub(super) fn take_given_step(start: &mut Map<String, Value>) -> Option<f64> {
+    start.remove(RANGE_KEY)?.as_f64()
 }
 
 /// Remove those ranges, which the typed schema does not know.
@@ -439,6 +445,7 @@ fn collect_bins(
                 continue;
             };
             let channel_path = format!("encoding.{name}");
+            let mut given_step = None;
             let params = match &bin {
                 Value::Bool(false) | Value::Null => {
                     channel.remove("bin");
@@ -446,11 +453,23 @@ fn collect_bins(
                 }
                 Value::String(binned) if binned == "binned" => None,
                 Value::Object(params) if params.get("binned") == Some(&Value::Bool(true)) => {
-                    if params.len() > 1 {
+                    if let Some(key) = params.keys().find(|key| *key != "binned" && *key != "step")
+                    {
                         return Err(format!(
-                            "{channel_path}.bin with binned: true takes no other parameters"
+                            "{channel_path}.bin.{} means nothing with binned: true",
+                            bounded_error_fragment(key)
                         ));
                     }
+                    given_step = match params.get("step").filter(|step| !step.is_null()) {
+                        None => None,
+                        Some(step) => Some(
+                            step.as_f64()
+                                .filter(|step| *step > 0.0 && step.is_finite())
+                                .ok_or_else(|| {
+                                    format!("{channel_path}.bin.step must be a positive number")
+                                })?,
+                        ),
+                    };
                     None
                 }
                 Value::Bool(true) => Some(BinParams::default()),
@@ -478,6 +497,9 @@ fn collect_bins(
             channel.insert("type".into(), Value::String("quantitative".into()));
             let Some(params) = params else {
                 channel.insert("bin".into(), Value::String("binned".into()));
+                if let Some(step) = given_step {
+                    channel.insert(RANGE_KEY.into(), number(step));
+                }
                 continue;
             };
             let field = channel

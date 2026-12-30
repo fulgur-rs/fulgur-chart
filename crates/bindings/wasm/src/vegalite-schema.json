@@ -4890,6 +4890,24 @@
             }
           ]
         },
+        "countTitle": {
+          "description": "The default title of counts, \"Count of Records\" if absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fieldTitle": {
+          "description": "How the default titles name fields.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlFieldTitle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "axis": {
           "anyOf": [
             {
@@ -5455,6 +5473,15 @@
         }
       },
       "additionalProperties": false
+    },
+    "VlFieldTitle": {
+      "description": "`Mean of price`, `MEAN(price)` or `price`.",
+      "type": "string",
+      "enum": [
+        "verbal",
+        "functional",
+        "plain"
+      ]
     },
     "VlAxisConfig": {
       "description": "`config.axis` and the like: the defaults of position axes, which `encoding.<x|y>.axis`\noverrides.",
@@ -9197,6 +9224,24 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlLegendConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "countTitle": {
+          "description": "The default title of counts, \"Count of Records\" if absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fieldTitle": {
+          "description": "How the default titles name fields.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlFieldTitle"
             },
             {
               "type": "null"
@@ -20287,6 +20332,24 @@
             }
           ]
         },
+        "countTitle": {
+          "description": "The default title of counts, \"Count of Records\" if absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fieldTitle": {
+          "description": "How the default titles name fields.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlFieldTitle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "axis": {
           "anyOf": [
             {
@@ -21976,6 +22039,24 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlTickConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "countTitle": {
+          "description": "The default title of counts, \"Count of Records\" if absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fieldTitle": {
+          "description": "How the default titles name fields.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlFieldTitle"
             },
             {
               "type": "null"

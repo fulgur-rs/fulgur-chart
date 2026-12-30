@@ -437,7 +437,8 @@ in color order, so their `xOffset` / `yOffset` sort must match `color.sort`.
 `{"x": {"field": "v", "bin": true}, "y": {"aggregate": "count"}}`. Each bin is drawn from the zero
 baseline with a 1px gap (`binSpacing`), the bin axis spans the bins exactly with ticks on bin
 boundaries, and its default title is `v (binned)`. Data that is already binned uses
-`"bin": "binned"` with `x2` / `y2` on the bin end. Records without a value are left out. `anchor`
+`"bin": "binned"` with `x2` / `y2` on the bin end, or `{"binned": true, "step": 5}` for a tick at
+every bin of that size. Records without a value are left out. `anchor`
 and binning other channels (`color`, `size`, ...) are not supported yet. See the
 [histogram example](examples/specs/vegalite-histogram.json).
 
@@ -496,7 +497,9 @@ and grid line stay. The first and last labels of a continuous x axis stay inside
 An axis title is the `title` of its channel (`null` or `""` for none), or by default names the field
 as Vega-Lite does: `price`, `Mean of price`, `Count of Records`, `price (binned)`,
 `date (year-month)`, or `start, end` for a ranged channel. Layers that share an axis join their
-titles (`actual, forecast`). An independent axis of a later layer is drawn right of or above the
+titles (`actual, forecast`). `config.countTitle` replaces `Count of Records`, and
+`config.fieldTitle` changes how axes, legends and facets name fields: `"verbal"` (the default),
+`"functional"` (`MEAN(price)`), or `"plain"` (`price`). An independent axis of a later layer is drawn right of or above the
 view, with further ones outside it.
 
 `encoding.<x|y>.axis` works on every mark with position axes, in single views and inside layered or

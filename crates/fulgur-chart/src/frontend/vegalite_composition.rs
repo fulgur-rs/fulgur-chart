@@ -3384,6 +3384,7 @@ struct SharedNumericScale {
     nice: bool,
     bin_step: Option<f64>,
     bins: Option<(f64, f64)>,
+    given_step: Option<f64>,
 }
 
 /// Merge the default scale properties of the views sharing a numeric scale as Vega-Lite
@@ -3420,6 +3421,7 @@ fn shared_numeric_scale(
                     }
                     (bins, other) => bins.or(other),
                 },
+                given_step: first.given_step.or(scale.given_step),
             }),
             (first, scale) => first.or(scale),
         };
@@ -3453,6 +3455,7 @@ fn numeric_scale(
         nice: vega.nice,
         bin_step: axis.ticks.step_size,
         bins: vega.bins,
+        given_step: vega.given_step,
     })
 }
 
@@ -3480,6 +3483,7 @@ fn set_numeric_scale(
                 axis.ticks.step_size = scale.bin_step;
                 if let Some(vega) = axis.ticks.vega.as_mut() {
                     vega.bins = scale.bins;
+                    vega.given_step = scale.given_step;
                 }
                 if scale.bin_step.is_some()
                     && scale.set.curve() != crate::ir::VegaScaleCurve::Linear
@@ -3865,7 +3869,12 @@ fn expand_node(
         if let Some(encoding) = encoding {
             effective_object.insert("encoding".into(), encoding);
         }
-        let legends = LegendContext::capture(&effective, &Default::default());
+        let legends = LegendContext::capture(
+            &effective,
+            &Default::default(),
+            &color_time_keys.titles,
+            Some(color_time_keys),
+        );
         super::vegalite::detail::reject_composed_detail(&effective)?;
         super::vegalite::stroke_dash::reject_composed_line_stroke(&effective)?;
         super::vegalite::shape::reject_composed_shape(&effective)?;

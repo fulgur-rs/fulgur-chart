@@ -157,7 +157,7 @@ impl PositionAxes {
         keys: &ColorTimeKeys,
         strict: bool,
     ) -> Result<Self, String> {
-        let titles = AxisTitles::take(value, strict)?;
+        let titles = AxisTitles::take(value, keys, strict)?;
         let Some(top) = value.as_object_mut() else {
             return Ok(Self::default());
         };

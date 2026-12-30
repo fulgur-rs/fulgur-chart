@@ -44,6 +44,8 @@ struct Config {
     header: Map<String, Value>,
     /// Those of one channel, in the order of [`CHANNELS`].
     channels: [Map<String, Value>; 3],
+    /// How the default titles name the fields, of axes and legends too.
+    titles: super::field_titles::FieldTitles,
 }
 
 /// The facets of a spec between [`prepare`] and [`split`].
@@ -121,6 +123,7 @@ fn take_config(spec: &mut Value, strict: bool) -> Result<Config, String> {
     let Some(config) = spec.get_mut("config").and_then(Value::as_object_mut) else {
         return Ok(taken);
     };
+    taken.titles = super::field_titles::FieldTitles::take(config)?;
     let mut object = |key: &str| match config.remove(key) {
         None | Some(Value::Null) => Ok(Map::new()),
         Some(Value::Object(object)) => Ok(object),
@@ -174,6 +177,11 @@ fn whole_number(value: &Value) -> Option<u64> {
 }
 
 impl Prepared {
+    /// The names that the default titles of the whole spec use.
+    pub(super) fn titles(&self) -> &super::field_titles::FieldTitles {
+        &self.config.titles
+    }
+
     fn visit(
         &mut self,
         node: &mut Value,
@@ -1572,6 +1580,7 @@ struct Header {
     is_date: bool,
     format: Option<String>,
     label_expr: Option<String>,
+    titles: super::field_titles::FieldTitles,
 }
 
 impl Header {
@@ -1614,6 +1623,7 @@ impl Header {
             format,
             label_expr,
             properties,
+            titles: config.titles.clone(),
         }
     }
 
@@ -1636,27 +1646,7 @@ impl Header {
             Some(Value::Null | Value::Bool(false)) => None,
             Some(_) => return Err(format!("{place}: the title of a facet must be a string")),
             None if !self.has_default_title => None,
-            None => {
-                let field = definition
-                    .get("field")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                let given = |key: &str| {
-                    let value = definition.get(key)?;
-                    (!value.is_null() && *value != Value::Bool(false)).then_some(value)
-                };
-                Some(if given("bin").is_some() {
-                    format!("{field} (binned)")
-                } else if let Some(unit) = given("timeUnit") {
-                    let unit = unit.get("unit").unwrap_or(unit).as_str();
-                    match unit.and_then(super::timeunit::unit_title) {
-                        Some(unit) => format!("{field} ({unit})"),
-                        None => field.to_owned(),
-                    }
-                } else {
-                    field.to_owned()
-                })
-            }
+            None => self.titles.title(definition, None),
         })
     }
 

@@ -1630,6 +1630,15 @@ fn vega_ticks(
             ..empty
         };
     }
+    if let Some(step) = vega.given_step
+        && let Some(ticks) = ticks_from_start(min, max, step)
+    {
+        return NiceTicks {
+            step,
+            ticks: vega_thinned_ticks(ticks, count),
+            ..empty
+        };
+    }
     let Some((first, last, increment)) = d3_tick_spec(min, max, count) else {
         return NiceTicks {
             overflow,
@@ -1688,10 +1697,14 @@ pub(crate) fn vega_axis_tick_count(
         // All the bin boundaries.
         count = count.max((span / step).round() + 1.0);
     }
+    if let Some(step) = vega.given_step {
+        count = count.max((span / step + 0.5).floor() + 1.0);
+    }
     if let Some(step) = vega.min_step.filter(|step| *step > 0.0) {
         let steps = span / step;
         count = count.min(if steps > 0.0 { steps.floor() } else { 1.0 } + 1.0);
         while bins.is_none()
+            && vega.given_step.is_none()
             && !logarithmic
             && count > 1.0
             && span > 0.0
@@ -1778,6 +1791,16 @@ fn full_step_ticks(min: f64, max: f64, step: f64) -> Option<Vec<f64>> {
             .map(|index| ((first + index as f64) * step).clamp(min, max))
             .collect(),
     )
+}
+
+/// A tick at every `step` from `min` on.
+fn ticks_from_start(min: f64, max: f64, step: f64) -> Option<Vec<f64>> {
+    let intervals = ((max - min) / step + 1e-9).floor();
+    (step > 0.0 && (0.0..=MAX_TICK_INTERVALS as f64).contains(&intervals)).then(|| {
+        (0..=intervals as usize)
+            .map(|index| (min + index as f64 * step).min(max))
+            .collect()
+    })
 }
 
 /// nice 丸めが使えない場合のフォールバック: データ範囲を等分して目盛りを返す。

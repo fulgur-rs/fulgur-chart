@@ -451,12 +451,13 @@ impl PointAxes {
             (&mut spec.y_axis, &mut self.y),
         ] {
             match plan {
-                Some(PointAxis::Binned { bins, .. }) => {
+                Some(PointAxis::Binned { bins, derived }) => {
                     axis.begin_at_zero = false;
                     axis.min = Some(bins.extent.0);
                     axis.max = Some(bins.extent.1);
                     // Like Vega-Lite's axis.tickMinStep.
-                    axis.ticks.step_size = bins.step;
+                    // The size of bins that came with the data is not known for sure.
+                    axis.ticks.step_size = bins.step.filter(|_| *derived);
                 }
                 Some(PointAxis::Discrete(labels)) => {
                     axis.ticks.point_labels = std::mem::take(labels);

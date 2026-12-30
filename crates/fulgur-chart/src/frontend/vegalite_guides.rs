@@ -10,7 +10,9 @@
 
 use super::color_range::ColorRange;
 use super::composed_legends::{Channel, ComposedLegend, Entries, ranked};
+use super::field_titles::FieldTitles;
 use super::legend::{ExplicitLegend, LegendProperties, parse_legend};
+use super::timeunit::ColorTimeKeys;
 use crate::color::parse_color;
 use crate::ir::{
     ChartKind, ChartSpec, Color, DatasetPointStyle, LegendPos, VegaColorRamp, VegaLegend,
@@ -381,7 +383,13 @@ struct NumberChannel {
 }
 
 impl NumberChannel {
-    fn capture(channel: Channel, path: &str, definition: &Value) -> Option<Self> {
+    fn capture(
+        channel: Channel,
+        path: &str,
+        definition: &Value,
+        titles: &FieldTitles,
+        keys: Option<&ColorTimeKeys>,
+    ) -> Option<Self> {
         let set = |key: &str| definition.get(key).is_some_and(|value| !value.is_null());
         // `scale: null` takes the numbers as they are.
         let unscaled = definition.get("scale").is_some_and(Value::is_null);
@@ -403,7 +411,7 @@ impl NumberChannel {
                     .and_then(|scale| scale.get("domain")),
             ]),
             title_is_explicit: definition.get("title").is_some() || title.is_some(),
-            title: title.unwrap_or_else(|| channel_title(definition)),
+            title: title.unwrap_or_else(|| channel_title(definition, titles, keys)),
             legend,
         })
     }
@@ -482,48 +490,27 @@ fn field_of(channel: &Value) -> Option<&str> {
 
 /// Vega-Lite's title of a field definition: its own `title`, else one derived from the
 /// field and its transform. `None` stands for `null`, and an empty title stays one.
-fn channel_title(channel: &Value) -> Option<String> {
+fn channel_title(
+    channel: &Value,
+    titles: &FieldTitles,
+    keys: Option<&ColorTimeKeys>,
+) -> Option<String> {
     match channel.get("title") {
         Some(Value::String(title)) => return Some(title.clone()),
         Some(Value::Null) => return None,
         _ => {}
     }
-    let field = field_of(channel);
-    if let Some(aggregate) = channel.get("aggregate").and_then(Value::as_str) {
-        if aggregate == "count" {
-            return Some("Count of Records".to_string());
-        }
-        let mut letters = aggregate.chars();
-        let first = letters.next()?.to_uppercase();
-        return Some(format!("{first}{} of {}", letters.as_str(), field?));
-    }
-    let field = field?;
-    for (name, extreme) in [("argmax", "max"), ("argmin", "min")] {
-        let by = channel
-            .get("aggregate")
-            .and_then(|by| by.get(name)?.as_str());
-        if let Some(by) = by {
-            return Some(format!("{field} for {extreme} {by}"));
-        }
-    }
-    if channel
-        .get("bin")
-        .is_some_and(|bin| !matches!(bin, Value::Null | Value::Bool(false)))
-    {
-        return Some(format!("{field} (binned)"));
-    }
-    let unit = channel
-        .get("timeUnit")
-        .and_then(|unit| unit.as_str().or_else(|| unit.get("unit")?.as_str()));
-    match unit.and_then(super::timeunit::unit_title) {
-        Some(unit) => Some(format!("{field} ({unit})")),
-        None => Some(field.to_string()),
-    }
+    titles.title(channel.as_object()?, keys)
 }
 
 impl LegendContext {
     /// Read the legend settings of a unit spec as written.
-    pub(in crate::frontend) fn capture(value: &Value, config: &LegendProperties) -> Self {
+    pub(in crate::frontend) fn capture(
+        value: &Value,
+        config: &LegendProperties,
+        titles: &FieldTitles,
+        keys: Option<&ColorTimeKeys>,
+    ) -> Self {
         let empty = Map::new();
         let mark = value.get("mark").unwrap_or(&Value::Null);
         let name = mark
@@ -628,7 +615,8 @@ impl LegendContext {
                 })
                 .find(|channel| has_field(channel))
         };
-        let title = title_channel.and_then(|channel| channel_title(&encoding[channel]));
+        let title =
+            title_channel.and_then(|channel| channel_title(&encoding[channel], titles, keys));
 
         let titled = |channel: &str| {
             encoding
@@ -662,7 +650,7 @@ impl LegendContext {
         .into_iter()
         .filter(|(channel, ..)| symbols || *channel == Channel::Size)
         .filter_map(|(channel, name, path)| {
-            NumberChannel::capture(channel, path, encoding.get(name)?)
+            NumberChannel::capture(channel, path, encoding.get(name)?, titles, keys)
         })
         .collect();
         Self {
@@ -1166,7 +1154,7 @@ mod tests {
 
     #[test]
     fn titles_follow_the_channel_transform() {
-        let title = |channel: Value| channel_title(&channel);
+        let title = |channel: Value| channel_title(&channel, &FieldTitles::default(), None);
         assert_eq!(title(json!({"field":"a"})).as_deref(), Some("a"));
         assert_eq!(
             title(json!({"field":"a","aggregate":"mean"})).as_deref(),

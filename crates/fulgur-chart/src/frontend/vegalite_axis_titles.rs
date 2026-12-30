@@ -5,6 +5,7 @@
 //! share an axis merge their titles as Vega-Lite does (`mergeTitleComponent`).
 
 use super::axis_defaults;
+use super::timeunit::ColorTimeKeys;
 use crate::ir::{AxisSpec, ChartSpec};
 use serde_json::{Map, Value};
 
@@ -35,8 +36,12 @@ impl AxisTitles {
     /// Take the titles out of a unit spec whose aggregates are still in place, so that no
     /// mark has to handle a channel `title` itself. Only `strict` rejects titles that are
     /// not strings, except on lines over time.
-    pub(super) fn take(value: &mut Value, strict: bool) -> Result<Self, String> {
-        let titles = Self::from_unit(value, strict)?;
+    pub(super) fn take(
+        value: &mut Value,
+        keys: &ColorTimeKeys,
+        strict: bool,
+    ) -> Result<Self, String> {
+        let titles = Self::from_unit(value, keys, strict)?;
         if let Some(encoding) = value.get_mut("encoding").and_then(Value::as_object_mut) {
             for channel in ["x", "y", "x2", "y2"] {
                 if let Some(channel) = encoding.get_mut(channel).and_then(Value::as_object_mut) {
@@ -47,7 +52,7 @@ impl AxisTitles {
         Ok(titles)
     }
 
-    fn from_unit(value: &Value, strict: bool) -> Result<Self, String> {
+    fn from_unit(value: &Value, keys: &ColorTimeKeys, strict: bool) -> Result<Self, String> {
         let Some(top) = value.as_object() else {
             return Ok(Self::default());
         };
@@ -65,6 +70,7 @@ impl AxisTitles {
                 channel,
                 takes_range(top, encoding, channel).then_some(secondary),
                 continuous == Some(channel),
+                keys,
                 strict,
             )
         };
@@ -193,6 +199,7 @@ fn channel_title(
     channel: &str,
     secondary: Option<&str>,
     composite_value: bool,
+    keys: &ColorTimeKeys,
     strict: bool,
 ) -> Result<ChannelTitle, String> {
     let definition = |name: &str| encoding.get(name).and_then(Value::as_object);
@@ -228,6 +235,7 @@ fn channel_title(
         _ => {}
     }
     let main_title = own_title(main, channel, strict)?;
+    let default_title = |definition: &Map<String, Value>| keys.titles.title(definition, Some(keys));
     let main_field = default_title(main);
     if composite_value {
         // Box plots and error marks title their value axis themselves.
@@ -332,31 +340,6 @@ fn own_title(
     }
 }
 
-/// Vega-Lite's `defaultTitle` of a field definition. Bins and time units are already
-/// part of the derived field's name.
-fn default_title(definition: &Map<String, Value>) -> Option<String> {
-    let field = plain_field(definition);
-    match definition.get("aggregate") {
-        Some(Value::String(op)) if op == "count" => Some("Count of Records".to_owned()),
-        Some(Value::String(op)) => {
-            let mut letters = op.chars();
-            let first = letters.next()?.to_ascii_uppercase();
-            Some(format!("{first}{} of {}", letters.as_str(), field?))
-        }
-        Some(Value::Object(extreme)) => {
-            let (op, by) = ["argmax", "argmin"]
-                .iter()
-                .find_map(|op| Some((&op[3..], extreme.get(*op)?.as_str()?)))?;
-            Some(format!("{} for {op} {by}", field?))
-        }
-        _ => field,
-    }
-}
-
-fn plain_field(definition: &Map<String, Value>) -> Option<String> {
-    Some(definition.get("field")?.as_str()?.to_owned())
-}
-
 /// The value channel of a box plot or error mark.
 fn composite_value_channel(
     top: &Map<String, Value>,
@@ -391,8 +374,12 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn from_unit(value: &Value, strict: bool) -> Result<AxisTitles, String> {
+        AxisTitles::from_unit(value, &ColorTimeKeys::default(), strict)
+    }
+
     fn titles(encoding: Value) -> [Option<String>; 2] {
-        text(&AxisTitles::from_unit(&json!({"mark": "bar", "encoding": encoding}), true).unwrap())
+        text(&from_unit(&json!({"mark": "bar", "encoding": encoding}), true).unwrap())
     }
 
     fn text(titles: &AxisTitles) -> [Option<String>; 2] {
@@ -468,7 +455,7 @@ mod tests {
             titles(json!({"x": {"field": "c", "title": null}, "y": {"field": "a", "axis": null}})),
             [None, None]
         );
-        let error = AxisTitles::from_unit(
+        let error = from_unit(
             &json!({"mark": "bar", "encoding": {"x": {"field": "c", "title": 3}}}),
             true,
         )
@@ -481,10 +468,10 @@ mod tests {
         let titles = |title: Value| {
             let spec = json!({"mark": "bar", "encoding": {"x": {"field": "c", "title": title}}});
             assert_eq!(
-                AxisTitles::from_unit(&spec, true).is_err(),
+                from_unit(&spec, true).is_err(),
                 !spec["encoding"]["x"]["title"].is_array()
             );
-            text(&AxisTitles::from_unit(&spec, false).unwrap())[0].clone()
+            text(&from_unit(&spec, false).unwrap())[0].clone()
         };
         assert_eq!(titles(json!(["two", "lines"])), some("two\nlines"));
         assert_eq!(titles(json!(3)), some("c"));
@@ -495,7 +482,7 @@ mod tests {
     fn an_end_channel_the_mark_does_not_draw_has_no_title() {
         let x = |mark: &str, main: Value| {
             let spec = json!({"mark": mark, "encoding": {"x": main, "x2": {"field": "e"}}});
-            text(&AxisTitles::from_unit(&spec, true).unwrap())[0].clone()
+            text(&from_unit(&spec, true).unwrap())[0].clone()
         };
         assert_eq!(x("bar", json!({"field": "s"})), some("s, e"));
         assert_eq!(x("rule", json!({"field": "s"})), some("s, e"));
@@ -517,7 +504,7 @@ mod tests {
             if title {
                 y["title"] = name.into();
             }
-            AxisTitles::from_unit(&json!({"mark": "bar", "encoding": {"y": y}}), true).unwrap()
+            from_unit(&json!({"mark": "bar", "encoding": {"y": y}}), true).unwrap()
         };
         for title in [false, true] {
             let merged = (1..6).fold(AxisTitles::default(), |all, index| {
@@ -530,8 +517,7 @@ mod tests {
     #[test]
     fn layers_merge_the_titles_of_a_shared_axis() {
         let y = |channel: Value| {
-            AxisTitles::from_unit(&json!({"mark": "bar", "encoding": {"y": channel}}), true)
-                .unwrap()
+            from_unit(&json!({"mark": "bar", "encoding": {"y": channel}}), true).unwrap()
         };
         let merged = |first: Value, second: Value| text(&y(first).merge(y(second)))[1].clone();
         let a = || json!({"field": "a"});
@@ -557,7 +543,7 @@ mod tests {
     #[test]
     fn a_composite_mark_titles_its_value_axis_explicitly() {
         let unit = |mark: &str, y: Value| {
-            AxisTitles::from_unit(
+            from_unit(
                 &json!({"mark": mark, "encoding": {
                     "x": {"field": "c", "type": "nominal"}, "y": y, "y2": {"field": "e"}
                 }}),
@@ -567,7 +553,7 @@ mod tests {
         };
         let band = unit("errorband", json!({"field": "a", "type": "quantitative"}));
         assert_eq!(text(&band), [some("c"), some("a")]);
-        let line = AxisTitles::from_unit(
+        let line = from_unit(
             &json!({"mark": "line", "encoding": {
                 "x": {"field": "c", "type": "nominal"}, "y": {"field": "a", "aggregate": "mean"}
             }}),
