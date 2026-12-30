@@ -1765,7 +1765,7 @@ fn vega_time_domain(axis: &AxisSpec, min: i64, max: i64) -> (i64, i64) {
         return (min, max);
     };
     let extent = axis.ticks.vega.and_then(|vega| vega.extent);
-    let (min, max) = match scale.padding {
+    let (min, max) = match scale.padding() {
         Some(padding) => {
             let (min, max) =
                 crate::scale::vega_padded_domain(min as f64, max as f64, padding, extent);

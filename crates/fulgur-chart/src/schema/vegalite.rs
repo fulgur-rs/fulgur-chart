@@ -1808,6 +1808,14 @@ pub struct VlTimeUnitParams {
     pub utc: Option<bool>,
 }
 
+/// `encoding.<x|y>.sort` for a continuous scale.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlScaleSort {
+    Ascending,
+    Descending,
+}
+
 /// `encoding.<channel>.sort` for a discrete scale.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
@@ -1982,6 +1990,9 @@ pub struct VlPositionCountChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub title: Option<Option<VlAxisTitleText>>,
+    /// `"descending"` reverses the scale.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<VlScaleSort>,
 }
 
 /// Field-less count on a temporal line / trail `y`, which also accepts `title`.
@@ -2003,6 +2014,9 @@ pub struct VlTemporalCountChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub axis: Option<Option<Box<VlPositionAxis>>>,
+    /// `"descending"` reverses the scale.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<VlScaleSort>,
 }
 
 /// Field-less count on a temporal area `y`, which also accepts `title` and `stack`.
@@ -2026,6 +2040,9 @@ pub struct VlTemporalAreaCountChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub axis: Option<Option<Box<VlPositionAxis>>>,
+    /// `"descending"` reverses the scale.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<VlScaleSort>,
 }
 
 /// Field-less count on a categorical area `y`, which also accepts `stack`.
@@ -2054,6 +2071,9 @@ pub struct VlCategoricalAreaCountChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub title: Option<Option<VlAxisTitleText>>,
+    /// `"descending"` reverses the scale.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<VlScaleSort>,
 }
 
 /// A field channel that may carry an encoding-level aggregate.
@@ -2957,6 +2977,8 @@ macro_rules! config_with_axes {
             pub axis_y_quantitative: Option<Box<VlAxisConfig>>,
             #[serde(rename = "axisYTemporal", skip_serializing_if = "Option::is_none")]
             pub axis_y_temporal: Option<Box<VlAxisConfig>>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub scale: Option<Box<VlScaleConfig>>,
         }
     };
 }
@@ -4384,6 +4406,9 @@ pub struct VlRangedMeasureChannel {
     /// Quantitative position scale (see [`VlPositionScale`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<VlPositionScale>,
+    /// `"descending"` reverses the scale.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<VlScaleSort>,
 }
 
 /// A field-less record count on a ranged bar's value axis (`{"aggregate": "count"}`).
@@ -4417,6 +4442,9 @@ pub struct VlRangedCountChannel {
     /// Quantitative position scale (see [`VlPositionScale`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<VlPositionScale>,
+    /// `"descending"` reverses the scale.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<VlScaleSort>,
 }
 
 /// `encoding.<x|y>.bin`: `true` (Vega-Lite defaults: `maxbins` 10), `"binned"` /
@@ -4504,6 +4532,9 @@ pub struct VlBinnedAxisChannel {
     /// Scale of the channel's type (see [`VlAnyPositionScale`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<VlAnyPositionScale>,
+    /// `"descending"` reverses the scale.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<VlScaleSort>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -5625,6 +5656,9 @@ pub struct VlBarCountChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub title: Option<Option<VlAxisTitleText>>,
+    /// `"descending"` reverses the scale.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<VlScaleSort>,
 }
 
 fn deserialize_bar_stack<'de, D>(deserializer: D) -> Result<Option<VlBarStack>, D::Error>
@@ -5883,6 +5917,9 @@ pub struct VlTemporalXChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub axis: Option<Option<Box<VlPositionAxis>>>,
+    /// `"descending"` reverses the scale.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<VlScaleSort>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -5914,6 +5951,9 @@ pub struct VlTemporalYChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub axis: Option<Option<Box<VlPositionAxis>>>,
+    /// `"descending"` reverses the scale.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<VlScaleSort>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -6259,6 +6299,9 @@ pub struct VlCategoricalYChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub title: Option<Option<VlAxisTitleText>>,
+    /// `"descending"` reverses the scale.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<VlScaleSort>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -6383,6 +6426,9 @@ pub struct VlTemporalAreaYChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub axis: Option<Option<Box<VlPositionAxis>>>,
+    /// `"descending"` reverses the scale.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<VlScaleSort>,
 }
 
 // ────────────────────────────────────────────────
@@ -6482,6 +6528,9 @@ pub struct VlCategoricalAreaYChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub title: Option<Option<VlAxisTitleText>>,
+    /// `"descending"` reverses the scale.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<VlScaleSort>,
 }
 
 config_with_axes! {
@@ -6584,6 +6633,60 @@ pub struct VlUnitViewConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(extend("exclusiveMinimum" = 0))]
     pub step: Option<f64>,
+}
+
+/// `config.scale`: the defaults of position scales, which `encoding.<x|y>.scale` overrides.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VlScaleConfig {
+    /// The gap between bands of any mark, as a share of a step.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 10000.0))]
+    pub band_padding_inner: Option<f64>,
+    /// The padding around the bands, instead of half the inner one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 10000.0))]
+    pub band_padding_outer: Option<f64>,
+    /// The gap between bars, 0.1 by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 10000.0))]
+    pub bar_band_padding_inner: Option<f64>,
+    /// The gap between the bands of marks other than bars and ticks, 0 by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 10000.0))]
+    pub rect_band_padding_inner: Option<f64>,
+    /// The gap between ticks, 0.25 by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 10000.0))]
+    pub tick_band_padding_inner: Option<f64>,
+    /// The gap between the groups of an offset channel, 0.2 by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 10000.0))]
+    pub band_with_nested_offset_padding_inner: Option<f64>,
+    /// The padding around the groups of an offset channel, 0.2 by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 10000.0))]
+    pub band_with_nested_offset_padding_outer: Option<f64>,
+    /// The padding around the categories of a point scale, 0.5 by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 10000.0))]
+    pub point_padding: Option<f64>,
+    /// Pixels by which the domains of continuous scales are extended.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 10000.0))]
+    pub continuous_padding: Option<f64>,
+    /// Keep values outside the domain at its ends.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clamp: Option<bool>,
+    /// Put bands on whole pixels. Continuous scales do not support it yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub round: Option<bool>,
+    /// Let x scales run from right to left.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x_reverse: Option<bool>,
+    /// Whether scales include zero by default. Bars and areas always do.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zero: Option<bool>,
 }
 
 /// `config.axis` and the like: the defaults of position axes, which `encoding.<x|y>.axis`

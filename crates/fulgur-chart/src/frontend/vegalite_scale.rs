@@ -5,10 +5,11 @@
 //! [`merge`] and [`merge_bands`]. Other scale properties are rejected rather than silently
 //! ignored.
 
+use super::scale_config::ScaleConfig;
 use crate::ir::{
-    AxisSpec, BandKind, BandPadding, BarThickness, ChartKind, ChartSpec, TimeUnit, VegaBandOptions,
-    VegaBandSpec, VegaBase, VegaNice, VegaNumericType, VegaScaleCurve, VegaScaleSpec, VegaTimeNice,
-    XPositions,
+    AxisSpec, BandKind, BandPadding, BarThickness, ChartKind, ChartSpec, TimeUnit, VegaBandConfig,
+    VegaBandOptions, VegaBandSpec, VegaBase, VegaImplicitScale, VegaNice, VegaNumericType,
+    VegaScaleCurve, VegaScaleSpec, VegaTimeNice, XPositions,
 };
 use crate::layout::vega_composition::{category_labels, remap_categories};
 use serde_json::{Map, Value};
@@ -73,7 +74,7 @@ const IGNORED_BAND_KEYS: &[&str] = &[
 
 /// The largest `nice` tick count and `padding`.
 const MAX_NICE_COUNT: f64 = 1000.0;
-const MAX_PADDING: f64 = 10_000.0;
+pub(super) const MAX_PADDING: f64 = 10_000.0;
 /// The largest `base`, which has as many ticks between two of its powers, and the smallest,
 /// which has as many powers.
 const LOG_BASES: std::ops::RangeInclusive<f64> = 1.01..=100.0;
@@ -90,6 +91,21 @@ pub(in crate::frontend) struct PositionScales {
     stacked: Option<&'static str>,
     /// Whether the mark is a bar or a cell.
     fills_bands: bool,
+    config: ScaleConfig,
+    x_defaults: ChannelDefaults,
+    y_defaults: ChannelDefaults,
+}
+
+/// What a channel says about the scale that it has by default.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct ChannelDefaults {
+    given: bool,
+    /// Whether the scale is continuous and runs backwards.
+    descending: bool,
+    /// Whether a bar or an area stands on zero whatever `config.scale.zero` says.
+    keeps_zero: bool,
+    /// The ends of the bins that `bin` cut the data into. A part of a facet may lack some.
+    bins: Option<(f64, f64)>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -143,24 +159,35 @@ impl PositionScales {
     /// What the x and y scales set if they are discrete, to size the view by. Scales that do
     /// not parse are reported by the parser of the view.
     pub(in crate::frontend) fn bands(&self) -> [Option<VegaBandSpec>; 2] {
-        [(&self.x, "x"), (&self.y, "y")].map(|(scale, channel)| match scale {
-            Some(PositionScale::Band(band)) => Some((**band).clone()),
-            Some(PositionScale::Untyped(raw)) => parse_band_scale(raw, channel).ok(),
-            _ => None,
+        [(&self.x, "x"), (&self.y, "y")].map(|(scale, channel)| {
+            let band = match scale {
+                Some(PositionScale::Band(band)) => Some((**band).clone()),
+                Some(PositionScale::Untyped(raw)) => parse_band_scale(raw, channel).ok(),
+                _ => None,
+            };
+            configured(band, &self.config, channel)
         })
     }
 
     /// The same for the scales a unit spec still holds.
-    pub(in crate::frontend) fn bands_of(value: &Value) -> [Option<VegaBandSpec>; 2] {
+    pub(in crate::frontend) fn bands_of(
+        value: &Value,
+        config: &ScaleConfig,
+    ) -> [Option<VegaBandSpec>; 2] {
         ["x", "y"].map(|channel| {
-            let scale = value.get("encoding")?.get(channel)?.get("scale")?;
-            parse_band_scale(scale, channel).ok()
+            let encoding = value.get("encoding").and_then(|all| all.get(channel));
+            let scale = encoding.and_then(|channel| channel.get("scale"));
+            let band = scale.and_then(|scale| parse_band_scale(scale, channel).ok());
+            configured(band, config, channel)
         })
     }
 
     /// Take `encoding.x.scale` / `encoding.y.scale` out of a unit spec whose mark this
     /// module handles. Specs with other marks are left alone.
-    pub(in crate::frontend) fn take(value: &mut Value) -> Result<Self, String> {
+    pub(in crate::frontend) fn take(
+        value: &mut Value,
+        config: &ScaleConfig,
+    ) -> Result<Self, String> {
         let mut scales = Self::default();
         let Some(top) = value.as_object_mut() else {
             return Ok(scales);
@@ -168,15 +195,43 @@ impl PositionScales {
         if super::read_mark_name(top).is_none_or(|mark| OTHER_MARKS.contains(&mark)) {
             return Ok(scales);
         }
+        scales.config = *config;
         scales.stacked = stacked_from_zero(top);
+        let fills = matches!(super::read_mark_name(top), Some("bar" | "area"));
+        // The other marks can stand on dates as on categories, in this order.
+        let is_numeric = matches!(
+            super::read_mark_name(top),
+            Some("area" | "line" | "trail" | "text")
+        );
         scales.fills_bands = matches!(super::read_mark_name(top), Some("bar" | "rect"));
         let Some(Value::Object(encoding)) = top.get_mut("encoding") else {
             return Ok(scales);
         };
-        for (name, slot) in [("x", &mut scales.x), ("y", &mut scales.y)] {
+        for (name, slot, sides) in [
+            ("x", &mut scales.x, &mut scales.x_defaults),
+            ("y", &mut scales.y, &mut scales.y_defaults),
+        ] {
+            let end = encoding.get(&format!("{name}2"));
+            let ranged = end.is_some_and(|end| !end.is_null());
+            sides.bins = end
+                .and_then(Value::as_object)
+                .and_then(super::bin::derived_range)
+                .map(|(extent, _)| extent);
             let Some(channel) = encoding.get_mut(name).and_then(Value::as_object_mut) else {
                 continue;
             };
+            sides.given = true;
+            sides.keeps_zero = fills && !ranged;
+            // Vega cannot sort the domain of a continuous scale, so Vega-Lite turns it.
+            if is_continuous(channel)
+                && let Some(sort @ ("ascending" | "descending")) =
+                    channel.get("sort").and_then(Value::as_str)
+            {
+                sides.descending = sort == "descending";
+                if is_numeric || channel.contains_key("aggregate") || channel.contains_key("bin") {
+                    channel.remove("sort");
+                }
+            }
             let Some(raw) = channel.remove("scale") else {
                 continue;
             };
@@ -200,21 +255,87 @@ impl PositionScales {
         limits: &crate::guard::InputLimits,
     ) -> Result<(), String> {
         let numeric = super::axis_defaults::numeric_axes(spec);
-        for (channel, scale, numeric) in [("x", self.x, numeric.0), ("y", self.y, numeric.1)] {
-            if let Some(vega) = position_axis(spec, channel).ticks.vega.as_mut() {
+        for (channel, scale, numeric, defaults) in [
+            ("x", self.x, numeric.0, self.x_defaults),
+            ("y", self.y, numeric.1, self.y_defaults),
+        ] {
+            let axis = position_axis(spec, channel);
+            if let Some(vega) = axis.ticks.vega.as_mut() {
                 vega.from_zero = numeric && self.stacked == Some(channel);
+                // Vega has ticks at the bins only, however far a scale reaches.
+                if vega.binned && axis.ticks.step_size.is_some() && vega.bins.is_none() {
+                    if let Some((low, high)) = defaults.bins {
+                        (axis.min, axis.max) = (Some(low), Some(high));
+                    }
+                    vega.bins = axis.min.zip(axis.max);
+                }
             }
-            let Some(scale) = scale else {
+            let bands = self.config.bands(channel);
+            if !defaults.given {
+                // Without a scale, bars leave out what is between two of them.
+                if bands != VegaBandConfig::default() {
+                    let options = VegaBandOptions {
+                        default: position_axis(spec, channel).band_padding,
+                        config: VegaBandConfig {
+                            outer: None,
+                            round: None,
+                            reverse: None,
+                            ..bands
+                        },
+                        ..Default::default()
+                    };
+                    let padding = options.resolve();
+                    set_band_padding(spec, channel, padding);
+                    if let ChartKind::VegaTick(data) = &mut spec.kind {
+                        data.view_share = 1.0 - padding.inner;
+                    }
+                }
                 continue;
+            }
+            let implicit = self.config.continuous(channel, defaults.descending);
+            let continuous = numeric || is_temporal(spec, channel);
+            if continuous && self.config.rejects_round() {
+                return Err(format!(
+                    "config.scale.round is not supported yet for the continuous scale of \
+                     encoding.{channel}"
+                ));
+            }
+            let own = scale.is_some();
+            let scale = match scale {
+                Some(scale) => scale,
+                None if continuous
+                    && (implicit != Default::default() || numeric && !self.config.zero())
+                    || !continuous && bands != VegaBandConfig::default() =>
+                {
+                    PositionScale::Untyped(Value::Object(Map::new()))
+                }
+                None => continue,
             };
             if is_temporal(spec, channel) {
-                set_time_scale(position_axis(spec, channel), scale.time(channel)?)
+                let mut scale = scale.time(channel)?;
+                scale.implicit = implicit;
+                let bounded = scale.domain.is_some()
+                    || scale.domain_min.is_some()
+                    || scale.domain_max.is_some();
+                if bounded && scale.clamps() {
+                    return Err(format!(
+                        "config.scale.clamp is not supported yet for the time scale of \
+                         encoding.{channel}"
+                    ));
+                }
+                set_time_scale(position_axis(spec, channel), scale)
                     .map_err(|error| format!("encoding.{channel}.scale {error}"))?;
                 continue;
             }
             if !numeric {
-                let labels = category_labels(spec, channel).ok_or_else(|| no_scale(channel))?;
+                let Some(labels) = category_labels(spec, channel) else {
+                    if own {
+                        return Err(no_scale(channel));
+                    }
+                    continue;
+                };
                 let mut band = scale.band(channel)?;
+                band.options.config = bands;
                 if let Some(domain) = &band.domain {
                     let path = format!("encoding.{channel}.scale.domain");
                     crate::guard::validate_point_labels(&path, domain, limits)?;
@@ -229,7 +350,7 @@ impl PositionScales {
                         ChartKind::VegaRule(_) => self.fills_bands,
                         _ => false,
                     };
-                    let split = band.options.default == super::OFFSET_BAND_PADDING;
+                    let split = band.options.default == BandPadding::OFFSET;
                     if fills || split {
                         return Err(format!(
                             "encoding.{channel}.scale.type \"point\" is not supported for this mark"
@@ -241,14 +362,18 @@ impl PositionScales {
                 set_band(spec, channel, band);
                 continue;
             }
-            let scale = scale.numeric(channel)?;
+            let mut scale = scale.numeric(channel)?;
+            scale.implicit = implicit;
             let axis = position_axis(spec, channel);
             let Some(vega) = axis.ticks.vega else {
-                return Err(no_scale(channel));
+                if own {
+                    return Err(no_scale(channel));
+                }
+                continue;
             };
             let zero = scale.zero.unwrap_or(match scale.domain {
                 Some((first, last)) => first <= 0.0 && last >= 0.0,
-                None => axis.begin_at_zero,
+                None => axis.begin_at_zero && (defaults.keeps_zero || self.config.zero()),
             });
             let bounded =
                 scale.domain.is_some() || scale.domain_min.is_some() || scale.domain_max.is_some();
@@ -270,6 +395,32 @@ impl PositionScales {
         }
         super::path::follow_axis(spec);
         Ok(())
+    }
+}
+
+/// `band` with the defaults of the spec, if it has any.
+fn configured(
+    band: Option<VegaBandSpec>,
+    config: &ScaleConfig,
+    channel: &str,
+) -> Option<VegaBandSpec> {
+    let config = config.bands(channel);
+    if config == VegaBandConfig::default() {
+        return band;
+    }
+    let mut band = band.unwrap_or_default();
+    band.options.config = config;
+    Some(band)
+}
+
+/// Whether a channel has a continuous scale, by its definition.
+fn is_continuous(channel: &Map<String, Value>) -> bool {
+    match channel.get("type").and_then(Value::as_str) {
+        Some(kind) => matches!(kind, "quantitative" | "temporal"),
+        None => ["aggregate", "bin", "timeUnit"].iter().any(|key| {
+            let value = channel.get(*key);
+            value.is_some_and(|value| !matches!(value, Value::Null | Value::Bool(false)))
+        }),
     }
 }
 
@@ -422,7 +573,7 @@ pub(in crate::frontend) fn set_time_scale(
     mut scale: VegaScaleSpec,
 ) -> Result<(), String> {
     let flipped = set_bounds(axis, &scale, false)?;
-    axis.ticks.reverse = scale.reverse.unwrap_or(false) != flipped;
+    axis.ticks.reverse = scale.reverses() != flipped;
     scale.descending = flipped;
     axis.ticks.vega_scale = Some(Box::new(scale));
     Ok(())
@@ -564,6 +715,7 @@ pub(in crate::frontend) fn merge_bands(
     second: &VegaBandOptions,
 ) -> VegaBandOptions {
     VegaBandOptions {
+        config: first.config,
         default: match (first.default, second.default) {
             // A band scale without the paddings of one.
             (BandPadding::POINT, second) if second != BandPadding::POINT => BandPadding::default(),
@@ -617,6 +769,11 @@ pub(in crate::frontend) fn merge(first: &VegaScaleSpec, second: &VegaScaleSpec) 
         exponent: first.exponent.or(second.exponent),
         constant: first.constant.or(second.constant),
         clamp: first.clamp.or(second.clamp),
+        implicit: VegaImplicitScale {
+            padding: first.implicit.padding.or(second.implicit.padding),
+            clamp: first.implicit.clamp.or(second.implicit.clamp),
+            reverse: first.implicit.reverse.or(second.implicit.reverse),
+        },
     }
 }
 
@@ -666,7 +823,7 @@ pub(in crate::frontend) fn set_scale(
     let zero = !logarithmic && scale.zero.unwrap_or(zero);
     axis.begin_at_zero = zero;
     let flipped = set_bounds(axis, &scale, zero)?;
-    axis.ticks.reverse = scale.reverse.unwrap_or(false) != flipped;
+    axis.ticks.reverse = scale.reverses() != flipped;
     scale.descending = flipped;
     if let Some(vega) = axis.ticks.vega.as_mut() {
         // Vega-Lite's `domainHasZero`.
@@ -683,9 +840,9 @@ pub(in crate::frontend) fn set_scale(
             Some(VegaNice::Off) => (false, None),
             Some(VegaNice::Count(count)) => (true, Some(count)),
         };
-        vega.padding = scale.padding.unwrap_or(0.0);
+        vega.padding = scale.padding().unwrap_or(0.0);
         vega.curve = curve;
-        vega.clamp = scale.clamp == Some(true);
+        vega.clamp = scale.clamps();
     }
     axis.ticks.vega_scale = Some(Box::new(scale));
     Ok(())
@@ -1019,6 +1176,7 @@ fn parse_band_scale(raw: &Value, channel: &str) -> Result<VegaBandSpec, String> 
     Ok(VegaBandSpec {
         options: VegaBandOptions {
             default: BandPadding::default(),
+            config: VegaBandConfig::default(),
             kind,
             padding: share("padding")?,
             padding_inner: share("paddingInner")?,

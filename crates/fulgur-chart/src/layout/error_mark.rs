@@ -636,7 +636,7 @@ fn compute_frame_for_domains(
     }
     let reversed = |axis: &AxisSpec| {
         let scale = axis.ticks.vega_scale.as_deref();
-        scale.is_some_and(|scale| scale.reverse == Some(true))
+        scale.is_some_and(|scale| scale.reverses())
     };
     ErrorMarkFrame {
         range_reversed: (reversed(&spec.x_axis), reversed(&spec.y_axis)),

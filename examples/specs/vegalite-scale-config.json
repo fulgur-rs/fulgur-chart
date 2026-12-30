@@ -1,0 +1,98 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
+  "title": "Bars without gaps",
+  "data": {
+    "values": [
+      {
+        "day": "Mon",
+        "sold": 12,
+        "returned": 7
+      },
+      {
+        "day": "Tue",
+        "sold": 19,
+        "returned": 9
+      },
+      {
+        "day": "Wed",
+        "sold": 15,
+        "returned": 14
+      },
+      {
+        "day": "Thu",
+        "sold": 23,
+        "returned": 11
+      },
+      {
+        "day": "Fri",
+        "sold": 28,
+        "returned": 18
+      }
+    ]
+  },
+  "hconcat": [
+    {
+      "width": 180,
+      "height": 160,
+      "mark": {
+        "type": "bar",
+        "stroke": "white"
+      },
+      "encoding": {
+        "x": {
+          "field": "day",
+          "type": "ordinal",
+          "sort": null
+        },
+        "y": {
+          "field": "sold",
+          "type": "quantitative"
+        }
+      }
+    },
+    {
+      "width": 180,
+      "height": 160,
+      "mark": {
+        "type": "point",
+        "filled": true
+      },
+      "encoding": {
+        "x": {
+          "field": "day",
+          "type": "ordinal",
+          "sort": null
+        },
+        "y": {
+          "field": "sold",
+          "type": "quantitative"
+        }
+      }
+    },
+    {
+      "width": 180,
+      "height": 160,
+      "mark": "line",
+      "encoding": {
+        "x": {
+          "field": "returned",
+          "type": "quantitative",
+          "sort": "descending"
+        },
+        "y": {
+          "field": "sold",
+          "type": "quantitative"
+        }
+      }
+    }
+  ],
+  "config": {
+    "scale": {
+      "bandPaddingInner": 0,
+      "bandPaddingOuter": 0.2,
+      "pointPadding": 0.2,
+      "continuousPadding": 10,
+      "zero": false
+    }
+  }
+}

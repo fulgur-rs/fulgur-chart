@@ -237,7 +237,7 @@ pub(super) fn parse_tick_spec(
             continue;
         };
         if channel.kind != PositionKind::Category {
-            super::sort::check_continuous_sort(encoding, name)?;
+            super::sort::check_measure_sort(encoding, name)?;
             continue;
         }
         let order = orders.channel_categories(name, &records, Some(&channel.field));
@@ -283,8 +283,8 @@ pub(super) fn parse_tick_spec(
     let mut x_axis = make_axis(x_channel.as_ref(), grid.clone());
     let mut y_axis = make_axis(y_channel.as_ref(), grid);
     // A tick is as long as a band of the axis it runs along.
-    x_axis.band_padding = TICK_BAND_PADDING;
-    y_axis.band_padding = TICK_BAND_PADDING;
+    x_axis.band_padding = crate::ir::BandPadding::TICK;
+    y_axis.band_padding = crate::ir::BandPadding::TICK;
     let series = if field_source(color_source.as_ref()).is_some() {
         color_domain
             .iter()
@@ -314,6 +314,7 @@ pub(super) fn parse_tick_spec(
             marks,
             orient,
             spans_view,
+            view_share: 1.0 - crate::ir::BandPadding::TICK.inner,
             thickness,
         })),
         series,
@@ -917,10 +918,6 @@ fn parse_color_value(value: &Value, path: &str) -> Result<Color, String> {
 
 /// The tick lengths of Vega-Lite's default `size` scale at its default step.
 const TICK_SIZE_RANGE: (f64, f64) = (2.0, 19.0);
-
-/// Vega-Lite `config.scale.tickBandPaddingInner`, and half of it outside.
-pub(super) const TICK_BAND_PADDING: crate::ir::BandPadding =
-    crate::ir::BandPadding::new(0.25, 0.125);
 
 fn palette_color_for(palette: &[Color], index: usize) -> Color {
     palette

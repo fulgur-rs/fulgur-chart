@@ -514,6 +514,15 @@ one channel (`axisXBand`, `axisYQuantitative`, ...) each override the ones befor
 leaves out the axes. A `title` in `axis`, `axisX`, `axisY` or a side only removes the titles, even
 if it is a text, as in Vega-Lite. Only the `config` of the whole spec counts, not one inside a view.
 
+`config.scale` sets the defaults of the position scales: `bandPaddingInner` and `bandPaddingOuter`,
+`barBandPaddingInner`, `tickBandPaddingInner` and `rectBandPaddingInner` for one kind of mark,
+`bandWithNestedOffsetPaddingInner` and `bandWithNestedOffsetPaddingOuter` for groups of an offset
+channel, `pointPadding`, `continuousPadding`, `zero`, `xReverse`, `clamp`, and `round` on discrete
+scales. `clamp` also counts for the scales of sizes, opacities, and angles. The rest has no effect
+yet and is rejected in strict mode, except `invalid`.
+`sort: "descending"` on a quantitative or temporal `x` or `y` reverses the scale, except for box
+plots, error bars, and error bands, which reject it.
+
 ### Titles, padding, background, and description
 
 Every unit (single-view) mark takes a top-level `title`, `padding`, `background`, and

@@ -469,6 +469,8 @@ pub(in crate::frontend) struct ColorTimeKeys {
     /// The defaults of the position axes, which have nothing to do with time units but go
     /// to the same places.
     pub(in crate::frontend) axes: super::axis_config::AxisConfig,
+    /// The defaults of the position scales, likewise.
+    pub(in crate::frontend) scales: super::scale_config::ScaleConfig,
     /// The field each derived one comes from, and what Vega-Lite calls the derived one.
     sources: HashMap<String, (String, String)>,
     /// The budget for the tests of the conditions of the whole spec.

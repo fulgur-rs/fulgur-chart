@@ -451,9 +451,9 @@ pub(in crate::frontend) fn axis_sizing(
             continuous_without_scale,
             band: VegaBandOptions {
                 default: match mark_type(value) {
-                    _ if split => super::OFFSET_BAND_PADDING,
-                    Some("bar") => super::BAR_BAND_PADDING,
-                    Some("tick") => super::tick::TICK_BAND_PADDING,
+                    _ if split => BandPadding::OFFSET,
+                    Some("bar") => BandPadding::BAR,
+                    Some("tick") => BandPadding::TICK,
                     Some("rect" | "image" | "rule" | "boxplot" | "errorbar") => {
                         BandPadding::default()
                     }
@@ -723,7 +723,7 @@ mod tests {
     use serde_json::json;
 
     fn size(value: Value) -> (f64, f64) {
-        let bands = PositionScales::bands_of(&value);
+        let bands = PositionScales::bands_of(&value, &Default::default());
         let size = view_size(&value, &bands, ViewDefaults::default(), true).unwrap();
         (size.width, size.height)
     }
