@@ -1811,6 +1811,7 @@ fn parse_resolved_node(
                 .cloned()
                 .unwrap_or_default();
             super::vegalite::view_size::write_view_size(&mut effective, view);
+            let draws_part = unit.whole_rows.is_some();
             let overrides = VegaUnitScaleOverrides {
                 color_range: scales
                     .color_ranges
@@ -1842,7 +1843,7 @@ fn parse_resolved_node(
             unit.position_axes
                 .apply(&mut spec)
                 .map_err(|error| prefix_path(&unit.path, error))?;
-            let color_entries = super::vegalite::guides::color_entries(&spec);
+            let mut color_entries = super::vegalite::guides::color_entries(&spec);
             let explicit = unit.color_legend.explicit(&unit.legends);
             let legend_properties = super::vegalite::legend::apply_color_legend(
                 &mut spec,
@@ -1858,6 +1859,12 @@ fn parse_resolved_node(
                 }
                 _ => None,
             };
+            if let Some(domain) = color_domain.filter(|_| draws_part) {
+                // Bars side by side have the groups of other parts, which a color scale of
+                // the part alone does not know.
+                let own: HashSet<&str> = domain.iter().map(String::as_str).collect();
+                color_entries.retain(|(name, _)| own.contains(name.as_str()));
+            }
             let leaf_legends = super::vegalite::guides::take_composed_legends(
                 &mut spec,
                 &unit.legends,
@@ -3705,7 +3712,7 @@ fn expand_node(
             });
             let whole = whole.transpose()?;
             if let Some(whole) = &whole {
-                share_whole_rows(whole, &mut expanded_children);
+                share_whole_rows(whole, &mut expanded_children, true);
             }
             Ok::<_, String>(ExpandedFacet { facet, whole })
         })
@@ -3731,9 +3738,39 @@ fn expand_node(
     }
 }
 
+/// Whether Vega-Lite stacks the areas of a facet before it divides the data, and so fills them
+/// up at the x values of all parts. It does so for a view whose tables it can keep outside of
+/// the parts (`is_only`), which another mark or another table for the order of a scale prevents.
+fn stacks_before_facet(spec: &Value, is_only: bool) -> bool {
+    let mark = spec.get("mark");
+    let overlays = |key: &str| {
+        let overlay = mark.and_then(|mark| mark.get(key));
+        overlay.is_some_and(|overlay| !matches!(overlay, Value::Null | Value::Bool(false)))
+    };
+    let encoding = spec.get("encoding").and_then(Value::as_object);
+    let channel = |name: &str| encoding.and_then(|all| all.get(name));
+    let keeps_table = |name: &str| {
+        let sort = channel(name).and_then(|definition| definition.get("sort"));
+        sort.is_none_or(|sort| sort.is_null() || sort == "ascending")
+    };
+    let kind = channel("x").and_then(|x| x.get("type")?.as_str());
+    let is_continuous = matches!(kind, Some("temporal" | "quantitative"));
+    is_only
+        && !overlays("line")
+        && !overlays("point")
+        && !encoding.is_some_and(super::vegalite::y_stack_disabled)
+        && (is_continuous || keeps_table("x"))
+        && keeps_table("color")
+}
+
 /// Give the rows of the `whole` view to the parts of a facet that draw by them: bars side by
-/// side, whose offset scale all parts share, and stacked areas.
-fn share_whole_rows(whole: &ExpandedCompositionNode, parts: &mut [ExpandedCompositionNode]) {
+/// side, whose offset scale all parts share, and stacked areas. `is_only` tells whether no
+/// other view is in a layer with this one.
+fn share_whole_rows(
+    whole: &ExpandedCompositionNode,
+    parts: &mut [ExpandedCompositionNode],
+    is_only: bool,
+) {
     let layers = match whole {
         ExpandedCompositionNode::Unit(unit) => {
             let spec = &unit.effective_spec;
@@ -3743,7 +3780,7 @@ fn share_whole_rows(whole: &ExpandedCompositionNode, parts: &mut [ExpandedCompos
             };
             let needs_rows = match spec.as_object().and_then(super::vegalite::read_mark_name) {
                 Some("bar") => encodes("xOffset") || encodes("yOffset"),
-                Some("area") => encodes("color"),
+                Some("area") => stacks_before_facet(spec, is_only),
                 _ => false,
             };
             let rows = spec.get("data").and_then(|data| data.get("values"));
@@ -3761,12 +3798,13 @@ fn share_whole_rows(whole: &ExpandedCompositionNode, parts: &mut [ExpandedCompos
         ExpandedCompositionNode::Layer(layers) => &layers.children,
         ExpandedCompositionNode::Concat(_) => return,
     };
+    let is_only = is_only && layers.len() == 1;
     for (index, layer) in layers.iter().enumerate() {
         for part in &mut *parts {
             if let ExpandedCompositionNode::Layer(part) = part
                 && let Some(part) = part.children.get_mut(index)
             {
-                share_whole_rows(layer, std::slice::from_mut(part));
+                share_whole_rows(layer, std::slice::from_mut(part), is_only);
             }
         }
     }

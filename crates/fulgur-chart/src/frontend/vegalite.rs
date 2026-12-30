@@ -1013,8 +1013,8 @@ fn parse_unit_after_aggregate(
             },
             trail_size_field.as_deref(),
             is_trail,
-            matches!(kind, ChartKind::Line { stacked: true, .. }),
-            whole_rows.filter(|_| matches!(kind, ChartKind::Line { stacked: true, .. })),
+            matches!(kind, ChartKind::Line { stacked: true, .. }) || whole_rows.is_some(),
+            whole_rows,
             limits,
             &orders,
             scale_overrides.color_categories.as_deref(),
@@ -2608,7 +2608,7 @@ fn normalize_stacked_values(series: &mut [Series], category_count: usize) {
     }
 }
 
-fn y_stack_disabled(encoding: &Map<String, Value>) -> bool {
+pub(super) fn y_stack_disabled(encoding: &Map<String, Value>) -> bool {
     encoding
         .get("y")
         .and_then(Value::as_object)
@@ -2963,7 +2963,7 @@ fn category_rows<'a>(
     whole_rows: Option<&'a [Map<String, Value>]>,
 ) -> &'a [Map<String, Value>] {
     match kind {
-        ChartKind::Line { stacked: true, .. } => whole_rows.unwrap_or(records),
+        ChartKind::Line { .. } => whole_rows.unwrap_or(records),
         _ => records,
     }
 }
@@ -3072,7 +3072,10 @@ fn build_categorical(
     let mut series = Vec::with_capacity(group_names.len());
     let mut size_values = Vec::new();
     // Vega-Lite imputes a zero where a stacked area has no record.
-    let fill_absent = matches!(kind, ChartKind::Line { stacked: true, .. });
+    let fill_absent = match kind {
+        ChartKind::Line { stacked, .. } => *stacked || whole_rows.is_some(),
+        _ => false,
+    };
     let absent_bar = if absent_bars_are_zero { 0.0 } else { f64::NAN };
 
     for (series_index, group) in group_names.iter().enumerate() {

@@ -338,6 +338,184 @@ fn stacked_areas_drop_to_zero_where_only_other_parts_have_records() {
     }
 }
 
+/// Areas over months in the parts `a` (1 and 4) and `b` (2), and whether they are zero in the
+/// months of the other part.
+fn fills_months_of_other_parts(spec: Value) -> bool {
+    let row =
+        |part: &str, month: u32, value: u32| json!({"p": part, "m": month, "c": "s", "v": value});
+    let mut spec = spec;
+    spec["data"] = json!({"values": [row("a", 1, 5), row("a", 4, 7), row("b", 2, 3)]});
+    let area = |node: &Node| match node {
+        Node::Unit(leaf) => leaf.spec.series[0].values.clone(),
+        Node::Layer(layer) => match &layer.children[0] {
+            Node::Unit(leaf) => leaf.spec.series[0].values.clone(),
+            _ => panic!("a unit is expected"),
+        },
+        _ => panic!("a view is expected"),
+    };
+    let parts: Vec<Vec<f64>> = grid(&spec).children.iter().map(area).collect();
+    parts[0].len() == 3
+}
+
+#[test]
+fn only_areas_stacked_before_the_division_fill_months_of_other_parts() {
+    let area = |mark: Value, x: Value, color: Option<Value>| {
+        let mut encoding = json!({
+            "x": with(json!({"field": "m", "type": "ordinal"}), x),
+            "y": {"field": "v", "type": "quantitative"},
+        });
+        if let Some(color) = color {
+            encoding["color"] = with(nominal("c"), color);
+        }
+        json!({"mark": mark, "encoding": encoding})
+    };
+    let plain = || area(json!("area"), json!({}), Some(json!({})));
+    let unit = |view: Value| {
+        let mut view = view;
+        view["encoding"]["column"] = nominal("p");
+        fills_months_of_other_parts(view)
+    };
+    let colored = Some(json!({}));
+    assert!(unit(plain()));
+    assert!(unit(area(json!("area"), json!({}), None)));
+    assert!(unit(area(
+        json!("area"),
+        json!({"sort": "ascending"}),
+        colored.clone()
+    )));
+    for (mark, x, color) in [
+        (json!({"type": "area", "line": true}), json!({}), json!({})),
+        (json!({"type": "area", "point": true}), json!({}), json!({})),
+        (json!("area"), json!({"sort": "descending"}), json!({})),
+        (json!("area"), json!({"sort": [4, 2, 1]}), json!({})),
+        (json!("area"), json!({}), json!({"sort": "descending"})),
+    ] {
+        let view = area(mark, x, Some(color));
+        assert!(!unit(view.clone()), "{view}");
+    }
+    let mut unstacked = plain();
+    unstacked["encoding"]["y"]["stack"] = Value::Null;
+    assert!(!unit(unstacked));
+
+    let layered = |layers: Value| {
+        fills_months_of_other_parts(
+            json!({"facet": {"column": nominal("p")}, "spec": {"layer": layers}}),
+        )
+    };
+    assert!(layered(json!([plain()])));
+    let points = with(plain(), json!({"mark": "point"}));
+    assert!(!layered(json!([plain(), points])));
+}
+
+#[test]
+fn a_layer_reads_the_other_groups_of_its_part_only() {
+    let q = |field: &str| json!({"field": field, "type": "quantitative"});
+    let rows: Vec<Value> = (0..20)
+        .map(|v| json!({"p": if v < 10 { "a" } else { "b" }, "v": v}))
+        .collect();
+    let spec = json!({
+        "data": {"values": rows},
+        "facet": {"column": nominal("p")},
+        "spec": {"layer": [
+            {"transform": [{"density": "v"}], "mark": "point",
+                "encoding": {"x": q("value"), "y": q("density")}},
+            {"mark": "tick", "encoding": {"x": q("v")}},
+        ]},
+    });
+    let extents: Vec<(f64, f64)> = grid(&spec)
+        .children
+        .iter()
+        .map(|node| match node {
+            Node::Layer(layer) => match &layer.children[0] {
+                Node::Unit(leaf) => {
+                    let points = &leaf.spec.series[0].points;
+                    (points[0].x, points[points.len() - 1].x)
+                }
+                _ => panic!("a unit is expected"),
+            },
+            _ => panic!("a layer is expected"),
+        })
+        .collect();
+    assert_eq!(extents, [(0.0, 9.0), (10.0, 19.0)]);
+}
+
+/// The fills of the bars of a drawing, from left to right.
+fn bar_colors(spec: &Value) -> Vec<(u8, u8, u8)> {
+    fn walk(items: &[Prim], dx: f64, out: &mut Vec<(f64, (u8, u8, u8))>) {
+        for item in items {
+            match item {
+                Prim::Rect { x, fill, .. } if (fill.r, fill.g, fill.b) != (255, 255, 255) => {
+                    out.push((x + dx, (fill.r, fill.g, fill.b)));
+                }
+                Prim::Group {
+                    translate_x,
+                    children,
+                    ..
+                } => walk(children, dx + translate_x, out),
+                Prim::StrokeStyle { children, .. } => walk(children, dx, out),
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&scene(spec).items, 0.0, &mut out);
+    out.sort_by(|a, b| a.0.total_cmp(&b.0));
+    out.into_iter().map(|(_, color)| color).collect()
+}
+
+#[test]
+fn conditional_colors_stay_on_their_bars_in_a_shared_domain() {
+    const RED: (u8, u8, u8) = (255, 0, 0);
+    const BLUE: (u8, u8, u8) = (0, 0, 255);
+    let row = |part: &str, name: &str, v: u32| json!({"p": part, "n": name, "v": v});
+    // `a` has no B, `b` has no A.
+    let rows = [
+        row("a", "A", 1),
+        row("a", "C", 9),
+        row("b", "B", 9),
+        row("b", "C", 1),
+    ];
+    let bars = json!({"mark": "bar", "encoding": {
+        "x": nominal("n"), "y": {"field": "v", "type": "quantitative"},
+        "color": {"condition": {"test": "datum.v > 5", "value": "red"}, "value": "blue"},
+    }});
+    let facet = json!({"data": {"values": rows}, "facet": {"column": nominal("p")}, "spec": bars});
+    assert_eq!(bar_colors(&facet), [BLUE, RED, RED, BLUE]);
+
+    let views: Vec<Value> = rows
+        .chunks(2)
+        .map(|rows| with(bars.clone(), json!({"data": {"values": rows}})))
+        .collect();
+    let concat = json!({"hconcat": views, "resolve": {"scale": {"x": "shared"}}});
+    assert_eq!(bar_colors(&concat), [BLUE, RED, RED, BLUE]);
+}
+
+#[test]
+fn an_independent_color_scale_has_the_groups_of_its_part() {
+    let mut spec = facets(json!({"column": nominal("h")}));
+    spec["spec"] = json!({"mark": "bar", "encoding": {
+        "x": nominal("h"), "y": {"field": "v", "type": "quantitative"},
+        "xOffset": nominal("g"), "color": nominal("g"),
+    }});
+    // `x` has `a` and `b`, `y` has `b` and `c`; shared, the legend has all three once.
+    let labels = |spec: &Value| {
+        let mut labels: Vec<String> = texts(&scene(spec))
+            .into_iter()
+            .map(|(text, ..)| text)
+            .filter(|text| ["a", "b", "c"].contains(&text.as_str()))
+            .collect();
+        labels.sort();
+        labels
+    };
+    assert_eq!(labels(&spec), ["a", "b", "c"]);
+    spec["resolve"] = json!({"scale": {"color": "independent"}});
+    assert_eq!(labels(&spec), ["a", "b", "b", "c"]);
+    // Each scale starts with the first color.
+    let colors = bar_colors(&spec);
+    assert_eq!(colors[0], colors[2]);
+    assert_eq!(colors[1], colors[3]);
+}
+
 // --- The drawing ---------------------------------------------------------------------------
 
 fn assert_texts(spec: &Value, size: (f64, f64), expected: &[(&str, f64, f64)]) {
@@ -618,6 +796,21 @@ fn unknown_members_are_errors_in_strict_mode() {
             with(facets(nominal("g")), json!({"width": 100})),
             "unknown key: width",
         ),
+        (
+            with(
+                facets(nominal("g")),
+                json!({"config": {"facet": {"title": null}}}),
+            ),
+            "unknown key: config.facet.title",
+        ),
+        (
+            {
+                let mut unit = with(view(), json!({"data": data(), "columns": 2}));
+                unit["encoding"]["column"] = nominal("g");
+                unit
+            },
+            "unknown key: columns",
+        ),
     ] {
         assert_eq!(strict(spec), expected);
     }
@@ -630,6 +823,7 @@ fn values_of_other_types_are_errors_in_strict_mode() {
         json!({"header": {"labelExpr": 7}}),
         json!({"header": {"labelLineHeight": "x"}}),
         json!({"header": {"title": ["one", "two"]}}),
+        json!({"title": ["one", "two"]}),
         json!({"type": "bogus"}),
         json!({"sort": {"field": "v", "by": 1}}),
     ] {
@@ -675,17 +869,25 @@ fn facets_stay_within_the_view_and_copy_limits() {
     assert!(vegalite::parse_value_with_limits(spec, true, &limits).is_err());
 
     // The views of all facets count, before their data is copied.
-    let values: Vec<Value> = (0..3_000)
+    let values: Vec<Value> = (0..1_000)
         .map(|v| json!({"g": (v % 3).to_string(), "v": v, "w": v}))
         .collect();
     let mut one = facets(json!({"column": nominal("g")}));
     one.as_object_mut().unwrap().remove("data");
-    let many = json!({"data": {"values": values}, "concat": vec![one; 1_000]});
+    let many = json!({"data": {"values": values}, "concat": vec![one.clone(); 1_000]});
     assert!(
         vegalite::parse_value(many, false)
             .unwrap_err()
             .contains("beside the 255 of other facets")
     );
+
+    // Every facet keeps the whole data beside its parts.
+    let wide: Vec<Value> = (0..3_000)
+        .map(|v| json!({"g": "x", "v": v, "w": v}))
+        .collect();
+    let many = json!({"data": {"values": wide}, "concat": vec![one; 200]});
+    let error_of = |spec| vegalite::parse_value(spec, false).unwrap_err();
+    assert!(error_of(many).contains("the facets hold more than 1000000 values of data"));
 
     // The data of a layer is copied for each view.
     let mut own = view();

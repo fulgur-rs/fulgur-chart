@@ -24,6 +24,8 @@ const OWN_DATA: &str = "own";
 const CHANNELS: [&str; 3] = ["row", "column", "facet"];
 /// The members of a facet channel that place the grid.
 const LAYOUT_KEYS: [&str; 4] = ["align", "center", "spacing", "columns"];
+/// Records of the views with the whole data that all facets but the first keep, as JSON values.
+const MAX_WHOLE_VALUES: usize = 1_000_000;
 const DEFINITION_KEYS: [&str; 7] = [
     "field", "type", "bin", "timeUnit", "title", "sort", "header",
 ];
@@ -121,7 +123,7 @@ fn take_config(spec: &mut Value, strict: bool) -> Result<Config, String> {
     let facet = object("facet")?;
     for (key, value) in facet {
         match key.as_str() {
-            _ if value.is_null() => {}
+            "spacing" | "columns" if value.is_null() => {}
             "spacing" if value.is_number() => taken.spacing = Some(value),
             "columns" if whole_number(&value).is_some() => {
                 taken.columns = whole_number(&value).map(Value::from);
@@ -285,6 +287,9 @@ impl Prepared {
             return Ok(());
         }
         let encoding_place = join_path(path, "encoding");
+        if strict && object.contains_key("columns") {
+            return Err(format!("unknown key: {}", join_path(path, "columns")));
+        }
         if channels.contains_key("row") || channels.contains_key("column") {
             // Vega-Lite drops `facet` beside the other two.
             channels.remove("facet");
@@ -512,6 +517,7 @@ fn group_transforms(
         }
         let place = format!("{place}.transform[{index}]");
         let aggregates = step.contains_key("aggregate");
+        let mut parts = Vec::new();
         let groups = step
             .entry("groupby")
             .or_insert_with(|| Value::Array(Vec::new()));
@@ -535,8 +541,13 @@ fn group_transforms(
             }
             let field = definition.get("field").cloned().unwrap_or_default();
             if !groups.contains(&field) {
-                groups.push(field);
+                groups.push(field.clone());
             }
+            parts.push(field);
+        }
+        if divides_in_layer {
+            // These read the other groups, too, but only those of their part.
+            step.insert(super::transform::PARTS.to_owned(), Value::Array(parts));
         }
     }
     let layers = view.get_mut("layer").and_then(Value::as_array_mut);
@@ -576,6 +587,12 @@ fn check_definition(definition: &Value, place: &str, strict: bool) -> Result<(),
             check_header(header, &format!("{place}.header"))?;
         }
         check_types::<crate::schema::vegalite::VlFacetDefinition>(definition, place)?;
+    }
+    if strict
+        && let Some(title) = definition.get("title")
+        && !matches!(title, Value::Null | Value::String(_))
+    {
+        return Err(format!("{place}.title must be a string or null"));
     }
     match definition.get("header") {
         None | Some(Value::Null | Value::Object(_)) => Ok(()),
@@ -657,6 +674,7 @@ pub(super) fn split(
             limits,
             meter: Meter::new(),
             copied: 0,
+            wholes: 0,
             cells: 0,
             facets: &mut facets,
         };
@@ -670,6 +688,8 @@ struct Division<'a> {
     limits: &'a InputLimits,
     meter: Meter,
     copied: usize,
+    /// The values of the views with the whole data so far.
+    wholes: usize,
     /// The views of all facets so far, with the empty ones.
     cells: usize,
     facets: &'a mut Facets,
@@ -880,6 +900,15 @@ impl Division<'_> {
 
         self.cells += cells;
 
+        // The first facet costs no more than its data does.
+        let size = count_values(&view);
+        if self.wholes > 0 && self.wholes.saturating_add(size) > MAX_WHOLE_VALUES {
+            return Err(format!(
+                "{} the facets hold more than {MAX_WHOLE_VALUES} values of data",
+                place_or_root(place)
+            ));
+        }
+        self.wholes = self.wholes.saturating_add(size);
         let whole = view.clone();
         // Take the tables out, so that the copies of the view are small.
         let mut taken = Vec::with_capacity(tables.len());

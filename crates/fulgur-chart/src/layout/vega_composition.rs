@@ -742,6 +742,21 @@ fn remap_path_rows(series: &mut crate::ir::Series, positions: &[Option<usize>]) 
     }
 }
 
+/// Move the colors of single categories (`positions[old] = new`). One color is for all of them.
+fn remap_colors(colors: &mut Vec<crate::ir::Color>, positions: &[Option<usize>], count: usize) {
+    if colors.len() < 2 {
+        return;
+    }
+    // Nothing is drawn where only other views have a category.
+    let mut moved = vec![colors[0]; count];
+    for (index, position) in positions.iter().enumerate() {
+        if let Some(position) = position {
+            moved[*position] = colors[index % colors.len()];
+        }
+    }
+    *colors = moved;
+}
+
 fn remap_categories(spec: &mut ChartSpec, channel: &str, domain: &[String]) {
     if remap_point_scale(spec, channel, domain) {
         return;
@@ -863,6 +878,9 @@ fn remap_categories(spec: &mut ChartSpec, channel: &str, domain: &[String]) {
                 }
             }
             series.values = values;
+            // Bars with looks of their own keep them at their new places.
+            remap_colors(&mut series.fill, &positions, domain.len());
+            remap_colors(&mut series.stroke, &positions, domain.len());
             if let Some(widths) = trail_widths {
                 series.trail_widths = Some(Box::new(widths));
             }
