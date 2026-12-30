@@ -808,9 +808,16 @@ impl ChannelAxis {
             (Some(first), Some(second)) => Some(first && second),
             (first, second) => first.or(second),
         };
-        // The one of the whole spec, for the type of the first layer that has one.
+        // The fields of the other layers come after those of the first one, and before the
+        // whole spec.
         if self.values.is_empty() {
             self.values = other.values;
+        } else {
+            for values in other.values {
+                if !self.values.iter().any(|known| Arc::ptr_eq(known, &values)) {
+                    self.values.insert(self.values.len() - 1, values);
+                }
+            }
         }
         if self.own_values.is_empty() {
             self.own_values = other.own_values;

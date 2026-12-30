@@ -330,3 +330,20 @@ fn categories_of_another_field_do_not_change_the_type() {
         assert!(svg.contains(&format!(">{label}</text>")), "{label}: {svg}");
     }
 }
+
+#[test]
+fn layers_with_other_fields_keep_the_type_of_categories() {
+    let layer = |field: &str| {
+        format!(
+            r#"{{"mark":"point","encoding":{{"x":{{"field":"{field}","type":"ordinal","axis":{{"labelExpr":"'x'+(datum.value+1)"}}}}}}}}"#
+        )
+    };
+    let svg = drawn(&format!(
+        r#"{{"data":{{"values":[{{"a":1,"b":2,"s":"2"}},{{"a":1,"b":3,"s":"3"}}]}},"encoding":{{"y":{{"field":"s","type":"nominal"}}}},"layer":[{},{}]}}"#,
+        layer("a"),
+        layer("b")
+    ));
+    for label in ["x2", "x3", "x4"] {
+        assert!(svg.contains(&format!(">{label}</text>")), "{label}: {svg}");
+    }
+}
