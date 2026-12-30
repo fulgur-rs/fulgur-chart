@@ -2037,6 +2037,9 @@ pub struct VegaTicks {
     pub binned: bool,
     /// The first and last bin boundary, outside which the axis has no ticks.
     pub bins: Option<(f64, f64)>,
+    /// The step of bins that start where the domain does, and have a tick each
+    /// (`bin: {"binned": true, "step": 5}`).
+    pub given_step: Option<f64>,
     /// Vega-Lite `axis.tickCount`, in place of the count that the side asks for.
     pub count: Option<f64>,
     /// The ticks of a time axis stand at every `step`th of these units (`axis.tickCount`).

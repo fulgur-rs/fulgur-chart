@@ -1601,19 +1601,24 @@ fn vega_ticks(
     if count <= 0.0 {
         return empty;
     }
+    // Vega finds no bins in a domain that runs downwards.
+    let runs_down = || {
+        let scale = options.vega_scale.as_deref();
+        scale.is_some_and(|scale| {
+            let Some((mut from, mut to)) = scale.domain else {
+                return false;
+            };
+            if scale.zero == Some(true) {
+                (from, to) = (from.min(0.0), to.max(0.0));
+            }
+            scale.domain_min.unwrap_or(from) > scale.domain_max.unwrap_or(to)
+        })
+    };
     let bin_ticks = |step: f64| {
         let mut ticks = full_step_ticks(min, max, step)?;
         if let Some((first, last)) = vega.bins {
-            // Vega finds no bins in a domain that runs downwards.
-            if let Some(scale) = options.vega_scale.as_deref()
-                && let Some((mut from, mut to)) = scale.domain
-            {
-                if scale.zero == Some(true) {
-                    (from, to) = (from.min(0.0), to.max(0.0));
-                }
-                if scale.domain_min.unwrap_or(from) > scale.domain_max.unwrap_or(to) {
-                    return Some(Vec::new());
-                }
+            if runs_down() {
+                return Some(Vec::new());
             }
             let slack = step * 1e-9;
             ticks.retain(|tick| (first - slack..=last + slack).contains(tick));
@@ -1624,6 +1629,18 @@ fn vega_ticks(
     if let Some(step) = bins.filter(|step| step.is_finite() && *step > 0.0)
         && let Some(ticks) = bin_ticks(step)
     {
+        return NiceTicks {
+            step,
+            ticks: vega_thinned_ticks(ticks, count),
+            ..empty
+        };
+    }
+    if let Some(step) = vega.given_step
+        && let Some(mut ticks) = ticks_from_start(min, max, step)
+    {
+        if runs_down() {
+            ticks.clear();
+        }
         return NiceTicks {
             step,
             ticks: vega_thinned_ticks(ticks, count),
@@ -1688,10 +1705,14 @@ pub(crate) fn vega_axis_tick_count(
         // All the bin boundaries.
         count = count.max((span / step).round() + 1.0);
     }
+    if let Some(step) = vega.given_step {
+        count = count.max((span / step + 0.5).floor() + 1.0);
+    }
     if let Some(step) = vega.min_step.filter(|step| *step > 0.0) {
         let steps = span / step;
         count = count.min(if steps > 0.0 { steps.floor() } else { 1.0 } + 1.0);
         while bins.is_none()
+            && vega.given_step.is_none()
             && !logarithmic
             && count > 1.0
             && span > 0.0
@@ -1700,7 +1721,9 @@ pub(crate) fn vega_axis_tick_count(
             count -= 1.0;
         }
     }
-    count.min(MAX_TICK_INTERVALS as f64)
+    // As many bins have one tick more.
+    let is_given = usize::from(vega.given_step.is_some());
+    count.min((MAX_TICK_INTERVALS + is_given) as f64)
 }
 
 /// `tickCount` of vega-scale for a time scale.
@@ -1776,6 +1799,23 @@ fn full_step_ticks(min: f64, max: f64, step: f64) -> Option<Vec<f64>> {
     Some(
         (0..=intervals as usize)
             .map(|index| ((first + index as f64) * step).clamp(min, max))
+            .collect(),
+    )
+}
+
+/// A tick at every `step` from `min` on, like the bins that Vega makes of a step: rounding
+/// can put the last one outside of the domain. Beyond the limit only every second, third, ...
+/// bin has one.
+fn ticks_from_start(min: f64, max: f64, step: f64) -> Option<Vec<f64>> {
+    let intervals = ((max - min) / step - 0.5).ceil();
+    if !(step > 0.0 && intervals.is_finite() && intervals >= 0.0) {
+        return None;
+    }
+    let every = (intervals / MAX_TICK_INTERVALS as f64).ceil().max(1.0);
+    Some(
+        (0..=(intervals / every).floor() as usize)
+            .map(|index| min + index as f64 * every * step)
+            .filter(|tick| *tick <= max)
             .collect(),
     )
 }

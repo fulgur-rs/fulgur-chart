@@ -66,6 +66,8 @@ mod expr_date;
 mod expr_functions;
 #[path = "vegalite_facet.rs"]
 pub(super) mod facet;
+#[path = "vegalite_field_titles.rs"]
+pub(super) mod field_titles;
 #[path = "vegalite_fields.rs"]
 pub(super) mod fields;
 #[path = "vegalite_grid.rs"]
@@ -234,7 +236,7 @@ fn parse_prepared_value(
     let scale_config = scale_config::ScaleConfig::take(&mut value, strict)?;
     // config.view sizes are for views without a width or height (vegalite_view_size.rs).
     let view_defaults = view_size::take_view_defaults(&mut value, strict)?;
-    let mut legends = guides::LegendContext::capture(&value, &legend_config);
+    let mut legends = guides::LegendContext::capture(&value, &legend_config, facets.titles(), None);
     // encoding.<x|y>.bin becomes a pre-binned channel pair (vegalite_bin.rs).
     bin::apply_bins(&mut value, limits)?;
     // The time-unit rewrite would turn the field into display labels, which the dash and
@@ -244,6 +246,7 @@ fn parse_prepared_value(
     let mut color_time_keys = timeunit::apply_time_units(&mut value, limits)?;
     color_time_keys.axes = axis_config;
     color_time_keys.scales = scale_config;
+    color_time_keys.titles = facets.titles().clone();
     color_time_keys.categories = axis::category_values(&value, &color_time_keys);
     color_time_keys.facets = facet::split(&mut value, facets, limits)?;
     legends.reread_color_domain(&value);
@@ -4458,6 +4461,13 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
                     )
                 {
                     channel_allowed.push("sort");
+                }
+                // Points stand at the starts of bins without an end (vegalite_scale.rs).
+                if matches!(*channel, "x" | "y")
+                    && matches!(read_mark_name(top), Some("point" | "circle" | "square"))
+                    && ch.get("bin").is_some_and(|bin| bin == "binned")
+                {
+                    channel_allowed.push("bin");
                 }
                 check_object(ch, &channel_allowed, &format!("encoding.{channel}"))?;
             }

@@ -157,7 +157,12 @@ pub(super) fn parse_polar_layer(
         }
     }
     let unit = Value::Object(unit);
-    let legends = super::guides::LegendContext::capture(&unit, legend_config);
+    let legends = super::guides::LegendContext::capture(
+        &unit,
+        legend_config,
+        &color_time_keys.titles,
+        Some(color_time_keys),
+    );
     let mut spec = super::parse_preprocessed_unit(
         unit,
         strict,

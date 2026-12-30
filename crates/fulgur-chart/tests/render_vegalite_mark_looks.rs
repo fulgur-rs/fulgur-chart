@@ -306,7 +306,10 @@ fn every_mark_takes_the_color_of_a_constant() {
         ("rule", json!({"x": y()})),
         ("text", json!({"x": y(), "text": x()})),
         ("arc", json!({"theta": y()})),
-        ("rect", json!({"x": x(), "y": {"field": "c", "type": "nominal"}})),
+        (
+            "rect",
+            json!({"x": x(), "y": {"field": "c", "type": "nominal"}}),
+        ),
         ("boxplot", json!({"y": y()})),
         ("errorbar", json!({"y": y()})),
     ] {
