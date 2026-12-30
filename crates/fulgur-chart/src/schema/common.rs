@@ -847,10 +847,12 @@ pub struct ScaleTicksOptions {
     /// label band, edge padding). Default: every label.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sample_size: Option<u32>,
-    /// Draw the tick labels of a vertical axis inside the chart area (default false).
+    /// Draw the tick labels inside the chart area, past the axis line (default false);
+    /// they then take no room beside the plot.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mirror: Option<bool>,
-    /// How the tick labels of a vertical axis line up across their band (default `near`).
+    /// How the tick labels line up across their band (default `near`). On an x axis it
+    /// moves flat labels only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cross_align: Option<TickCrossAlignSpec>,
     /// How the tick labels line up with their ticks along the axis (default `center`).

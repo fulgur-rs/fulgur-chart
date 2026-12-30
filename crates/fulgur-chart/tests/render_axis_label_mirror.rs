@@ -185,3 +185,98 @@ fn unknown_cross_align_is_rejected() {
         "options":{"scales":{"y":{"ticks":{"crossAlign":"middle"}}}}}"#;
     assert!(chartjs::parse(json, true).is_err());
 }
+
+/// A bar chart (800x400) with the given `scales.x` options.
+fn x_axis(x: &str) -> Scene {
+    scene(&format!(
+        r#"{{"type":"bar","data":{{"labels":["Alpha","Beta","Gamma"],
+            "datasets":[{{"label":"A","data":[3,7,5]}}]}},
+            "options":{{"plugins":{{"legend":{{"display":false}}}},"scales":{{"x":{x}}}}}}}"#
+    ))
+}
+
+/// Top and bottom of the plot: the outermost horizontal grid lines (the value scale's
+/// first and last ticks sit on the plot edges).
+fn plot_rows(scene: &Scene) -> (f64, f64) {
+    let ys: Vec<f64> = scene
+        .items
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::Line { x1, y1, x2, y2, .. } if y1 == y2 && x2 - x1 > 100.0 => Some(*y1),
+            _ => None,
+        })
+        .collect();
+    assert!(!ys.is_empty(), "no horizontal grid line");
+    (
+        ys.iter().copied().fold(f64::INFINITY, f64::min),
+        ys.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+    )
+}
+
+/// The middle of the label line of `content` (its baseline less 0.35 em).
+fn label_middle(scene: &Scene, content: &str) -> f64 {
+    scene
+        .items
+        .iter()
+        .find_map(|prim| match prim {
+            Prim::Text {
+                y, content: text, ..
+            } if text == content => Some(*y - 12.0 * 0.35),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no label {content}"))
+}
+
+fn close(a: f64, b: f64) -> bool {
+    (a - b).abs() < 0.01
+}
+
+#[test]
+fn x_labels_hang_below_the_axis_by_default() {
+    // Chart.js 4.6.2: the label line's middle sits tick (8) + padding (3) + half a line
+    // (7.2) below the axis.
+    let scene = x_axis("{}");
+    let (_, bottom) = plot_rows(&scene);
+    assert!(close(label_middle(&scene, "Alpha"), bottom + 18.2));
+}
+
+#[test]
+fn mirrored_x_labels_sit_inside_the_plot_and_free_their_band() {
+    // Chart.js 4.6.2: the band keeps only tick marks and twice the padding (14), and the
+    // label middle sits padding + half a line (10.2) above the axis.
+    let plain = x_axis("{}");
+    let mirrored = x_axis(r#"{"ticks":{"mirror":true}}"#);
+    let (_, plain_bottom) = plot_rows(&plain);
+    let (_, bottom) = plot_rows(&mirrored);
+    assert!(
+        close(bottom - plain_bottom, 14.4),
+        "{plain_bottom} → {bottom}"
+    );
+    assert!(close(label_middle(&mirrored, "Alpha"), bottom - 10.2));
+}
+
+#[test]
+fn x_cross_align_center_and_far_lift_flat_labels_by_half_a_line() {
+    // Chart.js 4.6.2: `textOffset` is 0 instead of half a line for single-line labels.
+    for cross in ["center", "far"] {
+        let scene = x_axis(&format!(r#"{{"ticks":{{"crossAlign":"{cross}"}}}}"#));
+        let (_, bottom) = plot_rows(&scene);
+        assert!(
+            close(label_middle(&scene, "Alpha"), bottom + 11.0),
+            "{cross}"
+        );
+    }
+}
+
+#[test]
+fn a_top_x_axis_mirrors_and_cross_aligns_downwards() {
+    // Chart.js 4.6.2 with `position: "top"`: mirrored labels hang padding + half a line
+    // below the axis inside the plot; `crossAlign: "center"` centres them tick + padding
+    // above it.
+    let mirrored = x_axis(r#"{"position":"top","ticks":{"mirror":true}}"#);
+    let (top, _) = plot_rows(&mirrored);
+    assert!(close(label_middle(&mirrored, "Alpha"), top + 10.2));
+    let centred = x_axis(r#"{"position":"top","ticks":{"crossAlign":"center"}}"#);
+    let (top, _) = plot_rows(&centred);
+    assert!(close(label_middle(&centred, "Alpha"), top - 11.0));
+}

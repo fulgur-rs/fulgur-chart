@@ -422,8 +422,13 @@ pub(crate) fn x_label_band(spec: &ChartSpec) -> f64 {
         return if spec.x_axis.ticks.hide_labels {
             drawn_tick_length(&spec.x_axis)
         } else {
+            // Mirrored labels sit inside the plot.
             gap + spec.x_axis.ticks.label_padding.unwrap_or(0.0)
-                + tick_label_font(spec, &spec.x_axis) * CHARTJS_LINE_HEIGHT
+                + if spec.x_axis.ticks.mirror {
+                    0.0
+                } else {
+                    tick_label_font(spec, &spec.x_axis) * CHARTJS_LINE_HEIGHT
+                }
         };
     }
     if spec.x_axis.ticks.hide_labels {
@@ -605,18 +610,49 @@ pub(crate) fn x_tick_label_baseline(spec: &ChartSpec, plot_bottom: f64) -> f64 {
     match chartjs_tick_gap(&spec.x_axis) {
         // Chart.js centres the label line `gap + lineHeight / 2` below the axis (above it
         // on top).
-        Some(gap) => {
+        Some(_) => {
             let font = tick_label_font(spec, &spec.x_axis);
-            let middle = gap + font * CHARTJS_LINE_HEIGHT / 2.0;
-            let middle = if spec.x_axis.top {
-                plot_bottom - middle
-            } else {
-                plot_bottom + middle
-            };
-            middle + font * TEXT_BASELINE_RATIO
+            let (anchor_y, offset) = chartjs_x_label_line(spec, plot_bottom, false);
+            anchor_y + offset + font * TEXT_BASELINE_RATIO
         }
         None => plot_bottom + x_label_band(spec) * X_LABEL_CENTER_RATIO,
     }
+}
+
+/// Where Chart.js `_computeLabelItems` puts the x tick labels of the axis line at
+/// `axis_y`: the anchor's y and the label line's middle relative to it (`textOffset`) for
+/// single-line labels. The anchor sits tick marks and padding past the line, or with
+/// `ticks.mirror` the padding inside the plot, the label then hanging back over the line.
+/// `ticks.crossAlign` `center` / `far` lift flat labels below the axis by half a line
+/// (`highest.height` equals one line); turned labels always align `near`.
+pub(crate) fn chartjs_x_label_line(spec: &ChartSpec, axis_y: f64, turned: bool) -> (f64, f64) {
+    let axis = &spec.x_axis;
+    let padding = axis.ticks.label_padding.unwrap_or(0.0);
+    let line_height = tick_label_font(spec, axis) * CHARTJS_LINE_HEIGHT;
+    let reach = if axis.ticks.mirror {
+        -padding
+    } else {
+        drawn_tick_length(axis) + padding
+    };
+    let cross = if turned {
+        TickCrossAlign::Near
+    } else {
+        axis.ticks.cross_align
+    };
+    let (anchor_y, offset) = if axis.top {
+        let offset = match cross {
+            TickCrossAlign::Near | TickCrossAlign::Far => -line_height / 2.0,
+            TickCrossAlign::Center => 0.0,
+        };
+        (axis_y - reach, offset)
+    } else {
+        let offset = match cross {
+            TickCrossAlign::Near => line_height / 2.0,
+            TickCrossAlign::Center | TickCrossAlign::Far => 0.0,
+        };
+        (axis_y + reach, offset)
+    };
+    (anchor_y, if axis.ticks.mirror { -offset } else { offset })
 }
 
 /// Chart.js layout of the category x-axis tick labels: their rotation, the auto-skip
@@ -906,7 +942,15 @@ pub(crate) fn chartjs_x_label_layout(
     let (sin, cos) = rotation.to_radians().sin_cos();
     // Negative rotations turn the labels up into the plot; they never shrink the band
     // below a flat label's (Chart.js would push the axis past the canvas).
-    let band = gap + padding + sin.max(0.0) * kept_widest + cos * line_height;
+    // Mirrored labels sit inside the plot and take no room in the band (`fit`).
+    let label_room = |widest: f64| {
+        if axis.ticks.mirror {
+            0.0
+        } else {
+            sin.max(0.0) * widest + cos * line_height
+        }
+    };
+    let band = gap + padding + label_room(kept_widest);
     // A canvas caps the band at half its height (Chart.js `maxHeight`); a plot-area scene
     // grows to hold the whole band instead.
     let mut band = if matches!(spec.size_mode, SizeMode::Canvas) {
@@ -985,7 +1029,7 @@ pub(crate) fn chartjs_x_label_layout(
                     overhang_right.max(width * right_reach - (max_width - x) + padding);
             }
         }
-        band = band.max(gap + padding + sin.max(0.0) * exact_widest + cos * line_height);
+        band = band.max(gap + padding + label_room(exact_widest));
     }
     (
         ChartjsXLabels {
@@ -1136,13 +1180,13 @@ pub(crate) fn chartjs_rotated_x_label(
     let line_height = font * CHARTJS_LINE_HEIGHT;
     let (sin, cos) = rotation.to_radians().sin_cos();
     let anchor_x = tick_x - line_height / 2.0 * sin;
-    let gap = chartjs_tick_gap(&spec.x_axis).unwrap_or(0.0);
     // Chart.js turns a label about its end below the axis; on top it starts there and
     // its middle line sits half a line above the anchor (`textOffset`).
-    let (anchor_y, middle, anchor) = if spec.x_axis.top {
-        (plot_bottom - gap, -line_height / 2.0, Anchor::Start)
+    let (anchor_y, middle) = chartjs_x_label_line(spec, plot_bottom, true);
+    let anchor = if spec.x_axis.top {
+        Anchor::Start
     } else {
-        (plot_bottom + gap, line_height / 2.0, Anchor::End)
+        Anchor::End
     };
     // The label's baseline, in the turned frame, below its middle line.
     let drop = middle + font * TEXT_BASELINE_RATIO;
