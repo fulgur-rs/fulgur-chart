@@ -171,6 +171,10 @@ fn wrong_repeats_are_errors() {
             "repeat.row must be a non-empty array",
         ),
         (
+            json!({"repeat": {"row": null}, "spec": spec}),
+            "repeat.row must be a non-empty array",
+        ),
+        (
             json!({"repeat": ["v"], "spec": spec, "hconcat": [spec]}),
             "repeat cannot be combined with hconcat",
         ),
@@ -328,4 +332,25 @@ fn more_columns_than_views_make_one_row() {
             assert_same(config, row);
         }
     }
+}
+
+#[test]
+fn the_last_column_ends_with_its_view() {
+    // Two columns as wide as the largest view would pass the limit of 32768.
+    let view = |width: u32| {
+        json!({
+            "data": data(),
+            "width": width,
+            "mark": "point",
+            "encoding": {
+                "x": {"field": "v", "type": "quantitative"},
+                "y": {"field": "w", "type": "quantitative"},
+            },
+        })
+    };
+    let node = root(&json!({"align": "all", "concat": [view(20_000), view(100)]}));
+    let Node::Concat(concat) = node else {
+        panic!("not a grid");
+    };
+    assert_eq!(concat.width, 20_120.0);
 }

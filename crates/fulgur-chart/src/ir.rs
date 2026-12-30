@@ -2850,6 +2850,7 @@ impl VegaGridLayout {
     }
 
     /// The width and height of views of the given sizes side by side, without the spacing.
+    /// The last row and column end where their views do.
     pub fn span(&self, sizes: &[(f64, f64)]) -> (f64, f64) {
         let columns = self.columns_of(sizes.len());
         let mut widths = vec![0.0_f64; columns.min(sizes.len())];
@@ -2859,15 +2860,18 @@ impl VegaGridLayout {
             widths[column] = widths[column].max(width);
             heights[row] = heights[row].max(height);
         }
-        let total = |align, lengths: &[f64]| match align {
+        let total = |align, center, lengths: &[f64]| match align {
             VegaGridAlign::All => {
-                lengths.len() as f64 * lengths.iter().copied().fold(0.0, f64::max)
+                let largest = lengths.iter().copied().fold(0.0, f64::max);
+                let last = lengths.last().copied().unwrap_or(0.0);
+                let before = if center { (largest - last) / 2.0 } else { 0.0 };
+                lengths.len().saturating_sub(1) as f64 * largest + before + last
             }
             VegaGridAlign::None | VegaGridAlign::Each => lengths.iter().sum(),
         };
         (
-            total(self.align.column, &widths),
-            total(self.align.row, &heights),
+            total(self.align.column, self.center.column, &widths),
+            total(self.align.row, self.center.row, &heights),
         )
     }
 

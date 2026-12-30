@@ -158,7 +158,7 @@ pub fn parse_value_with_limits(
     // `repeat` is only a short way to write a composition (vegalite_repeat.rs).
     repeat::expand_repeats(&mut value, limits)?;
     // config.concat sets the defaults of the grid of views (vegalite_grid.rs).
-    grid::apply_concat_config(&mut value, strict)?;
+    grid::apply_concat_config(&mut value, strict, limits)?;
     // `filter` and `calculate` are applied to the data first (vegalite_transform.rs).
     transform::apply_transforms(&mut value, strict)?;
     if !strict {
