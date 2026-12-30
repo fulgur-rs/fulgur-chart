@@ -337,7 +337,7 @@ no room for its views is an error.
 `concat` places its views in a grid of `columns` (all views in one row when left out), and `repeat`
 draws one view for each field of a list: `["a", "b"]` in such a grid, `{"row": [...], "column": [...]}`
 in rows and columns, or `{"layer": [...]}` on top of each other. `{"repeat": "repeat"}` (or `"row"`,
-`"column"`, `"layer"`) stands for the field name in `field`, `datum` and `sort.field` of the repeated
+`"column"`, `"layer"`) stands for the field name in the `field` and `sort.field` of the repeated
 view; a name that is not repeated is an error. `align`, `center`, `bounds` and `spacing` work as in
 Vega-Lite, with `row` and `column` values too, and `config.concat` sets the default `spacing` and
 `columns`.

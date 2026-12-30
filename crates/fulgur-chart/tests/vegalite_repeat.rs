@@ -106,6 +106,10 @@ fn layers_repeat_inside_of_the_grid() {
         json!({"repeat": {"layer": ["v", "w"]}, "spec": line(json!("v"), json!({"repeat": "layer"}))}),
         json!({"layer": [line(json!("v"), json!("v")), line(json!("v"), json!("w"))]}),
     );
+    // The members of a grid mean nothing for layers.
+    let layers = json!({"repeat": {"layer": ["v"]}, "columns": 2, "align": "each", "data": data(),
+        "spec": line(json!("v"), json!({"repeat": "layer"}))});
+    assert_eq!(children(&root(&layers)).len(), 1);
     let layer =
         |x: &str| json!({"layer": [line(json!(x), json!("v")), line(json!(x), json!("w"))]});
     assert_same(
@@ -126,6 +130,11 @@ fn the_data_of_the_repeated_view_is_used_once() {
     spec["data"] = json!({"values": rows});
     let views = json!({"repeat": vec!["v"; 200], "spec": spec});
     vegalite::parse_value(views, true).expect("the records are not copied");
+    // `null` leaves the outer data to the view, as in Vega-Lite.
+    let mut plain = point(json!({"repeat": "repeat"}), json!("v"));
+    let without = json!({"repeat": ["v", "w"], "spec": plain});
+    plain["data"] = Value::Null;
+    assert_same(json!({"repeat": ["v", "w"], "spec": plain}), without);
 }
 
 #[test]
@@ -242,6 +251,13 @@ fn the_grid_members_are_read() {
     assert_eq!(config.columns_of(5), 3);
     assert_eq!(config.spacing.row, 4.0);
 
+    for operator in ["hconcat", "vconcat"] {
+        let mut spec = json!({"data": data(), "align": "all", "center": {"row": true},
+            "spacing": {"column": 3}});
+        spec[operator] = Value::Array(views());
+        root(&spec);
+    }
+
     for (members, expected) in [
         (json!({"columns": -1}), "columns must be a whole number"),
         (json!({"columns": 1.5}), "columns must be a whole number"),
@@ -295,4 +311,21 @@ fn the_repeat_example_draws_four_views() {
     let example = include_str!("../../../examples/specs/vegalite-repeat.json");
     let root = root(&serde_json::from_str(example).unwrap());
     assert_eq!(children(&root).len(), 4);
+}
+
+#[test]
+fn more_columns_than_views_make_one_row() {
+    let concat = json!([point(json!("v"), json!("w")), point(json!("w"), json!("v"))]);
+    // The number is only data of the spec: nothing may be allocated for it.
+    for columns in [2_u64, 3, 1_000_000_000_000, u64::MAX] {
+        for align in ["all", "each", "none"] {
+            let row = json!({"align": align, "concat": concat});
+            let mut wide = row.clone();
+            wide["columns"] = json!(columns);
+            assert_same(wide, row.clone());
+            let mut config = row.clone();
+            config["config"] = json!({"concat": {"columns": columns}});
+            assert_same(config, row);
+        }
+    }
 }

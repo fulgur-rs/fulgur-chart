@@ -12627,17 +12627,35 @@
           ]
         },
         "spacing": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRowCol"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "align": {
+          "description": "How the views line up.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRowCol2"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "center": {
           "description": "Whether the views are centered next to each other.",
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRowCol3"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "bounds": {
@@ -12900,6 +12918,123 @@
       },
       "additionalProperties": false
     },
+    "VlRowCol": {
+      "description": "One value for the rows and columns of a grid, or one each.",
+      "anyOf": [
+        {
+          "type": "number",
+          "format": "double"
+        },
+        {
+          "$ref": "#/$defs/VlRowColSides"
+        }
+      ]
+    },
+    "VlRowColSides": {
+      "type": "object",
+      "properties": {
+        "row": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "column": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false
+    },
+    "VlRowCol2": {
+      "description": "One value for the rows and columns of a grid, or one each.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlGridAlign"
+        },
+        {
+          "$ref": "#/$defs/VlRowColSides2"
+        }
+      ]
+    },
+    "VlGridAlign": {
+      "oneOf": [
+        {
+          "description": "The views follow each other without lining up.",
+          "type": "string",
+          "const": "none"
+        },
+        {
+          "description": "Every row and column is as large as its largest view.",
+          "type": "string",
+          "const": "each"
+        },
+        {
+          "description": "All rows, and all columns, are as large as the largest view.",
+          "type": "string",
+          "const": "all"
+        }
+      ]
+    },
+    "VlRowColSides2": {
+      "type": "object",
+      "properties": {
+        "row": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlGridAlign"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "column": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlGridAlign"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "VlRowCol3": {
+      "description": "One value for the rows and columns of a grid, or one each.",
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/VlRowColSides3"
+        }
+      ]
+    },
+    "VlRowColSides3": {
+      "type": "object",
+      "properties": {
+        "row": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "column": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
     "VlGridBounds": {
       "type": "string",
       "enum": [
@@ -13021,17 +13156,35 @@
           ]
         },
         "spacing": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRowCol"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "align": {
+          "description": "How the views line up.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRowCol2"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "center": {
           "description": "Whether the views are centered next to each other.",
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRowCol3"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "bounds": {
@@ -13286,123 +13439,6 @@
       "required": [
         "concat"
       ]
-    },
-    "VlRowCol": {
-      "description": "One value for the rows and columns of a grid, or one each.",
-      "anyOf": [
-        {
-          "type": "number",
-          "format": "double"
-        },
-        {
-          "$ref": "#/$defs/VlRowColSides"
-        }
-      ]
-    },
-    "VlRowColSides": {
-      "type": "object",
-      "properties": {
-        "row": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "column": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        }
-      },
-      "additionalProperties": false
-    },
-    "VlRowCol2": {
-      "description": "One value for the rows and columns of a grid, or one each.",
-      "anyOf": [
-        {
-          "$ref": "#/$defs/VlGridAlign"
-        },
-        {
-          "$ref": "#/$defs/VlRowColSides2"
-        }
-      ]
-    },
-    "VlGridAlign": {
-      "oneOf": [
-        {
-          "description": "The views follow each other without lining up.",
-          "type": "string",
-          "const": "none"
-        },
-        {
-          "description": "Every row and column is as large as its largest view.",
-          "type": "string",
-          "const": "each"
-        },
-        {
-          "description": "All rows, and all columns, are as large as the largest view.",
-          "type": "string",
-          "const": "all"
-        }
-      ]
-    },
-    "VlRowColSides2": {
-      "type": "object",
-      "properties": {
-        "row": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlGridAlign"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "column": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlGridAlign"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "additionalProperties": false
-    },
-    "VlRowCol3": {
-      "description": "One value for the rows and columns of a grid, or one each.",
-      "anyOf": [
-        {
-          "type": "boolean"
-        },
-        {
-          "$ref": "#/$defs/VlRowColSides3"
-        }
-      ]
-    },
-    "VlRowColSides3": {
-      "type": "object",
-      "properties": {
-        "row": {
-          "type": [
-            "boolean",
-            "null"
-          ]
-        },
-        "column": {
-          "type": [
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "additionalProperties": false
     },
     "VlRepeatSpec": {
       "description": "One view for each field of a list.",

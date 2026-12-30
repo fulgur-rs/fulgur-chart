@@ -260,10 +260,13 @@ pub struct VlHConcatSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolve: Option<VlCompositionResolve>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub spacing: Option<f64>,
+    pub spacing: Option<VlRowCol<f64>>,
+    /// How the views line up.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub align: Option<VlRowCol<VlGridAlign>>,
     /// Whether the views are centered next to each other.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub center: Option<bool>,
+    pub center: Option<VlRowCol<bool>>,
     /// Whether the views are placed with or without what is drawn around them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bounds: Option<VlGridBounds>,
@@ -307,10 +310,13 @@ pub struct VlVConcatSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolve: Option<VlCompositionResolve>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub spacing: Option<f64>,
+    pub spacing: Option<VlRowCol<f64>>,
+    /// How the views line up.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub align: Option<VlRowCol<VlGridAlign>>,
     /// Whether the views are centered next to each other.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub center: Option<bool>,
+    pub center: Option<VlRowCol<bool>>,
     /// Whether the views are placed with or without what is drawn around them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bounds: Option<VlGridBounds>,

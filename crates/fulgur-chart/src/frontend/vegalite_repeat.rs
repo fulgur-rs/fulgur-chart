@@ -233,6 +233,10 @@ impl Expansion {
                 views.push(self.expand(spec, repeater, &spec_path, depth + 1)?);
             }
             self.repeated = outer_repeated;
+            // There is no grid that these could describe.
+            for key in ["columns", "align", "center", "bounds", "spacing"] {
+                out.remove(key);
+            }
             out.insert("layer".to_owned(), Value::Array(views));
             return Ok(Value::Object(out));
         }
@@ -242,8 +246,11 @@ impl Expansion {
         let mut bare = Map::new();
         for (key, value) in spec.as_object().into_iter().flatten() {
             let value = self.copy(value, path)?;
-            let inside = key != "data" || value.is_null();
-            if inside { &mut bare } else { &mut out }.insert(key.clone(), value);
+            if key != "data" {
+                bare.insert(key.clone(), value);
+            } else if !value.is_null() {
+                out.insert(key.clone(), value);
+            }
         }
         let bare = Value::Object(bare);
         self.repeated = true;

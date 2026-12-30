@@ -2833,9 +2833,12 @@ pub struct VegaGridLayout {
 }
 
 impl VegaGridLayout {
-    /// The views per row when there are `views` in all.
+    /// The views per row when there are `views` in all: at most `views`, however many
+    /// columns the spec asks for.
     pub fn columns_of(&self, views: usize) -> usize {
-        self.columns.map_or(views, |columns| columns.get()).max(1)
+        self.columns
+            .map_or(views, |columns| columns.get().min(views))
+            .max(1)
     }
 
     pub fn is_row(&self) -> bool {
