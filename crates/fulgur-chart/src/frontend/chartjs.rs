@@ -3075,6 +3075,7 @@ fn axis_ticks_from(opts: Option<&ScaleTicksOptions>) -> AxisTickOptions {
         auto_skip_padding: ticks
             .auto_skip_padding
             .unwrap_or(defaults.auto_skip_padding),
+        sample_size: ticks.sample_size.map(|size| size as usize),
     };
     let step_size = ticks
         .step_size
@@ -7685,6 +7686,7 @@ fn check_unknown_keys(
                                     "maxRotation",
                                     "autoSkip",
                                     "autoSkipPadding",
+                                    "sampleSize",
                                     "mirror",
                                     "crossAlign",
                                     "align",

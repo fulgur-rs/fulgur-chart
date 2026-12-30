@@ -843,6 +843,10 @@ pub struct ScaleTicksOptions {
     /// Extra room in pixels kept between labels when auto-skipping (default 3).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_skip_padding: Option<f64>,
+    /// Measure only this many evenly spaced labels when sizing the labels (rotation,
+    /// label band, edge padding). Default: every label.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sample_size: Option<u32>,
     /// Draw the tick labels of a vertical axis inside the chart area (default false).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mirror: Option<bool>,

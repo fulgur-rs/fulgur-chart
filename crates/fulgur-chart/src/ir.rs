@@ -1866,6 +1866,9 @@ pub struct TickLabelLayout {
     pub auto_skip: bool,
     /// Extra room in pixels kept between labels when auto-skipping.
     pub auto_skip_padding: f64,
+    /// Chart.js `ticks.sampleSize`: how many evenly spaced labels are measured to size
+    /// the labels (`None` measures them all).
+    pub sample_size: Option<usize>,
 }
 
 impl Default for TickLabelLayout {
@@ -1876,6 +1879,7 @@ impl Default for TickLabelLayout {
             max_rotation: 50.0,
             auto_skip: true,
             auto_skip_padding: 3.0,
+            sample_size: None,
         }
     }
 }

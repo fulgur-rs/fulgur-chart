@@ -367,3 +367,125 @@ fn plot_area_mode_keeps_a_wide_last_label_past_a_right_value_axis() {
         scene.width
     );
 }
+
+/// A bar chart of 20 short labels whose fourth label is long, with `ticks` on x.
+fn one_long_label(ticks: &str) -> String {
+    let mut labels: Vec<String> = (0..20).map(|i| format!("\"L{i}\"")).collect();
+    labels[3] = "\"A very long label that is not sampled at all\"".to_string();
+    let json = format!(
+        r#"{{"type":"bar","data":{{"labels":[{}],"datasets":[{{"label":"A","data":[{}]}}]}},
+            "options":{{"plugins":{{"legend":{{"display":false}}}},"scales":{{"x":{{"ticks":{ticks}}}}}}}}}"#,
+        labels.join(","),
+        (0..20).map(|i| i.to_string()).collect::<Vec<_>>().join(",")
+    );
+    let spec = chartjs::parse(&json, true).unwrap();
+    fulgur_chart::render::render_chart(&spec)
+}
+
+#[test]
+fn a_long_label_turns_every_label_when_all_are_measured() {
+    // Chart.js 4.6.2: about 44.8°.
+    assert!(one_long_label("{}").contains("rotate(-44"));
+}
+
+#[test]
+fn sample_size_measures_only_the_sampled_labels() {
+    // Chart.js `sampleSize: 3` measures L0, L6 and L13 (`sample`), so the long label never
+    // turns the labels: they stay flat, and all 20 are kept.
+    let svg = one_long_label(r#"{"sampleSize":3}"#);
+    assert!(!svg.contains("rotate("), "labels turned");
+    assert!(svg.contains(">L19</text>"));
+}
+
+#[test]
+fn max_ticks_limit_measures_every_limit_th_label() {
+    // Chart.js `maxTicksLimit: 5` measures labels 0, 4, 8, 12 and 16 only (and keeps
+    // those), so the long fourth label does not turn them.
+    let svg = one_long_label(r#"{"maxTicksLimit":5}"#);
+    assert!(!svg.contains("rotate("), "labels turned");
+    for label in ["L0", "L4", "L8", "L12", "L16"] {
+        assert!(svg.contains(&format!(">{label}</text>")), "{label} missing");
+    }
+    assert!(!svg.contains(">L1</text>"));
+}
+
+/// The right end of the plot: where the horizontal grid lines end.
+fn plot_right(svg: &str) -> String {
+    let line = svg.split("<line ").nth(1).expect("a grid line");
+    line.split("x2=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .to_string()
+}
+
+#[test]
+fn a_sampled_last_label_does_not_pad_the_right_edge() {
+    // Chart.js `_computeLabelSizes` measures every 2nd of 20 labels under
+    // `maxTicksLimit: 7` and then reads the last size past the measured ones (0): with
+    // `autoSkip: false`, a long last label leaves the right edge where a short one does.
+    let line = |last: &str| {
+        let mut labels: Vec<String> = (0..20).map(|i| format!("\"L{i}\"")).collect();
+        labels[19] = format!("\"{last}\"");
+        let json = format!(
+            r#"{{"type":"line","data":{{"labels":[{}],"datasets":[{{"label":"A","data":[{}]}}]}},
+                "options":{{"plugins":{{"legend":{{"display":false}}}},"scales":{{"x":{{"ticks":
+                {{"maxTicksLimit":7,"autoSkip":false}}}}}}}}}}"#,
+            labels.join(","),
+            (0..20).map(|i| i.to_string()).collect::<Vec<_>>().join(",")
+        );
+        fulgur_chart::render::render_chart(&chartjs::parse(&json, true).unwrap())
+    };
+    assert_eq!(
+        plot_right(&line("Last label is long")),
+        plot_right(&line("L19"))
+    );
+}
+
+#[test]
+fn sample_size_sizes_a_horizontal_bar_category_axis() {
+    // Chart.js measures only the sampled y labels, so the long one does not widen the axis.
+    let hbar = |ticks: &str| {
+        let mut labels: Vec<String> = (0..20).map(|i| format!("\"L{i}\"")).collect();
+        labels[3] = "\"A very long label that is not sampled\"".to_string();
+        let json = format!(
+            r#"{{"type":"bar","data":{{"labels":[{}],"datasets":[{{"label":"A","data":[{}]}}]}},
+                "options":{{"indexAxis":"y","plugins":{{"legend":{{"display":false}}}},
+                "scales":{{"y":{{"ticks":{ticks}}}}}}}}}"#,
+            labels.join(","),
+            (0..20).map(|i| i.to_string()).collect::<Vec<_>>().join(",")
+        );
+        fulgur_chart::render::render_chart(&chartjs::parse(&json, true).unwrap())
+    };
+    let left = |svg: &str| -> f64 {
+        let line = svg.split("<line x1=\"").nth(1).unwrap();
+        line.split('"').next().unwrap().parse().unwrap()
+    };
+    let sampled = left(&hbar(r#"{"sampleSize":3}"#));
+    let full = left(&hbar("{}"));
+    assert!(
+        sampled < 60.0 && full > 150.0,
+        "sampled {sampled}, full {full}"
+    );
+}
+
+#[test]
+fn an_unmeasured_last_label_leaves_no_turned_padding() {
+    // Chart.js 4.6.2: 20 labels turn by about 15° under `maxTicksLimit: 10` and
+    // `autoSkip: false`; the last size is unmeasured, so `_calculatePadding` adds no
+    // `sin · height` on the right: the plot reaches 795 of 800 (line overflow 5) — here the
+    // usual 8px margin less the 3px tick padding.
+    let labels: Vec<String> = (0..20).map(|i| format!("\"Label number {i}\"")).collect();
+    let json = format!(
+        r#"{{"type":"line","data":{{"labels":[{}],"datasets":[{{"label":"A","data":[{}]}}]}},
+            "options":{{"plugins":{{"legend":{{"display":false}}}},"scales":{{"x":{{"ticks":
+            {{"maxTicksLimit":10,"autoSkip":false}}}}}}}}}}"#,
+        labels.join(","),
+        (0..20).map(|i| i.to_string()).collect::<Vec<_>>().join(",")
+    );
+    let svg = fulgur_chart::render::render_chart(&chartjs::parse(&json, true).unwrap());
+    assert!(svg.contains("rotate(-15"), "labels should turn");
+    assert_eq!(plot_right(&svg), "789");
+}
