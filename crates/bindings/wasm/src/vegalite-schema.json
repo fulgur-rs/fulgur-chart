@@ -2244,16 +2244,20 @@
           "minimum": 0
         },
         "format": {
-          "description": "d3-format specifier, e.g. `\",.2f\"`, `\".0%\"`, `\"~s\"`, on a quantitative linear axis.",
-          "type": [
-            "string",
-            "null"
+          "description": "d3-format specifier, e.g. `\",.2f\"`, `\".0%\"`, `\"~s\"`, or for dates a d3-time-format\nspecifier such as `\"%b %Y\"`, or one for each time unit.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisFormat"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "formatType": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlNumberFormatType"
+              "$ref": "#/$defs/VlAxisFormatType"
             },
             {
               "type": "null"
@@ -2335,6 +2339,13 @@
           ]
         },
         "labelColor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "labelExpr": {
+          "description": "Vega expression of the text of a label, from `datum.value`, `datum.label` and\n`datum.index`. An array writes one line each.",
           "type": [
             "string",
             "null"
@@ -2486,13 +2497,15 @@
           ]
         },
         "tickCount": {
-          "description": "About how many ticks a continuous axis has.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "minimum": 0,
-          "maximum": 1000
+          "description": "About how many ticks a continuous axis has, or on a time scale the interval between\nthem (`\"month\"`, `{\"interval\": \"day\", \"step\": 5}`).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTickCount"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "tickDash": {
           "type": [
@@ -2666,10 +2679,82 @@
       },
       "additionalProperties": false
     },
-    "VlNumberFormatType": {
+    "VlAxisFormat": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/VlTimeFormats"
+        }
+      ]
+    },
+    "VlTimeFormats": {
+      "description": "How dates are written that start such a unit but no longer one.",
+      "type": "object",
+      "properties": {
+        "year": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "quarter": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "month": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "week": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hours": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "minutes": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seconds": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "milliseconds": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "VlAxisFormatType": {
       "type": "string",
       "enum": [
-        "number"
+        "number",
+        "time"
       ]
     },
     "VlAxisTextAlign": {
@@ -2763,6 +2848,40 @@
       "enum": [
         "center",
         "extent"
+      ]
+    },
+    "VlAxisTickCount": {
+      "anyOf": [
+        {
+          "type": "number",
+          "format": "double",
+          "minimum": 0,
+          "maximum": 1000
+        },
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/VlTimeScaleStep"
+        }
+      ]
+    },
+    "VlTimeScaleStep": {
+      "type": "object",
+      "properties": {
+        "interval": {
+          "type": "string"
+        },
+        "step": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "interval"
       ]
     },
     "VlTitleAnchor": {
@@ -3026,24 +3145,6 @@
         {
           "$ref": "#/$defs/VlTimeScaleStep"
         }
-      ]
-    },
-    "VlTimeScaleStep": {
-      "type": "object",
-      "properties": {
-        "interval": {
-          "type": "string"
-        },
-        "step": {
-          "type": [
-            "number",
-            "null"
-          ]
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "interval"
       ]
     },
     "VlTimeScaleType": {
@@ -4969,12 +5070,14 @@
         },
         "tickCount": {
           "description": "About how many ticks a continuous axis has.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "minimum": 0,
-          "maximum": 1000
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTickCount"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "tickDash": {
           "type": [
@@ -7500,33 +7603,7 @@
       "additionalProperties": false,
       "required": [
         "field"
-      ],
-      "if": {
-        "properties": {
-          "type": {
-            "not": {
-              "enum": [
-                "quantitative",
-                null
-              ]
-            }
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "properties": {
-          "axis": {
-            "properties": {
-              "format": {
-                "type": "null"
-              }
-            }
-          }
-        }
-      }
+      ]
     },
     "VlAggregate": {
       "description": "`encoding.<channel>.aggregate`: an operator name, or `{\"argmin\": field}` /\n`{\"argmax\": field}` for the channel field of the record with the smallest /\nlargest `field`.",
@@ -13399,33 +13476,7 @@
       "additionalProperties": false,
       "required": [
         "field"
-      ],
-      "if": {
-        "properties": {
-          "type": {
-            "not": {
-              "enum": [
-                "quantitative",
-                null
-              ]
-            }
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "then": {
-        "properties": {
-          "axis": {
-            "properties": {
-              "format": {
-                "type": "null"
-              }
-            }
-          }
-        }
-      }
+      ]
     },
     "VlPlace4": {
       "description": "The position of a point, circle, square or text mark: a field, a count of records or a\nconstant.",

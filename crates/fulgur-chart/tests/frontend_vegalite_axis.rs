@@ -91,12 +91,11 @@ fn unsupported_axes_are_rejected_in_both_modes() {
     for (mark, encoding) in [
         (
             "bar",
-            r#"{"x":{"field":"a","type":"nominal","axis":{"labelExpr":"datum.label"}},"y":{"field":"b","type":"quantitative"}}"#,
+            r#"{"x":{"field":"a","type":"nominal","axis":{"labelExpr":"datum."}},"y":{"field":"b","type":"quantitative"}}"#,
         ),
-        // Formats only apply to quantitative linear axes yet.
         (
             "bar",
-            r#"{"x":{"field":"a","type":"nominal","axis":{"format":"d"}},"y":{"field":"b","type":"quantitative"}}"#,
+            r#"{"x":{"field":"a","type":"nominal","axis":{"format":"%b"}},"y":{"field":"b","type":"quantitative"}}"#,
         ),
         (
             "bar",
@@ -104,26 +103,13 @@ fn unsupported_axes_are_rejected_in_both_modes() {
         ),
         (
             "bar",
-            r#"{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative","axis":{"formatType":"time"}}}"#,
+            r#"{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative","axis":{"formatType":"mine"}}}"#,
         ),
     ] {
         let json = spec(mark, encoding);
         assert!(vegalite::parse(&json, false).is_err(), "{encoding}");
         assert!(vegalite::parse(&json, true).is_err(), "{encoding}");
     }
-    for kind in ["nominal", "ordinal", "temporal"] {
-        let json = spec(
-            "point",
-            &format!(
-                r#"{{"x":{{"field":"b","type":"{kind}","axis":{{"format":"d"}}}},"y":{{"field":"b","type":"quantitative"}}}}"#
-            ),
-        );
-        assert!(vegalite::parse(&json, false).is_err(), "{kind}");
-        assert!(vegalite::parse(&json, true).is_err(), "{kind}");
-    }
-    let temporal = r#"{"mark":"line","data":{"values":[{"t":"2024-01-01","v":1}]},
-        "encoding":{"x":{"field":"t","type":"temporal","axis":{"format":"%b"}},"y":{"field":"v","type":"quantitative"}}}"#;
-    assert!(vegalite::parse(temporal, false).is_err());
     // The same goes for layers.
     let layered = |axis: &str| {
         format!(
@@ -131,7 +117,7 @@ fn unsupported_axes_are_rejected_in_both_modes() {
         )
     };
     vegalite::parse(&layered(r#""title":"A","labelAngle":45"#), true).unwrap();
-    assert!(vegalite::parse(&layered(r#""labelExpr":"datum.label""#), false).is_err());
+    assert!(vegalite::parse(&layered(r#""labelExpr":"datum.""#), false).is_err());
 }
 
 #[test]
@@ -217,8 +203,9 @@ fn typed_schema_accepts_position_axes() {
         );
     }
     for bad in [
-        r#"{"labelExpr":"datum.label"}"#,
-        r#"{"formatType":"time"}"#,
+        r#"{"labelExpr":3}"#,
+        r#"{"formatType":"mine"}"#,
+        r#"{"format":{"decade":"%Y"}}"#,
         r#"{"grid":1}"#,
     ] {
         let json = format!(
@@ -470,18 +457,4 @@ fn typed_schema_rejects_what_the_renderer_rejects() {
     assert_eq!(title_size["exclusiveMinimum"], 0.0);
     // `null` reads as unset in the renderer, so the schema takes it too.
     assert_eq!(title_size["type"], serde_json::json!(["number", "null"]));
-    // Bar and point channels take any type, so the schema turns away an axis number
-    // format conditionally on an explicit non-quantitative `type`.
-    for name in ["VlBarMeasureChannel", "VlPointMeasureChannel"] {
-        let def = &schema["$defs"][name];
-        assert_eq!(
-            def["if"]["properties"]["type"]["not"]["enum"],
-            serde_json::json!(["quantitative", null]),
-            "{name}"
-        );
-        assert_eq!(
-            def["then"]["properties"]["axis"]["properties"]["format"]["type"], "null",
-            "{name}"
-        );
-    }
 }

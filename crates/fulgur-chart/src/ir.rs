@@ -1552,6 +1552,40 @@ pub struct VegaAxisLabels {
     pub separation: f64,
     /// `labelBound`: how far a label may reach past the ends of the axis.
     pub bound: Option<f64>,
+    /// What the labels say, if it is not what the scale says.
+    pub text: Option<Arc<VegaLabelText>>,
+}
+
+/// The `format` of dates and categories, and `labelExpr`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct VegaLabelText {
+    pub time: Option<crate::d3time::VegaTimeFormat>,
+    /// The format of categories that are numbers.
+    pub number: Option<crate::d3format::NumberFormat>,
+    pub expr: Option<VegaLabelExpr>,
+    /// What the categories stand for that are no strings in the data, where that is not
+    /// what `values` say.
+    pub own_values: Arc<BTreeMap<String, VegaLabelValue>>,
+    /// The same for the whole spec, which its views share: first what the field of the axis
+    /// says, then the other ones.
+    pub values: Vec<Arc<BTreeMap<String, VegaLabelValue>>>,
+}
+
+/// A `labelExpr`, which has been tried on the data.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VegaLabelExpr {
+    pub source: String,
+    /// How much a label may cost.
+    pub work: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum VegaLabelValue {
+    Number(f64),
+    /// Unix milliseconds.
+    Date(i64),
+    Bool(bool),
+    Null,
 }
 
 impl Default for VegaAxisLabels {
@@ -1568,6 +1602,7 @@ impl Default for VegaAxisLabels {
             overlap: None,
             separation: 0.0,
             bound: None,
+            text: None,
         }
     }
 }
@@ -1836,7 +1871,10 @@ pub struct VegaTicks {
     pub bins: Option<(f64, f64)>,
     /// Vega-Lite `axis.tickCount`, in place of the count that the side asks for.
     pub count: Option<f64>,
-    /// Vega-Lite `axis.tickMinStep`: ticks are at least this far apart.
+    /// The ticks of a time axis stand at every `step`th of these units (`axis.tickCount`).
+    pub every: Option<(TimeUnit, i32)>,
+    /// Vega-Lite `axis.tickMinStep`: ticks are at least this far apart. In milliseconds on
+    /// a time axis.
     pub min_step: Option<f64>,
     pub curve: VegaScaleCurve,
     /// Marks outside the domain sit on its ends.

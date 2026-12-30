@@ -70,6 +70,8 @@ mod ignored;
 mod image;
 #[path = "vegalite_interpolate.rs"]
 mod interpolate;
+#[path = "vegalite_label_text.rs"]
+pub(crate) mod label_text;
 #[path = "vegalite_legend.rs"]
 pub(super) mod legend;
 #[path = "vegalite_mark.rs"]
@@ -232,6 +234,7 @@ fn parse_prepared_value(
     let mut color_time_keys = timeunit::apply_time_units(&mut value, limits)?;
     color_time_keys.axes = axis_config;
     color_time_keys.scales = scale_config;
+    color_time_keys.categories = axis::category_values(&value, &color_time_keys);
     color_time_keys.facets = facet::split(&mut value, facets, limits)?;
     // A layer of one arc and text marks shares the arc's polar frame (vegalite_arc_text.rs).
     if let Some(mut spec) =
@@ -314,7 +317,7 @@ fn parse_preprocessed_unit(
     let scales = scale::PositionScales::take(&mut value, &color_time_keys.scales)?;
     // encoding.<x|y>.axis likewise (vegalite_axis.rs). Axis titles name the fields before
     // aggregates rename them (vegalite_axis_titles.rs).
-    let axes = axis::PositionAxes::take(&mut value, &color_time_keys.axes, strict)?;
+    let axes = axis::PositionAxes::take(&mut value, color_time_keys, strict)?;
     // encoding.color.legend likewise (vegalite_legend.rs).
     let color_legend = legend::take_color_legend(&mut value)?;
     // title / background / description (vegalite_view.rs).

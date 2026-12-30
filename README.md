@@ -476,6 +476,7 @@ data, and scales on the temporal axis of a bar chart are rejected for now.
 Examples: [a fixed domain](examples/specs/vegalite-scale.json),
 [a log scale](examples/specs/vegalite-scale-log.json),
 [defaults for every axis](examples/specs/vegalite-axis-config.json),
+[labels from expressions and formats](examples/specs/vegalite-axis-labels.json),
 [bands](examples/specs/vegalite-scale-band.json) and
 [dates](examples/specs/vegalite-scale-time.json).
 
@@ -506,19 +507,30 @@ concatenated ones. `null` removes the axis. An object takes:
 - the labels: `labels`, `labelAlign`, `labelAngle`, `labelBaseline`, `labelBound`, `labelColor`,
   `labelFlush`, `labelFlushOffset`, `labelFont`, `labelFontSize`, `labelFontStyle`,
   `labelFontWeight`, `labelLimit`, `labelOffset`, `labelOpacity`, `labelOverlap`, `labelPadding`,
-  `labelSeparation`, and on a quantitative linear axis `format` with `formatType: "number"`
-- the ticks: `ticks`, `tickBand`, `tickColor`, `tickCount` (a number), `tickDash`, `tickMinStep`,
+  `labelSeparation`, `format`, `formatType`, `labelExpr`
+- the ticks: `ticks`, `tickBand`, `tickColor`, `tickCount`, `tickDash`, `tickMinStep`,
   `tickOffset`, `tickOpacity`, `tickSize`, `tickWidth`, `bandPosition`, `values`
 - the lines: `domain`, `grid`, and their `...Color`, `...Dash`, `...Opacity` and `...Width`
 - the place: `orient`, `offset`, `position`, `minExtent`, `maxExtent`, `zindex`
 
 Formats are d3-format specifiers (`",.2f"`, `".0%"`, `"~s"`, `"$,d"`, ...) rendered as d3-format 3
-does with its default en-US locale, including the `−` minus sign. Layers that share an axis merge
-these properties one by one, and the first layer that sets one wins. `labelExpr`, time formats,
-tick intervals (`tickCount: "month"`) and conditional values are rejected for now.
+does with its default en-US locale, including the `−` minus sign. Dates take d3-time-format
+specifiers in UTC (`"%b %d, %Y"`), or an object with one for each unit (`{"year": "'%y"}`), and
+without a `format` those of their `timeUnit`. `formatType: "time"` reads numbers as dates. On a
+quantitative axis a number format needs a linear scale.
 
-`config.axis` sets the defaults of these properties for all axes, except `format`, `formatType`
-and `values`. `axisX` and `axisY`, then `axisBottom`, `axisTop`, `axisLeft` and `axisRight`, then
+`labelExpr` is a [Vega expression](https://vega.github.io/vega/docs/expressions/) for the text of a
+label. It has `datum.value`, `datum.label` and `datum.index` (from 0 to 1 along the ticks), and the
+same functions as `filter`. An array writes several lines. A label whose expression fails on a tick
+that is no value of the data keeps its default text. `tickCount` is a number or, on a time
+scale, an interval (`"month"`, `{"interval": "day", "step": 5}`). An interval that needs more than
+1,000 ticks gives way to the default ticks.
+
+Layers that share an axis merge these properties one by one, and the first layer that sets one wins.
+Conditional values are rejected for now.
+
+`config.axis` sets the defaults of these properties for all axes, except `format`, `formatType`,
+`labelExpr` and `values`. `axisX` and `axisY`, then `axisBottom`, `axisTop`, `axisLeft` and `axisRight`, then
 `axisDiscrete`, `axisBand`, `axisPoint`, `axisQuantitative` and `axisTemporal`, and last those of
 one channel (`axisXBand`, `axisYQuantitative`, ...) each override the ones before. `disable: true`
 leaves out the axes. A `title` in `axis`, `axisX`, `axisY` or a side only removes the titles, even

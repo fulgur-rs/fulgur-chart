@@ -9,7 +9,7 @@
 //! - every data object's `values` records gain the derived field, named the way
 //!   Vega-Lite titles it (`"date (year-month)"`), so the default axis title matches;
 //! - a temporal channel encodes the truncated timestamp (an RFC 3339 string);
-//! - a nominal / ordinal channel encodes the time unit's label (`"Jan"`, `"Q1 2012"`)
+//! - a nominal / ordinal channel encodes the time unit's label (`"Jan"`, `"2012 Q1"`)
 //!   and, when the channel has no `sort`, gets an explicit chronological sort.
 //!
 //! Every timestamp is read and written in UTC, so `utc`-prefixed units behave the same
@@ -276,70 +276,65 @@ impl TimeUnit {
         Some(PrimitiveDateTime::new(date, start.time()))
     }
 
-    /// Discrete label of a truncated timestamp, following Vega-Lite's default time
-    /// unit format (`%b %d, %Y`, `Q%q %Y`, `%a`, `%H:%M` ...).
+    /// The d3 format of Vega-Lite's labels (`timeUnitSpecifier` of Vega).
+    pub(super) fn specifier(&self) -> String {
+        let mut rest = self.0.as_slice();
+        let mut specifier = String::new();
+        while let [first, others @ ..] = rest {
+            let (text, used) = match (first, others) {
+                (Part::Year, [Part::Month, Part::Date, ..]) => ("%b %d, %Y ", 3),
+                (Part::Year, [Part::Month, ..]) => ("%b %Y ", 2),
+                (Part::Year, _) => ("%Y ", 1),
+                (Part::Quarter, _) => ("Q%q ", 1),
+                (Part::Month, _) => ("%b ", 1),
+                (Part::DayOfYear, _) => ("%j ", 1),
+                (Part::Date, _) => ("%d ", 1),
+                (Part::Day, _) => ("%a ", 1),
+                (Part::Hours, [Part::Minutes, ..]) => ("%H:%M", 2),
+                (Part::Hours, _) => ("%H:00", 1),
+                (Part::Minutes, _) => ("00:%M", 1),
+                (Part::Seconds, _) => (":%S", 1),
+                (Part::Milliseconds, _) => (".%L", 1),
+            };
+            specifier.push_str(text);
+            rest = &rest[used..];
+        }
+        specifier.truncate(specifier.trim_end().len());
+        specifier
+    }
+
+    /// How long the smallest part lasts at least, as Vega-Lite measures it from January
+    /// 2001. Days of the week have no length.
+    pub(super) fn length(&self) -> Option<f64> {
+        const DAY: f64 = 86_400_000.0;
+        Some(match self.0.last()? {
+            Part::Year => 365.0 * DAY,
+            Part::Quarter => 90.0 * DAY,
+            Part::Month => 31.0 * DAY,
+            Part::DayOfYear | Part::Date => DAY,
+            Part::Day => return None,
+            Part::Hours => 3_600_000.0,
+            Part::Minutes => 60_000.0,
+            Part::Seconds => 1_000.0,
+            Part::Milliseconds => 1.0,
+        })
+    }
+
+    /// Whether Vega-Lite leaves the number of ticks to Vega, whatever the size of the view.
+    pub(super) fn has_ten_ticks(&self) -> bool {
+        matches!(
+            self.0[..],
+            [Part::Month | Part::Hours | Part::Day | Part::Quarter]
+        )
+    }
+
+    /// Discrete label of a truncated timestamp in Vega-Lite's default format.
     fn label(&self, value: PrimitiveDateTime) -> String {
-        let mut date_parts = Vec::new();
-        if self.has(Part::Day) {
-            date_parts.push(weekday_abbreviation(value.weekday()).to_owned());
-        }
-        if self.has(Part::Quarter) {
-            date_parts.push(format!("Q{}", (u8::from(value.month()) - 1) / 3 + 1));
-        }
-        if self.has(Part::Month) {
-            date_parts.push(month_abbreviation(value.month()).to_owned());
-        }
-        if self.has(Part::DayOfYear) {
-            date_parts.push(format!("{:03}", value.ordinal()));
-        }
-        let mut date = date_parts.join(" ");
-        if self.has(Part::Date) {
-            if !date.is_empty() {
-                date.push(' ');
-            }
-            date.push_str(&format!("{:02}", value.day()));
-        }
-        if self.has(Part::Year) {
-            let year = format!("{:04}", value.year());
-            if date.is_empty() {
-                date = year;
-            } else if self.has(Part::Date) {
-                date = format!("{date}, {year}");
-            } else {
-                date = format!("{date} {year}");
-            }
-        }
-
-        let mut time = String::new();
-        if self.has(Part::Hours) {
-            time.push_str(&format!("{:02}", value.hour()));
-            // Vega shows an hour on its own as a time of day.
-            if !self.has(Part::Minutes) {
-                time.push_str(":00");
-            }
-        } else if self.has(Part::Minutes) {
-            time.push_str("00");
-        }
-        if self.has(Part::Minutes) {
-            if !time.is_empty() {
-                time.push(':');
-            }
-            time.push_str(&format!("{:02}", value.minute()));
-        }
-        if self.has(Part::Seconds) {
-            time.push(':');
-            time.push_str(&format!("{:02}", value.second()));
-        }
-        if self.has(Part::Milliseconds) {
-            time.push('.');
-            time.push_str(&format!("{:03}", value.millisecond()));
-        }
-
-        match (date.is_empty(), time.is_empty()) {
-            (false, false) => format!("{date} {time}"),
-            (true, _) => time,
-            (false, true) => date,
-        }
+        let millis = (value.assume_utc().unix_timestamp_nanos() / 1_000_000) as i64;
+        crate::d3time::TimeFormat::parse(&self.specifier())
+            .ok()
+            .and_then(|format| format.format(millis))
+            .unwrap_or_default()
     }
 }
 
@@ -473,7 +468,12 @@ pub(in crate::frontend) struct ColorTimeKeys {
     pub(in crate::frontend) scales: super::scale_config::ScaleConfig,
     /// The field each derived one comes from, and what Vega-Lite calls the derived one.
     sources: HashMap<String, (String, String)>,
-    /// The budget for the tests of the conditions of the whole spec.
+    /// The time unit of each derived field.
+    units: HashMap<String, TimeUnit>,
+    /// What the categories of all position channels stand for that are no strings in the
+    /// data, by label. Views that share a scale show each other's.
+    pub(super) categories: super::axis::CategoryValues,
+    /// The budget for the tests of the conditions and the label expressions of the whole spec.
     pub(super) test_meter: Rc<super::expr::Meter>,
 }
 
@@ -489,6 +489,16 @@ impl ColorTimeKeys {
     /// Whether the view at `leaf` has a time unit on any channel.
     pub(in crate::frontend) fn has_time_unit(&self, leaf: &str) -> bool {
         self.views.contains(&*self.facets.undivided(leaf))
+    }
+
+    /// The time unit that the derived `field` holds.
+    pub(super) fn unit(&self, field: &str) -> Option<&TimeUnit> {
+        self.units.get(field)
+    }
+
+    /// The dates (Unix milliseconds) behind the labels of `unit`.
+    pub(super) fn label_dates(&self, unit: &TimeUnit) -> Option<&HashMap<String, i64>> {
+        self.chronologies.get(&unit.title())
     }
 
     /// The field that the derived `field` comes from, and Vega-Lite's name of the latter.
@@ -613,6 +623,7 @@ pub(super) fn apply_time_units(
         color_keys
             .sources
             .insert(derivation.name(), (field.clone(), name));
+        color_keys.units.insert(derivation.name(), unit.clone());
     }
     for item in &mut pending {
         if item.chronological.is_none() {
@@ -1273,7 +1284,7 @@ mod tests {
         let cases = [
             ("year", "2021"),
             ("quarter", "Q3"),
-            ("yearquarter", "Q3 2021"),
+            ("yearquarter", "2021 Q3"),
             ("month", "Aug"),
             ("yearmonth", "Aug 2021"),
             ("yearmonthdate", "Aug 09, 2021"),

@@ -3871,7 +3871,7 @@ fn expand_node(
         super::vegalite::shape::reject_composed_shape(&effective)?;
         super::vegalite::mark::drop_overridden_color(&mut effective);
         super::vegalite::aggregate::write_position_types(&mut effective);
-        let position_axes = PositionAxes::take(&mut effective, &color_time_keys.axes, strict)
+        let position_axes = PositionAxes::take(&mut effective, color_time_keys, strict)
             .map_err(|error| prefix_path(path, error))?;
         let position_scales = PositionScales::take(&mut effective, &color_time_keys.scales)
             .map_err(|error| prefix_path(path, error))?;
