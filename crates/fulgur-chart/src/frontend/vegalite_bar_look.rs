@@ -88,6 +88,9 @@ pub(super) fn take_bar_look(top: &mut Map<String, Value>) -> Result<Option<BarLo
         *end = end_of(top, channel);
     }
     let own_colors = is_ranged || is_rule;
+    if is_rule {
+        take_detail(top)?;
+    }
     let mut encoded = take_values(top, own_colors)?;
     let has_color = top
         .get("encoding")
@@ -138,6 +141,20 @@ fn end_of(top: &Map<String, Value>, channel: &str) -> End {
         End::Encoded
     } else {
         End::Open
+    }
+}
+
+/// `detail` only splits the groups of an aggregate, which is resolved by now: every record
+/// has a rule of its own.
+fn take_detail(top: &mut Map<String, Value>) -> Result<(), String> {
+    let encoding = top.get_mut("encoding").and_then(Value::as_object_mut);
+    let detail = encoding.and_then(|encoding| encoding.remove("detail"));
+    let names_field = |detail: &Value| detail.get("field").is_some_and(Value::is_string);
+    match detail {
+        None | Some(Value::Null) => Ok(()),
+        Some(Value::Array(details)) if details.iter().all(names_field) => Ok(()),
+        Some(detail) if names_field(&detail) => Ok(()),
+        Some(_) => Err("encoding.detail.field must be a string".into()),
     }
 }
 

@@ -3879,6 +3879,7 @@ fn expand_node(
         if let Some(encoding) = encoding {
             effective_object.insert("encoding".into(), encoding);
         }
+        super::vegalite::fields::drop_empty_positions(&mut effective);
         let legends = LegendContext::capture(&effective, &Default::default());
         super::vegalite::detail::reject_composed_detail(&effective)?;
         super::vegalite::stroke_dash::reject_composed_line_stroke(&effective)?;

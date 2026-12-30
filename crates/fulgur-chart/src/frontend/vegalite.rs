@@ -66,6 +66,8 @@ mod expr_date;
 mod expr_functions;
 #[path = "vegalite_facet.rs"]
 pub(super) mod facet;
+#[path = "vegalite_fields.rs"]
+pub(super) mod fields;
 #[path = "vegalite_grid.rs"]
 mod grid;
 #[path = "vegalite_guides.rs"]
@@ -213,6 +215,8 @@ fn parse_prepared_value(
     transform::apply_transforms(&mut value, strict)?;
     // A `fill` or `stroke` field that colors the mark is its `color` (vegalite_channels.rs).
     channels::merge_paint_fields(&mut value);
+    // Constants (`datum`) and nested fields become columns of the data (vegalite_fields.rs).
+    fields::write_columns(&mut value)?;
     if strict {
         // strict mode names the other ones among the unknown keys.
         ignored::reject_undrawn_paths(&value)?;
@@ -271,6 +275,7 @@ fn parse_prepared_value(
     }
     // An explicit fill / stroke value replaces the color encoding (vegalite_mark.rs).
     mark::drop_overridden_color(&mut value);
+    fields::drop_empty_positions(&mut value);
     aggregate::write_position_types(&mut value);
     color_range::ColorRange::take_scale(&mut value)?;
     // The view size and the shape and stroke domains read the drawn records

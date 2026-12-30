@@ -354,7 +354,8 @@ fn default_title(definition: &Map<String, Value>) -> Option<String> {
 }
 
 fn plain_field(definition: &Map<String, Value>) -> Option<String> {
-    Some(definition.get("field")?.as_str()?.to_owned())
+    let field = definition.get("field")?.as_str()?;
+    (!super::fields::is_constant(field)).then(|| field.to_owned())
 }
 
 /// The value channel of a box plot or error mark.

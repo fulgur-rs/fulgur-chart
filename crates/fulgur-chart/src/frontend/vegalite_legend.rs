@@ -284,6 +284,12 @@ pub(in crate::frontend) fn take_color_legend(value: &mut Value) -> Result<ColorL
     legend.has_color_field = color.get("field").is_some_and(|field| !field.is_null())
         // A count needs no field.
         || color.get("aggregate").is_some_and(|op| op == "count");
+    // `LegendContext` has read it.
+    if let Some(title) = color.remove("title")
+        && !matches!(title, Value::Null | Value::String(_))
+    {
+        return Err("encoding.color.title must be a string or null".into());
+    }
     if let Some(raw) = color.remove("legend") {
         legend.properties = Some(parse_legend(&raw, "encoding.color.legend")?);
     }

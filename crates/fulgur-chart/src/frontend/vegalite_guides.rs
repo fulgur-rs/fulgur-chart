@@ -490,6 +490,9 @@ fn channel_title(channel: &Value) -> Option<String> {
         _ => {}
     }
     let field = field_of(channel);
+    if field.is_some_and(super::fields::is_constant) {
+        return Some(String::new());
+    }
     if let Some(aggregate) = channel.get("aggregate").and_then(Value::as_str) {
         if aggregate == "count" {
             return Some("Count of Records".to_string());
