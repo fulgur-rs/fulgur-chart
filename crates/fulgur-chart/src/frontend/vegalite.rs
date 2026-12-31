@@ -132,6 +132,8 @@ mod transform_statistics;
 mod transform_table;
 #[path = "vegalite_view.rs"]
 pub(super) mod view;
+#[path = "vegalite_view_box.rs"]
+pub(super) mod view_box;
 #[path = "vegalite_view_size.rs"]
 pub(super) mod view_size;
 
@@ -240,6 +242,8 @@ fn parse_prepared_value(
     let scale_config = scale_config::ScaleConfig::take(&mut value, strict)?;
     // config.view sizes are for views without a width or height (vegalite_view_size.rs).
     let view_defaults = view_size::take_view_defaults(&mut value, strict)?;
+    // The rest of config.view is the look of the views (vegalite_view_box.rs).
+    let view_config = view_box::ViewConfig::take(&mut value, strict)?;
     let mut legends = guides::LegendContext::capture(&value, &legend_config, facets.titles(), None);
     // encoding.<x|y>.bin becomes a pre-binned channel pair (vegalite_bin.rs).
     bin::apply_bins(&mut value, limits)?;
@@ -251,6 +255,7 @@ fn parse_prepared_value(
     let mut color_time_keys = timeunit::apply_time_units(&mut value, limits)?;
     color_time_keys.axes = axis_config;
     color_time_keys.scales = scale_config;
+    color_time_keys.view_config = view_config;
     color_time_keys.titles = facets.titles().clone();
     color_time_keys.categories = axis::category_values(&value, &color_time_keys);
     color_time_keys.facets = facet::split(&mut value, facets, limits)?;
@@ -263,6 +268,7 @@ fn parse_prepared_value(
             &mut spec,
             view_size::polar_view_size(&value, view_defaults, strict)?,
         );
+        spec.view_box = color_time_keys.view_config.flat_layer(&value)?;
         autosize::apply(&mut spec, autosize::view_autosize(&value, (false, false))?);
         return Ok(spec);
     }
@@ -281,6 +287,7 @@ fn parse_prepared_value(
             &legend_config,
         );
     }
+    let view_box = color_time_keys.view_config.take_unit(&mut value)?;
     // An explicit fill / stroke value replaces the color encoding (vegalite_mark.rs).
     mark::drop_overridden_color(&mut value);
     fields::drop_empty_positions(&mut value);
@@ -320,6 +327,7 @@ fn parse_prepared_value(
         size.steps,
     )?;
     view_size::apply_view_size(&mut spec, size);
+    spec.view_box = view_box;
     autosize::apply(&mut spec, autosize);
     Ok(spec)
 }
@@ -1090,7 +1098,7 @@ fn parse_unit_after_aggregate(
     let whole_rows = scale_overrides.whole_rows.as_deref().map(Vec::as_slice);
     let path_data = if let Some(path_scale) = path_scale {
         validate_temporal_color_channel(encoding)?;
-        validate_temporal_view(top)?;
+        temporal_config(top)?;
         Some(build_temporal_line_with_overrides(
             path_scale,
             &records,
@@ -1436,6 +1444,7 @@ fn parse_unit_after_aggregate(
             SizeMode::Canvas
         },
         view_frame: None,
+        view_box: None,
         clip_marks: false,
         data_labels: false,
         theme,
@@ -1617,6 +1626,7 @@ fn parse_geoshape_spec(
         height,
         size_mode: SizeMode::Canvas,
         view_frame: None,
+        view_box: None,
         clip_marks: false,
         data_labels: false,
         theme,
@@ -4064,30 +4074,6 @@ fn temporal_config(top: &Map<String, Value>) -> Result<Option<&Map<String, Value
     }
 }
 
-/// Whether `config.view.stroke` asks for no outline.
-fn is_hidden_stroke(stroke: &Value) -> bool {
-    stroke.is_null() || stroke == "transparent"
-}
-
-fn validate_temporal_view(top: &Map<String, Value>) -> Result<(), String> {
-    let Some(view) = temporal_config(top)?
-        .and_then(|config| config.get("view"))
-        .filter(|value| !value.is_null())
-    else {
-        return Ok(());
-    };
-    let view = view
-        .as_object()
-        .ok_or_else(|| "config.view must be an object".to_string())?;
-    if view
-        .get("stroke")
-        .is_some_and(|stroke| !is_hidden_stroke(stroke))
-    {
-        return Err("config.view.stroke must be null or \"transparent\"".to_string());
-    }
-    Ok(())
-}
-
 /// The grid of the axes of marks over time. `config.axis` is applied later.
 fn temporal_axis_grid(theme_text_color: Color) -> AxisGrid {
     AxisGrid {
@@ -4736,7 +4722,7 @@ fn check_line_keys(top: &Map<String, Value>, encoding: &Map<String, Value>) -> R
             let view = view
                 .as_object()
                 .ok_or_else(|| "config.view must be an object".to_string())?;
-            check_line_object(view, &["stroke"], "config.view")?;
+            check_line_object(view, &[], "config.view")?;
         }
     }
 

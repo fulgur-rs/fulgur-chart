@@ -2233,6 +2233,26 @@ pub struct ViewFrame {
     pub height: ViewSide,
 }
 
+/// The rectangle behind a Vega-Lite view, with its axes and marks in front.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VegaViewBox {
+    pub fill: Option<Color>,
+    pub stroke: Option<Color>,
+    pub stroke_width: f64,
+    pub dash: Vec<f64>,
+    pub dash_offset: f64,
+    pub cap: LineCap,
+    pub join: LineJoin,
+    pub corner_radius: f64,
+    /// How far right and down of the view it is drawn, to put thin outlines on whole pixels.
+    pub offset: f64,
+    /// The room the outline takes around the view and what is drawn for it, also when it is
+    /// transparent. Vega counts it only for views inside others.
+    pub reach: f64,
+    /// Whether everything outside the view is cut off, axes and titles included.
+    pub clip: bool,
+}
+
 /// d3 `scaleBand` paddings, as fractions of the step between two categories.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BandPadding {
@@ -3892,6 +3912,7 @@ pub struct VegaLayerNode {
     pub height: f64,
     pub title: Option<Box<VegaTitle>>,
     pub background: Option<Color>,
+    pub view_box: Option<Box<VegaViewBox>>,
     pub resolve: VegaCompositionResolve,
     pub legends: VegaNodeLegends,
 }
@@ -4116,6 +4137,8 @@ pub struct ChartSpec {
     /// The image around a Vega-Lite unit view: the canvas is fitted to everything drawn and
     /// `padding` is added. `None` keeps the margins of the chart's own layout.
     pub view_frame: Option<ViewFrame>,
+    /// The rectangle behind a Vega-Lite view (`config.view`, `view`).
+    pub view_box: Option<Box<VegaViewBox>>,
     /// Vega-Lite `mark.clip`: cut the marks off at the edges of the view.
     pub clip_marks: bool,
     /// データラベルを描画するか(frontend で解決済み)。
@@ -4773,6 +4796,7 @@ mod radial_axis_tests {
             height: 400.0,
             size_mode: SizeMode::default(),
             view_frame: None,
+            view_box: None,
             clip_marks: false,
             data_labels: false,
             theme: Theme::default(),

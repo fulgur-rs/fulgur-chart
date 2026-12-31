@@ -180,7 +180,7 @@ fn an_axis_line_can_be_turned_off_on_both_axes() {
 fn band_axes_draw_grid_lines_when_asked() {
     for (category, value) in [("x", "y"), ("y", "x")] {
         let spec = format!(
-            r#"{{"mark":"bar",{DATA},"encoding":{{
+            r#"{{"mark":"bar",{DATA},"config":{{"view":{{"stroke":null}}}},"encoding":{{
               "{category}":{{"field":"g","type":"nominal","axis":{{"grid":true}}}},
               "{value}":{{"field":"v","type":"quantitative","axis":{{"grid":false}}}}}}}}"#
         );

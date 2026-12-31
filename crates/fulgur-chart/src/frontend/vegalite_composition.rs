@@ -1960,6 +1960,10 @@ fn parse_resolved_node(
             let (width, height) = unit.sizing(view_defaults, strict)?;
             let view = super::vegalite::view_size::own_size(width, height);
             let mut effective = unit.effective_spec;
+            let view_box = color_time_keys
+                .view_config
+                .take_unit(&mut effective)
+                .map_err(|error| prefix_path(&unit.path, error))?;
             validate_explicit_dimension(effective.get("width"), &unit.path, "width", limits)?;
             validate_explicit_dimension(effective.get("height"), &unit.path, "height", limits)?;
             let has_background = effective
@@ -2060,6 +2064,7 @@ fn parse_resolved_node(
                 // The default background is that of the whole image.
                 spec.theme.background = None;
             }
+            spec.view_box = view_box;
             validate_parsed_dimensions(&spec, &unit.path, limits)?;
             let mut resolved_scales = parsed_leaf_domains(&spec);
             resolved_scales.color = leaf_scales.color;
@@ -2088,6 +2093,12 @@ fn parse_resolved_node(
                 "height",
                 limits,
             )?;
+            let mut styles = Vec::new();
+            view_styles(&container.children, &mut styles)?;
+            let view_box = color_time_keys
+                .view_config
+                .layer(&container.raw_spec, &styles)
+                .map_err(|error| prefix_path(&container.path, error))?;
             let explicit_width = first_explicit_size(&container.children, "width");
             let explicit_height = first_explicit_size(&container.children, "height");
             let sizings = child_sizings(&container.children, view_defaults, strict)?;
@@ -2151,6 +2162,7 @@ fn parse_resolved_node(
                     limits,
                 )?,
                 background: composition_background(&container.raw_spec, &container.path)?,
+                view_box,
                 resolve,
                 legends: Default::default(),
             })))
@@ -2214,6 +2226,26 @@ fn parse_resolved_node(
             })))
         }
     }
+}
+
+/// The styles of the marks in the layers, for the view they share.
+fn view_styles(
+    layers: &[ExpandedCompositionNode],
+    styles: &mut Vec<super::vegalite::view_box::Style>,
+) -> Result<(), String> {
+    use super::vegalite::view_box::{merge_styles, unit_styles};
+    for layer in layers {
+        match layer {
+            ExpandedCompositionNode::Unit(unit) => {
+                let own = unit_styles(&unit.effective_spec)
+                    .map_err(|error| prefix_path(&unit.path, error))?;
+                merge_styles(styles, own);
+            }
+            ExpandedCompositionNode::Layer(layer) => view_styles(&layer.children, styles)?,
+            ExpandedCompositionNode::Concat(_) => {}
+        }
+    }
+    Ok(())
 }
 
 /// How each child asks to be sized before the shared domains are known.
@@ -4068,6 +4100,7 @@ fn expand_node(
             let mut checked = effective.clone();
             if let Some(checked) = checked.as_object_mut() {
                 checked.remove("title");
+                checked.remove("view");
             }
             // A view that a facet divides has the records of all its parts here.
             let data = checked
@@ -4290,7 +4323,7 @@ fn validate_composition_object(
         let mut allowed = common.to_vec();
         allowed.push(operator);
         if operator == "layer" {
-            allowed.push("encoding");
+            allowed.extend(["encoding", "view"]);
         } else {
             allowed.extend(concat);
             if operator == "concat" {

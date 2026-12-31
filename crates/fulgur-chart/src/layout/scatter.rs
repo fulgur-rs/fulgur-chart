@@ -1651,6 +1651,7 @@ mod tests {
             height: 400.0,
             size_mode: SizeMode::Canvas,
             view_frame: None,
+            view_box: None,
             clip_marks: false,
             data_labels: false,
             theme: crate::ir::Theme::default(),

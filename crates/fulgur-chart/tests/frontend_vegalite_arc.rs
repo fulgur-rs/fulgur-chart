@@ -501,7 +501,8 @@ const ORDER_ROWS: &str = r#"[{"c":"b","v":2,"s":2,"e":3,"n":10},{"c":"a","v":1,"
 
 fn ordered(encoding: &str) -> String {
     format!(
-        r#"{{"data":{{"values":{ORDER_ROWS}}},"mark":{{"type":"arc","outerRadius":150}},
+        r#"{{"data":{{"values":{ORDER_ROWS}}},"config":{{"view":{{"stroke":null}}}},
+            "mark":{{"type":"arc","outerRadius":150}},
             "encoding":{{{encoding}}}}}"#
     )
 }
