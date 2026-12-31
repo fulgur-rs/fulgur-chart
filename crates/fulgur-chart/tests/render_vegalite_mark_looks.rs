@@ -548,13 +548,6 @@ fn a_ranged_bar_stands_across_its_values() {
 #[test]
 fn undrawn_options_are_errors_that_name_them() {
     let y = json!({"field": "n", "type": "quantitative"});
-    let time = json!({"field": "t", "type": "temporal", "timeUnit": "yearmonth"});
-    let spaced = unit(
-        measures(),
-        json!({"type": "bar", "binSpacing": 6}),
-        json!({"x": time, "y": y}),
-    );
-    assert!(error(spaced).contains("mark.binSpacing is not supported on bars over time units"));
     let wide = unit(
         measures(),
         json!({"type": "rect", "width": 50}),

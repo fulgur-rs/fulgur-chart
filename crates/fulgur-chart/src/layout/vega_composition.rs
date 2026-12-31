@@ -916,6 +916,15 @@ pub(crate) fn remap_categories(spec: &mut ChartSpec, channel: &str, domain: &[St
     );
     let is_path = matches!(spec.kind, ChartKind::Line { .. } | ChartKind::Trail);
     if per_category_values {
+        for rows in &mut spec.vega_bar_rows {
+            let mut moved = vec![usize::MAX; domain.len()];
+            for (row, position) in rows.iter().zip(&positions) {
+                if let Some(position) = position {
+                    moved[*position] = *row;
+                }
+            }
+            *rows = moved;
+        }
         for series in &mut spec.series {
             if series.row_categories().is_some() {
                 remap_path_rows(series, &positions);

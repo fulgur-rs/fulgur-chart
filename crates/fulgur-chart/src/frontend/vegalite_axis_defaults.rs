@@ -274,6 +274,11 @@ fn quantitative_axes(spec: &ChartSpec) -> (bool, bool) {
                 ErrorMarkOrient::Horizontal => (true, position),
             }
         }
+        // Bars over time without a record: their other axis is that of their values.
+        ChartKind::VegaRule(data) if data.segments.is_empty() => {
+            let timed = |positions: &XPositions| matches!(positions, XPositions::Temporal { .. });
+            (timed(&spec.y_positions), timed(&spec.x_positions))
+        }
         ChartKind::VegaRule(data) => {
             let quantitative =
                 |position: VegaRulePosition| matches!(position, VegaRulePosition::Quantitative(_));

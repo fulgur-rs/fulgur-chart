@@ -4194,7 +4194,10 @@ fn expand_node(
             effective_object.insert("encoding".into(), encoding);
         }
         super::vegalite::fields::drop_empty_positions(&mut effective);
-        super::vegalite::bar_look::write_range_orientation(&mut effective);
+        super::vegalite::bar_look::write_range_orientation(
+            &mut effective,
+            color_time_keys.scales.leaves_room(),
+        );
         let legends = LegendContext::capture(
             &effective,
             &Default::default(),

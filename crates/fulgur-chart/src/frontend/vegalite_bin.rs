@@ -383,7 +383,12 @@ pub(super) fn take_given_step(start: &mut Map<String, Value>) -> Option<f64> {
 /// Remove those ranges, which the typed schema does not know.
 pub(in crate::frontend) fn forget_ranges(top: &mut Map<String, Value>) {
     let encoding = top.get_mut("encoding").and_then(Value::as_object_mut);
-    for definition in encoding.into_iter().flat_map(Map::values_mut) {
+    let Some(encoding) = encoding else {
+        return;
+    };
+    // The spec itself has no ends of units.
+    encoding.retain(|_, definition| definition.get(super::time_bars::UNIT_KEY).is_none());
+    for definition in encoding.values_mut() {
         if let Some(definition) = definition.as_object_mut() {
             definition.remove(RANGE_KEY);
         }

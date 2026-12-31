@@ -258,7 +258,8 @@ fn channel_title(
     let end = secondary
         .and_then(|name| Some((name, definition(name)?)))
         // Another end may take the place of the derived one.
-        .filter(|(_, end)| source.is_none() || !super::bin::is_derived_end(main, end));
+        .filter(|(_, end)| source.is_none() || !super::bin::is_derived_end(main, end))
+        .filter(|_| !super::time_bars::covers_units(encoding, channel));
     let end_title = match end {
         Some((name, end)) => own_title(end, name, strict)?,
         None => None,
@@ -297,8 +298,11 @@ fn channel_title(
             } else {
                 // Vega-Lite's `toFieldDefBase`.
                 let named = |definition: &Map<String, Value>, title: Option<String>| {
-                    let parts = ["field", "aggregate", "bin", "timeUnit"]
+                    let mut parts = ["field", "aggregate", "bin", "timeUnit"]
                         .map(|key| definition.get(key).cloned().unwrap_or(Value::Null));
+                    if let Value::String(field) = &mut parts[0] {
+                        *field = keys.unshifted(field).to_owned();
+                    }
                     Some((Value::Array(parts.to_vec()), title?))
                 };
                 let mut titles: Vec<_> = named(main, main_field).into_iter().collect();

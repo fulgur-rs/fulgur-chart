@@ -144,6 +144,8 @@ pub(super) mod stroke_dash;
 mod text;
 #[path = "vegalite_tick.rs"]
 mod tick;
+#[path = "vegalite_time_bars.rs"]
+mod time_bars;
 #[path = "vegalite_timeunit.rs"]
 pub(super) mod timeunit;
 #[path = "vegalite_transform.rs"]
@@ -296,9 +298,10 @@ fn parse_prepared_value(
     // The time-unit rewrite would turn the field into display labels, which the dash and
     // shape domains could only rank lexically.
     stroke_dash::reject_time_unit(&value)?;
-    bar_look::reject_time_spacing(&value, [false; 2])?;
     // encoding.<channel>.timeUnit becomes a channel on a derived field (vegalite_timeunit.rs).
     let mut color_time_keys = timeunit::apply_time_units(&mut value, limits)?;
+    // Bars over a time unit end with it (vegalite_time_bars.rs).
+    time_bars::write_ends(&mut value, &mut color_time_keys, limits)?;
     color_time_keys.axes = axis_config;
     color_time_keys.scales = scale_config;
     color_time_keys.quantile_sources = quantile_sources;
@@ -338,7 +341,7 @@ fn parse_prepared_value(
     mark::drop_overridden_color(&mut value);
     mark::write_line_size(&mut value)?;
     fields::drop_empty_positions(&mut value);
-    bar_look::write_range_orientation(&mut value);
+    bar_look::write_range_orientation(&mut value, color_time_keys.scales.leaves_room());
     aggregate::write_position_types(&mut value);
     color_range::ColorRange::take_scale(&mut value)?;
     // The view size and the shape and stroke domains read the drawn records
@@ -565,18 +568,19 @@ pub(super) fn preflight_composition_unit(
 }
 
 /// `bar` / `rect` with `x2` or `y2` is a ranged mark (gantt, floating bars, arbitrary
-/// rectangles). It shares the rule mark's typed endpoint parsing and is drawn as filled
+/// rectangles), and so is a bar at a date, which has a width of its own. It shares the rule mark's typed endpoint parsing and is drawn as filled
 /// rectangles.
 pub(crate) fn is_ranged_bar_or_rect(object: &Map<String, Value>) -> bool {
-    matches!(read_mark_name(object), Some("bar" | "rect"))
-        && object
-            .get("encoding")
-            .and_then(Value::as_object)
-            .is_some_and(|encoding| {
-                ["x2", "y2"]
-                    .iter()
-                    .any(|channel| encoding.get(*channel).is_some_and(|value| !value.is_null()))
-            })
+    time_bars::date_channel(object).is_some()
+        || matches!(read_mark_name(object), Some("bar" | "rect"))
+            && object
+                .get("encoding")
+                .and_then(Value::as_object)
+                .is_some_and(|encoding| {
+                    ["x2", "y2"]
+                        .iter()
+                        .any(|channel| encoding.get(*channel).is_some_and(|value| !value.is_null()))
+                })
 }
 
 /// Whether `object` is a range area (`area` with a non-null `y2`).
@@ -785,6 +789,9 @@ fn parse_unit_after_aggregate(
     x_bins: Option<&point_scale::BinFields>,
     color_time_key: Option<&timeunit::ColorTimeKey>,
 ) -> Result<ChartSpec, String> {
+    if !strict && let Some(top) = value.as_object_mut() {
+        rule::drop_unknown_keys(top);
+    }
     let object = value
         .as_object()
         .ok_or_else(|| "トップレベルは object でなければなりません".to_string())?;
@@ -793,7 +800,14 @@ fn parse_unit_after_aggregate(
         return tick::parse_tick_spec(object, limits, scale_overrides);
     }
     if read_mark_name(object) == Some("rule") || is_ranged_bar_or_rect(object) {
-        return rule::parse_rule_spec(object, limits, scale_overrides, color_time_key, records);
+        return rule::parse_rule_spec(
+            object,
+            limits,
+            scale_overrides,
+            color_time_key,
+            records,
+            strict,
+        );
     }
     if read_mark_name(object) == Some("boxplot") {
         let top = value.as_object_mut().expect("object checked above");
@@ -1313,6 +1327,19 @@ fn parse_unit_after_aggregate(
             *stacked = true;
         }
     }
+    let vega_bar_rows = if value_stack_mode == Some(StackMode::Overlay)
+        && matches!(kind, ChartKind::Bar { .. })
+        && bar_offset_field.is_none()
+        && series.len() > 1
+    {
+        bar_rows(
+            &records,
+            (x_field.as_deref(), &categories),
+            (color_field.as_deref(), &series),
+        )
+    } else {
+        Vec::new()
+    };
     let categorical_line =
         matches!(kind, ChartKind::Line { .. } | ChartKind::Trail) && !continuous_line;
     // Bars fill their band, or an equal part of it when an offset channel splits it.
@@ -1521,6 +1548,7 @@ fn parse_unit_after_aggregate(
         value_axes: None,
         layout_padding: None,
         chartjs_auto_padding: None,
+        vega_bar_rows,
         chartjs_declaration_indices: Vec::new(),
         chartjs_canvas_fit: None,
         index_axes: None,
@@ -1703,6 +1731,7 @@ fn parse_geoshape_spec(
         value_axes: None,
         layout_padding: None,
         chartjs_auto_padding: None,
+        vega_bar_rows: Vec::new(),
         chartjs_declaration_indices: Vec::new(),
         chartjs_canvas_fit: None,
         index_axes: None,
@@ -2538,6 +2567,34 @@ fn parse_mark(mark: Option<&Value>) -> Result<ChartKind, String> {
         }),
         other => Err(format!("未対応の mark: {other}")),
     }
+}
+
+/// The first record of each bar, by series and category.
+fn bar_rows(
+    records: &[Map<String, Value>],
+    (category_field, categories): (Option<&str>, &[String]),
+    (series_field, series): (Option<&str>, &[Series]),
+) -> Vec<Vec<usize>> {
+    let columns: HashMap<&str, usize> = categories
+        .iter()
+        .enumerate()
+        .map(|(index, name)| (name.as_str(), index))
+        .collect();
+    let lines: HashMap<&str, usize> = series
+        .iter()
+        .enumerate()
+        .map(|(index, series)| (series.name.as_str(), index))
+        .collect();
+    let mut rows = vec![vec![usize::MAX; categories.len()]; series.len()];
+    for (index, record) in records.iter().enumerate() {
+        let column = columns.get(field_category(record, category_field).as_str());
+        let line = lines.get(field_category(record, series_field).as_str());
+        if let (Some(&column), Some(&line)) = (column, line) {
+            let row = &mut rows[line][column];
+            *row = index.min(*row);
+        }
+    }
+    rows
 }
 
 /// `data.values` をレコード配列として取り出す。URL データや values 欠落は Err。
@@ -4981,13 +5038,15 @@ pub(super) fn read_mark_name(top: &Map<String, Value>) -> Option<&str> {
     }
 }
 
+/// Whether an earlier step wrote this key, not the spec.
+fn is_internal_key(key: &str) -> bool {
+    key == bin::RANGE_KEY || key == time_bars::UNIT_KEY || mark_config::is_own_key(key)
+}
+
 /// `obj` のキーを `allowed` に照らし、最初の未知キーを `Err(パス)` で返す。
 fn check_object(obj: &Map<String, Value>, allowed: &[&str], path: &str) -> Result<(), String> {
     for key in obj.keys() {
-        if !allowed.contains(&key.as_str())
-            && key != bin::RANGE_KEY
-            && !mark_config::is_own_key(key)
-        {
+        if !allowed.contains(&key.as_str()) && !is_internal_key(key) {
             let full = if path.is_empty() {
                 bounded_error_fragment(key)
             } else {

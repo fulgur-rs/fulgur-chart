@@ -51,6 +51,14 @@ impl StackedHorizontalSegment {
     }
 }
 
+/// Where Vega paints the bar among all others: see [`ChartSpec::vega_bar_rows`].
+fn vega_bar_row(spec: &ChartSpec, series: usize, index: usize) -> usize {
+    let rows = spec.vega_bar_rows.get(series);
+    rows.and_then(|rows| rows.get(index))
+        .copied()
+        .unwrap_or(usize::MAX)
+}
+
 /// Whether Vega-Lite rounds the corners of some bars.
 fn has_rounded_vega_bars(spec: &ChartSpec) -> bool {
     spec.series
@@ -2059,10 +2067,14 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     // slot, or wide bars reaching a neighbouring category, stacked or not) they are
     // collected for the whole chart and painted dataset by dataset.
     let paint_all_last_to_first = overlapping_slots;
+    let has_rows = !spec.vega_bar_rows.is_empty();
     let mut pending: Vec<BarBox> = Vec::new();
     let mut flush = |pending: &mut Vec<BarBox>| {
         if pending.is_empty() {
             return;
+        }
+        if has_rows {
+            pending.sort_by_key(|b| vega_bar_row(spec, b.series, b.index));
         }
         if !stacked {
             // Chart.js paints datasets last to first, so where bars share a slot without
@@ -2107,8 +2119,9 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     for_each_vertical_bar_box(spec, &frame, |b| {
         // 非積み上げは 1 件ずつ、積み上げ(と重なりうる共有スロット)はカテゴリが
         // 変わった時点で描画する。
-        if (!stacked && !overlapping_slots)
+        if (!stacked && !overlapping_slots && !has_rows)
             || (!paint_all_last_to_first
+                && !has_rows
                 && pending.last().is_some_and(|last| last.index != b.index))
         {
             flush(&mut pending);
@@ -3144,6 +3157,8 @@ fn lay_out_horizontal(
         }
     };
     let mut series_items: Vec<Vec<Prim>> = spec.series.iter().map(|_| Vec::new()).collect();
+    let has_rows = !spec.vega_bar_rows.is_empty();
+    let mut row_items: Vec<(usize, Prim)> = Vec::new();
     for i in 0..spec.categories.len() {
         let (_, center_y, band_h) = if let (Some(scale), Some(positions)) =
             (&y_temporal_scale, y_temporal_positions)
@@ -3547,7 +3562,7 @@ fn lay_out_horizontal(
                     h: bounds.h,
                     label_ends,
                 });
-                sink.push(clip_edge_bar(
+                let bar = clip_edge_bar(
                     series_bar_primitive(
                         bounds,
                         ser,
@@ -3562,7 +3577,12 @@ fn lay_out_horizontal(
                         None,
                     ),
                     bounds,
-                ));
+                );
+                if has_rows {
+                    row_items.push((vega_bar_row(spec, series_index, i), bar));
+                } else {
+                    sink.push(bar);
+                }
             }
         } else {
             // dodge 配置(従来の stacked=false 挙動)
@@ -3685,6 +3705,9 @@ fn lay_out_horizontal(
             }
         }
     }
+
+    row_items.sort_by_key(|(row, _)| *row);
+    items.extend(row_items.into_iter().map(|(_, bar)| bar));
 
     layout.series_item_starts = vec![
         items.len();

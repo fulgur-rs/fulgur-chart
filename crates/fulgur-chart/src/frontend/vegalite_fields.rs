@@ -63,8 +63,8 @@ pub(super) fn name_constants(error: String) -> String {
     error.replace(CONSTANT_PREFIX, "datum ")
 }
 
-/// A copy of the `data` for a view with this `encoding`, without the constants that only
-/// others read: many layers with one each would copy them all.
+/// A copy of the `data` for a view with this `encoding`, without the constants and the ends of
+/// time units that only others read: many layers with one each would copy them all.
 pub(in crate::frontend) fn data_of(data: &Value, encoding: Option<&Value>) -> Value {
     let read: Vec<&str> = encoding
         .and_then(Value::as_object)
@@ -90,14 +90,16 @@ pub(in crate::frontend) fn data_of(data: &Value, encoding: Option<&Value>) -> Va
     }
 }
 
-/// A record without its constants, but for the ones in `kept`.
+/// A record without the columns that views add for themselves, but for the ones in `kept`.
 fn without_constants(record: &Value, kept: &[&str]) -> Value {
     let Value::Object(record) = record else {
         return record.clone();
     };
     record
         .iter()
-        .filter(|(name, _)| !is_constant(name) || kept.contains(&name.as_str()))
+        .filter(|(name, _)| {
+            !is_constant(name) && !super::time_bars::is_end(name) || kept.contains(&name.as_str())
+        })
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect()
 }

@@ -28,7 +28,7 @@ pub enum VegaLiteSpec {
     Square(VlSquareSpec),
     Arc(VlArcSpec),
     Rect(VlRectSpec),
-    RangedBar(VlRangedSpec<MarkBar, VlRangedColorChannel>),
+    RangedBar(VlRangedSpec<MarkBar, VlRangedBarColorChannel>),
     RangedRect(VlRangedSpec<MarkRangedRect, VlRangedRectColorChannel>),
     RangedArea(VlRangedAreaSpec),
     Image(VlImageSpec),
@@ -6342,7 +6342,26 @@ pub enum VlRangedColorChannel {
     Datum(VlDatumColor),
 }
 
-/// Color of a ranged rect: like that of a bar, or a number.
+/// Color of a ranged bar: names, constants, or a field of numbers on a continuous scale.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlRangedBarColorChannel {
+    Category(VlRangedColorChannel),
+    Number(#[serde(deserialize_with = "deserialize_typed_unit")] VlRectColorQuantitativeChannel),
+}
+
+/// A time unit without a type makes a color temporal, which a ranged bar cannot draw.
+fn deserialize_typed_unit<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<VlRectColorQuantitativeChannel, D::Error> {
+    let channel = VlRectColorQuantitativeChannel::deserialize(deserializer)?;
+    if channel.time_unit.is_some() && channel.field_type.is_none() {
+        return Err(serde::de::Error::custom("a time unit needs a type"));
+    }
+    Ok(channel)
+}
+
+/// Color of a ranged rect: names, constants, or numbers.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum VlRangedRectColorChannel {
@@ -7084,6 +7103,11 @@ pub struct VlBarMeasureChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub sort: Option<VlSort>,
+    /// Where the middle of a bar over a time unit stands between the start (0) and the end
+    /// (1) of the unit. At 0.5, the default, the bar covers it.
+    #[serde(rename = "bandPosition", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub band_position: Option<serde_json::Number>,
     /// Scale of the channel's type (see [`VlAnyPositionScale`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<VlAnyPositionScale>,

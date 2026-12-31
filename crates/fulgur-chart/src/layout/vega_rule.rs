@@ -42,10 +42,27 @@ fn axis_positions(data: &VegaRuleData, x_axis: bool) -> Vec<ErrorPosition> {
         .collect()
 }
 
+/// The start of a domain that does not come from the bars.
+fn domain_start(
+    axis: &crate::ir::AxisSpec,
+    positions: &crate::ir::XPositions,
+) -> Option<ErrorPosition> {
+    let start = axis.min.filter(|_| axis.max.is_some())?;
+    Some(match positions {
+        crate::ir::XPositions::Temporal { .. } => ErrorPosition::Temporal(start as i64),
+        _ => ErrorPosition::Quantitative(start),
+    })
+}
+
 pub(crate) fn compute_frame(spec: &ChartSpec, measurer: &TextMeasurer<'_>) -> ErrorMarkFrame {
     let data = rule_data(spec);
-    let x_positions = axis_positions(data, true);
-    let y_positions = axis_positions(data, false);
+    let mut x_positions = axis_positions(data, true);
+    let mut y_positions = axis_positions(data, false);
+    if data.segments.is_empty() {
+        // The scale of other layers still has its axis.
+        x_positions.extend(domain_start(&spec.x_axis, &spec.x_positions));
+        y_positions.extend(domain_start(&spec.y_axis, &spec.y_positions));
+    }
     error_mark::compute_frame_for_positions(
         spec,
         measurer,
@@ -94,6 +111,11 @@ fn build_with_frame(
                 ranged,
                 spacing,
                 look: &data.look,
+                // The bars stand across their values.
+                slot: (data.look.upright == Some(axis == ErrorAxis::X))
+                    .then_some(data.slots.as_ref())
+                    .flatten()
+                    .map(|slots| slots.sides(index)),
             };
             let x = rect_axis(ErrorAxis::X, x_ranged, x_spacing).extent(frame, segment, index)?;
             let y = rect_axis(ErrorAxis::Y, y_ranged, y_spacing).extent(frame, segment, index)?;
@@ -101,7 +123,7 @@ fn build_with_frame(
             if data.look.rounds_stacks() {
                 // The stack is known once all of its bars are. An offset moves only the bars.
                 let shape = shape.without_offset(&data.look);
-                match stacks.entry(stack_key(segment, &data.look)) {
+                match stacks.entry(stack_key(data, index)) {
                     Entry::Occupied(mut stack) => stack.get_mut().join(shape),
                     Entry::Vacant(stack) => {
                         stack_keys.push(stack.key().clone());
@@ -137,8 +159,16 @@ fn build_with_frame(
             dash: data.stroke_dash.clone(),
         });
     }
-    for (shape, segment) in bars.into_iter().zip(&data.segments) {
-        let stack = stacks.get(&stack_key(segment, &data.look)).copied();
+    let painted: Vec<usize> = if data.paint_order.len() == bars.len() {
+        data.paint_order.clone()
+    } else {
+        (0..bars.len()).collect()
+    };
+    for index in painted {
+        let (Some(&shape), Some(segment)) = (bars.get(index), data.segments.get(index)) else {
+            continue;
+        };
+        let stack = stacks.get(&stack_key(data, index)).copied();
         lines.push(super::vega_bar::primitive(
             shape.bounds,
             stack.unwrap_or(shape),
@@ -168,10 +198,15 @@ fn build_with_frame(
 }
 
 /// The position that the bars of a stack share: the ends they have across their values.
-fn stack_key(segment: &VegaRuleSegment, look: &VegaBarLook) -> String {
-    match look.upright {
-        Some(false) => format!("{:?}", (segment.y1, segment.y2)),
-        _ => format!("{:?}", (segment.x1, segment.x2)),
+fn stack_key(data: &VegaRuleData, index: usize) -> String {
+    let segment = &data.segments[index];
+    let slot = data
+        .slots
+        .as_ref()
+        .and_then(|slots| slots.places.get(index));
+    match data.look.upright {
+        Some(false) => format!("{:?}", (segment.y1, segment.y2, slot)),
+        _ => format!("{:?}", (segment.x1, segment.x2, slot)),
     }
 }
 
@@ -206,6 +241,8 @@ struct RectAxis<'a> {
     /// The gap between bins, on an axis that has them.
     spacing: Option<f64>,
     look: &'a VegaBarLook,
+    /// Milliseconds from the first end to both sides of a part of the unit.
+    slot: Option<(f64, f64)>,
 }
 
 impl RectAxis<'_> {
@@ -247,6 +284,18 @@ impl RectAxis<'_> {
                 None => return Ok((low + offset, high)),
             };
             return Ok(centered((low + high) / 2.0, size));
+        }
+        if let (Some((first, second)), VegaRulePosition::Temporal(date)) = (self.slot, start) {
+            let side = |after: f64| {
+                let date = VegaRulePosition::Temporal(date.saturating_add(after.round() as i64));
+                Ok::<_, String>(self.position_extent(frame, date, index)?.0)
+            };
+            let (first, second) = (side(first)?, side(second)?);
+            let size = match self.look.thickness {
+                Some(size) => super::vega_bar::thickness(size, Some((second - first).abs())),
+                None => (second - first).abs().max(MIN_BIN_SIZE),
+            };
+            return Ok(centered((first + second) / 2.0, size));
         }
         if let Some(spacing) = self.spacing {
             let (low, high) = (start_extent.0, end_extent.0);
