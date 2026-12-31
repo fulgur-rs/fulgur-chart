@@ -319,6 +319,15 @@ fn tick_labels_use_the_chartjs_numeric_formatter() {
     assert!(labels.iter().any(|t| t == "35,000"), "{labels:?}");
     let labels = render("polarArea", "[1.5,2.25,0.75]");
     assert!(labels.iter().any(|t| t == "1.0"), "{labels:?}");
+    // A reversed scale takes the spacing from its reversed ticks.
+    let reversed = texts(&render_chart(
+        &chartjs::parse(
+            r#"{"type":"polarArea","data":{"labels":["a","b","c"],"datasets":[{"data":[1.5,2.25,0.75]}]},"options":{"scales":{"r":{"reverse":true}}}}"#,
+            false,
+        )
+        .unwrap(),
+    ));
+    assert!(reversed.iter().any(|t| t == "1.0"), "{reversed:?}");
     let labels = render("radar", "[1e300,3e300,2e300]");
     assert!(labels.iter().any(|t| t == "3E300"), "{labels:?}");
     assert!(labels.iter().all(|t| t.len() < 20), "{labels:?}");

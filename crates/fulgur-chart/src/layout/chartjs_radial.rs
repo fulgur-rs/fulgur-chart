@@ -241,7 +241,6 @@ impl RadialScale {
         let tick_labels: Vec<String> = ticks
             .iter()
             .map(|tick| {
-                let delta = if ticks.len() == 1 { *tick } else { delta };
                 crate::num::fmt_chartjs_numeric_with_format(
                     *tick,
                     delta,
