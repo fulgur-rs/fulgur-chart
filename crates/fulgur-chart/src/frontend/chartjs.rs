@@ -4897,7 +4897,7 @@ fn parse_chart(
     // datalabels: 既存は「キーが存在し display!=false なら有効」。
     // progress のみ既定 ON（QuickChart 準拠）。明示 display:false は尊重する。
     let data_labels = match (&raw.options.plugins.datalabels, &kind) {
-        // Bar, line, mixed, scatter, bubble and radar charts resolve the plugin per dataset
+        // Bar, line, mixed, scatter, bubble, radar, pie and polarArea charts resolve the plugin per dataset
         // (`Series::data_label`).
         (
             Some(_),
@@ -4906,7 +4906,9 @@ fn parse_chart(
             | ChartKind::Mixed { .. }
             | ChartKind::Scatter
             | ChartKind::Bubble
-            | ChartKind::Radar,
+            | ChartKind::Radar
+            | ChartKind::Pie { .. }
+            | ChartKind::PolarArea,
         ) => false,
         (Some(dl), _) => dl.get("display") != Some(&serde_json::Value::Bool(false)),
         (None, ChartKind::Progress) => true,
@@ -5726,10 +5728,14 @@ fn parse_chart(
         ChartKind::Bar { .. } | ChartKind::Line { .. } | ChartKind::Mixed { .. }
     );
     // Scatter, bubble and radar charts label every dataset's points (the plugin's `point`
-    // positioner), whatever their `type`.
+    // positioner), whatever their `type`; pie, doughnut and polarArea charts their arcs.
     let points_labelled = matches!(
         kind,
-        ChartKind::Scatter | ChartKind::Bubble | ChartKind::Radar
+        ChartKind::Scatter
+            | ChartKind::Bubble
+            | ChartKind::Radar
+            | ChartKind::Pie { vega: None, .. }
+            | ChartKind::PolarArea
     );
     // Object data expand to one value per category, so a few data per dataset can
     // allocate datasets × categories values: bound that before allocating.
@@ -7360,6 +7366,7 @@ fn check_unknown_keys(
     // and line with its own `type`.
     let scatter_root = matches!(chart_type, Some("scatter") | Some("bubble"));
     let pie_root = matches!(chart_type, Some("pie") | Some("doughnut"));
+    let polar_root = chart_type == Some("polarArea");
     let radar_root = chart_type == Some("radar");
 
     let chart_parsing = top
@@ -7501,6 +7508,21 @@ fn check_unknown_keys(
                             "fill",
                             "tension",
                             "pointRadius",
+                            "datalabels",
+                        ]
+                    } else if polar_root {
+                        &[
+                            "label",
+                            "hidden",
+                            "type",
+                            "data",
+                            "backgroundColor",
+                            "borderColor",
+                            "borderWidth",
+                            "fill",
+                            "tension",
+                            "pointRadius",
+                            "datalabels",
                         ]
                     } else {
                         &[
@@ -7668,7 +7690,7 @@ fn check_unknown_keys(
             check_title_plugin_keys(plugins, "options.plugins")?;
             check_legend_plugin_keys(plugins)?;
             if let Some(dl) = plugins.get("datalabels").filter(|dl| !dl.is_null()) {
-                if bar_root || line_root || scatter_root || radar_root {
+                if bar_root || line_root || scatter_root || radar_root || pie_root || polar_root {
                     check_data_labels(dl, "options.plugins.datalabels")?;
                 } else {
                     check_display_only_data_labels(dl, "options.plugins.datalabels")?;

@@ -103,7 +103,7 @@ fn bar_datalabels_skip_missing_values() {
 
 #[test]
 fn doughnut_datalabels_render_values() {
-    // doughnut は内径>0 でラベル半径分岐((inner+radius)/2)を通る。
+    // A doughnut labels each arc half way between its inner and outer radius.
     let json = r#"{
       "type":"doughnut",
       "data":{"labels":["a","b","c"],"datasets":[{"data":[30,50,20]}]},
@@ -116,8 +116,10 @@ fn doughnut_datalabels_render_values() {
 }
 
 #[test]
-fn pie_datalabels_skip_zero_and_negative() {
-    // 0 と負値のスライスは描画もラベルもスキップされる(正値のみラベル)。
+fn pie_datalabels_label_zero_slices_but_not_negative_ones() {
+    // Chart.js keeps a zero-width arc for a zero value, and the plugin labels it at the
+    // slice's start angle. Negative values are not drawn as slices yet, so they get no
+    // label either.
     let json = r#"{
       "type":"pie",
       "data":{"labels":["a","b","c","d"],"datasets":[{"data":[123,0,-5,87]}]},
@@ -126,21 +128,22 @@ fn pie_datalabels_skip_zero_and_negative() {
     let svg = render(json);
     assert!(svg.contains(">123</text>"));
     assert!(svg.contains(">87</text>"));
-    // pie は軸が無いので、0 や -5 のラベルは存在しない(スキップ分岐)。
-    assert!(!svg.contains(">0</text>"), "0 スライスにラベルを描かない");
-    assert!(!svg.contains(">-5</text>"), "負スライスにラベルを描かない");
+    assert!(svg.contains(">0</text>"), "the zero slice keeps its label");
+    assert!(!svg.contains(">-5</text>"));
 }
 
 #[test]
-fn pie_datalabels_skip_zero_circumference() {
+fn pie_datalabels_label_slices_of_a_zero_circumference() {
+    // With `circumference: 0` every arc has zero width, but the plugin still labels each
+    // one at the start angle (chartjs-plugin-datalabels 2.2.0).
     let json = r#"{
       "type":"pie",
       "data":{"labels":["a","b"],"datasets":[{"data":[123,87]}]},
       "options":{"circumference":0,"plugins":{"datalabels":{"display":true}}}
     }"#;
     let svg = render(json);
-    assert!(!svg.contains(">123</text>"));
-    assert!(!svg.contains(">87</text>"));
+    assert!(svg.contains(">123</text>"));
+    assert!(svg.contains(">87</text>"));
 }
 
 #[test]
