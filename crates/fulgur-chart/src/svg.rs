@@ -457,6 +457,16 @@ fn write_prim(
             )
             .unwrap();
         }
+        Prim::EvenOddPath { d, fill } => {
+            let d = xml_escape_attr_cow(d);
+            let hex = color_hex(fill);
+            let opacity = opacity_attr("fill-opacity", fill.a);
+            write!(
+                s,
+                r#"<path d="{d}" fill="{hex}"{opacity} fill-rule="evenodd"/>"#
+            )
+            .unwrap();
+        }
         Prim::GradientShape(shape) => {
             let d = xml_escape_attr_cow(&shape.d);
             let index = gradients.fills[&Arc::as_ptr(&shape.gradient)];

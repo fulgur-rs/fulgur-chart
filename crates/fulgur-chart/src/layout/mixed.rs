@@ -1318,9 +1318,10 @@ fn transpose_prim(prim: &mut Prim) {
     };
     match prim {
         Prim::Polyline { points, .. } | Prim::StyledPolyline { points, .. } => swap_points(points),
-        Prim::Path { d, .. } | Prim::StyledPath { d, .. } | Prim::GradientPath { d, .. } => {
-            *d = transpose_path_data(d)
-        }
+        Prim::Path { d, .. }
+        | Prim::EvenOddPath { d, .. }
+        | Prim::StyledPath { d, .. }
+        | Prim::GradientPath { d, .. } => *d = transpose_path_data(d),
         Prim::ClippedPath { d, clip, .. } => {
             *d = transpose_path_data(d);
             swap_clip(clip);

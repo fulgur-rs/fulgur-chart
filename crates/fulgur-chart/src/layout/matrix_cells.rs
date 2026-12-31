@@ -72,7 +72,21 @@ pub(crate) fn draw(
     for (rect, cell) in boxes(spec, cells, layout) {
         let CellBox { x, y, w, h, .. } = rect;
         let outer = [x, y, w, h];
-        if cell.radius.iter().all(|radius| *radius <= 0.0) {
+        let [top, right, bottom, left] = cell.border;
+        let inner = [x + left, y + top, w - left - right, h - top - bottom];
+        let ringed = cell.border.iter().any(|width| *width > 0.0);
+        let sharp = cell.radius.iter().all(|radius| *radius <= 0.0);
+        // With a border the plugin fills the outline and its inside together (nonzero)
+        // with the background, then the same path even-odd with the border color. The
+        // inside keeps the radius, so radii past half its side leave holes in both.
+        let both = || {
+            format!(
+                "{} {}",
+                outline(outer, cell.radius, true),
+                outline(inner, cell.radius, true)
+            )
+        };
+        if sharp {
             items.push(Prim::Rect {
                 x,
                 y,
@@ -80,20 +94,27 @@ pub(crate) fn draw(
                 h,
                 fill: cell.fill,
             });
+        } else if ringed {
+            items.push(filled(both(), cell.fill));
         } else {
             items.push(filled(outline(outer, cell.radius, true), cell.fill));
         }
         if let Some(stroke) = cell.stroke {
-            // The plugin fills the ring between the rectangle and its inside, which keeps
-            // the radius. Turning the inner outline the other way leaves the hole.
-            let [top, right, bottom, left] = cell.border;
-            let inner = [x + left, y + top, w - left - right, h - top - bottom];
-            let ring = format!(
-                "{} {}",
-                outline(outer, cell.radius, true),
-                outline(inner, cell.radius, false)
-            );
-            items.push(filled(ring, stroke));
+            if sharp {
+                // Rectangles never cross themselves, so the inside turned the other way
+                // leaves the same hole as the even-odd rule.
+                let ring = format!(
+                    "{} {}",
+                    outline(outer, cell.radius, true),
+                    outline(inner, cell.radius, false)
+                );
+                items.push(filled(ring, stroke));
+            } else {
+                items.push(Prim::EvenOddPath {
+                    d: both(),
+                    fill: stroke,
+                });
+            }
         }
     }
 }
@@ -107,49 +128,36 @@ fn filled(d: String, fill: crate::ir::Color) -> Prim {
     }
 }
 
-/// The path of a rectangle `[x, y, w, h]` with rounded corners (top left, top right, bottom
-/// right, bottom left), clockwise or counter-clockwise. Radii stop at half the shorter side;
-/// the plugin lets larger ones overlap, which leaves holes in the rectangle.
+/// The outline chartjs-chart-matrix draws for a rectangle `[x, y, w, h]` with rounded
+/// corners (top left, top right, bottom right, bottom left): the arcs of Chart.js
+/// `addRoundedRectPath`, which does not limit the radii, so radii past half a side overlap
+/// as on the canvas. `clockwise` sets which way it runs; the canvas runs
+/// counter-clockwise, which only matters against another outline.
 fn outline([x, y, w, h]: [f64; 4], radius: [f64; 4], clockwise: bool) -> String {
-    /// Bezier handle length of a quarter circle.
-    const KAPPA: f64 = 0.552_284_749_830_793_6;
-    let limit = w.min(h).max(0.0) / 2.0;
-    // Each corner: its point and the unit vectors along the sides before and after it.
-    let corners = [
-        (x, y, [0.0, -1.0], [1.0, 0.0]),
-        (x + w, y, [1.0, 0.0], [0.0, 1.0]),
-        (x + w, y + h, [0.0, 1.0], [-1.0, 0.0]),
-        (x, y + h, [-1.0, 0.0], [0.0, -1.0]),
-    ];
+    let [tl, tr, br, bl] = radius.map(|r| if r.is_finite() { r.max(0.0) } else { 0.0 });
+    // Each corner's arc, counter-clockwise from `start` to `end`, and its radius.
+    let top_left = ((x + tl, y), (x, y + tl), tl);
+    let bottom_left = ((x, y + h - bl), (x + bl, y + h), bl);
+    let bottom_right = ((x + w - br, y + h), (x + w, y + h - br), br);
+    let top_right = ((x + w, y + tr), (x + w - tr, y), tr);
+    let point = |(px, py): (f64, f64)| format!("{} {}", fmt_num(px), fmt_num(py));
     let mut path = String::new();
-    for step in 0..4 {
-        let index = if clockwise { step } else { 3 - step };
-        let (cx, cy, before, after) = corners[index];
-        // Walking backwards swaps the sides and their directions.
-        let (from, to) = if clockwise {
-            ([-before[0], -before[1]], after)
-        } else {
-            (after, [-before[0], -before[1]])
-        };
-        let r = radius[index].min(limit);
-        let at = |side: [f64; 2], distance: f64| {
-            format!(
-                "{} {}",
-                fmt_num(cx + side[0] * distance),
-                fmt_num(cy + side[1] * distance)
-            )
-        };
+    // Clockwise walks each arc backwards, from its end to its start.
+    let (corners, sweep) = if clockwise {
+        let back = |(start, end, r)| (end, start, r);
+        (
+            [top_left, top_right, bottom_right, bottom_left].map(back),
+            1,
+        )
+    } else {
+        ([bottom_left, bottom_right, top_right, top_left], 0)
+    };
+    for (step, (from, to, r)) in corners.into_iter().enumerate() {
         let command = if step == 0 { "M" } else { " L" };
-        let _ = write!(path, "{command} {}", at(from, r));
+        let _ = write!(path, "{command} {}", point(from));
         if r > 0.0 {
-            let handle = r * (1.0 - KAPPA);
-            let _ = write!(
-                path,
-                " C {} {} {}",
-                at(from, handle),
-                at(to, handle),
-                at(to, r)
-            );
+            let r = fmt_num(r);
+            let _ = write!(path, " A {r} {r} 0 0 {sweep} {}", point(to));
         }
     }
     path.push_str(" Z");
@@ -172,11 +180,20 @@ mod tests {
             "M 1 22 L 11 22 L 11 2 L 1 2 Z"
         );
         let round = outline([0.0, 0.0, 10.0, 10.0], [4.0, 0.0, 0.0, 0.0], true);
-        assert!(
-            round.starts_with("M 0 4 C 0 1.79 1.79 0 4 0 L 10 0"),
-            "{round}"
-        );
+        assert!(round.starts_with("M 0 4 A 4 4 0 0 1 4 0 L 10 0"), "{round}");
         let back = outline([0.0, 0.0, 10.0, 10.0], [4.0, 0.0, 0.0, 0.0], false);
-        assert!(back.ends_with("L 4 0 C 1.79 0 0 1.79 0 4 Z"), "{back}");
+        assert!(back.ends_with("L 4 0 A 4 4 0 0 0 0 4 Z"), "{back}");
+    }
+
+    #[test]
+    fn radii_past_half_a_side_overlap_as_on_the_canvas() {
+        // A 10 x 10 cell with radius 8 at every corner: the arcs reach past the middle,
+        // as the plugin draws them (no limit to 5).
+        let path = outline([0.0, 0.0, 10.0, 10.0], [8.0; 4], false);
+        assert_eq!(
+            path,
+            "M 0 2 A 8 8 0 0 0 8 10 L 2 10 A 8 8 0 0 0 10 2 L 10 8 A 8 8 0 0 0 2 0 \
+             L 8 0 A 8 8 0 0 0 0 8 Z"
+        );
     }
 }
