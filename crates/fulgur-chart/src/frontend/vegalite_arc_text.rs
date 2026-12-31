@@ -168,12 +168,17 @@ pub(super) fn parse_polar_layer(
             .get("encoding")
             .is_some_and(|shared| shared.get("text").is_some());
     let relabelled = labelled.then(|| unit.clone());
-    let legends = super::guides::LegendContext::capture(
+    let mut legends = super::guides::LegendContext::capture(
         &unit,
         legend_config,
         &color_time_keys.titles,
         Some(color_time_keys),
     );
+    for (_, text) in &texts {
+        if super::channel_field(&merged_encoding(top, text)?, "color").is_some() {
+            legends.fill_with_colors();
+        }
+    }
     let mut spec = super::parse_preprocessed_unit(
         unit,
         strict,

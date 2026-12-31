@@ -948,6 +948,13 @@ impl LegendContext {
         }
     }
 
+    /// Let the color scale fill the symbols too, as it fills the marks of another layer.
+    pub(super) fn fill_with_colors(&mut self) {
+        if self.paint == SymbolPaint::Outline {
+            self.paint = SymbolPaint::Both;
+        }
+    }
+
     pub(super) fn config(&self) -> &LegendProperties {
         &self.config
     }

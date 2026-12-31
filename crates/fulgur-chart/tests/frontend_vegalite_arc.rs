@@ -1691,6 +1691,34 @@ fn the_legend_of_hollow_arcs_is_outlined() {
 }
 
 #[test]
+fn colored_labels_paint_the_legend_of_hollow_arcs_too() {
+    let symbol = |arc: &str, text: &str, color: &str| {
+        let theta = r#""theta":{"field":"v","type":"quantitative"}"#;
+        let svg = render_chart(&parse_both(&format!(
+            r#"{{"data":{{"values":[{{"c":"a","v":1}},{{"c":"b","v":2}}]}},"layer":[
+            {{"mark":{{"type":"arc"{arc}}},"encoding":{{{theta},"color":{{"field":"c","type":"nominal"}}}}}},
+            {{"mark":{{"type":"text","radius":160{text}}},"encoding":{{{theta},"text":{{"field":"c"}}{color}}}}}]}}"#
+        )));
+        let part = svg.split("<circle ").nth(1).expect("a legend");
+        let part = &part[..part.find("/>").unwrap()];
+        let hollow = part.contains(r#"fill-opacity="0""#);
+        (!hollow, part.contains(r##"stroke="#4c78a8""##))
+    };
+    let color = r#","color":{"field":"c","type":"nominal"}"#;
+    let hollow = r#","filled":false"#;
+    // Whether the first color fills and outlines the symbol, as in Vega.
+    assert_eq!(symbol(hollow, "", color), (true, true));
+    // `mark.fill` paints the labels, but not the legend.
+    assert_eq!(symbol(hollow, r#","fill":"red""#, color), (true, true));
+    assert_eq!(symbol("", "", color), (true, false));
+    assert_eq!(symbol(hollow, "", ""), (false, true));
+    assert_eq!(
+        symbol(hollow, "", r#","color":{"value":"red"}"#),
+        (false, true)
+    );
+}
+
+#[test]
 fn an_outline_makes_room_for_its_miters() {
     let size = |mark: &str| {
         let svg = render_chart(&parse_both(&looking(
