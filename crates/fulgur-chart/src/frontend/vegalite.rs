@@ -301,7 +301,7 @@ fn parse_prepared_value(
     // encoding.<channel>.timeUnit becomes a channel on a derived field (vegalite_timeunit.rs).
     let mut color_time_keys = timeunit::apply_time_units(&mut value, limits)?;
     // Bars over a time unit end with it (vegalite_time_bars.rs).
-    time_bars::write_ends(&mut value, &mut color_time_keys)?;
+    time_bars::write_ends(&mut value, &mut color_time_keys, limits)?;
     color_time_keys.axes = axis_config;
     color_time_keys.scales = scale_config;
     color_time_keys.quantile_sources = quantile_sources;
@@ -5038,12 +5038,12 @@ pub(super) fn read_mark_name(top: &Map<String, Value>) -> Option<&str> {
     }
 }
 
-/// `obj` のキーを `allowed` に照らし、最初の未知キーを `Err(パス)` で返す。
 /// Whether an earlier step wrote this key, not the spec.
 fn is_internal_key(key: &str) -> bool {
     key == bin::RANGE_KEY || key == time_bars::UNIT_KEY || mark_config::is_own_key(key)
 }
 
+/// `obj` のキーを `allowed` に照らし、最初の未知キーを `Err(パス)` で返す。
 fn check_object(obj: &Map<String, Value>, allowed: &[&str], path: &str) -> Result<(), String> {
     for key in obj.keys() {
         if !allowed.contains(&key.as_str()) && !is_internal_key(key) {

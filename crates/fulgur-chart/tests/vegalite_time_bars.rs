@@ -3,6 +3,7 @@
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;
+use fulgur_chart::guard::InputLimits;
 use fulgur_chart::layout::build_scene;
 use fulgur_chart::scene::Prim;
 use fulgur_chart::schema::VegaLiteSpec;
@@ -459,4 +460,64 @@ fn the_configured_padding_replaces_that_of_dates() {
     let first = bars(&spec)[0];
     spec["config"] = json!({"scale": {"continuousPadding": 20}});
     assert!(near(bars(&spec)[0].x, first.x + 15.0));
+}
+
+#[test]
+fn offsets_at_plain_dates_do_not_split_aggregates() {
+    let spec = |offset: Value| {
+        json!({
+            "data": {"values": [
+                {"t": "2024-01-05", "g": "a", "v": 4}, {"t": "2024-01-05", "g": "b", "v": 8},
+                {"t": "2024-03-05", "g": "a", "v": 6}
+            ]},
+            "mark": "bar",
+            "encoding": {
+                "x": {"field": "t", "type": "temporal"},
+                "y": {"field": "v", "aggregate": "mean"},
+                "xOffset": offset
+            }
+        })
+    };
+    let drawn = bars(&spec(json!({"field": "g"})));
+    assert_eq!(drawn, bars(&spec(Value::Null)));
+    assert_eq!(drawn.len(), 2);
+    assert!(near(drawn[0].h, drawn[1].h));
+}
+
+#[test]
+fn an_empty_layer_of_bars_keeps_the_axes_of_the_others() {
+    let encoding = json!({
+        "x": {"field": "t", "type": "temporal"}, "y": {"field": "v", "type": "quantitative"}
+    });
+    let spec = json!({"data": data(), "encoding": encoding, "layer": [
+        {"mark": "bar", "transform": [{"filter": "datum.v > 100"}]}, {"mark": "line"}
+    ]});
+    let texts = draw(&spec).1;
+    assert!(
+        texts.contains(&"t".to_string()) && texts.contains(&"6".to_string()),
+        "{texts:?}"
+    );
+}
+
+#[test]
+fn many_shifts_of_one_table_stay_within_the_limits() {
+    let rows: Vec<Value> = (0..50)
+        .map(|v| json!({"t": "2024-01-05", "v": v}))
+        .collect();
+    let layer = |index: usize| {
+        json!({"mark": "bar", "encoding": {
+            "x": {"field": "t", "type": "temporal", "timeUnit": "yearmonth",
+                  "bandPosition": index as f64 / 100.0},
+            "y": {"field": "v", "type": "quantitative"}
+        }})
+    };
+    let layers: Vec<Value> = (0..20).map(layer).collect();
+    let spec = json!({"data": {"values": rows}, "layer": layers});
+    assert!(vegalite::parse(&spec.to_string(), false).is_ok());
+    let limits = InputLimits {
+        max_total_data_points: 900,
+        ..InputLimits::default()
+    };
+    let error = vegalite::parse_with_limits(&spec.to_string(), false, &limits).unwrap_err();
+    assert!(error.contains("ends of the time units"), "{error}");
 }

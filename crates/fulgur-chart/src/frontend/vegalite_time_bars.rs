@@ -31,6 +31,14 @@ fn is_time(encoding: &Map<String, Value>, channel: &str) -> bool {
         }
 }
 
+/// Starts the names of the columns that hold the ends of units.
+const END_PREFIX: &str = "\u{2}unit:";
+
+/// Whether `field` holds an end of the units that a bar covers.
+pub(super) fn is_end(field: &str) -> bool {
+    field.starts_with(END_PREFIX)
+}
+
 /// Whether the channel of a bar covers the units of a time.
 pub(super) fn covers_units(encoding: &Map<String, Value>, channel: &str) -> bool {
     encoding
@@ -99,10 +107,15 @@ fn shift(channel: &Value) -> Result<Option<f64>, String> {
 }
 
 /// Give the bars over time units the end of the unit.
-pub(super) fn write_ends(spec: &mut Value, keys: &mut ColorTimeKeys) -> Result<(), String> {
+pub(super) fn write_ends(
+    spec: &mut Value,
+    keys: &mut ColorTimeKeys,
+    limits: &crate::guard::InputLimits,
+) -> Result<(), String> {
     let mut found = Vec::new();
     // Layers that inherit their data and encoding ask for the same columns.
     let mut written = HashSet::new();
+    let mut rows = 0_usize;
     collect(spec, &Map::new(), &mut Vec::new(), 0, keys, &mut found);
     for (leaf, channel, own) in found {
         let field = own["field"].as_str().unwrap_or_default().to_owned();
@@ -110,10 +123,10 @@ pub(super) fn write_ends(spec: &mut Value, keys: &mut ColorTimeKeys) -> Result<(
             continue;
         };
         let shift = shift(&own).map_err(|error| format!("encoding.{channel}.{error}"))?;
-        let shifted = shift.map(|share| (format!("{field} (start {share})"), share));
+        let shifted = shift.map(|share| (format!("{END_PREFIX}{field} from {share}"), share));
         let end = match shift {
-            Some(share) => format!("{field} (end {share})"),
-            None => format!("{field} (end)"),
+            Some(share) => format!("{END_PREFIX}{field} to {share}"),
+            None => format!("{END_PREFIX}{field}"),
         };
         let is_owner = |length: &usize| {
             super::bin::value_at_path(spec, &leaf[..*length])
@@ -127,6 +140,13 @@ pub(super) fn write_ends(spec: &mut Value, keys: &mut ColorTimeKeys) -> Result<(
             let shifted = shifted
                 .as_ref()
                 .map(|(name, share)| (name.as_str(), *share));
+            rows = rows.saturating_add(records.len());
+            if rows > limits.max_total_data_points {
+                return Err(format!(
+                    "the ends of the time units exceed max_total_data_points limit {}",
+                    limits.max_total_data_points
+                ));
+            }
             unit.write_ends(records, &field, &end, shifted)?;
         }
         // Vega-Lite gives days of the week no length, and fails to draw offsets over them.

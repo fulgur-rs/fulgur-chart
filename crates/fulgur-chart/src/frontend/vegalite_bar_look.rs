@@ -89,6 +89,13 @@ pub(in crate::frontend) fn write_range_orientation(view: &mut Value, keeps_room:
         return;
     }
     let across_time = super::time_bars::across(view);
+    // Vega-Lite has no places side by side at a date without a unit.
+    if let Some(across) = across_time
+        && let Some(encoding) = view.get_mut("encoding").and_then(Value::as_object_mut)
+        && !super::time_bars::covers_units(encoding, across)
+    {
+        encoding.remove(&format!("{across}Offset"));
+    }
     let Some(Value::Object(encoding)) = view.get("encoding") else {
         return;
     };

@@ -42,10 +42,27 @@ fn axis_positions(data: &VegaRuleData, x_axis: bool) -> Vec<ErrorPosition> {
         .collect()
 }
 
+/// The start of a domain that does not come from the bars.
+fn domain_start(
+    axis: &crate::ir::AxisSpec,
+    positions: &crate::ir::XPositions,
+) -> Option<ErrorPosition> {
+    let start = axis.min.filter(|_| axis.max.is_some())?;
+    Some(match positions {
+        crate::ir::XPositions::Temporal { .. } => ErrorPosition::Temporal(start as i64),
+        _ => ErrorPosition::Quantitative(start),
+    })
+}
+
 pub(crate) fn compute_frame(spec: &ChartSpec, measurer: &TextMeasurer<'_>) -> ErrorMarkFrame {
     let data = rule_data(spec);
-    let x_positions = axis_positions(data, true);
-    let y_positions = axis_positions(data, false);
+    let mut x_positions = axis_positions(data, true);
+    let mut y_positions = axis_positions(data, false);
+    if data.segments.is_empty() {
+        // The scale of other layers still has its axis.
+        x_positions.extend(domain_start(&spec.x_axis, &spec.x_positions));
+        y_positions.extend(domain_start(&spec.y_axis, &spec.y_positions));
+    }
     error_mark::compute_frame_for_positions(
         spec,
         measurer,
