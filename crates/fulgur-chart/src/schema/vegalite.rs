@@ -97,6 +97,9 @@ pub struct VlCompositionUnitSpec {
     pub mark: VlCompositionMark,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data: Option<VlCompositionData>,
+    /// Data that views read by `data.name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<serde_json::Map<String, serde_json::Value>>,
     /// Applied to the data before everything else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transform: Option<Vec<VlTransform>>,
@@ -154,6 +157,11 @@ pub struct VlCompositionData {
     pub url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub format: Option<VlGeoDataFormat>,
+    /// Name of the data in `datasets`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sequence: Option<VlSequence>,
 }
 
 /// Partial encoding accepted on a child and resolved before mark-specific parsing.
@@ -220,6 +228,9 @@ pub struct VlLayerSpec {
     pub layer: Vec<VlCompositionChildSpec>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data: Option<VlCompositionData>,
+    /// Data that views read by `data.name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<serde_json::Map<String, serde_json::Value>>,
     /// Applied to the data before everything else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transform: Option<Vec<VlTransform>>,
@@ -261,6 +272,9 @@ pub struct VlHConcatSpec {
     pub hconcat: Vec<VlCompositionChildSpec>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data: Option<VlCompositionData>,
+    /// Data that views read by `data.name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<serde_json::Map<String, serde_json::Value>>,
     /// Applied to the data before everything else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transform: Option<Vec<VlTransform>>,
@@ -311,6 +325,9 @@ pub struct VlVConcatSpec {
     pub vconcat: Vec<VlCompositionChildSpec>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data: Option<VlCompositionData>,
+    /// Data that views read by `data.name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<serde_json::Map<String, serde_json::Value>>,
     /// Applied to the data before everything else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transform: Option<Vec<VlTransform>>,
@@ -362,6 +379,9 @@ pub struct VlConcatSpec {
     pub concat: Vec<VlCompositionChildSpec>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data: Option<VlCompositionData>,
+    /// Data that views read by `data.name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<serde_json::Map<String, serde_json::Value>>,
     /// Applied to the data before everything else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transform: Option<Vec<VlTransform>>,
@@ -417,6 +437,9 @@ pub struct VlRepeatSpec {
     pub spec: VlCompositionChildSpec,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data: Option<VlCompositionData>,
+    /// Data that views read by `data.name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<serde_json::Map<String, serde_json::Value>>,
     /// Applied to the data before everything else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transform: Option<Vec<VlTransform>>,
@@ -509,6 +532,9 @@ pub struct VlFacetSpec {
     pub spec: VlFacetedView,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data: Option<VlCompositionData>,
+    /// Data that views read by `data.name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<serde_json::Map<String, serde_json::Value>>,
     /// Applied to the data before everything else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transform: Option<Vec<VlTransform>>,
@@ -604,6 +630,9 @@ pub struct VlFacetedUnitSpec {
     pub projection: Option<VlProjection>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data: Option<VlCompositionData>,
+    /// Data that views read by `data.name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<serde_json::Map<String, serde_json::Value>>,
     /// Applied to the data before everything else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transform: Option<Vec<VlTransform>>,
@@ -1046,12 +1075,48 @@ where
 // Common helpers
 // ────────────────────────────────────────────────
 
-/// Inline data: an array of JSON objects (data.values).
+/// Data of a view: its records in `values`, the name of one of the `datasets`, or a `sequence`.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlData {
-    pub values: Vec<serde_json::Value>,
+    /// The records. A value that is not an object, such as a number, is a record with the
+    /// field `data`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub values: Option<Vec<serde_json::Value>>,
+    /// Name of the data in `datasets`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sequence: Option<VlSequence>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<VlParseFormat>,
 }
+
+/// Records that count from `start` up to, but without, `stop`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlSequence {
+    pub start: f64,
+    pub stop: f64,
+    /// 1 by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<f64>,
+    /// The field to write, `data` by default.
+    #[serde(rename = "as", skip_serializing_if = "Option::is_none")]
+    pub as_field: Option<String>,
+}
+
+/// How to read the fields of the records.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlParseFormat {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parse: Option<VlParse>,
+}
+
+/// By field, one of `"number"`, `"string"`, `"boolean"`, `"date"`, `"date:'<format>'"`,
+/// `"utc:'<format>'"` with a d3 time format, or null to keep the field as it is.
+pub type VlParse = std::collections::BTreeMap<String, Option<String>>;
 
 /// One step of `transform`.
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -1452,7 +1517,9 @@ pub struct VlLookupData {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlLookupValues {
-    pub values: Vec<serde_json::Value>,
+    /// Either these or the `name` of one of the `datasets`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub values: Option<Vec<serde_json::Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1700,6 +1767,9 @@ pub struct VlPredicateTimeUnitParams {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlGeoData {
+    /// Name of the data in `datasets`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub values: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1719,6 +1789,8 @@ pub struct VlGeoDataFormat {
     /// FeatureCollection.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub property: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parse: Option<VlParse>,
 }
 
 /// An encoding channel: a data field reference with an optional type hint.
@@ -4718,6 +4790,9 @@ pub enum MarkRule {
 pub struct VlRuleSpec {
     pub mark: MarkRule,
     pub data: VlData,
+    /// Data that views read by `data.name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<serde_json::Map<String, serde_json::Value>>,
     /// Applied to the data before everything else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transform: Option<Vec<VlTransform>>,
@@ -5035,6 +5110,9 @@ pub enum MarkRangedRect {
 pub struct VlRangedSpec<M, C> {
     pub mark: M,
     pub data: VlData,
+    /// Data that views read by `data.name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<serde_json::Map<String, serde_json::Value>>,
     /// Applied to the data before everything else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transform: Option<Vec<VlTransform>>,
@@ -5435,6 +5513,9 @@ pub enum MarkRangedArea {
 pub struct VlRangedAreaSpec {
     pub mark: MarkRangedArea,
     pub data: VlData,
+    /// Data that views read by `data.name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<serde_json::Map<String, serde_json::Value>>,
     /// Applied to the data before everything else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transform: Option<Vec<VlTransform>>,
@@ -5520,6 +5601,9 @@ pub enum MarkTick {
 pub struct VlTickSpec {
     pub mark: MarkTick,
     pub data: VlData,
+    /// Data that views read by `data.name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<serde_json::Map<String, serde_json::Value>>,
     /// Applied to the data before everything else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transform: Option<Vec<VlTransform>>,
@@ -6015,6 +6099,9 @@ pub struct VlErrorMarkEncoding {
 pub struct VlErrorBarSpec {
     pub mark: MarkErrorBar,
     pub data: VlData,
+    /// Data that views read by `data.name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<serde_json::Map<String, serde_json::Value>>,
     /// Applied to the data before everything else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transform: Option<Vec<VlTransform>>,
@@ -6046,6 +6133,9 @@ pub struct VlErrorBarSpec {
 pub struct VlErrorBandSpec {
     pub mark: MarkErrorBand,
     pub data: VlData,
+    /// Data that views read by `data.name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<serde_json::Map<String, serde_json::Value>>,
     /// Applied to the data before everything else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transform: Option<Vec<VlTransform>>,
@@ -6381,6 +6471,9 @@ pub struct VlBoxPlotEncoding {
 pub struct VlBoxPlotSpec {
     pub mark: MarkBoxPlot,
     pub data: VlData,
+    /// Data that views read by `data.name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<serde_json::Map<String, serde_json::Value>>,
     /// Applied to the data before everything else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transform: Option<Vec<VlTransform>>,
@@ -6416,6 +6509,9 @@ pub struct VlBoxPlotSpec {
 pub struct VlBarSpec {
     pub mark: MarkBar,
     pub data: VlData,
+    /// Data that views read by `data.name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<serde_json::Map<String, serde_json::Value>>,
     /// Applied to the data before everything else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transform: Option<Vec<VlTransform>>,
@@ -6640,6 +6736,9 @@ pub enum VlStackMode {
 pub struct VlTemporalLineSpec {
     pub mark: MarkLine,
     pub data: VlData,
+    /// Data that views read by `data.name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<serde_json::Map<String, serde_json::Value>>,
     /// Applied to the data before everything else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transform: Option<Vec<VlTransform>>,
@@ -6795,6 +6894,9 @@ pub struct VlTemporalLineEncoding {
     /// Stroke width: a discrete field spreads the lines over 1 to 4 px, with a legend.
     #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
     pub stroke_width: Option<VlFieldOrValue<VlDiscreteFieldChannel, VlStrokeWidthValueDef>>,
+    /// The width of the line, if no `strokeWidth` sets it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<VlStrokeWidthValueDef>,
     /// Splits the data into one mark per value without a color or legend.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<VlDetailChannel>,
@@ -7027,6 +7129,9 @@ pub struct VlTemporalColorChannel {
 pub struct VlCategoricalLineSpec {
     pub mark: MarkCategoricalLine,
     pub data: VlData,
+    /// Data that views read by `data.name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<serde_json::Map<String, serde_json::Value>>,
     /// Applied to the data before everything else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transform: Option<Vec<VlTransform>>,
@@ -7080,6 +7185,9 @@ pub struct VlCategoricalLineEncoding {
     /// Stroke width: a discrete field spreads the lines over 1 to 4 px, with a legend.
     #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
     pub stroke_width: Option<VlFieldOrValue<VlDiscreteFieldChannel, VlStrokeWidthValueDef>>,
+    /// The width of the line, if no `strokeWidth` sets it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<VlStrokeWidthValueDef>,
     /// Splits the data into one mark per value without a color or legend.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<VlDetailChannel>,
@@ -7101,6 +7209,9 @@ pub struct VlCategoricalLineEncoding {
 pub struct VlTemporalTrailSpec {
     pub mark: MarkTrail,
     pub data: VlData,
+    /// Data that views read by `data.name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<serde_json::Map<String, serde_json::Value>>,
     /// Applied to the data before everything else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transform: Option<Vec<VlTransform>>,
@@ -7158,6 +7269,9 @@ pub struct VlTemporalTrailEncoding {
 pub struct VlCategoricalTrailSpec {
     pub mark: MarkTrail,
     pub data: VlData,
+    /// Data that views read by `data.name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<serde_json::Map<String, serde_json::Value>>,
     /// Applied to the data before everything else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transform: Option<Vec<VlTransform>>,
@@ -7373,6 +7487,9 @@ pub struct VlCategoricalColorChannel {
 pub struct VlTemporalAreaSpec {
     pub mark: MarkArea,
     pub data: VlData,
+    /// Data that views read by `data.name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<serde_json::Map<String, serde_json::Value>>,
     /// Applied to the data before everything else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transform: Option<Vec<VlTransform>>,
@@ -7474,6 +7591,9 @@ pub struct VlTemporalAreaYChannel {
 pub struct VlCategoricalAreaSpec {
     pub mark: MarkArea,
     pub data: VlData,
+    /// Data that views read by `data.name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<serde_json::Map<String, serde_json::Value>>,
     /// Applied to the data before everything else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transform: Option<Vec<VlTransform>>,
@@ -7910,6 +8030,9 @@ pub struct VlAxisConfig {
 pub struct VlPointSpec {
     pub mark: MarkPoint,
     pub data: VlData,
+    /// Data that views read by `data.name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<serde_json::Map<String, serde_json::Value>>,
     /// Applied to the data before everything else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transform: Option<Vec<VlTransform>>,
@@ -7950,6 +8073,9 @@ pub struct VlPointSpec {
 pub struct VlTextSpec {
     pub mark: MarkText,
     pub data: VlData,
+    /// Data that views read by `data.name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<serde_json::Map<String, serde_json::Value>>,
     /// Applied to the data before everything else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transform: Option<Vec<VlTransform>>,
@@ -8520,6 +8646,9 @@ pub enum VlNumberScaleType {
 pub struct VlCircleSpec {
     pub mark: MarkCircle,
     pub data: VlData,
+    /// Data that views read by `data.name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<serde_json::Map<String, serde_json::Value>>,
     /// Applied to the data before everything else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transform: Option<Vec<VlTransform>>,
@@ -8619,6 +8748,9 @@ pub struct VlCircleEncoding {
 pub struct VlSquareSpec {
     pub mark: MarkSquare,
     pub data: VlData,
+    /// Data that views read by `data.name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<serde_json::Map<String, serde_json::Value>>,
     /// Applied to the data before everything else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transform: Option<Vec<VlTransform>>,
@@ -8718,6 +8850,9 @@ pub struct VlSquareEncoding {
 pub struct VlImageSpec {
     pub mark: MarkImageObject,
     pub data: VlData,
+    /// Data that views read by `data.name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<serde_json::Map<String, serde_json::Value>>,
     /// Applied to the data before everything else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transform: Option<Vec<VlTransform>>,
@@ -8821,6 +8956,9 @@ pub enum VlImageUrlChannel {
 pub struct VlArcSpec {
     pub mark: MarkArc,
     pub data: VlData,
+    /// Data that views read by `data.name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<serde_json::Map<String, serde_json::Value>>,
     /// Applied to the data before everything else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transform: Option<Vec<VlTransform>>,
@@ -9052,6 +9190,9 @@ pub struct VlArcLayerSpec {
     pub layer: Vec<VlArcLayerChild>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data: Option<VlData>,
+    /// Data that views read by `data.name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<serde_json::Map<String, serde_json::Value>>,
     /// Applied to the data before everything else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transform: Option<Vec<VlTransform>>,
@@ -9116,6 +9257,9 @@ pub struct VlArcLayerArc {
     pub mark: MarkArc,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data: Option<VlData>,
+    /// Data that views read by `data.name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<serde_json::Map<String, serde_json::Value>>,
     /// Applied to the data before everything else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transform: Option<Vec<VlTransform>>,
@@ -9129,6 +9273,9 @@ pub struct VlArcLayerText {
     pub mark: MarkArcText,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data: Option<VlData>,
+    /// Data that views read by `data.name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<serde_json::Map<String, serde_json::Value>>,
     /// Applied to the data before everything else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transform: Option<Vec<VlTransform>>,
@@ -9217,6 +9364,9 @@ pub struct VlArcLayerEncoding {
 pub struct VlRectSpec {
     pub mark: MarkRect,
     pub data: VlData,
+    /// Data that views read by `data.name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<serde_json::Map<String, serde_json::Value>>,
     /// Applied to the data before everything else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transform: Option<Vec<VlTransform>>,

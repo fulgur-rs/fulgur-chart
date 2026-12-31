@@ -23,6 +23,7 @@ use super::transform_reshape as reshape;
 use super::transform_statistics as statistics;
 use super::transform_table::{Definition, InParts, Operation};
 use super::{expr_date, read_mark_name};
+use crate::d3time::TimeText;
 use crate::temporal::bounded_error_fragment;
 use serde_json::{Map, Value};
 use std::cmp::Ordering;
@@ -38,6 +39,8 @@ const MAX_PREDICATE_DEPTH: usize = 64;
 
 /// Work to look at a channel or at one of its definitions.
 const DEFINITION_WORK: usize = 16;
+/// Work to read a date in a format of its own.
+const DATE_TEXT_WORK: usize = 40;
 /// Work to look at a view or at one of its steps, which every enclosing view repeats.
 const VIEW_WORK: usize = 8;
 /// Work to follow one key of a path.
@@ -274,7 +277,14 @@ impl Tests {
 
 type Encodings = Vec<Map<String, Value>>;
 
-/// Whether `node` or a view in it has a transform step to apply.
+/// Whether the view tells how to read fields of its data.
+fn has_parse(view: &Map<String, Value>) -> bool {
+    let format = view.get("data").and_then(|data| data.get("format"));
+    let parse = format.and_then(|format| format.get("parse"));
+    parse.is_some_and(Value::is_object)
+}
+
+/// Whether `node` or a view in it has a transform step or a conversion to apply.
 fn has_transform(node: &Value, depth: usize, meter: &Meter) -> Result<bool, String> {
     meter.charge(VIEW_WORK)?;
     let Some(object) = node.as_object().filter(|_| depth <= MAX_DEPTH) else {
@@ -284,7 +294,7 @@ fn has_transform(node: &Value, depth: usize, meter: &Meter) -> Result<bool, Stri
         Value::Null => false,
         Value::Array(steps) => !steps.is_empty(),
         _ => true,
-    });
+    }) || has_parse(object);
     Ok(own || any_has_transform(object, depth + 1, meter)?)
 }
 
@@ -516,13 +526,36 @@ impl Context {
             parse_nothing: false,
         };
         for (field, parse) in explicit {
-            if let Some(parse) = parse {
-                self.apply_parses(&mut table, &Parses::from([(field.clone(), parse)]))?;
+            match parse {
+                Explicit::Keep => {}
+                Explicit::Convert(parse) => {
+                    self.apply_parses(&mut table, &Parses::from([(field.clone(), parse)]))?;
+                }
+                Explicit::Dates(format) => self.parse_dates(&mut table, &field, &format)?,
             }
             table.known.insert(field, Known::Fixed);
         }
         table.parse_nothing = parse_nothing;
         Ok(Some(table))
+    }
+
+    /// Read a field of dates in a format of their own.
+    fn parse_dates(&self, table: &mut Table, field: &str, format: &TimeText) -> Result<(), String> {
+        let access = split_access_path(field)?;
+        let flat: Rc<str> = access.join(".").into();
+        for record in &mut table.records {
+            self.meter.charge(DATE_TEXT_WORK + flat.len() / 8)?;
+            let value = access_path(record, &access, &self.meter)?;
+            let text = match &value {
+                V::Undefined | V::Null => None,
+                value => Some(value.to_text(&self.meter)?),
+            };
+            let millis = text.as_deref().and_then(|text| format.read(text));
+            // Texts in another format are no dates.
+            let date = millis.map_or(V::Null, |millis| V::Date(millis as f64));
+            record.set(&flat, date, false, &self.meter)?;
+        }
+        Ok(())
     }
 
     /// Convert the fields that need it, and tell whether any did.
@@ -900,7 +933,7 @@ fn produced(step: &Value) -> (Produced, Known) {
 }
 
 /// The memory of a copy of `value` below its root.
-fn json_bytes(value: &Value) -> usize {
+pub(super) fn json_bytes(value: &Value) -> usize {
     match value {
         Value::String(text) => BLOCK_BYTES + text.len(),
         Value::Array(items) => {
@@ -932,7 +965,15 @@ pub(super) fn shown(field: &str) -> String {
 }
 
 /// The fields of `data.format.parse`, `None` for a field to leave as it is.
-type ExplicitParses = BTreeMap<String, Option<Parse>>;
+type ExplicitParses = BTreeMap<String, Explicit>;
+
+/// What `data.format.parse` does to a field.
+enum Explicit {
+    Keep,
+    Convert(Parse),
+    /// Dates written in this d3 time format.
+    Dates(TimeText),
+}
 
 /// `data.format.parse`. It is `None` when null, which leaves all fields as they are.
 fn explicit_parses(
@@ -949,24 +990,44 @@ fn explicit_parses(
     let path = format!("{}.format.parse", join_path(path, "data"));
     let fields = parse
         .as_object()
-        .ok_or_else(|| format!("{path} must be an object to use a transform"))?;
+        .ok_or_else(|| format!("{path} must be an object"))?;
     for (field, kind) in fields {
+        let place = || format!("{path}.{}", bounded(field));
         let parse = match kind.as_str() {
-            None if kind.is_null() => None,
-            Some("number") => Some(Parse::Number),
-            Some("string") => Some(Parse::Text),
-            Some("boolean") => Some(Parse::Boolean),
-            Some("date") => Some(Parse::Date { encoded: true }),
-            _ => {
-                return Err(format!(
-                    "{path}.{} is not supported with a transform yet",
-                    bounded(field)
-                ));
-            }
+            None if kind.is_null() => Explicit::Keep,
+            Some("number") => Explicit::Convert(Parse::Number),
+            Some("string") => Explicit::Convert(Parse::Text),
+            Some("boolean") => Explicit::Convert(Parse::Boolean),
+            Some("date") => Explicit::Convert(Parse::Date { encoded: true }),
+            // `date` is local time, which is UTC here.
+            kind => match kind.and_then(|kind| {
+                kind.strip_prefix("date:")
+                    .or_else(|| kind.strip_prefix("utc:"))
+            }) {
+                Some(format) => Explicit::Dates(
+                    TimeText::new(unquoted(format))
+                        .map_err(|error| format!("{}: {error}", place()))?,
+                ),
+                None => {
+                    return Err(format!(
+                        "{} must be \"number\", \"string\", \"boolean\", \"date\", \
+                         \"date:'<format>'\", \"utc:'<format>'\" or null",
+                        place()
+                    ));
+                }
+            },
         };
         parses.insert(field.clone(), parse);
     }
     Ok(Some(parses))
+}
+
+/// The text within quotes, or all of it if there are none.
+fn unquoted(text: &str) -> &str {
+    ['"', '\'']
+        .into_iter()
+        .find_map(|quote| text.strip_prefix(quote)?.strip_suffix(quote))
+        .unwrap_or(text)
 }
 
 /// Remove the applied `data.format.parse`; some marks refuse a `format`.
@@ -1339,8 +1400,9 @@ fn source_parses(
     let mut parses = collect_parses(node, encodings, depth, meter)?.swap_remove(0);
     for (field, parse) in explicit {
         match parse {
-            Some(parse) => parses.insert(field, parse),
-            None => parses.remove(&field),
+            Explicit::Convert(parse) => parses.insert(field, parse),
+            Explicit::Dates(_) => parses.insert(field, Parse::Date { encoded: false }),
+            Explicit::Keep => parses.remove(&field),
         };
     }
     Ok(parses)

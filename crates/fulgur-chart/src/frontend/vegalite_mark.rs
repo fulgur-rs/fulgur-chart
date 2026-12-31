@@ -174,6 +174,42 @@ pub(in crate::frontend) fn drop_overridden_color(value: &mut Value) {
     }
 }
 
+/// Turns a constant `encoding.size` of a line into its `strokeWidth`, which wins if it is set
+/// as well. With a `point` overlay the size stays, since it is that of the points too.
+pub(in crate::frontend) fn write_line_size(value: &mut Value) {
+    let mark = value.get("mark");
+    let is_line = match mark {
+        Some(Value::String(name)) => name == "line",
+        Some(Value::Object(mark)) => {
+            mark.get("type").and_then(Value::as_str) == Some("line")
+                && mark
+                    .get("point")
+                    .is_none_or(|point| matches!(point, Value::Null | Value::Bool(false)))
+        }
+        _ => false,
+    };
+    let has_width = mark
+        .and_then(|mark| mark.get("strokeWidth"))
+        .is_some_and(|width| !width.is_null());
+    let encoding = value.get_mut("encoding").and_then(Value::as_object_mut);
+    let Some(encoding) = encoding.filter(|_| is_line) else {
+        return;
+    };
+    let is_constant = encoding
+        .get("size")
+        .and_then(Value::as_object)
+        .is_some_and(|size| size.len() == 1 && size.get("value").is_some_and(Value::is_number));
+    if !is_constant {
+        return;
+    }
+    if let Some(size) = encoding.shift_remove("size")
+        && !has_width
+        && encoding.get("strokeWidth").is_none_or(Value::is_null)
+    {
+        encoding.insert("strokeWidth".into(), size);
+    }
+}
+
 /// Whether [`drop_overridden_color`] drops the color encoding of this unit spec.
 pub(in crate::frontend) fn color_is_overridden(value: &Value) -> bool {
     let Some(top) = value.as_object() else {

@@ -1,0 +1,166 @@
+//! Data that a spec names, counts out or tells how to read is drawn like the same inline
+//! records. Rust checks the drawing here; `vegalite_sources.rs` in `src` checks the records.
+
+use fulgur_chart::frontend::vegalite;
+use fulgur_chart::render::render_chart;
+use fulgur_chart::schema::vegalite::VegaLiteSpec;
+use serde_json::{Value, json};
+
+fn render(spec: &Value) -> String {
+    let lax = vegalite::parse(&spec.to_string(), false).unwrap_or_else(|error| {
+        panic!("{error}: {spec}");
+    });
+    let strict = vegalite::parse(&spec.to_string(), true).unwrap_or_else(|error| {
+        panic!("strict: {error}: {spec}");
+    });
+    serde_json::from_value::<VegaLiteSpec>(spec.clone())
+        .unwrap_or_else(|error| panic!("schema: {error}: {spec}"));
+    let svg = render_chart(&lax);
+    assert_eq!(svg, render_chart(&strict));
+    svg
+}
+
+fn with_data(data: Value, rest: &Value) -> Value {
+    let mut spec = rest.clone();
+    spec["data"] = data;
+    spec
+}
+
+#[test]
+fn a_sequence_is_drawn_like_its_records() {
+    let line = json!({
+        "transform": [{"calculate": "datum.x * datum.x", "as": "y"}],
+        "mark": "line",
+        "encoding": {
+            "x": {"field": "x", "type": "quantitative"},
+            "y": {"field": "y", "type": "quantitative"},
+        },
+    });
+    let records: Vec<Value> = (0..5)
+        .map(|index| json!({"x": f64::from(index) * 0.5}))
+        .collect();
+    assert_eq!(
+        render(&with_data(
+            json!({"sequence": {"start": 0, "stop": 2.5, "step": 0.5, "as": "x"}}),
+            &line
+        )),
+        render(&with_data(json!({"values": records}), &line)),
+    );
+}
+
+#[test]
+fn layers_share_named_data_of_plain_values() {
+    let layers = json!({
+        "layer": [
+            {"mark": "bar", "encoding": {"y": {"aggregate": "count"}}},
+            {"mark": "rule", "encoding": {"y": {"datum": 2}}, "data": {"values": [0]}},
+        ],
+        "encoding": {"x": {"field": "data", "type": "ordinal"}},
+    });
+    let mut named = with_data(json!({"name": "all"}), &layers);
+    named["datasets"] = json!({"all": [3, 1, 3]});
+    named["layer"][1]["encoding"]["x"] = Value::Null;
+    let mut inline = with_data(
+        json!({"values": [{"data": 3}, {"data": 1}, {"data": 3}]}),
+        &layers,
+    );
+    inline["layer"][1]["encoding"]["x"] = Value::Null;
+    assert_eq!(render(&named), render(&inline));
+}
+
+#[test]
+fn dates_in_a_format_are_drawn_like_iso_dates() {
+    let points = json!({
+        "mark": "point",
+        "encoding": {
+            "x": {"field": "d", "type": "temporal"},
+            "y": {"field": "v", "type": "quantitative"},
+        },
+    });
+    let iso = json!({"values": [
+        {"d": "2020-03-01T00:00:00Z", "v": 1}, {"d": "2021-04-05T00:00:00Z", "v": 2},
+    ]});
+    let texts = json!([{"d": "1.3.20", "v": 1}, {"d": "05.04.21", "v": 2}]);
+    for format in ["date:'%d.%m.%y'", "utc:\"%d.%m.%y\"", "utc:%d.%m.%y"] {
+        let data = json!({"values": texts, "format": {"parse": {"d": format}}});
+        let expected = render(&with_data(iso.clone(), &points));
+        assert_eq!(
+            render(&with_data(data.clone(), &points)),
+            expected,
+            "{format}"
+        );
+        // As well in layers and with a transform.
+        let mut filtered = with_data(data.clone(), &points);
+        filtered["transform"] = json!([{"filter": "year(datum.d) > 2000"}]);
+        assert_eq!(render(&filtered), expected, "{format}");
+        let layer = |data: Value| json!({"data": data, "layer": [points]});
+        assert_eq!(
+            render(&layer(data)),
+            render(&layer(iso.clone())),
+            "{format}"
+        );
+    }
+}
+
+#[test]
+fn unknown_sources_are_errors() {
+    let bar = json!({
+        "mark": "bar",
+        "encoding": {"x": {"field": "a", "type": "nominal"}, "y": {"aggregate": "count"}},
+    });
+    for (data, expected) in [
+        (
+            json!({"name": "b"}),
+            "data.name: there is no \"b\" in datasets",
+        ),
+        (
+            json!({"values": [{"a": "1"}], "format": {"parse": {"a": "date:'%U'"}}}),
+            "data.format.parse.a: reading dates with %U is not supported",
+        ),
+        (
+            json!({"values": [{"a": "1"}], "format": {"parse": {"a": "integer"}}}),
+            "data.format.parse.a must be",
+        ),
+        (
+            json!({"sequence": {"start": 0}}),
+            "data.sequence.stop must be a number",
+        ),
+    ] {
+        for strict in [false, true] {
+            let spec = with_data(data.clone(), &bar).to_string();
+            let error = vegalite::parse(&spec, strict).unwrap_err();
+            assert!(error.starts_with(expected), "{error}");
+        }
+    }
+}
+
+#[test]
+fn the_size_of_a_line_is_its_width() {
+    let line = |mark: Value, size: Value| {
+        json!({
+            "data": {"values": [{"a": 1, "b": 2}, {"a": 2, "b": 4}]},
+            "mark": mark,
+            "encoding": {
+                "x": {"field": "a", "type": "quantitative"},
+                "y": {"field": "b", "type": "quantitative"},
+                "size": size,
+            },
+        })
+    };
+    let five = json!({"value": 5});
+    let svg = render(&line(json!("line"), five.clone()));
+    assert!(
+        svg.contains("stroke=\"#4c78a8\" stroke-width=\"5\""),
+        "{svg}"
+    );
+    let svg = render(&line(
+        json!({"type": "line", "strokeWidth": 3}),
+        five.clone(),
+    ));
+    assert!(
+        svg.contains("stroke=\"#4c78a8\" stroke-width=\"3\""),
+        "{svg}"
+    );
+    let layered = json!({"layer": [line(json!("line"), five)]});
+    assert!(render(&layered).contains("stroke=\"#4c78a8\" stroke-width=\"5\""));
+}
