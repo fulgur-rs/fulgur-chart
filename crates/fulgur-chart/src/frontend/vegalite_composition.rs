@@ -1884,20 +1884,28 @@ fn set_quantiles(
     if !views.iter().any(is_open) {
         return;
     }
-    // Views that read one field of one source count its numbers once, as in Vega.
-    let mut sources = Vec::new();
-    let mut numbers = Vec::new();
+    // The parts of a facet are one view of the whole data.
+    let mut wholes = std::collections::BTreeMap::<_, (Option<&Value>, Vec<f64>)>::new();
     for unit in views.iter() {
         let spec = &unit.effective_spec;
         let field = spec
             .get("encoding")
             .and_then(|encoding| encoding.get(channel)?.get("field"));
-        let steps = time_keys.quantile_source(&unit.path);
-        // Vega-Lite makes one table of different aggregates over the same groups.
-        let records = unit.raw_spec.as_ref().unwrap_or(spec);
-        let own = numbers_in(spec, channel);
-        let source = (steps, field, records.pointer("/data/values"), own.clone());
-        if field.is_some() && !sources.contains(&source) {
+        if field.is_some() {
+            let path = time_keys.facets.undivided(&unit.path);
+            let whole = wholes.entry(path).or_default();
+            whole.0 = field;
+            whole.1.extend(numbers_in(spec, channel));
+        }
+    }
+    // Views that read one field of one source count its numbers once, as in Vega.
+    let mut sources = Vec::new();
+    let mut numbers = Vec::new();
+    for (path, (field, mut own)) in wholes {
+        own.sort_by(f64::total_cmp);
+        // Aggregates over other groups are other numbers.
+        let source = (time_keys.quantile_source(&path), field, own.clone());
+        if !sources.contains(&source) {
             sources.push(source);
             numbers.extend(own);
         }

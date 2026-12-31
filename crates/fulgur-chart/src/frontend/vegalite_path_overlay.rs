@@ -227,17 +227,6 @@ fn write_stack(
             .flatten()
             .and_then(|mut merged| merged.get_mut(channel).map(Value::take))
     };
-    for channel in ["x", "y"] {
-        if let Some(Value::Object(definition)) = encoding.get_mut(channel)
-            && matches!(
-                definition.get("stack"),
-                Some(Value::Null | Value::Bool(false))
-            )
-        {
-            definition.shift_remove("stack");
-            return;
-        }
-    }
     let is_divided = STACK_BY.iter().any(|channel| {
         let own = encoding.get(*channel);
         let definitions = match own.or_else(|| inherited?.get(*channel)) {

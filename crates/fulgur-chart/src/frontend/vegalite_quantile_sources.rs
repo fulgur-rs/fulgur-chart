@@ -31,15 +31,19 @@ const SCALED: [&str; 18] = [
     "time",
 ];
 
-/// The steps of each unit view, by its path. Views with equal steps read one source.
+/// The data and the steps of each unit view, by its path. Views with equal ones read one source.
 pub(super) type QuantileSources = HashMap<String, Value>;
 
 /// Read the steps of the views of `spec`, before its transforms are applied. Empty for a spec
-/// without quantiles.
-pub(super) fn quantile_sources(spec: &Value) -> QuantileSources {
+/// without quantiles. `config` is that of the spec before it became part of the marks.
+pub(super) fn quantile_sources(spec: &Value, config: Option<&Value>) -> QuantileSources {
     let mut sources = HashMap::new();
     if has_quantiles(spec, 0) {
-        visit(spec, "", None, &[], 0, &mut sources);
+        let read = Read {
+            config,
+            ..Read::default()
+        };
+        visit(spec, "", &read, 0, &mut Vec::new(), &mut sources);
     }
     sources
 }
@@ -69,35 +73,63 @@ fn has_quantiles(view: &Value, depth: usize) -> bool {
             || children(view).any(|(_, child)| has_quantiles(child, depth + 1)))
 }
 
-fn visit(
-    view: &Value,
+/// What a view takes from those around it.
+#[derive(Clone, Default)]
+struct Read<'a> {
+    encoding: Option<Value>,
+    /// The place of the data among the different ones of the spec.
+    data: Option<usize>,
+    transforms: Vec<&'a Value>,
+    /// The fields of the facet, which divide the stacks.
+    facet: Vec<&'a Value>,
+    config: Option<&'a Value>,
+}
+
+fn visit<'a>(
+    view: &'a Value,
     path: &str,
-    inherited: Option<&Value>,
-    transforms: &[&Value],
+    around: &Read<'a>,
     depth: usize,
+    tables: &mut Vec<&'a Value>,
     sources: &mut QuantileSources,
 ) {
     let Some(object) = view.as_object().filter(|_| depth <= MAX_DEPTH) else {
         return;
     };
     // The composition reports an encoding that cannot be merged.
-    let encoding = merge_encoding(inherited, object.get("encoding"), path)
-        .ok()
-        .flatten();
-    let mut steps = if object.contains_key("data") {
-        Vec::new()
-    } else {
-        transforms.to_vec()
+    let encoding = merge_encoding(around.encoding.as_ref(), object.get("encoding"), path);
+    let mut read = Read {
+        encoding: encoding.ok().flatten(),
+        ..around.clone()
     };
+    if let Some(data) = object.get("data") {
+        let table = data.get("values").unwrap_or(data);
+        let known = tables.iter().position(|known| *known == table);
+        read.data = Some(known.unwrap_or(tables.len()));
+        if known.is_none() {
+            tables.push(table);
+        }
+        read.transforms.clear();
+    }
     let own = object.get("transform").and_then(Value::as_array);
-    steps.extend(own.into_iter().flatten());
+    read.transforms.extend(own.into_iter().flatten());
+    let channels = object.get("facet").and_then(|facet| facet.get("channels"));
+    for definition in channels.and_then(Value::as_object).into_iter().flatten() {
+        read.facet.extend(definition.1.get("field"));
+    }
     if object.contains_key("mark") {
         let mut unit = object.clone();
         unit.shift_remove("data");
-        if let Some(encoding) = encoding {
+        if let Some(encoding) = read.encoding {
             unit.insert("encoding".into(), encoding);
         }
-        let steps = serde_json::json!([steps, dropped(&unit), stack(&unit), sorts(&unit)]);
+        let steps = serde_json::json!([
+            read.data,
+            read.transforms,
+            dropped(&unit, read.config),
+            stack(&unit, &read.facet),
+            sorts(&unit)
+        ]);
         sources.insert(path.to_owned(), steps);
         return;
     }
@@ -106,13 +138,19 @@ fn visit(
             "" => key,
             path => format!("{path}.{key}"),
         };
-        visit(child, &path, encoding.as_ref(), &steps, depth + 1, sources);
+        visit(child, &path, &read, depth + 1, tables, sources);
     }
 }
 
+/// The channels in Vega-Lite's order, however the spec lists them.
 fn definitions(unit: &Map<String, Value>) -> impl Iterator<Item = (&String, &Value)> {
     let encoding = unit.get("encoding").and_then(Value::as_object);
-    encoding.into_iter().flatten()
+    let mut channels: Vec<_> = encoding.into_iter().flatten().collect();
+    channels.sort_by_key(|(channel, _)| {
+        let place = SCALED.iter().position(|name| name == channel);
+        (place.unwrap_or(SCALED.len()), *channel)
+    });
+    channels.into_iter()
 }
 
 fn is_set(definition: &Value, key: &str) -> bool {
@@ -123,7 +161,8 @@ fn is_set(definition: &Value, key: &str) -> bool {
 
 /// The fields whose invalid values drop a record. Vega-Lite tells two such filters apart by
 /// the whole definitions, titles and axes included, and keeps the last one of each field.
-fn dropped(unit: &Map<String, Value>) -> Value {
+/// Null when the scales read the records before the filter.
+fn dropped(unit: &Map<String, Value>, config: Option<&Value>) -> Value {
     let mark = unit.get("mark");
     let name = mark.map(|mark| mark.get("type").unwrap_or(mark));
     let is_path = matches!(
@@ -131,14 +170,20 @@ fn dropped(unit: &Map<String, Value>) -> Value {
         Some("line" | "area" | "trail")
     );
     // `config` is part of the mark by now.
-    let mode = match mark.and_then(|mark| mark.get("invalid")) {
-        Some(Value::Null) => return Value::Null,
-        Some(mode) if mode == "show" => return Value::Null,
-        Some(mode) => mode.as_str(),
-        None => None,
+    let keeps_records = match mark.and_then(|mark| mark.get("invalid")) {
+        Some(Value::Null) => true,
+        Some(mode) => match mode.as_str() {
+            Some("show") => true,
+            // Vega-Lite asks only the configuration which records the scales read.
+            Some("break-paths-show-domains") => is_path || shows_domains(unit, config),
+            Some("filter" | "break-paths-filter-domains") => false,
+            _ => is_path,
+        },
+        None => is_path,
     };
-    // Paths show the gaps of records that their scales leave out.
-    let shows_gaps = is_path && mode != Some("filter");
+    if keeps_records {
+        return Value::Null;
+    }
     let mut fields = Map::new();
     for (channel, definition) in definitions(unit) {
         let Some(field) = definition.get("field").and_then(Value::as_str) else {
@@ -166,11 +211,25 @@ fn dropped(unit: &Map<String, Value>) -> Value {
             fields.insert(field.to_owned(), definition.clone());
         }
     }
-    serde_json::json!([shows_gaps, fields])
+    Value::Object(fields)
+}
+
+/// Whether the configuration, by the name of the mark or for all marks, has the domains show records that it does not draw.
+fn shows_domains(unit: &Map<String, Value>, config: Option<&Value>) -> bool {
+    let mark = unit.get("mark");
+    let name = mark.map(|mark| mark.get("type").unwrap_or(mark));
+    let Some(config) = config else {
+        return false;
+    };
+    let of = |key: &str| config.get(key)?.get("invalid");
+    name.and_then(Value::as_str)
+        .and_then(of)
+        .or_else(|| of("mark"))
+        .is_some_and(|mode| mode == "break-paths-show-domains")
 }
 
 /// How the marks of a view are stacked, if they are.
-fn stack(unit: &Map<String, Value>) -> Value {
+fn stack(unit: &Map<String, Value>, facet: &[&Value]) -> Value {
     let asks = |channel: &&str| {
         let definition = unit.get("encoding").and_then(|all| all.get(*channel));
         definition.is_some_and(|definition| is_set(definition, "stack"))
@@ -180,7 +239,7 @@ fn stack(unit: &Map<String, Value>) -> Value {
     let Some(measure) = measure else {
         return Value::Null;
     };
-    let mut parts = vec![Value::from(measure)];
+    let mut parts = vec![Value::from(measure), serde_json::json!(facet)];
     for (channel, definition) in definitions(unit) {
         parts.push(match channel.as_str() {
             "x" | "y" | "xOffset" | "yOffset" | "order" => definition.clone(),

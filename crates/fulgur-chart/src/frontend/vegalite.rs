@@ -239,6 +239,7 @@ fn parse_prepared_value(
 ) -> Result<ChartSpec, String> {
     // Points and lines with looks over a path become layers (vegalite_path_overlay.rs).
     path_overlay::expand_overlays(&mut value);
+    let config = value.get("config").cloned();
     // The defaults of marks in `config` become properties of the marks
     // (vegalite_mark_config.rs).
     mark_config::write_mark_defaults(&mut value, strict)?;
@@ -248,7 +249,7 @@ fn parse_prepared_value(
     if !strict {
         scale_binding::drop_idle_selections(&mut value);
     }
-    let quantile_sources = quantile_sources::quantile_sources(&value);
+    let quantile_sources = quantile_sources::quantile_sources(&value, config.as_ref());
     // `filter` and `calculate` are applied to the data first (vegalite_transform.rs).
     transform::apply_transforms(&mut value, strict)?;
     sources::drop_names(&mut value, 0);
