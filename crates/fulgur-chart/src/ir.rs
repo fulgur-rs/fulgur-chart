@@ -1218,12 +1218,8 @@ impl Series {
     /// is the default circle.
     pub fn legend_marker_style(&self) -> Option<DatasetPointStyle> {
         let style = self.line_style.as_deref()?;
-        style
-            .points
-            .style
-            .first()
-            .or(style.point_style.as_ref())
-            .cloned()
+        let first = style.points.style.first();
+        first.or(style.point_style.as_ref()).cloned()
     }
     /// Rotation of the first datum's point in degrees (`getStyle(0).rotation`).
     pub fn legend_marker_rotation(&self) -> f64 {

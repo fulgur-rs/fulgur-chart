@@ -516,7 +516,7 @@ fn draw_box(
                 options
                     .labels_point_style
                     .map(crate::ir::DatasetPointStyle::from)
-                    .or(entry.point_style.clone()),
+                    .or_else(|| entry.point_style.clone()),
                 entry.rotation,
             );
             return;
