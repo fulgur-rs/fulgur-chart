@@ -4743,7 +4743,16 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
                                 x,
                                 y: x_label_y,
                                 size: x_font,
-                                anchor: x_tick_label_anchor(&spec.x_axis, tick_index, tick_count),
+                                anchor: x_tick_label_anchor(
+                                    &spec.x_axis,
+                                    // `inner` anchors the leftmost and rightmost labels.
+                                    if spec.x_axis.ticks.reverse {
+                                        tick_count - 1 - tick_index
+                                    } else {
+                                        tick_index
+                                    },
+                                    tick_count,
+                                ),
                                 fill: x_ink,
                                 content: text,
                                 rotate_deg: None,

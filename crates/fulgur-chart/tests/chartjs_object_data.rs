@@ -349,6 +349,8 @@ fn default_keys_read_falsy_primitives_as_unpositioned() {
 fn render_800x400(json: &str) -> String {
     let mut spec = parse(json);
     (spec.width, spec.height) = (800.0, 400.0);
+    fulgur_chart::guard::validate_spec(&spec, &Default::default())
+        .unwrap_or_else(|error| panic!("{error}"));
     fulgur_chart::render::render_chart(&spec)
 }
 
@@ -450,5 +452,44 @@ fn a_reversed_linear_x_runs_right_to_left_within_its_bounds() {
             "821.9,201.8 701.73,371.6 -147.89,32",
             "564.77,286.7 103.14,116.9"
         ]
+    );
+}
+
+#[test]
+fn linear_x_bounds_are_values_not_label_indices() {
+    let svg = render_800x400(
+        r#"{"type":"line","data":{"datasets":[
+          {"label":"A","data":[{"x":1,"y":3},{"x":4,"y":1},{"x":10,"y":5}]},
+          {"label":"B","data":[{"x":2,"y":2},{"x":7,"y":4}]}]},
+          "options":{"scales":{"x":{"type":"linear","min":2,"max":8}}}}"#,
+    );
+    let texts: Vec<String> = centred_texts(&svg)
+        .into_iter()
+        .map(|(_, text)| text)
+        .collect();
+    assert_eq!(texts, ["2", "3", "4", "5", "6", "7", "8"]);
+    // Every point is still drawn (clipped by the area), the first one left of x = 2.
+    let lines = polylines(&svg);
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0].split(' ').count(), 3);
+    let first_x: f64 = lines[0].split(',').next().unwrap().parse().unwrap();
+    let second_x: f64 = lines[1].split(',').next().unwrap().parse().unwrap();
+    assert!(first_x < second_x, "{lines:?}");
+}
+
+#[test]
+fn inner_aligned_labels_hang_inside_a_reversed_linear_x() {
+    let svg = render_800x400(
+        r#"{"type":"line","data":{"datasets":[
+          {"label":"A","data":[{"x":1,"y":3},{"x":4,"y":1},{"x":10,"y":5}]}]},
+          "options":{"scales":{"x":{"type":"linear","reverse":true,"ticks":{"align":"inner"}}}}}"#,
+    );
+    assert!(
+        svg.contains(r##"text-anchor="end" fill="#666666">1</text>"##),
+        "{svg}"
+    );
+    assert!(
+        svg.contains(r##"text-anchor="start" fill="#666666">10</text>"##),
+        "{svg}"
     );
 }

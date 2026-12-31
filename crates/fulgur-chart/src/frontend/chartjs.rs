@@ -6604,7 +6604,8 @@ fn parse_chart(
         None
     };
 
-    if let Some(axis) = category_index_axis {
+    // A linear index scale reads `min` / `max` as values, not label indices.
+    if let Some(axis) = category_index_axis.filter(|axis| !(x_linear_index && *axis == "x")) {
         let options = index_scale_options(raw.options.scales.as_ref(), axis);
         let start = apply_category_window(
             &mut categories,
