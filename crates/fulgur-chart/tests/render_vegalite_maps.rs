@@ -215,6 +215,18 @@ fn places_outside_of_albers_usa_stand_in_the_corner() {
 }
 
 #[test]
+fn a_position_counts_before_a_place() {
+    let mut encoding = places();
+    encoding["x"] = json!({"field": "a", "type": "quantitative", "axis": null});
+    let data = json!({"values": [
+        {"lon": -122.4, "lat": 37.8, "a": 5}, {"lon": 2.3, "lat": 48.9, "a": 7}
+    ]});
+    let extra = json!({"data": data, "encoding": encoding});
+    let svg = svg(spec(json!("circle"), extra));
+    assert_near(&circles(&svg), &[[147.86, 66.2], [205.0, 43.8]]);
+}
+
+#[test]
 fn a_small_shape_stays_small_in_wide_clip_circles() {
     let square = json!({
         "type": "Polygon",
@@ -283,16 +295,10 @@ fn unusable_places_are_errors() {
 fn strict_mode_names_what_a_map_does_not_use() {
     let mut unknown = places();
     unknown["longitude"]["axis"] = json!({"grid": true});
-    let mut beside = places();
-    beside["x"] = field("lon");
     for (extra, expected) in [
         (
             json!({"encoding": unknown}),
             "strict violation: unknown key: encoding.longitude.axis",
-        ),
-        (
-            json!({"encoding": beside}),
-            "strict violation: encoding.x is not used beside encoding.longitude",
         ),
         (
             json!({"projection": {"type": "mercator", "zoom": 2}}),

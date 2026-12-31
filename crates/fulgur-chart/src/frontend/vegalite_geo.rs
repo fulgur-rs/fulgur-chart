@@ -266,23 +266,15 @@ fn reject_unknown_keys(value: Option<&Value>, path: &str, known: &[&str]) -> Res
     }
 }
 
-/// The error of strict mode for what the places and the projections of a view do not use.
+/// The error of strict mode for keys of places and projections that nothing reads.
 fn reject_unread_keys(view: &Value, depth: usize) -> Result<(), String> {
     let Some(view) = view.as_object().filter(|_| depth <= MAX_DEPTH) else {
         return Ok(());
     };
     reject_unknown_keys(view.get("projection"), "projection", &PROJECTION_KEYS)?;
-    let encoding = members(view.get("encoding"));
-    for [longitude, latitude, x, y] in PAIRS {
-        for (channel, position) in [(longitude, x), (latitude, y)] {
-            let path = format!("encoding.{channel}");
-            reject_unknown_keys(encoding.get(channel), &path, &PLACE_KEYS)?;
-            if encoding.contains_key(channel) && encoding.contains_key(position) {
-                return Err(format!(
-                    "strict violation: encoding.{position} is not used beside encoding.{channel}"
-                ));
-            }
-        }
+    let channel = |name: &str| view.get("encoding").and_then(|encoding| encoding.get(name));
+    for name in PAIRS.iter().flat_map(|pair| &pair[..2]) {
+        reject_unknown_keys(channel(name), &format!("encoding.{name}"), &PLACE_KEYS)?;
     }
     views(view).try_for_each(|(_, view)| reject_unread_keys(view, depth + 1))
 }

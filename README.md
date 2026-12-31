@@ -1090,10 +1090,10 @@ ends at `longitude2` and `latitude2`. They need the `geo` Cargo feature, like `g
 - **Marks:** lines join their places in the order of the data unless `order` says otherwise, and
   straight, not along the globe. Places outside of the United States stand in the top left corner with
   `albersUsa`, as in Vega; a `filter` leaves them out.
+  An `x` or `y` in the same `encoding` counts instead of the longitude or the latitude.
 - **Shapes:** `"filled": false` draws the outlines of `geoshape` in the color, and `clip` cuts it off at the view.
 - **Not supported:** `bar`, `area`, `rect` and `arc` at places, `aggregate`, `bin` and `timeUnit` on
   the longitude and the latitude, parameters in `projection`, and `sphere` and `graticule` data.
-  In strict mode, `x` or `y` beside a place is an error; otherwise the place counts.
 
 Render the categorical trail example with the CLI:
 
