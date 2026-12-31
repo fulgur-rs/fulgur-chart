@@ -2087,6 +2087,15 @@ fn validate_size(width: f64, height: f64, limits: &InputLimits) -> Result<(), St
 fn validate_path_rows(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
     let mut vertices = 0usize;
     for (index, series) in spec.series.iter().enumerate() {
+        if let Some(style) = series.line_style.as_deref()
+            && style.vega_path.is_some()
+            && !style.path_groups.is_empty()
+            && style.path_groups.len() != series.points.len()
+        {
+            return Err(format!(
+                "series {index}: path groups do not match the points"
+            ));
+        }
         let Some(rows) = series.row_categories() else {
             continue;
         };

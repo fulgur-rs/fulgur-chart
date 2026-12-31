@@ -18,6 +18,7 @@ pub enum VegaLiteSpec {
     CategoricalTrail(VlCategoricalTrailSpec),
     TemporalLine(VlTemporalLineSpec),
     CategoricalLine(VlCategoricalLineSpec),
+    FreeLine(Box<VlFreeLineSpec>),
     TemporalArea(VlTemporalAreaSpec),
     CategoricalArea(VlCategoricalAreaSpec),
     Text(Box<VlTextSpec>),
@@ -3891,6 +3892,10 @@ pub enum VlLineInterpolation {
 pub struct MarkLineObject {
     #[serde(rename = "type")]
     pub mark_type: MarkLineName,
+    /// What the line connects its points along without an `order`: "vertical" from left to
+    /// right, "horizontal" from top to bottom. The latter needs a `y` that is not quantitative.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orient: Option<VlBarOrient>,
     /// Names of `config.style` whose looks the mark takes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub style: Option<VlMarkStyle>,
@@ -4027,6 +4032,10 @@ pub enum MarkTrail {
 pub struct MarkCategoricalLineObject {
     #[serde(rename = "type")]
     pub mark_type: MarkLineName,
+    /// What the line connects its points along without an `order`: "vertical" from left to
+    /// right, "horizontal" from top to bottom. The latter needs a `y` that is not quantitative.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orient: Option<VlBarOrient>,
     /// Names of `config.style` whose looks the mark takes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub style: Option<VlMarkStyle>,
@@ -7485,6 +7494,129 @@ pub struct VlCategoricalLineEncoding {
     /// The order in which the records are connected.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub order: Option<VlPathOrder>,
+}
+
+/// A line (mark: "line") on ranks, names or dates: `y` is not a measure.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlFreeLineSpec {
+    pub mark: MarkLine,
+    pub data: VlData,
+    /// Data that views read by `data.name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<serde_json::Map<String, serde_json::Value>>,
+    /// Applied to the data before everything else.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transform: Option<Vec<VlTransform>>,
+    pub encoding: VlFreeLineEncoding,
+    #[serde(rename = "$schema", skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<VlViewSize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<VlViewSize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<VlUnitTitle>,
+    /// Space around everything drawn, 5 px by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<VlPadding>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub autosize: Option<VlAutosize>,
+    /// Accessibility description. Accepted and not drawn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background: Option<String>,
+    /// The rectangle behind the view, over `config.view`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<Box<VlViewBackground>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub config: Option<VlChartConfig>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlFreeLineEncoding {
+    pub x: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
+    /// The ends of the bins of `x` with `bin: "binned"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x2: Option<VlErrorAxisChannel>,
+    pub y: VlFreeLineYChannel,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<VlFieldOrValue<VlTemporalColorChannel, VlConstantColor>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<VlFieldOrValue<VlTemporalColorChannel, VlConstantColor>>,
+    /// Fill of the `point` overlay (a line itself has none).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<VlColorValueDef>,
+    /// Fill opacity of the `point` overlay.
+    #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
+    pub fill_opacity: Option<VlUnitValueDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
+    pub stroke_opacity: Option<VlUnitValueDef>,
+    /// Stroke width: a discrete field spreads the lines over 1 to 4 px, with a legend.
+    #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
+    pub stroke_width: Option<VlFieldOrValue<VlDiscreteFieldChannel, VlStrokeWidthValueDef>>,
+    /// The width of the line, which wins over `strokeWidth`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<VlStrokeWidthValueDef>,
+    /// Splits the data into one mark per value without a color or legend.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<VlDetails>,
+    /// Dash pattern: a field gives each line a dash from the default range, with a
+    /// legend; a value dashes every line.
+    #[serde(rename = "strokeDash", skip_serializing_if = "Option::is_none")]
+    pub stroke_dash: Option<VlFieldOrValue<VlDiscreteFieldChannel, VlStrokeDashValueDef>>,
+    /// The order in which the records are connected.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order: Option<VlPathOrder>,
+}
+
+/// The y of a line that is not a measure.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlFreeLineYChannel {
+    pub field: String,
+    #[serde(rename = "type")]
+    pub field_type: VlFreeLineYType,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
+    /// Scale of the channel's type (see [`VlAnyPositionScale`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale: Option<VlAnyPositionScale>,
+    /// The axis: `null` for none (see [`VlPositionAxis`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub axis: Option<Option<Box<VlPositionAxis>>>,
+    /// Discrete sort: "ascending" (default) / "descending", null (data order), an
+    /// array of values, "x" / "-x" (by another channel) or `{field, op, order}`.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_sort",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sort: Option<VlSort>,
+    /// Axis title: a string, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<VlAxisTitleText>>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlFreeLineYType {
+    Nominal,
+    Ordinal,
+    Temporal,
 }
 
 // ────────────────────────────────────────────────

@@ -431,7 +431,7 @@ fn place_of(value: &Value, channel: &str, path: &str) -> Result<VegaFixedPositio
 }
 
 /// A field name no record uses, holding a channel's numeric positions.
-fn synthetic_field(records: &[Map<String, Value>], channel: &str) -> String {
+pub(super) fn synthetic_field(records: &[Map<String, Value>], channel: &str) -> String {
     let mut name = format!("__fulgur_{channel}_position");
     while records.iter().any(|record| record.contains_key(&name)) {
         name.push('_');

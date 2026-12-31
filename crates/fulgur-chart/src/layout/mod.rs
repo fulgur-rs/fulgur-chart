@@ -43,6 +43,7 @@ mod vega_facet;
 pub(crate) mod vega_frame;
 mod vega_grid;
 pub(crate) mod vega_legend;
+mod vega_path;
 pub mod vega_rect;
 pub(crate) mod vega_rule;
 pub(crate) mod vega_text;

@@ -98,6 +98,7 @@ const POINT: &[&str] = &[
     "shape",
 ];
 const LINE: &[&str] = &[
+    "orient",
     "point",
     "interpolate",
     "tension",

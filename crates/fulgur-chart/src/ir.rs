@@ -341,6 +341,17 @@ pub enum LineJoin {
     Bevel,
 }
 
+/// The order in which a Vega-Lite path connects its points.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VegaPathOrder {
+    /// As they are listed.
+    Listed,
+    /// From left to right.
+    AlongX,
+    /// From top to bottom.
+    AlongY,
+}
+
 /// Chart.js line/point styling normalized for one dataset.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DatasetLineStyle {
@@ -370,8 +381,10 @@ pub struct DatasetLineStyle {
     pub ordered: bool,
     /// The path that each entry of `row_categories` belongs to, for a series of several paths
     /// (Vega-Lite `encoding.detail`): one after the other, and not connected. Empty for a
-    /// single path.
+    /// single path. With `vega_path`, it holds one entry per [`Series::points`].
     pub path_groups: Vec<usize>,
+    /// Connects the points of a Vega-Lite point chart, a line on scales of any kind.
+    pub vega_path: Option<VegaPathOrder>,
     /// Chart.js point element colors and outline widths (`pointBackgroundColor`, ...).
     pub points: PointMarkerOptions,
     /// Chart.js `borderCapStyle` of the dataset line.
@@ -420,6 +433,7 @@ impl DatasetLineStyle {
             row_categories: Vec::new(),
             ordered: false,
             path_groups: Vec::new(),
+            vega_path: None,
             points: PointMarkerOptions::default(),
             cap: LineCap::default(),
             join: LineJoin::default(),
