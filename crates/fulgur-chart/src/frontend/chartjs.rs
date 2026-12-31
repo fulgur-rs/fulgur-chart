@@ -3588,8 +3588,12 @@ struct InputHeader {
     chart_type: Option<String>,
     /// `options` sets element defaults (`options.elements`, a root color).
     element_defaults: bool,
-    /// `options.aspectRatio` / `options.maintainAspectRatio`, read for every chart type.
+    /// `options.aspectRatio` / `options.maintainAspectRatio` / `options.responsive`, read
+    /// for every chart type.
     canvas: CanvasOptions,
+    /// The top-level `width` / `height` given in the input (fulgur's container, or the
+    /// canvas attributes of a chart that is not responsive).
+    size: (Option<f64>, Option<f64>),
 }
 
 /// The Chart.js options that size the canvas inside its container.
@@ -3597,6 +3601,7 @@ struct InputHeader {
 struct CanvasOptions {
     aspect_ratio: Option<serde_json::Value>,
     maintain_aspect_ratio: Option<serde_json::Value>,
+    responsive: Option<serde_json::Value>,
 }
 
 impl CanvasOptions {
@@ -3605,6 +3610,7 @@ impl CanvasOptions {
         Self {
             aspect_ratio: field("aspectRatio"),
             maintain_aspect_ratio: field("maintainAspectRatio"),
+            responsive: field("responsive"),
         }
     }
 }
@@ -3622,6 +3628,10 @@ impl ChartJsInput<'_> {
                     .and_then(|v| v.as_object())
                     .is_some_and(chartjs_elements::has_element_defaults),
                 canvas: CanvasOptions::from_options(value.get("options")),
+                size: (
+                    value.get("width").and_then(|v| v.as_f64()),
+                    value.get("height").and_then(|v| v.as_f64()),
+                ),
             },
             Self::Json(json) => {
                 // Ignore data without materializing their arrays. Like Value, keep the last
@@ -3650,6 +3660,12 @@ impl ChartJsInput<'_> {
                                     let options = map.next_value::<OptionsHeader>()?;
                                     header.element_defaults = options.element_defaults;
                                     header.canvas = options.canvas;
+                                }
+                                "width" => {
+                                    header.size.0 = map.next_value::<serde_json::Value>()?.as_f64();
+                                }
+                                "height" => {
+                                    header.size.1 = map.next_value::<serde_json::Value>()?.as_f64();
                                 }
                                 _ => {
                                     map.next_value::<super::ValidatedIgnored>()?;
@@ -4565,11 +4581,57 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
         check_canvas_options(&canvas)?;
     }
     let chart_type = header.chart_type.clone();
+    let size = header.size;
     let mut spec = parse_chart(input, header, strict)?;
-    if let Some(ratio) = canvas_aspect_ratio(&canvas, chart_type.as_deref()) {
+    if !is_responsive(&canvas) {
+        let (width, height) = unresponsive_canvas_size(&canvas, chart_type.as_deref(), size);
+        spec.width = width;
+        spec.height = height;
+    } else if let Some(ratio) = canvas_aspect_ratio(&canvas, chart_type.as_deref()) {
         crate::layout::chartjs_aspect::set_container(&mut spec, ratio);
     }
     Ok(spec)
+}
+
+/// JS truthiness of `options.responsive` (default `true`).
+fn is_responsive(canvas: &CanvasOptions) -> bool {
+    match &canvas.responsive {
+        None => true,
+        Some(serde_json::Value::Null) => false,
+        Some(serde_json::Value::Bool(value)) => *value,
+        Some(serde_json::Value::Number(n)) => n.as_f64().is_some_and(|v| v != 0.0),
+        Some(serde_json::Value::String(s)) => !s.is_empty(),
+        Some(serde_json::Value::Array(_) | serde_json::Value::Object(_)) => true,
+    }
+}
+
+/// Width of a canvas element without a `width` attribute.
+const INITIAL_CANVAS_WIDTH: f64 = 300.0;
+
+/// The canvas of a chart with `responsive` off: Chart.js never resizes it, so it keeps the
+/// size `initCanvas` gives the element. The input's top-level `width` / `height` stand for
+/// the canvas attributes here; a missing width is the element default 300, and a missing
+/// height is `width / (aspectRatio || 2)` with the chart type's resolved ratio.
+fn unresponsive_canvas_size(
+    canvas: &CanvasOptions,
+    chart_type: Option<&str>,
+    (width, height): (Option<f64>, Option<f64>),
+) -> (f64, f64) {
+    let width = width.unwrap_or(INITIAL_CANVAS_WIDTH);
+    let height = height.unwrap_or_else(|| {
+        let ratio = match &canvas.aspect_ratio {
+            None => default_aspect_ratio(chart_type),
+            Some(value) => value.as_f64().unwrap_or(0.0),
+        };
+        let ratio = if ratio == 0.0 || ratio.is_nan() {
+            INITIAL_CANVAS_ASPECT_RATIO
+        } else {
+            ratio
+        };
+        // A canvas height attribute is an unsigned integer: the DOM truncates it.
+        (width / ratio).trunc().max(0.0)
+    });
+    (width, height)
 }
 
 /// Chart types whose controller overrides `aspectRatio` to 1 (Chart.js doughnut, pie,
@@ -4629,6 +4691,12 @@ fn check_canvas_options(canvas: &CanvasOptions) -> Result<(), String> {
         && !value.is_null()
     {
         return Err("options.maintainAspectRatio must be a boolean".to_string());
+    }
+    if let Some(value) = &canvas.responsive
+        && !value.is_boolean()
+        && !value.is_null()
+    {
+        return Err("options.responsive must be a boolean".to_string());
     }
     Ok(())
 }
@@ -10891,7 +10959,7 @@ pub(super) fn check_object(
     // Every chart type's root `options` take the canvas sizing keys, typed by
     // `check_canvas_options`.
     let canvas_keys: &[&str] = if path == "options" {
-        &["aspectRatio", "maintainAspectRatio"]
+        &["aspectRatio", "maintainAspectRatio", "responsive"]
     } else {
         &[]
     };

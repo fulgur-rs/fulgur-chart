@@ -2324,6 +2324,13 @@
             "null"
           ]
         },
+        "responsive": {
+          "description": "Chart.js `options.responsive` (default true). `false` keeps the canvas at its\nattribute size: the top-level `width` (default 300) and `height` (default\n`width / aspectRatio`).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "parsing": {
           "description": "Chart-wide `parsing` keys for bar / line object data.",
           "anyOf": [
@@ -5468,6 +5475,13 @@
             "null"
           ]
         },
+        "responsive": {
+          "description": "Chart.js `options.responsive` (default true). `false` keeps the canvas at its\nattribute size: the top-level `width` (default 300) and `height` (default\n`width / aspectRatio`).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "parsing": {
           "description": "Chart-wide `parsing` keys for bar / line object data.",
           "anyOf": [
@@ -5720,6 +5734,13 @@
         },
         "maintainAspectRatio": {
           "description": "Chart.js `options.maintainAspectRatio` (default true). `false` fills the container.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "responsive": {
+          "description": "Chart.js `options.responsive` (default true). `false` keeps the canvas at its\nattribute size: the top-level `width` (default 300) and `height` (default\n`width / aspectRatio`).",
           "type": [
             "boolean",
             "null"
@@ -6151,6 +6172,13 @@
         },
         "maintainAspectRatio": {
           "description": "Chart.js `options.maintainAspectRatio` (default true). `false` fills the container.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "responsive": {
+          "description": "Chart.js `options.responsive` (default true). `false` keeps the canvas at its\nattribute size: the top-level `width` (default 300) and `height` (default\n`width / aspectRatio`).",
           "type": [
             "boolean",
             "null"
@@ -6641,6 +6669,13 @@
         },
         "maintainAspectRatio": {
           "description": "Chart.js `options.maintainAspectRatio` (default true). `false` fills the container.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "responsive": {
+          "description": "Chart.js `options.responsive` (default true). `false` keeps the canvas at its\nattribute size: the top-level `width` (default 300) and `height` (default\n`width / aspectRatio`).",
           "type": [
             "boolean",
             "null"
@@ -7447,6 +7482,13 @@
             "null"
           ]
         },
+        "responsive": {
+          "description": "Chart.js `options.responsive` (default true). `false` keeps the canvas at its\nattribute size: the top-level `width` (default 300) and `height` (default\n`width / aspectRatio`).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "color": {
           "description": "Default text color (Chart.js `options.color`): colors the legend of a chart with\nscales. The heat map without scales draws no legend.",
           "type": [
@@ -7870,6 +7912,13 @@
             "boolean",
             "null"
           ]
+        },
+        "responsive": {
+          "description": "Chart.js `options.responsive` (default true). `false` keeps the canvas at its\nattribute size: the top-level `width` (default 300) and `height` (default\n`width / aspectRatio`).",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "additionalProperties": false
@@ -8002,6 +8051,13 @@
         },
         "maintainAspectRatio": {
           "description": "Chart.js `options.maintainAspectRatio` (default true). `false` fills the container.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "responsive": {
+          "description": "Chart.js `options.responsive` (default true). `false` keeps the canvas at its\nattribute size: the top-level `width` (default 300) and `height` (default\n`width / aspectRatio`).",
           "type": [
             "boolean",
             "null"
@@ -8177,6 +8233,13 @@
             "boolean",
             "null"
           ]
+        },
+        "responsive": {
+          "description": "Chart.js `options.responsive` (default true). `false` keeps the canvas at its\nattribute size: the top-level `width` (default 300) and `height` (default\n`width / aspectRatio`).",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "additionalProperties": false
@@ -8307,6 +8370,13 @@
         },
         "maintainAspectRatio": {
           "description": "Chart.js `options.maintainAspectRatio` (default true). `false` fills the container.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "responsive": {
+          "description": "Chart.js `options.responsive` (default true). `false` keeps the canvas at its\nattribute size: the top-level `width` (default 300) and `height` (default\n`width / aspectRatio`).",
           "type": [
             "boolean",
             "null"
@@ -8448,6 +8518,13 @@
         },
         "maintainAspectRatio": {
           "description": "Chart.js `options.maintainAspectRatio` (default true). `false` fills the container.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "responsive": {
+          "description": "Chart.js `options.responsive` (default true). `false` keeps the canvas at its\nattribute size: the top-level `width` (default 300) and `height` (default\n`width / aspectRatio`).",
           "type": [
             "boolean",
             "null"
@@ -8610,6 +8687,13 @@
         },
         "maintainAspectRatio": {
           "description": "Chart.js `options.maintainAspectRatio` (default true). `false` fills the container.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "responsive": {
+          "description": "Chart.js `options.responsive` (default true). `false` keeps the canvas at its\nattribute size: the top-level `width` (default 300) and `height` (default\n`width / aspectRatio`).",
           "type": [
             "boolean",
             "null"
@@ -8792,6 +8876,13 @@
         },
         "maintainAspectRatio": {
           "description": "Chart.js `options.maintainAspectRatio` (default true). `false` fills the container.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "responsive": {
+          "description": "Chart.js `options.responsive` (default true). `false` keeps the canvas at its\nattribute size: the top-level `width` (default 300) and `height` (default\n`width / aspectRatio`).",
           "type": [
             "boolean",
             "null"
@@ -8989,6 +9080,13 @@
             "boolean",
             "null"
           ]
+        },
+        "responsive": {
+          "description": "Chart.js `options.responsive` (default true). `false` keeps the canvas at its\nattribute size: the top-level `width` (default 300) and `height` (default\n`width / aspectRatio`).",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "additionalProperties": false
@@ -9119,6 +9217,13 @@
         },
         "maintainAspectRatio": {
           "description": "Chart.js `options.maintainAspectRatio` (default true). `false` fills the container.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "responsive": {
+          "description": "Chart.js `options.responsive` (default true). `false` keeps the canvas at its\nattribute size: the top-level `width` (default 300) and `height` (default\n`width / aspectRatio`).",
           "type": [
             "boolean",
             "null"
@@ -9414,6 +9519,13 @@
         },
         "maintainAspectRatio": {
           "description": "Chart.js `options.maintainAspectRatio` (default true). `false` fills the container.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "responsive": {
+          "description": "Chart.js `options.responsive` (default true). `false` keeps the canvas at its\nattribute size: the top-level `width` (default 300) and `height` (default\n`width / aspectRatio`).",
           "type": [
             "boolean",
             "null"
@@ -9869,6 +9981,13 @@
         },
         "maintainAspectRatio": {
           "description": "Chart.js `options.maintainAspectRatio` (default true). `false` fills the container.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "responsive": {
+          "description": "Chart.js `options.responsive` (default true). `false` keeps the canvas at its\nattribute size: the top-level `width` (default 300) and `height` (default\n`width / aspectRatio`).",
           "type": [
             "boolean",
             "null"
