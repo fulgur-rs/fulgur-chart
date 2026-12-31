@@ -258,7 +258,7 @@ fn composed_range_area_keeps_a_zero_based_scale() {
 }
 
 #[test]
-fn composed_range_area_keeps_a_zero_based_quantitative_x_scale() {
+fn composed_range_area_leaves_zero_out_along_a_quantitative_x() {
     let spec = parse_both(
         r##"{"width":300,"height":200,"data":{"values":[
           {"x":2,"lo":20,"hi":40},{"x":6,"lo":30,"hi":60}]},
@@ -269,8 +269,10 @@ fn composed_range_area_keeps_a_zero_based_quantitative_x_scale() {
     );
     let scene = layout::build_scene_checked(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
         .expect("composed range area should render");
-    let zeros = texts(&scene).iter().filter(|label| *label == "0").count();
-    assert_eq!(zeros, 2, "both x and y axes should start at zero");
+    let labels = texts(&scene);
+    let count = |text: &str| labels.iter().filter(|label| *label == text).count();
+    assert_eq!(count("0"), 1, "only the y axis has a zero: {labels:?}");
+    assert_eq!(count("2.0"), 1, "the x axis starts at the data: {labels:?}");
 }
 
 #[test]

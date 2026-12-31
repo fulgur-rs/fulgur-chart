@@ -106,6 +106,8 @@ const LINE: &[&str] = &[
     "opacity",
     "strokeOpacity",
     "strokeWidth",
+    "fill",
+    "fillOpacity",
 ];
 const AREA: &[&str] = &[
     "point",
@@ -699,8 +701,15 @@ impl Defaults {
         for part in [
             "box", "median", "outliers", "rule", "ticks", "band", "borders",
         ] {
-            if let (Some(Value::Object(own)), Some(default @ Value::Object(_))) =
+            let (Some(own), Some(default @ Value::Object(_))) =
                 (mark.get_mut(part), defaults.get(part))
+            else {
+                continue;
+            };
+            if own == &Value::Bool(true) {
+                *own = Value::Object(Map::new());
+            }
+            if let Value::Object(own) = own
                 && let Value::Object(default) = self.copy(default)?
             {
                 for (key, value) in default {

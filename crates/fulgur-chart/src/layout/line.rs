@@ -3,7 +3,7 @@
 use super::chartjs_spline::CapArea;
 use super::common::Frame;
 use super::{common, monotone::monotone_path};
-use crate::ir::{AreaFillTarget, ChartKind, ChartSpec, LineInterpolation, StepMode};
+use crate::ir::{AreaFillTarget, ChartKind, ChartSpec, Color, LineInterpolation, StepMode};
 use crate::num::fmt_num;
 use crate::scene::{ClipRect, Prim, Scene};
 use crate::text::TextMeasurer;
@@ -2304,6 +2304,7 @@ pub(crate) fn build_checked_with_limits(
         let show_line = line_style.is_none_or(|style| style.show_line);
         let border_dash = line_style.map_or(&[][..], |style| style.border_dash.as_slice());
         let border_dash_offset = line_style.map_or(0.0, |style| style.border_dash_offset);
+        let (dx, dy) = line_style.map_or((0.0, 0.0), |style| style.offset);
         let ends = window_ends(spec, &frame, ser, &segments, own.is_none() && !decimated);
         for (seg_index, seg) in segments.iter().enumerate() {
             if is_trail {
@@ -2320,7 +2321,7 @@ pub(crate) fn build_checked_with_limits(
             let (xy, skip_start, skip_end) = ends.extend(
                 seg_index,
                 segments.len(),
-                seg.iter().map(|&(x, y, _)| (x, y)).collect(),
+                seg.iter().map(|&(x, y, _)| (x + dx, y + dy)).collect(),
             );
             // The points drawn; the curve's control points also see those around them.
             let drawn = &xy[skip_start..xy.len() - skip_end];
@@ -2429,6 +2430,10 @@ pub(crate) fn build_checked_with_limits(
                     });
                 }
             }
+        }
+
+        if let Some(fill) = line_style.and_then(|style| style.fill) {
+            fill_lines(&mut items, line_start, fill);
         }
 
         if series_clip(ser).is_some() {
@@ -2626,6 +2631,32 @@ fn plotted_value(series: &crate::ir::Series, value: f64, ticks: &crate::scale::N
 
 /// Chart.js `Scale.getPixelForDecimal` keeps pixels in the canvas's 16-bit range.
 const CHARTJS_PIXEL_LIMIT: (f64, f64) = (-32768.0, 32767.0);
+
+/// Fill the shapes that the lines from `start` on enclose, each below its own line.
+fn fill_lines(items: &mut Vec<Prim>, start: usize, fill: Color) {
+    let lines = items.split_off(start);
+    for line in lines {
+        let shape = match &line {
+            Prim::Polyline { points, .. } | Prim::StyledPolyline { points, .. } => {
+                let mut d = String::new();
+                for (index, &(x, y)) in points.iter().enumerate() {
+                    let command = if index == 0 { "M" } else { " L" };
+                    write!(d, "{command} {} {}", fmt_num(x), fmt_num(y)).unwrap();
+                }
+                Some(d)
+            }
+            Prim::Path { d, .. } | Prim::StyledPath { d, .. } => Some(d.clone()),
+            _ => None,
+        };
+        items.extend(shape.map(|d| Prim::Path {
+            d,
+            fill: Some(fill),
+            stroke: None,
+            stroke_width: 0.0,
+        }));
+        items.push(line);
+    }
+}
 
 /// The pixel of `value` for `series`: [`plotted_value`] mapped through `ys`. A clipped
 /// Chart.js dataset's pixel is limited to the 16-bit range like `getPixelForDecimal`, which

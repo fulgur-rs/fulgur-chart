@@ -5149,6 +5149,30 @@
             }
           ]
         },
+        "font": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fontStyle": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "subtitleFont": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "subtitleFontStyle": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "offset": {
           "type": [
             "number",
@@ -9037,6 +9061,9 @@
         },
         {
           "$ref": "#/$defs/VlDatumPosition"
+        },
+        {
+          "$ref": "#/$defs/VlEmptyPosition"
         }
       ]
     },
@@ -9159,6 +9186,53 @@
         "ascending",
         "descending"
       ]
+    },
+    "VlEmptyPosition": {
+      "description": "A position that names nothing to place the mark by, which counts as left out.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlErrorAxisType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axis": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scale": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAnyPositionScale"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
     },
     "VlRuleEnd": {
       "description": "Where a rule ends.",
@@ -13866,6 +13940,43 @@
             "null"
           ]
         },
+        "fill": {
+          "description": "Color of the shape that the line encloses.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fillOpacity": {
+          "description": "Fill opacity, 0 to 1.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "xOffset": {
+          "description": "Pixels the line is moved to the right.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": -10000.0,
+          "maximum": 10000.0
+        },
+        "yOffset": {
+          "description": "Pixels the line is moved down.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": -10000.0,
+          "maximum": 10000.0
+        },
         "strokeDash": {
           "description": "Dash pattern in pixels for every line.",
           "type": [
@@ -14353,6 +14464,43 @@
             "string",
             "null"
           ]
+        },
+        "fill": {
+          "description": "Color of the shape that the line encloses.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fillOpacity": {
+          "description": "Fill opacity, 0 to 1.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "xOffset": {
+          "description": "Pixels the line is moved to the right.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": -10000.0,
+          "maximum": 10000.0
+        },
+        "yOffset": {
+          "description": "Pixels the line is moved down.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": -10000.0,
+          "maximum": 10000.0
         },
         "strokeDash": {
           "description": "Dash pattern in pixels for every line.",
@@ -16787,11 +16935,32 @@
               "type": "null"
             }
           ]
+        },
+        "invalid": {
+          "description": "What becomes of missing values. `null` and `\"show\"` put them at the zero of their axis.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlInvalidMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
       "required": [
         "type"
+      ]
+    },
+    "VlInvalidMode": {
+      "description": "Vega-Lite's modes for missing values that marks without a path draw.",
+      "type": "string",
+      "enum": [
+        "filter",
+        "break-paths-filter-domains",
+        "break-paths-show-path-domains",
+        "show"
       ]
     },
     "VlPointEncoding": {
@@ -18461,6 +18630,17 @@
               "type": "null"
             }
           ]
+        },
+        "invalid": {
+          "description": "What becomes of missing values. `null` and `\"show\"` put them at the zero of their axis.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlInvalidMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -18982,6 +19162,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlVerticalPlace"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "invalid": {
+          "description": "What becomes of missing values. `null` and `\"show\"` put them at the zero of their axis.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlInvalidMode"
             },
             {
               "type": "null"
@@ -20673,7 +20864,7 @@
         "opacity": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlConditionalNumber"
+              "$ref": "#/$defs/VlNumberChannel2"
             },
             {
               "type": "null"
@@ -20683,7 +20874,7 @@
         "fillOpacity": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlConditionalNumber"
+              "$ref": "#/$defs/VlNumberChannel2"
             },
             {
               "type": "null"
@@ -21209,7 +21400,7 @@
         "opacity": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlConditionalNumber"
+              "$ref": "#/$defs/VlNumberChannel2"
             },
             {
               "type": "null"
@@ -21219,7 +21410,7 @@
         "fillOpacity": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlConditionalNumber"
+              "$ref": "#/$defs/VlNumberChannel2"
             },
             {
               "type": "null"
@@ -21316,7 +21507,7 @@
         "opacity": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlConditionalNumber"
+              "$ref": "#/$defs/VlNumberChannel2"
             },
             {
               "type": "null"
@@ -21326,7 +21517,7 @@
         "fillOpacity": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlConditionalNumber"
+              "$ref": "#/$defs/VlNumberChannel2"
             },
             {
               "type": "null"
@@ -21493,7 +21684,7 @@
         "opacity": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlConditionalNumber"
+              "$ref": "#/$defs/VlNumberChannel2"
             },
             {
               "type": "null"
@@ -21503,7 +21694,7 @@
         "fillOpacity": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlConditionalNumber"
+              "$ref": "#/$defs/VlNumberChannel2"
             },
             {
               "type": "null"
@@ -21975,7 +22166,7 @@
         "opacity": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlConditionalNumber"
+              "$ref": "#/$defs/VlNumberChannel2"
             },
             {
               "type": "null"
@@ -21985,7 +22176,7 @@
         "fillOpacity": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlConditionalNumber"
+              "$ref": "#/$defs/VlNumberChannel2"
             },
             {
               "type": "null"
@@ -22186,7 +22377,7 @@
         "opacity": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlConditionalNumber"
+              "$ref": "#/$defs/VlNumberChannel2"
             },
             {
               "type": "null"
@@ -22196,7 +22387,7 @@
         "fillOpacity": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlConditionalNumber"
+              "$ref": "#/$defs/VlNumberChannel2"
             },
             {
               "type": "null"
@@ -22293,7 +22484,7 @@
         "opacity": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlConditionalNumber"
+              "$ref": "#/$defs/VlNumberChannel2"
             },
             {
               "type": "null"
@@ -22303,7 +22494,7 @@
         "fillOpacity": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlConditionalNumber"
+              "$ref": "#/$defs/VlNumberChannel2"
             },
             {
               "type": "null"
@@ -22399,7 +22590,7 @@
         "opacity": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlConditionalNumber"
+              "$ref": "#/$defs/VlNumberChannel2"
             },
             {
               "type": "null"
@@ -22409,7 +22600,7 @@
         "fillOpacity": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlConditionalNumber"
+              "$ref": "#/$defs/VlNumberChannel2"
             },
             {
               "type": "null"
@@ -22677,10 +22868,10 @@
           "$ref": "#/$defs/VlSortedAxisChannel"
         },
         "y": {
-          "$ref": "#/$defs/VlErrorRangeChannel"
+          "$ref": "#/$defs/VlRangedAreaEnd"
         },
         "y2": {
-          "$ref": "#/$defs/VlErrorRangeChannel"
+          "$ref": "#/$defs/VlRangedAreaEnd"
         },
         "color": {
           "anyOf": [
@@ -22698,6 +22889,17 @@
         "x",
         "y",
         "y2"
+      ]
+    },
+    "VlRangedAreaEnd": {
+      "description": "One side of a range area: a field, or an aggregate of the records at each x.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlErrorRangeChannel"
+        },
+        {
+          "$ref": "#/$defs/VlRuleMeasureChannel"
+        }
       ]
     },
     "VlImageSpec": {

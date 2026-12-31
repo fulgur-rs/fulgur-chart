@@ -128,7 +128,6 @@ fn strict_mode_rejects_defaults_that_a_drawn_mark_ignores() {
     let part = |mark: Value, config: Value| (mark, config);
     for (mark, config) in [
         part(json!("area"), json!({"mark": {"stroke": "red"}})),
-        part(json!("line"), json!({"mark": {"fill": "red"}})),
         part(json!("bar"), json!({"mark": {"filled": false}})),
         part(json!("bar"), json!({"mark": {"align": "left"}})),
         part(json!("boxplot"), json!({"mark": {"color": "red"}})),

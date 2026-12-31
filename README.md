@@ -249,8 +249,9 @@ to chart.js input.
 - Series may cover different x values: a line or trail passes over an x its series has no record for,
   and a stacked area counts it as 0.
 - `mark.invalid` (also in `config.mark` or `config.<mark>`) accepts `"filter"` (not on a stacked area) and the modes that
-  draw the same as the default. When the data has missing values, the others return an error, as does
-  `config.scale.invalid`.
+  draw the same as the default. `"show"` and `null` put the missing values of points, circles and squares
+  in a single view at zero, when the axis is linear and starts there. When the data has missing values,
+  the others return an error, as does `config.scale.invalid`.
 - Numbers written as text (`"0.14"`, as in data read from a CSV file) are numbers for a field that only
   quantitative channels read, if all its texts are numbers. A field that an expression, a sort or a
   nominal channel reads as well stays text, which the marks report.
@@ -413,6 +414,7 @@ the start (0) and the end (1), so `0.5` puts a label in the middle of a segment 
 Raster output uses the supplied font face for text marks. An explicit `mark.font` must match that
 font's family; the bundled Noto Sans JP font also accepts `sans-serif`. Incompatible families
 return an error instead of being silently ignored. SVG output retains the requested CSS family.
+Titles, axes and legends are always drawn with the supplied face in raster output.
 
 Native and WASM use the same Scene for SVG and PNG output.
 See the [text mark example](examples/specs/vegalite_text.json).
@@ -603,16 +605,16 @@ plots, error bars, and error bands, which reject it.
 
 Every unit (single-view) mark takes a top-level `title`, `padding`, `background`, and
 `description`, as in Vega-Lite. `title` is a string, an array of lines, or an object with `text`, `subtitle`, `anchor`
-(`start`, `middle`, `end`), `orient` (`top`, `bottom`, `left`, `right`), `color`, `fontSize`,
-`fontWeight`, `subtitleColor`, `subtitleFontSize`, `subtitleFontWeight`, `offset`, and
-`subtitlePadding`. Titles use Vega's defaults: a 13px bold black title and a 12px black subtitle,
+(`start`, `middle`, `end`), `orient` (`top`, `bottom`, `left`, `right`), `color`, `font`, `fontSize`,
+`fontStyle`, `fontWeight`, `subtitleColor`, `subtitleFont`, `subtitleFontSize`, `subtitleFontStyle`,
+`subtitleFontWeight`, `offset`, and `subtitlePadding`. Titles use Vega's defaults: a 13px bold black title and a 12px black subtitle,
 anchored in the middle of the view, `offset` 4 and `subtitlePadding` 3. A title longer than the
 chart widens the image. `padding` (or `config.padding`) is the space around everything drawn, 5 px
 by default: a number, or an object with `left`, `top`, `right`, and `bottom` (0 when left out).
 `background` fills the whole canvas,
 and `description` is accepted and not drawn. `frame` puts the title along the view (`"group"`) or along
 everything drawn, axes and legends included (`"bounds"`). By default it is the view for a title in the
-middle, and everything for one at the `start` or `end`. Other title properties (`dx`, `limit`, `font`,
+middle, and everything for one at the `start` or `end`. Other title properties (`dx`, `limit`,
 ...) are rejected for now.
 
 Layered and concatenated views take the same titles on every node, and `padding` and `background` at the
@@ -641,14 +643,17 @@ around their views, and a `"container"` view inside a layer or concatenation has
 
 Mark definitions take Vega-Lite's style properties, including inside layers and concatenated
 views. `bar`, `area`, and `trail` take `color`, `fill`, `opacity`, and `fillOpacity`. `line` takes
-`color`, `stroke`, `opacity`, `strokeOpacity`, and `strokeWidth`. `point`, `circle`, and `square`
+`color`, `stroke`, `opacity`, `strokeOpacity`, and `strokeWidth`, `fill` and `fillOpacity` for the shape that
+it encloses. `point`, `circle`, and `square`
 take all of these, `size` (square pixels), `angle` (degrees) and `filled` (`filled: false` moves `color` to the outline; an explicit `fill` still draws). `fill` and `stroke` win over `color`, opacities multiply, and a
 `color` encoding field wins over `mark.color` but not over `mark.fill` (or `mark.stroke` on lines, hollow symbols and rules). The same channels also take a constant
 `{"value": ...}` in `encoding`, which wins over the mark property of the same name as in Vega-Lite
 (a `fill` of the mark, or the `stroke` of lines, still wins over an encoding `color`, and an encoding `fill` (filled
 marks) or `stroke` (lines and hollow symbols) value drops a `color` field). `fill: null` on filled marks and
 `stroke: null` on lines and hollow symbols draw nothing there. `tooltip` is accepted and
-ignored. Other
+ignored. A `line` also takes `xOffset` and `yOffset`, which move it but not its points. Ignored
+too are the channels `tooltip`, `href`, `description` and `key`, except in strict mode, but on
+`errorbar`, `errorband` and `boxplot` a field that would split the groups of the mark is an error. Other
 mark properties (`shape`, `strokeDash` on bars, ...) are rejected in strict mode for
 now.
 
@@ -703,7 +708,8 @@ Vega-Lite's default scales: areas from 4 px² to (0.95 × the smaller step)², o
 or `pow` with `exponent`), `domain`, `domainMin`, `domainMax`, `range`, `rangeMin`, `rangeMax`,
 `zero`, `clamp` and `reverse`; `null` uses the numbers as they are. `size`, `strokeWidth` and
 `opacity` have a legend, which channels on the same field share. In layered or concatenated views,
-the channels other than `size` and `opacity` need a `scale.domain`.
+the channels other than `size` and `opacity` need a `scale.domain`. Bars and rects with an end of their own
+(`x2` or `y2`) take `opacity` and `fillOpacity` in the same way, without `aggregate`.
 
 A `fill` field on filled marks and a `stroke` field on lines, rules and hollow points work like `color`, and
 a `fill` field on a hollow point keeps the default outline. Views that share none of `color`, `fill` and
@@ -921,7 +927,8 @@ categorical, quantitative, or temporal. A categorical position fills its band (b
 temporal position without its secondary channel is 5 px thick. Quantitative axes include zero and
 band axes have no grid. `mark.clip`, the options of [mark styles](#mark-styles), and a categorical
 `encoding.color` are supported. An `area` with `encoding.y2` fills the band between `y` and `y2`
-(range area); it accepts `mark.color`, `mark.opacity`, `mark.interpolate`, and `mark.clip`.
+(range area); it accepts `mark.color`, `mark.opacity`, `mark.interpolate`, and `mark.clip`. Both
+ends can be an `aggregate` of the records at each `x`.
 Examples: [gantt chart](examples/specs/vegalite-bar-ranged.json),
 [ranged rects](examples/specs/vegalite-rect-ranged.json),
 [range area with a line](examples/specs/vegalite-area-ranged.json).
