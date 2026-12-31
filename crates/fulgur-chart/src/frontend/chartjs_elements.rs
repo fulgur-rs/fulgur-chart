@@ -67,6 +67,11 @@ const POINT_KEYS: &[(&str, &str)] = &[
 ];
 /// The option keys the root `options` scope supplies to every element.
 const ROOT_KEYS: &[&str] = &["backgroundColor", "borderColor"];
+/// Element width keys whose explicit `null` stops Chart.js's resolution and draws like 0
+/// (an element skips a falsy border width or a radius under 0.1).
+const NULL_AS_ZERO_KEYS: &[&str] = &["borderWidth", "radius"];
+/// What a [`NULL_AS_ZERO_KEYS`] `null` resolves to.
+static ZERO: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| Value::from(0.0));
 /// Option keys that name a color, for the Colors plugin's check.
 const COLOR_KEYS: &[&str] = &["backgroundColor", "borderColor"];
 
@@ -279,13 +284,15 @@ struct Scopes<'a> {
 
 impl<'a> Scopes<'a> {
     fn element(&self, element: &str, key: &str) -> Option<&'a Value> {
-        present(
-            self.elements
-                .and_then(|elements| elements.get(element))
-                .and_then(Value::as_object)
-                .and_then(|options| options.get(key)),
-        )
-        .filter(|value| copyable(key, value))
+        let value = self
+            .elements
+            .and_then(|elements| elements.get(element))
+            .and_then(Value::as_object)
+            .and_then(|options| options.get(key));
+        if value.is_some_and(Value::is_null) && NULL_AS_ZERO_KEYS.contains(&key) {
+            return Some(&ZERO);
+        }
+        present(value).filter(|value| copyable(key, value))
     }
 
     /// The value of `key` from `options.elements.<element>`, then the root `options`.
