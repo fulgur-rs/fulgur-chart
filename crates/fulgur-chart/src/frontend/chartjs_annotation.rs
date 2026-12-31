@@ -198,6 +198,75 @@ const COMMON_INHERITED: &[&str] = &[
     "endValue", "xValue", "yValue",
 ];
 
+/// The `options.elements.<type>Annotation` scope an annotation of `kind` reads.
+fn element_scope<'a>(elements: Option<&'a Value>, kind: &str) -> Option<&'a Value> {
+    let name = super::chartjs_elements::ANNOTATION_SCOPES
+        .iter()
+        .find(|(_, scope_kind)| *scope_kind == kind)?
+        .0;
+    elements?.get(name).filter(|scope| scope.is_object())
+}
+
+/// The most values (numbers, strings, list items, object entries) an element scope may hold:
+/// it is copied into every annotation of its type.
+const MAX_SCOPE_VALUES: usize = 256;
+
+/// Whether `value` is small enough to copy into every annotation: at most
+/// [`MAX_SCOPE_VALUES`] values in all, and strings no longer than a label.
+fn small_scope_value(value: &Value, budget: &mut usize) -> bool {
+    if *budget == 0 {
+        return false;
+    }
+    *budget -= 1;
+    match value {
+        Value::String(text) => text.len() <= crate::guard::DEFAULT_MAX_LABEL_BYTES,
+        Value::Array(items) => items.iter().all(|item| small_scope_value(item, budget)),
+        Value::Object(entries) => entries
+            .values()
+            .all(|entry| small_scope_value(entry, budget)),
+        _ => true,
+    }
+}
+
+/// Fills in what `options` leaves unset from `scope`: an own value, `null` included, wins,
+/// and an object on both sides is filled in key by key, as Chart.js's option resolver does.
+fn fill_from_scope(
+    options: &mut serde_json::Map<String, Value>,
+    scope: &serde_json::Map<String, Value>,
+) {
+    for (key, value) in scope {
+        match (options.get_mut(key), value) {
+            (Some(Value::Object(own)), Value::Object(inner)) => fill_from_scope(own, inner),
+            (Some(_), _) => {}
+            (None, _) => {
+                options.insert(key.clone(), value.clone());
+            }
+        }
+    }
+}
+
+/// An annotation's options with what it takes from its element scope
+/// (`options.elements.<type>Annotation`, every key, after its own) and from `common`.
+/// A scope larger than [`small_scope_value`] allows is not copied.
+fn with_defaults(raw: &Value, elements: Option<&Value>, common: Option<&Value>) -> Value {
+    let scope = element_scope(elements, annotation_type(raw))
+        .and_then(Value::as_object)
+        .filter(|scope| {
+            let mut budget = MAX_SCOPE_VALUES;
+            scope
+                .values()
+                .all(|value| small_scope_value(value, &mut budget))
+        });
+    match (scope, raw.as_object()) {
+        (Some(scope), Some(map)) => {
+            let mut map = map.clone();
+            fill_from_scope(&mut map, scope);
+            with_common(&Value::Object(map), common)
+        }
+        _ => with_common(raw, common),
+    }
+}
+
 /// An annotation's options with the keys it takes from `common`. Only scalar values are
 /// copied, and strings only up to the label length limit, so a large `common` is not
 /// copied into every annotation.
@@ -267,6 +336,7 @@ const WHITE: Color = Color {
 /// Reads `options.plugins.annotation`.
 pub(super) fn parse(
     plugin: Option<&Value>,
+    elements: Option<&Value>,
     scales: &Scales<'_>,
     theme: &Theme,
     strict: bool,
@@ -298,7 +368,7 @@ pub(super) fn parse(
             }
             continue;
         }
-        let options = with_common(raw, common);
+        let options = with_defaults(raw, elements, common);
         // `afterDataLimits` widens the scales for every displayed annotation, whether or
         // not it draws anything.
         // `isNotDoughnutLabel`: doughnut labels never widen a scale.
@@ -1351,7 +1421,7 @@ const SUB_LABEL_KEYS: &[&str] = &[
 ];
 
 /// Strict mode: rejects what `parse` would not draw as the plugin does.
-pub(super) fn check(plugin: &Value, path: &str) -> Result<(), String> {
+pub(super) fn check(plugin: &Value, path: &str, elements: Option<&Value>) -> Result<(), String> {
     let Some(options) = plugin.as_object() else {
         return Err(format!("{path}: expected an object"));
     };
@@ -1404,7 +1474,59 @@ pub(super) fn check(plugin: &Value, path: &str) -> Result<(), String> {
         let Some(map) = raw.as_object() else {
             return Err(format!("{item_path}: expected an object"));
         };
-        let merged = with_common(raw, common);
+        let merged = with_defaults(raw, elements, common);
+        check_item(map, &merged, &item_path)?;
+    }
+    Ok(())
+}
+
+/// Strict mode: the annotation plugin's element scopes, `options.elements.<type>Annotation`.
+/// Each is checked as an annotation of its type would be; it may not set a `type`, which
+/// the plugin does not read there, and it is copied into every annotation, so it must stay
+/// small.
+pub(super) fn check_element_scopes(elements: Option<&Value>) -> Result<(), String> {
+    let Some(elements) = elements.and_then(Value::as_object) else {
+        return Ok(());
+    };
+    for (name, kind) in super::chartjs_elements::ANNOTATION_SCOPES {
+        let path = format!("options.elements.{name}");
+        let Some(scope) = elements.get(*name).filter(|scope| !scope.is_null()) else {
+            continue;
+        };
+        let Some(map) = scope.as_object() else {
+            return Err(format!("{path}: expected an object"));
+        };
+        if map.contains_key("type") {
+            return Err(format!(
+                "{path}.type: the plugin takes an annotation's type only from the annotation"
+            ));
+        }
+        let mut budget = MAX_SCOPE_VALUES;
+        if !map
+            .values()
+            .all(|value| small_scope_value(value, &mut budget))
+        {
+            return Err(format!(
+                "{path}: at most {MAX_SCOPE_VALUES} values, and strings no longer than {} bytes",
+                crate::guard::DEFAULT_MAX_LABEL_BYTES
+            ));
+        }
+        let mut typed = map.clone();
+        typed.insert("type".to_owned(), Value::String((*kind).to_owned()));
+        check_item(map, &Value::Object(typed), &path)?;
+    }
+    Ok(())
+}
+
+/// Strict mode: one annotation, `map` its own options and `merged` them with what it takes
+/// from its element scope and `common`.
+fn check_item(
+    map: &serde_json::Map<String, Value>,
+    merged: &Value,
+    item_path: &str,
+) -> Result<(), String> {
+    let item_path = item_path.to_owned();
+    {
         // A missing `type` is a line (`resolveType`).
         let kind = match merged.get("type") {
             None | Some(Value::Null) => Some("line"),

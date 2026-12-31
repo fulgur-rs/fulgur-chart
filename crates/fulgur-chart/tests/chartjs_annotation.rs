@@ -1837,3 +1837,67 @@ fn curved_line_heads_and_box_labels_take_the_plugins_shadow_options() {
         assert_eq!(colors.last().copied(), expected, "{label}");
     }
 }
+
+#[test]
+fn element_scopes_give_annotations_their_options() {
+    let svg = |json: &str| fulgur_chart::svg::render_svg(&render(json), "sans-serif");
+    // `options.elements.<type>Annotation` sits between an annotation's own options and its
+    // type's defaults: every key, objects filled in key by key, own values (`null`
+    // included) first.
+    let scoped = bar_with(
+        r#"{"annotations":{"b":{"type":"box","xMin":0,"xMax":1,"yMin":1,"yMax":2,"borderColor":"black","label":{"content":"Hi"}},
+"l":{"type":"line","scaleID":"y","value":1,"borderDash":null}}}"#,
+        r#""elements":{"boxAnnotation":{"backgroundColor":"red","borderColor":"blue","borderWidth":5,"label":{"display":true,"color":"blue"}},
+"lineAnnotation":{"borderColor":"green","borderWidth":6,"borderDash":[4,4]},"pointAnnotation":{"radius":40}},"#,
+    );
+    let inline = bar_with(
+        r#"{"annotations":{"b":{"type":"box","xMin":0,"xMax":1,"yMin":1,"yMax":2,"borderColor":"black","backgroundColor":"red","borderWidth":5,
+"label":{"content":"Hi","display":true,"color":"blue"}},
+"l":{"type":"line","scaleID":"y","value":1,"borderDash":null,"borderColor":"green","borderWidth":6}}}"#,
+        // A color in any element scope turns the colors plugin off, as in Chart.js.
+        r#""elements":{"pointAnnotation":{"borderColor":"red"}},"#,
+    );
+    assert_eq!(svg(&scoped), svg(&inline));
+
+    // `common` still comes after the scope.
+    let scoped = bar_with(
+        r#"{"common":{"drawTime":"beforeDraw"},"annotations":[{"type":"line","scaleID":"y","value":1}]}"#,
+        r#""elements":{"lineAnnotation":{"drawTime":"afterDraw"}},"#,
+    );
+    let inline = bar_with(
+        r#"{"annotations":[{"type":"line","scaleID":"y","value":1,"drawTime":"afterDraw"}]}"#,
+        "",
+    );
+    assert_eq!(svg(&scoped), svg(&inline));
+
+    // Strict mode checks a scope like an annotation of its type, also without annotations.
+    for bad in [
+        r#"{"boxAnnotation":{"borderWidht":2}}"#,
+        r#"{"lineAnnotation":{"borderColor":"nope"}}"#,
+        r#"{"boxAnnotation":{"type":"line"}}"#,
+        r#"{"lineAnnotation":{"label":{"fontt":{}}}}"#,
+        r#"{"pointAnnotation":3}"#,
+    ] {
+        let spec = bar_with("{}", &format!(r#""elements":{bad},"#));
+        assert!(chartjs::parse(&spec, true).is_err(), "{bad}");
+    }
+    let pie = r#"{"type":"pie","data":{"labels":["a"],"datasets":[{"data":[1]}]},"options":{"elements":{"boxAnnotation":{"borderWidth":2}}}}"#;
+    assert!(chartjs::parse(pie, true).is_ok());
+
+    // A scope too large to copy into every annotation: strict mode refuses it, lenient
+    // mode leaves it out.
+    let dash = vec!["1"; 300].join(",");
+    let big = bar_with(
+        r#"{"annotations":[{"type":"line","scaleID":"y","value":1}]}"#,
+        &format!(r#""elements":{{"lineAnnotation":{{"borderWidth":9,"borderDash":[{dash}]}}}},"#),
+    );
+    assert!(chartjs::parse(&big, true).is_err());
+    let plain = bar_with(
+        r#"{"annotations":[{"type":"line","scaleID":"y","value":1}]}"#,
+        "",
+    );
+    assert_eq!(
+        fulgur_chart::svg::render_svg(&render_lenient(&big), "sans-serif"),
+        svg(&plain)
+    );
+}
