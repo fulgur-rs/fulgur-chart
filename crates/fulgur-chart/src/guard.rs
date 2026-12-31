@@ -3998,7 +3998,23 @@ fn validate_annotations(spec: &ChartSpec, limits: &InputLimits) -> Result<(), St
             AnnotationShape::Label(label) => Some(label.as_ref()),
             AnnotationShape::Point { .. } | AnnotationShape::Polygon { .. } => None,
         };
+        // Arrow heads take their own dash (non-strict input is not checked by the frontend).
+        let head_dash_too_long = match &annotation.shape {
+            AnnotationShape::Line {
+                arrows: Some(arrows),
+                ..
+            } => [&arrows.start, &arrows.end]
+                .into_iter()
+                .flatten()
+                .any(|head| {
+                    head.border_dash
+                        .as_ref()
+                        .is_some_and(|dash| dash.len() > MAX_BORDER_DASH_ELEMENTS)
+                }),
+            _ => false,
+        };
         let dash_too_long = annotation.border_dash.len() > MAX_BORDER_DASH_ELEMENTS
+            || head_dash_too_long
             || label.is_some_and(|label| label.border_dash.len() > MAX_BORDER_DASH_ELEMENTS);
         if dash_too_long {
             return Err(format!(

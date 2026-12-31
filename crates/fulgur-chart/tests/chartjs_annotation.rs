@@ -1384,3 +1384,18 @@ fn each_label_line_counts_only_its_own_font_against_the_text_budget() {
     let spec = chartjs::parse(&json, true).unwrap();
     validate_spec(&spec, &InputLimits::default()).unwrap();
 }
+
+#[test]
+fn an_arrow_head_dash_is_bounded_like_the_line_dash() {
+    use fulgur_chart::guard::{InputLimits, validate_spec};
+    let dash = vec!["1"; 65].join(",");
+    let json = bar_with(
+        &format!(
+            r#"{{"annotations":[{{"type":"line","scaleID":"y","value":2,"arrowHeads":{{"end":{{"display":true,"borderDash":[{dash}]}}}}}}]}}"#
+        ),
+        "",
+    );
+    let spec = chartjs::parse(&json, false).unwrap();
+    let error = validate_spec(&spec, &InputLimits::default()).unwrap_err();
+    assert!(error.contains("borderDash"), "{error}");
+}
