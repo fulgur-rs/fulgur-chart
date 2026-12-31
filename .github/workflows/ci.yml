@@ -9,6 +9,18 @@ on:
 permissions:
   contents: read
 
+# A new push to a PR supersedes its older run. Pushes to main get a group of
+# their own (the SHA), so every main commit is tested and saves its caches.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+# Every file in crates/fulgur-chart/tests links its own binary, and debuginfo
+# dominates that cost. Panic locations survive without it; backtraces lose
+# line numbers. Applies to the dev and test profiles only.
+env:
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
 # Rust caches are saved only on main (`save-if`) and restored by PRs. Per-PR
 # copies overflow the repository's Actions cache quota and evict main's.
 jobs:
@@ -156,12 +168,25 @@ jobs:
 
       # wasm32 でビルドが通るだけでなく、実際に SVG/PNG を生成して native と
       # byte 一致する(決定論が cross-platform で保たれる)ことを node 上で検証する。
+      #
+      # Not `wasm-pack test`: it first runs `cargo build --tests`, which links every
+      # test file for wasm32 even when only one is selected. The runner's version
+      # must equal the wasm-bindgen version in Cargo.lock.
+      - name: Read wasm-bindgen version from Cargo.lock
+        id: wasm-bindgen
+        run: |
+          version="$(cargo metadata --format-version 1 --locked | jq -er '[.packages[] | select(.name == "wasm-bindgen") | .version] | if length == 1 then .[0] else error("expected one wasm-bindgen version") end')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - uses: taiki-e/install-action@v2.86.7
         with:
-          tool: wasm-pack
+          tool: wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
 
       - name: Runtime byte-equality test (node)
-        run: wasm-pack test --node crates/fulgur-chart --test wasm_runtime --features geo
+        env:
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
+          WASM_BINDGEN_TEST_ONLY_NODE: "1"
+        run: cargo test -p fulgur-chart --locked --target wasm32-unknown-unknown --features geo --test wasm_runtime
 
   msrv:
     name: MSRV (1.89)
@@ -394,16 +419,7 @@ jobs:
       # drifted from the committed lock (checksum set must be unchanged) so CI
       # keeps testing the exact pinned versions that get published.
       - name: Reconcile fulgur-chart path dependency in Cargo.lock
-        run: |
-          before="$(grep '^checksum = ' Cargo.lock | sort)"
-          cargo update -p fulgur-chart
-          after="$(grep '^checksum = ' Cargo.lock | sort)"
-          if [ "$before" != "$after" ]; then
-            echo "ERROR: reconciling fulgur-chart drifted registry crates from the committed Cargo.lock." >&2
-            echo "Update crates/bindings/wasm/Cargo.lock in a reviewed commit instead." >&2
-            diff <(printf '%s\n' "$before") <(printf '%s\n' "$after") >&2 || true
-            exit 1
-          fi
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/reconcile-wasm-lock.sh"
 
       # The native crate is excluded from the root workspace, so the root fmt/clippy
       # jobs don't cover it — gate it here. --locked everywhere (the reconcile step
@@ -440,6 +456,43 @@ jobs:
 
       - name: Browser smoke test (Chromium headless)
         run: npm run test:browser
+
+  # Separate from wasm-binding because it needs a second release build + wasm-opt.
+  wasm-no-default-font:
+    name: WASM binding (no default font)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: crates/bindings/wasm
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - run: |
+          rustup toolchain install
+          rustup target add wasm32-unknown-unknown
+
+      # The root workspace is listed too: the script ends with a `cargo test` there.
+      - uses: Swatinem/rust-cache@v2.9.2
+        with:
+          workspaces: |
+            crates/bindings/wasm
+            .
+          key: wasm-no-default-font
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: "20"
+
+      - uses: taiki-e/install-action@v2.86.7
+        with:
+          tool: wasm-pack
+
+      # See the same step in wasm-binding.
+      - name: Reconcile fulgur-chart path dependency in Cargo.lock
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/reconcile-wasm-lock.sh"
 
       - name: Test no-default-font build
         run: npm run test:no-default-font
