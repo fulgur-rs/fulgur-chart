@@ -469,10 +469,12 @@ pub(in crate::frontend) fn label_missing_categories(
     }
 }
 
-/// Whether some record misses the field of an encoding channel.
-pub(in crate::frontend) fn has_missing_values(top: &Map<String, Value>) -> bool {
-    let rows = top
-        .get("data")
+/// Whether some record of `data` misses the field of an encoding channel.
+pub(in crate::frontend) fn has_missing_values(
+    top: &Map<String, Value>,
+    data: Option<&Value>,
+) -> bool {
+    let rows = data
         .and_then(|data| data.get("values"))
         .and_then(Value::as_array);
     let encoding = top.get("encoding").and_then(Value::as_object);

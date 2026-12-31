@@ -229,7 +229,11 @@ impl Scheme {
 
 /// Values that the domain leaves out stack in the order of the data, each stack in its own.
 /// Here one order serves all stacks, which only shows when a condition paints such values.
-fn check_painted_ties(top: &Map<String, Value>, listed: &[String]) -> Result<(), String> {
+fn check_painted_ties(
+    top: &Map<String, Value>,
+    data: Option<&Value>,
+    listed: &[String],
+) -> Result<(), String> {
     let encoding = top.get("encoding").and_then(Value::as_object);
     let field = |channel: &str| {
         let channel = encoding?.get(channel)?;
@@ -251,7 +255,8 @@ fn check_painted_ties(top: &Map<String, Value>, listed: &[String]) -> Result<(),
     if places_apart {
         return Ok(());
     }
-    let rows = top.get("data").and_then(|data| data.get("values"));
+    let data = data.or_else(|| top.get("data"));
+    let rows = data.and_then(|data| data.get("values"));
     let (Some(_), Some(color), Some(rows)) = (
         condition.filter(|condition| !condition.is_null()),
         field("color"),
@@ -347,7 +352,10 @@ impl ColorRange {
 
     /// Check the scale of the color channel of the unit `value` and take it out: only
     /// [`Self::of`] reads it.
-    pub(in crate::frontend) fn take_scale(value: &mut Value) -> Result<(), String> {
+    pub(in crate::frontend) fn take_scale(
+        value: &mut Value,
+        data: Option<&Value>,
+    ) -> Result<(), String> {
         let Some(top) = value.as_object_mut() else {
             return Ok(());
         };
@@ -376,7 +384,7 @@ impl ColorRange {
             return Ok(());
         };
         if matches!(mark.as_str(), "bar" | "area") {
-            check_painted_ties(top, listed.as_ref())?;
+            check_painted_ties(top, data, listed.as_ref())?;
         }
         let listed = Value::from(listed.as_ref().clone());
         let Some(encoding) = top.get_mut("encoding").and_then(Value::as_object_mut) else {

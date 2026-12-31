@@ -158,6 +158,7 @@ impl PositionAxes {
     /// place, so that no mark has to handle them itself.
     pub(in crate::frontend) fn take(
         value: &mut Value,
+        data: Option<&Value>,
         keys: &ColorTimeKeys,
         strict: bool,
     ) -> Result<Self, String> {
@@ -167,8 +168,8 @@ impl PositionAxes {
             return Ok(Self::default());
         };
         let mut encoding = top.remove("encoding");
-        let records = top
-            .get("data")
+        let records = data
+            .or_else(|| top.get("data"))
             .and_then(|data| data.get("values")?.as_array());
         let mut axis = |channel: &str| {
             let definition = encoding

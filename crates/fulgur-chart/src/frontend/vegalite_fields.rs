@@ -6,6 +6,7 @@
 //!
 //! Both columns go into the data of the view, or of the nearest view around it.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 
@@ -70,15 +71,23 @@ pub(super) fn name_constants(error: String) -> String {
 
 /// A copy of the `data` for a view with this `encoding`, without the constants and the ends of
 /// time units that only others read: many layers with one each would copy them all.
-pub(in crate::frontend) fn data_of(data: &Value, encoding: Option<&Value>) -> Value {
+///
+/// Borrowed if there is nothing to leave out: the data may be a large table.
+pub(in crate::frontend) fn data_of<'a>(
+    data: &'a Value,
+    encoding: Option<&Value>,
+) -> Cow<'a, Value> {
     let read: Vec<&str> = encoding
         .and_then(Value::as_object)
         .into_iter()
         .flat_map(Map::values)
         .filter_map(|definition| definition.get("field")?.as_str())
         .collect();
+    if !has_other_constants(data, &read) {
+        return Cow::Borrowed(data);
+    }
     match data {
-        Value::Object(data) => Value::Object(
+        Value::Object(data) => Cow::Owned(Value::Object(
             data.iter()
                 .map(|(key, value)| match (key.as_str(), value) {
                     ("values", Value::Array(records)) => {
@@ -90,9 +99,28 @@ pub(in crate::frontend) fn data_of(data: &Value, encoding: Option<&Value>) -> Va
                     _ => (key.clone(), value.clone()),
                 })
                 .collect(),
-        ),
-        data => data.clone(),
+        )),
+        data => Cow::Borrowed(data),
     }
+}
+
+/// Whether a view adds the column for itself, and `kept` does not have it.
+fn is_left_out(name: &str, kept: &[&str]) -> bool {
+    let is_added = is_hidden(name) || super::time_bars::is_end(name) || super::geo::is_place(name);
+    is_added && !kept.contains(&name)
+}
+
+/// Whether [`without_constants`] changes a record of `data`.
+fn has_other_constants(data: &Value, kept: &[&str]) -> bool {
+    let records = data.get("values").and_then(Value::as_array);
+    let mut records = records.into_iter().flatten().filter_map(Value::as_object);
+    // Most records have the columns of the one before, in the same order.
+    let mut last: Option<&Map<String, Value>> = None;
+    records.any(|record| {
+        let is_same = last.is_some_and(|last| last.keys().eq(record.keys()));
+        last = Some(record);
+        !is_same && record.keys().any(|name| is_left_out(name, kept))
+    })
 }
 
 /// A record without the columns that views add for themselves, but for the ones in `kept`.
@@ -102,11 +130,7 @@ fn without_constants(record: &Value, kept: &[&str]) -> Value {
     };
     record
         .iter()
-        .filter(|(name, _)| {
-            let is_added =
-                is_hidden(name) || super::time_bars::is_end(name) || super::geo::is_place(name);
-            !is_added || kept.contains(&name.as_str())
-        })
+        .filter(|(name, _)| !is_left_out(name, kept))
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect()
 }
@@ -436,7 +460,7 @@ mod tests {
         write_columns(&mut spec, true).unwrap();
         let copy = |layer: usize| {
             let encoding = spec["layer"][layer].get("encoding");
-            data_of(&spec["data"], encoding)
+            data_of(&spec["data"], encoding).into_owned()
         };
         assert_eq!(spec["data"]["values"][0].as_object().unwrap().len(), 3);
         for (layer, value) in [(0, 1), (1, 2)] {
@@ -446,5 +470,16 @@ mod tests {
         // The copies still count as the same data.
         assert!(is_same_data(Some(&copy(0)), Some(&copy(1))));
         assert!(!is_same_data(Some(&copy(0)), Some(&json!({"values": []}))));
+    }
+
+    #[test]
+    fn data_is_only_copied_to_leave_constants_out() {
+        let name = format!("{CONSTANT_PREFIX}1");
+        let data = json!({"values": [{"q": 1}, {"q": 2, name.clone(): 1}]});
+        let reader = json!({"y": {"field": name}});
+        assert!(matches!(data_of(&data, Some(&reader)), Cow::Borrowed(_)));
+        let copy = data_of(&data, None);
+        assert!(matches!(copy, Cow::Owned(_)));
+        assert_eq!(*copy, json!({"values": [{"q": 1}, {"q": 2}]}));
     }
 }

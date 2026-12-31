@@ -360,7 +360,7 @@ fn parse_prepared_value(
     scale::hide_axes_of_pixels(&mut value);
     bar_look::write_range_orientation(&mut value, color_time_keys.scales.leaves_room());
     aggregate::write_position_types(&mut value);
-    color_range::ColorRange::take_scale(&mut value)?;
+    color_range::ColorRange::take_scale(&mut value, None)?;
     // The view size and the shape and stroke domains read the drawn records
     // (vegalite_missing.rs). Aggregates read the raw ones, so with them the records stay
     // until those are resolved, and only the view size and scales of quantiles look ahead.
@@ -372,7 +372,9 @@ fn parse_prepared_value(
                 missing::place_invalid_points(top);
             }
             missing::normalize_missing_values(top, limits.max_total_data_points)?;
-        } else if missing::has_missing_values(top) || legends.color_range().needs_numbers() {
+        } else if missing::has_missing_values(top, top.get("data"))
+            || legends.color_range().needs_numbers()
+        {
             // A spec this cannot resolve fails below, with the error of its mark.
             let mut resolved = without_records(top);
             view_size::write_aggregate_types(&mut resolved);
@@ -423,12 +425,12 @@ fn parse_preprocessed_unit(
     mark::drop_overridden_color(&mut value);
     mark::write_line_size(&mut value)?;
     // The legend context holds encoding.color.scale (vegalite_color_range.rs).
-    color_range::ColorRange::take_scale(&mut value)?;
+    color_range::ColorRange::take_scale(&mut value, None)?;
     // encoding.<x|y>.scale is applied to the parsed axes (vegalite_scale.rs).
-    let scales = scale::PositionScales::take(&mut value, &color_time_keys.scales)?;
+    let scales = scale::PositionScales::take(&mut value, None, &color_time_keys.scales)?;
     // encoding.<x|y>.axis likewise (vegalite_axis.rs). Axis titles name the fields before
     // aggregates rename them (vegalite_axis_titles.rs).
-    let axes = axis::PositionAxes::take(&mut value, color_time_keys, strict)?;
+    let axes = axis::PositionAxes::take(&mut value, None, color_time_keys, strict)?;
     // encoding.color.legend likewise (vegalite_legend.rs).
     let color_legend = legend::take_color_legend(&mut value)?;
     // title / background / description (vegalite_view.rs).
@@ -3432,9 +3434,11 @@ pub(super) struct CompositeSummary {
 }
 
 /// The rows that the `channel` scale of an error mark or boxplot ranks: summaries, not its
-/// records. `None` for other marks, and for a unit that does not parse.
+/// records. `None` for other marks, and for a unit that does not parse. `data` is that of
+/// `unit`, which may only have a placeholder.
 pub(super) fn composite_summary(
     unit: &Map<String, Value>,
+    data: Option<&Value>,
     channel: &str,
     limits: &crate::guard::InputLimits,
 ) -> Option<CompositeSummary> {
@@ -3443,7 +3447,11 @@ pub(super) fn composite_summary(
         return None;
     }
     // Mark styles are taken out before a composed leaf is parsed.
-    let mut value = Value::Object(unit.clone());
+    let mut unit = without_records(unit);
+    if let Some(data) = data {
+        unit.insert("data".into(), data.clone());
+    }
+    let mut value = Value::Object(unit);
     mark::take_mark_style(&mut value).ok()?;
     let unit = value.as_object()?;
     match read_mark_name(unit)? {

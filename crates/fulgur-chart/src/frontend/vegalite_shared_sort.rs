@@ -23,6 +23,8 @@ pub(in crate::frontend) struct SharedDomain<'a> {
     /// The unit spec before its encoding aggregates replaced the records. `records` are its
     /// data, or the summaries an error mark or boxplot draws.
     pub(in crate::frontend) unit: &'a Map<String, Value>,
+    /// The data of `unit`, which may only have a placeholder.
+    pub(in crate::frontend) data: Option<&'a Value>,
     pub(in crate::frontend) mark: &'a str,
     pub(in crate::frontend) records: Vec<Cow<'a, Map<String, Value>>>,
     /// The rows the view draws, when they are not the records: those of its aggregates
@@ -155,12 +157,24 @@ struct Stack<'a> {
 /// Numbers the distinct `data` of the views, so that comparing two tables stays cheap.
 #[derive(Default)]
 struct DataIds<'a> {
+    /// The ids by address, which spares large tables that views share the comparison.
+    places: HashMap<*const Value, usize>,
     seen: HashMap<u64, Vec<(usize, Option<&'a Value>)>>,
     count: usize,
 }
 
 impl<'a> DataIds<'a> {
     fn id(&mut self, data: Option<&'a Value>) -> usize {
+        let place = data.map_or(std::ptr::null(), std::ptr::from_ref);
+        if let Some(id) = self.places.get(&place) {
+            return *id;
+        }
+        let id = self.compared_id(data);
+        self.places.insert(place, id);
+        id
+    }
+
+    fn compared_id(&mut self, data: Option<&'a Value>) -> usize {
         let mut hasher = DefaultHasher::new();
         hash_data(data, &mut hasher);
         let same_hash = self.seen.entry(hasher.finish()).or_default();
@@ -298,7 +312,7 @@ impl<'a> Source<'a> {
             sort = None;
         }
         let drawn_table = Table {
-            data: data.id(domain.unit.get("data")),
+            data: data.id(domain.data),
             time_units: domain.has_time_unit,
             listed: domain.listed_sorts(),
             summary: domain.summary(),
