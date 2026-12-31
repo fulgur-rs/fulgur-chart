@@ -20,7 +20,7 @@
           ]
         },
         "width": {
-          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas width attribute (default 300).",
           "type": [
             "number",
             "null"
@@ -30,7 +30,7 @@
           "maximum": 32768.0
         },
         "height": {
-          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).",
           "type": [
             "number",
             "null"
@@ -67,7 +67,7 @@
           ]
         },
         "width": {
-          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas width attribute (default 300).",
           "type": [
             "number",
             "null"
@@ -77,7 +77,7 @@
           "maximum": 32768.0
         },
         "height": {
-          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).",
           "type": [
             "number",
             "null"
@@ -114,7 +114,7 @@
           ]
         },
         "width": {
-          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas width attribute (default 300).",
           "type": [
             "number",
             "null"
@@ -124,7 +124,7 @@
           "maximum": 32768.0
         },
         "height": {
-          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).",
           "type": [
             "number",
             "null"
@@ -161,7 +161,7 @@
           ]
         },
         "width": {
-          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas width attribute (default 300).",
           "type": [
             "number",
             "null"
@@ -171,7 +171,7 @@
           "maximum": 32768.0
         },
         "height": {
-          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).",
           "type": [
             "number",
             "null"
@@ -208,7 +208,7 @@
           ]
         },
         "width": {
-          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas width attribute (default 300).",
           "type": [
             "number",
             "null"
@@ -218,7 +218,7 @@
           "maximum": 32768.0
         },
         "height": {
-          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).",
           "type": [
             "number",
             "null"
@@ -255,7 +255,7 @@
           ]
         },
         "width": {
-          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas width attribute (default 300).",
           "type": [
             "number",
             "null"
@@ -265,7 +265,7 @@
           "maximum": 32768.0
         },
         "height": {
-          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).",
           "type": [
             "number",
             "null"
@@ -302,7 +302,7 @@
           ]
         },
         "width": {
-          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas width attribute (default 300).",
           "type": [
             "number",
             "null"
@@ -312,7 +312,7 @@
           "maximum": 32768.0
         },
         "height": {
-          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).",
           "type": [
             "number",
             "null"
@@ -349,7 +349,7 @@
           ]
         },
         "width": {
-          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas width attribute (default 300).",
           "type": [
             "number",
             "null"
@@ -359,7 +359,7 @@
           "maximum": 32768.0
         },
         "height": {
-          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).",
           "type": [
             "number",
             "null"
@@ -396,7 +396,7 @@
           ]
         },
         "width": {
-          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas width attribute (default 300).",
           "type": [
             "number",
             "null"
@@ -406,7 +406,7 @@
           "maximum": 32768.0
         },
         "height": {
-          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).",
           "type": [
             "number",
             "null"
@@ -444,7 +444,7 @@
           ]
         },
         "width": {
-          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas width attribute (default 300).",
           "type": [
             "number",
             "null"
@@ -454,7 +454,7 @@
           "maximum": 32768.0
         },
         "height": {
-          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).",
           "type": [
             "number",
             "null"
@@ -491,7 +491,7 @@
           ]
         },
         "width": {
-          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas width attribute (default 300).",
           "type": [
             "number",
             "null"
@@ -501,7 +501,7 @@
           "maximum": 32768.0
         },
         "height": {
-          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).",
           "type": [
             "number",
             "null"
@@ -629,7 +629,7 @@
           ]
         },
         "width": {
-          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas width attribute (default 300).",
           "type": [
             "number",
             "null"
@@ -639,7 +639,7 @@
           "maximum": 32768.0
         },
         "height": {
-          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).",
           "type": [
             "number",
             "null"
@@ -676,7 +676,7 @@
           ]
         },
         "width": {
-          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas width attribute (default 300).",
           "type": [
             "number",
             "null"
@@ -686,7 +686,7 @@
           "maximum": 32768.0
         },
         "height": {
-          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).",
           "type": [
             "number",
             "null"
@@ -723,7 +723,7 @@
           ]
         },
         "width": {
-          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas width attribute (default 300).",
           "type": [
             "number",
             "null"
@@ -733,7 +733,7 @@
           "maximum": 32768.0
         },
         "height": {
-          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).",
           "type": [
             "number",
             "null"
@@ -770,7 +770,7 @@
           ]
         },
         "width": {
-          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas width attribute (default 300).",
           "type": [
             "number",
             "null"
@@ -780,7 +780,7 @@
           "maximum": 32768.0
         },
         "height": {
-          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).",
           "type": [
             "number",
             "null"
@@ -817,7 +817,7 @@
           ]
         },
         "width": {
-          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas width attribute (default 300).",
           "type": [
             "number",
             "null"
@@ -827,7 +827,7 @@
           "maximum": 32768.0
         },
         "height": {
-          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).",
           "type": [
             "number",
             "null"
@@ -864,7 +864,7 @@
           ]
         },
         "width": {
-          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas width attribute (default 300).",
           "type": [
             "number",
             "null"
@@ -874,7 +874,7 @@
           "maximum": 32768.0
         },
         "height": {
-          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).",
           "type": [
             "number",
             "null"
@@ -911,7 +911,7 @@
           ]
         },
         "width": {
-          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas width attribute (default 300).",
           "type": [
             "number",
             "null"
@@ -921,7 +921,7 @@
           "maximum": 32768.0
         },
         "height": {
-          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).",
           "type": [
             "number",
             "null"
@@ -958,7 +958,7 @@
           ]
         },
         "width": {
-          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas width attribute (default 300).",
           "type": [
             "number",
             "null"
@@ -968,7 +968,7 @@
           "maximum": 32768.0
         },
         "height": {
-          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).",
           "type": [
             "number",
             "null"
@@ -1006,7 +1006,7 @@
           ]
         },
         "width": {
-          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas width attribute (default 300).",
           "type": [
             "number",
             "null"
@@ -1016,7 +1016,7 @@
           "maximum": 32768.0
         },
         "height": {
-          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).",
           "type": [
             "number",
             "null"
@@ -1054,7 +1054,7 @@
           ]
         },
         "width": {
-          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas width attribute (default 300).",
           "type": [
             "number",
             "null"
@@ -1064,7 +1064,7 @@
           "maximum": 32768.0
         },
         "height": {
-          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller.\nWith `maintainAspectRatio: false` the canvas is exactly this size.",
+          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).",
           "type": [
             "number",
             "null"
