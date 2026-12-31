@@ -850,17 +850,19 @@ fn rank_labels<'a>(
         // `distinct` counts null / missing as one more value, like the encoding
         // aggregate does; every other op skips them.
         // Keyed by type too, so `1` and `"1"` (or `true` and `"true"`) differ.
-        stats.distinct.insert(match value {
-            Value::Null => ('0', "".into()),
-            // Canonical bits, so `1` and `1.0` count as one value.
-            Value::Number(number) => match number.as_f64() {
-                Some(number) => ('n', super::canonical_number_bits(number).to_string().into()),
-                None => ('n', number.to_string().into()),
-            },
-            Value::Bool(flag) => ('b', flag.to_string().into()),
-            Value::String(text) => ('s', text.into()),
-            value => ('j', value.to_string().into()),
-        });
+        if op == SortOp::Distinct {
+            stats.distinct.insert(match value {
+                Value::Null => ('0', "".into()),
+                // Canonical bits, so `1` and `1.0` count as one value.
+                Value::Number(number) => match number.as_f64() {
+                    Some(number) => ('n', super::canonical_number_bits(number).to_string().into()),
+                    None => ('n', number.to_string().into()),
+                },
+                Value::Bool(flag) => ('b', flag.to_string().into()),
+                Value::String(text) => ('s', text.into()),
+                value => ('j', value.to_string().into()),
+            });
+        }
         match value {
             Value::Null => continue,
             Value::Number(number) => {
