@@ -121,9 +121,12 @@ pub(super) fn parse_tick_spec(
         .filter(|value| !value.is_null())
         .map(|value| parse_nonnegative(value, "mark.size", limits))
         .transpose()?;
-    // Vega-Lite documents `config.tick.bandSize` but does not draw ticks with it.
-    config_number(top, "bandSize", limits)?;
-    let thickness = config_number(top, "thickness", limits)?.unwrap_or(1.0);
+    let thickness = mark
+        .and_then(|mark| mark.get("thickness"))
+        .filter(|value| !value.is_null())
+        .map(|value| parse_nonnegative(value, "mark.thickness", limits))
+        .transpose()?
+        .unwrap_or(1.0);
 
     let color_source = parse_style_source(encoding, "color")?;
     let size_source = parse_style_source(encoding, "size")?;
@@ -380,7 +383,7 @@ fn check_unknown_keys(top: &Map<String, Value>) -> Result<(), String> {
     if let Some(mark) = top.get("mark").and_then(Value::as_object) {
         super::check_object(
             mark,
-            &["type", "orient", "color", "opacity", "size"],
+            &["type", "orient", "color", "opacity", "size", "thickness"],
             "mark",
         )?;
     }
@@ -391,15 +394,12 @@ fn check_unknown_keys(top: &Map<String, Value>) -> Result<(), String> {
         super::check_object(data, &["values"], "data")?;
     }
     if let Some(config) = top.get("config").and_then(Value::as_object) {
-        super::check_object(config, &["view", "axis", "tick"], "config")?;
+        super::check_object(config, &["view", "axis"], "config")?;
         if let Some(view) = config.get("view").and_then(Value::as_object) {
             super::check_object(view, &[], "config.view")?;
         }
         if let Some(axis) = config.get("axis").and_then(Value::as_object) {
             super::check_object(axis, &["grid", "gridOpacity"], "config.axis")?;
-        }
-        if let Some(tick) = config.get("tick").and_then(Value::as_object) {
-            super::check_object(tick, &["bandSize", "thickness"], "config.tick")?;
         }
     }
     if top.contains_key("transform") {
@@ -863,21 +863,6 @@ fn parse_orient(mark: Option<&Map<String, Value>>) -> Result<Option<VegaTickOrie
     }
 }
 
-fn config_number(
-    top: &Map<String, Value>,
-    key: &str,
-    limits: &crate::guard::InputLimits,
-) -> Result<Option<f64>, String> {
-    top.get("config")
-        .and_then(Value::as_object)
-        .and_then(|config| config.get("tick"))
-        .and_then(Value::as_object)
-        .and_then(|tick| tick.get(key))
-        .filter(|value| !value.is_null())
-        .map(|value| parse_nonnegative(value, &format!("config.tick.{key}"), limits))
-        .transpose()
-}
-
 fn parse_nonnegative(
     value: &Value,
     path: &str,
@@ -947,6 +932,7 @@ fn make_series(name: String, color: Color) -> Series {
         index_scale: 0,
         color_index_offset: 0,
         past_label_values: Vec::new(),
+        flex_spans: None,
         data_label: None,
         bar_starts: None,
         financial: None,

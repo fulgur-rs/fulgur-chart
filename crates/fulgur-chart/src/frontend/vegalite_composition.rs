@@ -1651,7 +1651,10 @@ fn share_shape_scale(root: &mut ExpandedCompositionNode) -> Result<(), String> {
     let shapes = Rc::new(super::vegalite::shape::Shapes::shared(views)?);
     for unit in found {
         let spec = unit.effective_spec.as_object();
-        let plain = spec.map(super::vegalite::shape::legend_symbol).transpose();
+        let shows_mark = unit.legends.shows_mark_shape();
+        let plain = spec
+            .map(|top| super::vegalite::shape::legend_symbol(top, shows_mark))
+            .transpose();
         let plain = plain.map_err(|error| format!("{}.{error}", unit.path))?;
         unit.legends.set_shapes(shapes.clone(), plain.flatten());
     }
@@ -2032,6 +2035,10 @@ fn parse_resolved_node(
             };
             let mark_style = super::vegalite::mark::take_mark_style(&mut effective)
                 .map_err(|error| prefix_path(&unit.path, error))?;
+            // Constant dashes: fields are rejected by now.
+            let (line_stroke, _) =
+                super::vegalite::stroke_dash::take_line_stroke(&mut effective, strict)
+                    .map_err(|error| prefix_path(&unit.path, error))?;
             let order = super::vegalite::stack_order::take_stack_order(
                 &mut effective,
                 strict,
@@ -2063,6 +2070,7 @@ fn parse_resolved_node(
                 &unit.legends,
             )
             .map_err(|error| prefix_path(&unit.path, error))?;
+            super::vegalite::stroke_dash::apply_line_stroke(&mut spec, line_stroke.as_ref(), &[]);
             super::vegalite::mark::apply_mark_style(&mut spec, mark_style, &records)
                 .map_err(|error| prefix_path(&unit.path, error))?;
             super::vegalite::stack_order::apply_stack_order(&mut spec, order);
@@ -4085,6 +4093,7 @@ fn expand_node(
             &color_time_keys.titles,
             Some(color_time_keys),
         );
+        super::vegalite::mark_config::drop_legend_defaults(&mut effective);
         super::vegalite::detail::reject_composed_detail(&effective)?;
         super::vegalite::stroke_dash::reject_composed_line_stroke(&effective)?;
         super::vegalite::mark::drop_overridden_color(&mut effective);
@@ -4142,6 +4151,8 @@ fn expand_node(
                 .as_object_mut()
                 .and_then(|checked| checked.remove("data"));
             super::vegalite::mark::take_mark_style(&mut checked)
+                .map_err(|error| prefix_path(path, error))?;
+            super::vegalite::stroke_dash::take_line_stroke(&mut checked, true)
                 .map_err(|error| prefix_path(path, error))?;
             if let (Some(data), Some(checked)) = (data, checked.as_object_mut()) {
                 checked.insert("data".into(), data);

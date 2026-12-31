@@ -60,13 +60,14 @@ impl SymbolPath {
                 bounds[3].max(y),
             ];
         };
-        let mut at = (0.0, 0.0);
+        let (mut start, mut at) = ((0.0, 0.0), (0.0, 0.0));
         for command in &commands {
             for (x, y) in command.positions() {
                 reach = reach.max(x.abs()).max(y.abs());
             }
             match *command {
-                Command::Move(end) | Command::Line(end) => at = end,
+                Command::Move(end) => (start, at) = (end, end),
+                Command::Line(end) => at = end,
                 Command::Curve(first, second, end) => {
                     for x in turns([at.0, first.0, second.0, end.0]) {
                         cover((x, at.1));
@@ -76,7 +77,7 @@ impl SymbolPath {
                     }
                     at = end;
                 }
-                Command::Close => {}
+                Command::Close => at = start,
             }
             if !matches!(command, Command::Close) {
                 cover(at);
@@ -477,6 +478,9 @@ mod tests {
         // The control points of a curve are not part of it.
         let curve = SymbolPath::parse("M0 0Q1 2 2 0").unwrap();
         assert_eq!(curve.bounds(), [0.0, 0.0, 2.0, 1.0]);
+        // A curve after a closed line starts where that line did.
+        let curve = SymbolPath::parse("M0 1L0 -1ZC0 2 0 2 0 1").unwrap();
+        assert_eq!(curve.bounds(), [0.0, -1.0, 0.0, 1.75]);
         // A radius that is too short grows.
         assert_eq!(data("M-1 0A.1.1 0 0 1 1 0"), data("M-1 0A1 1 0 0 1 1 0"));
     }

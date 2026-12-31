@@ -71,18 +71,11 @@ enum Mode {
     Unsupported,
 }
 
-/// The `invalid` mode of a unit: the mark's own, else that of its type or of all marks in
-/// `config`.
-fn mode(top: &Map<String, Value>, mark: &str, is_path: bool) -> Mode {
-    let config = top.get("config");
-    let settings = [
-        top.get("mark"),
-        config.and_then(|config| config.get(mark)),
-        config.and_then(|config| config.get("mark")),
-    ];
-    let Some(invalid) = settings
-        .into_iter()
-        .find_map(|setting| setting?.as_object()?.get("invalid"))
+/// The `invalid` mode of a unit. `config` is part of its mark by now.
+fn mode(top: &Map<String, Value>, is_path: bool) -> Mode {
+    let Some(invalid) = top
+        .get("mark")
+        .and_then(|mark| mark.as_object()?.get("invalid"))
     else {
         return Mode::BreakPaths;
     };
@@ -93,26 +86,6 @@ fn mode(top: &Map<String, Value>, mark: &str, is_path: bool) -> Mode {
         Some("break-paths-filter-domains") if !is_path => Mode::Filter,
         _ => Mode::Unsupported,
     }
-}
-
-/// Views of a composition do not read the top-level `config` for this, so reject a mode
-/// that would change them.
-pub(super) fn reject_composed_invalid_config(value: &Value) -> Result<(), String> {
-    let Some(config) = value.get("config").and_then(Value::as_object) else {
-        return Ok(());
-    };
-    for (key, setting) in config {
-        if setting
-            .as_object()
-            .and_then(|setting| setting.get("invalid"))
-            .is_some_and(|invalid| invalid.as_str() != Some(DEFAULT_MODE))
-        {
-            return Err(format!(
-                "config.{key}.invalid is not supported in layered or concatenated views yet"
-            ));
-        }
-    }
-    Ok(())
 }
 
 /// Drop the records of a unit that Vega-Lite does not draw for a missing value, and name
@@ -126,27 +99,9 @@ pub(super) fn normalize_missing_values(
     max_records: usize,
 ) -> Result<(), String> {
     drop_missing_values(top, max_records)?;
-    // The mode is applied. Take every setting of it away, for the next pass not to fall
-    // back to one that the mark overrides.
-    let name = super::read_mark_name(top).map(str::to_owned);
+    // The mode is applied, and no parser knows it.
     if let Some(mark) = top.get_mut("mark").and_then(Value::as_object_mut) {
         mark.remove("invalid");
-    }
-    if let Some(config) = top.get_mut("config").and_then(Value::as_object_mut) {
-        let mut emptied = false;
-        for key in name.as_deref().into_iter().chain(["mark"]) {
-            if let Some(setting) = config.get_mut(key).and_then(Value::as_object_mut)
-                && setting.remove("invalid").is_some()
-                && setting.is_empty()
-            {
-                config.remove(key);
-                emptied = config.is_empty();
-            }
-        }
-        // Strict mode rejects a `config` that nothing else reads, even an empty one.
-        if emptied {
-            top.remove("config");
-        }
     }
     Ok(())
 }
@@ -168,7 +123,7 @@ fn drop_missing_values(top: &mut Map<String, Value>, max_records: usize) -> Resu
     let is_text = mark == "text";
     let mark = mark.to_owned();
     let mark = mark.as_str();
-    let mut mode = mode(top, mark, is_path);
+    let mut mode = mode(top, is_path);
     let scale_outputs = top
         .get("config")
         .and_then(|config| config.get("scale"))

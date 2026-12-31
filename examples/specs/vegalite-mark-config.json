@@ -1,0 +1,121 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
+  "title": {
+    "text": "Defaults of marks, with a title over the whole chart",
+    "frame": "bounds",
+    "anchor": "start"
+  },
+  "data": {
+    "values": [
+      {
+        "month": "Jan",
+        "change": 28
+      },
+      {
+        "month": "Feb",
+        "change": -12
+      },
+      {
+        "month": "Mar",
+        "change": 43
+      },
+      {
+        "month": "Apr",
+        "change": -31
+      },
+      {
+        "month": "May",
+        "change": 54
+      },
+      {
+        "month": "Jun",
+        "change": 17
+      }
+    ]
+  },
+  "width": 300,
+  "height": 200,
+  "layer": [
+    {
+      "mark": "bar",
+      "encoding": {
+        "x": {
+          "field": "month",
+          "type": "nominal",
+          "sort": null,
+          "axis": {
+            "labelAngle": 0
+          }
+        },
+        "y": {
+          "field": "change",
+          "type": "quantitative",
+          "scale": {
+            "domain": [
+              -45,
+              65
+            ]
+          }
+        }
+      }
+    },
+    {
+      "mark": {
+        "type": "text",
+        "dy": {
+          "expr": "datum.change < 0 ? 9 : -9"
+        }
+      },
+      "encoding": {
+        "x": {
+          "field": "month",
+          "type": "nominal",
+          "sort": null,
+          "axis": {
+            "labelAngle": 0
+          }
+        },
+        "y": {
+          "field": "change",
+          "type": "quantitative"
+        },
+        "text": {
+          "field": "change",
+          "type": "quantitative",
+          "format": "+"
+        }
+      }
+    },
+    {
+      "mark": {
+        "type": "rule",
+        "style": "goal"
+      },
+      "encoding": {
+        "y": {
+          "datum": 30
+        }
+      }
+    }
+  ],
+  "config": {
+    "bar": {
+      "color": "#0ea5e9",
+      "cornerRadiusEnd": 4
+    },
+    "text": {
+      "color": "#334155",
+      "fontWeight": "bold"
+    },
+    "style": {
+      "goal": {
+        "color": "#e11d48",
+        "strokeWidth": 2,
+        "strokeDash": [
+          6,
+          3
+        ]
+      }
+    }
+  }
+}

@@ -304,7 +304,7 @@ fn frame_view(
         base = frame.placement.wrap(base);
     }
     let visible = visible_titles(spec);
-    let title_items = title_items(&visible, view, bounds);
+    let title_items = title_items(&visible, title_span(&visible, view, bounds), bounds);
     let mut titles = Bounds::EMPTY;
     titles.add_prims(&title_items, strokes, (0.0, 0.0), m);
     let mut title_sticks_out = false;
@@ -508,9 +508,22 @@ fn along_titles<T>(spec: &ChartSpec, (horizontal, vertical): (T, T)) -> T {
     }
 }
 
+/// What titles are aligned to, as their `frame` says: the view or everything drawn so far.
+pub(super) fn title_span(titles: &[&ChartJsTitle], view: PlotRect, chart: Bounds) -> PlotRect {
+    if titles.first().is_some_and(|title| title.along_view) {
+        return view;
+    }
+    PlotRect {
+        left: chart.left,
+        top: chart.top,
+        right: chart.right,
+        bottom: chart.bottom,
+    }
+}
+
 /// The title and subtitle beside everything drawn so far, as Vega's `titleLayout` places
-/// them: aligned to the view, `offset` away from the chart.
-pub(super) fn title_items(titles: &[&ChartJsTitle], view: PlotRect, chart: Bounds) -> Vec<Prim> {
+/// them: aligned to `span`, `offset` away from the chart.
+pub(super) fn title_items(titles: &[&ChartJsTitle], span: PlotRect, chart: Bounds) -> Vec<Prim> {
     let Some(position) = titles.first().map(|title| title.position) else {
         return Vec::new();
     };
@@ -552,9 +565,9 @@ pub(super) fn title_items(titles: &[&ChartJsTitle], view: PlotRect, chart: Bound
         for (line, content) in title.text.iter().enumerate() {
             let baseline = across + title_ascent(title.font_size) + line as f64 * title.line_height;
             let (start, end) = match position {
-                ChartJsTitlePosition::Top | ChartJsTitlePosition::Bottom => (view.left, view.right),
-                ChartJsTitlePosition::Left => (view.bottom, view.top),
-                ChartJsTitlePosition::Right => (view.top, view.bottom),
+                ChartJsTitlePosition::Top | ChartJsTitlePosition::Bottom => (span.left, span.right),
+                ChartJsTitlePosition::Left => (span.bottom, span.top),
+                ChartJsTitlePosition::Right => (span.top, span.bottom),
             };
             let (anchor, along) = match title.align {
                 ChartJsTitleAlign::Start => (Anchor::Start, start),

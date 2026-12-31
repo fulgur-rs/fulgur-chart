@@ -248,9 +248,12 @@ to chart.js input.
   field is missing), sorted first.
 - Series may cover different x values: a line or trail passes over an x its series has no record for,
   and a stacked area counts it as 0.
-- `mark.invalid` (also in `config.mark` or `config.<mark>` of a single view) accepts `"filter"` (not on a stacked area) and the modes that
+- `mark.invalid` (also in `config.mark` or `config.<mark>`) accepts `"filter"` (not on a stacked area) and the modes that
   draw the same as the default. When the data has missing values, the others return an error, as does
   `config.scale.invalid`.
+- Numbers written as text (`"0.14"`, as in data read from a CSV file) are numbers for a field that only
+  quantitative channels read, if all its texts are numbers. A field that an expression, a sort or a
+  nominal channel reads as well stays text, which the marks report.
 
 ### Encoding aggregates
 
@@ -397,7 +400,8 @@ Cartesian `layer` views. `encoding.color` accepts a nominal field or constant va
 and `encoding.opacity` accept quantitative fields or constant values. Quantitative size fields map
 font size to 8–40 px and opacity fields map to 0.3–0.8. Mark properties include `font`, `fontSize`,
 `fontWeight`, `fontStyle`, `align`, `baseline`, `angle`, `dx` and `dy` (which turn with the text), and
-`xOffset` and `yOffset` (which do not).
+`xOffset` and `yOffset` (which do not). All of these but `font` also take an expression over the record,
+such as `{"expr": "datum.v < 0 ? 'right' : 'left'"}`.
 
 `text`, `point`, `circle` and `square` marks need neither `x` nor `y`. Without a channel they stand at
 `mark.x` or `mark.y`, else in the middle of the view, and `{"value": ...}` puts them at a number of
@@ -419,8 +423,8 @@ See the [text mark example](examples/specs/vegalite_text.json).
 or `"vertical"`, and encode at least one of `x` or `y` as quantitative, temporal, nominal, or ordinal;
 an omitted position is centered in the plot. Mark and encoding color, size, and opacity are supported.
 Quantitative size fields map to the tick size range, and opacity fields map to 0.3–0.8 by default.
-`config.tick.bandSize` sets the default length (otherwise 3/4 of the oriented discrete step), and
-`config.tick.thickness` defaults to 1 px. Inline values are required; URL data, aggregation,
+The length is 3/4 of the oriented discrete step unless `size` is given, whatever `config.tick.bandSize`
+says, as in Vega-Lite. `thickness` defaults to 1 px. Inline values are required; URL data, aggregation,
 binning, and unsupported channels are rejected. Tick marks use the shared Scene in native and WASM
 rendering. See the [tick mark example](examples/specs/vegalite-tick.json).
 
@@ -606,7 +610,9 @@ anchored in the middle of the view, `offset` 4 and `subtitlePadding` 3. A title 
 chart widens the image. `padding` (or `config.padding`) is the space around everything drawn, 5 px
 by default: a number, or an object with `left`, `top`, `right`, and `bottom` (0 when left out).
 `background` fills the whole canvas,
-and `description` is accepted and not drawn. Other title properties (`dx`, `frame`, `limit`, `font`,
+and `description` is accepted and not drawn. `frame` puts the title along the view (`"group"`) or along
+everything drawn, axes and legends included (`"bounds"`). By default it is the view for a title in the
+middle, and everything for one at the `start` or `end`. Other title properties (`dx`, `limit`, `font`,
 ...) are rejected for now.
 
 Layered and concatenated views take the same titles on every node, and `padding` and `background` at the
@@ -645,6 +651,21 @@ marks) or `stroke` (lines and hollow symbols) value drops a `color` field). `fil
 ignored. Other
 mark properties (`shape`, `strokeDash` on bars, ...) are rejected in strict mode for
 now.
+
+`config.mark` holds defaults for all marks, `config.bar`, `config.line`, ... for those of a type, and
+`config.style` looks by name, which marks take with `"style": "name"` or a list of names; every mark also has
+the style named as its type. The mark's own properties win, then styles (the last one first), then the type,
+then `config.mark`. As in Vega-Lite, some of `config.mark` never counts, because the marks have defaults of
+their own: `color` on texts and rules, `size` on all marks, `strokeWidth` and `shape` on points, circles and
+squares, and `font` on texts. Offsets only count on the mark. The symbols of a legend take
+`strokeWidth`, `strokeDash`, `strokeOpacity` and `fillOpacity` from `config`, but `opacity` from the mark.
+A default that a mark cannot draw is ignored, which strict mode rejects, and so are the defaults of `bar`,
+`rule`, ... for the parts of box plots, error bars and error bands and for the points and lines over lines
+and areas. Only the `config` of the whole spec counts, not one inside a view. See the
+[example](examples/specs/vegalite-mark-config.json).
+
+`point`, `circle`, `square` and `text` marks take `x` and `y` without a `type` for categories if the field
+holds text. Bars with a measure on one axis and nothing on the other share a single band.
 
 Bars, ranged or not, and ranged rects also take:
 
@@ -719,7 +740,7 @@ constant `strokeWidth` is a mark style. A quantitative `strokeWidth`, a color fi
 channels on different fields, `scale` / `sort` on the channels, `color.scale` or two legends with a
 same-field channel, `detail` with a field channel, field values of different types with the same
 label (`2` and `"2"`), integers beyond 2^53 that a double cannot hold exactly, `timeUnit` on the
-channels, and these channels in layered or concatenated views are rejected for now.
+channels, and fields on these channels in layered or concatenated views are rejected for now.
 
 ### Shape
 

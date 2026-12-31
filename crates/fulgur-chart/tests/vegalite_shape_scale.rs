@@ -449,3 +449,62 @@ fn a_field_that_no_record_has_is_an_error() {
         }
     }
 }
+
+#[test]
+fn a_conditional_field_takes_a_scale() {
+    let spec = parse(&single(
+        r#","shape":{"condition":{"test":"datum.x > 1","field":"s","type":"nominal",
+            "scale":{"range":["cross","diamond"]}},"value":"square"}"#,
+    ));
+    assert_eq!(symbols(&spec), [SQUARE, DIAMOND, CROSS]);
+}
+
+#[test]
+fn values_that_share_a_label_are_refused_with_a_domain_too() {
+    let json = single(r#","shape":{"field":"s","scale":{"domain":[2]}}"#)
+        .replace(r#""s":"a""#, r#""s":2"#)
+        .replace(r#""s":"b""#, r#""s":"2""#);
+    let error = vegalite::parse(&json, false).unwrap_err();
+    assert!(
+        error.contains("different types with the same label"),
+        "{error}"
+    );
+}
+
+#[test]
+fn legends_do_not_take_the_shape_of_the_configuration() {
+    let size = r#","size":{"field":"y","type":"quantitative"}"#;
+    let with = |config: &str, extra: &str| {
+        let json = single(extra).replacen('{', &format!(r#"{{"config":{config},"#), 1);
+        let spec = parse(&json);
+        let entry = entries(&legends(&spec)[0])[0].1.clone();
+        (symbols(&spec)[0].clone(), entry)
+    };
+    let config = r#"{"point":{"shape":"cross"}}"#;
+    assert_eq!(with(config, size), (CROSS, CIRCLE));
+    let constant = format!(r#"{size},"shape":{{"value":"square"}}"#);
+    assert_eq!(with(config, &constant), (SQUARE, SQUARE));
+}
+
+#[test]
+fn legends_and_points_share_the_limit_of_commands() {
+    let path = format!("M0 0{}", "h1".repeat(7_000));
+    let rows: Vec<String> = (0..20)
+        .map(|x| format!(r#"{{"x":{x},"y":{x},"s":"k{x}"}}"#))
+        .collect();
+    let json = |legend: &str| {
+        let shape = format!(r#","shape":{{"field":"s"{legend},"scale":{{"range":["{path}"]}}}}"#);
+        format!(
+            r#"{{"data":{{"values":[{}]}},{}}}"#,
+            rows.join(","),
+            view(r#""point""#, &shape)
+        )
+    };
+    let check = |json: &str| {
+        let limits = fulgur_chart::guard::InputLimits::default();
+        vegalite::parse(json, false)
+            .and_then(|spec| fulgur_chart::guard::validate_spec(&spec, &limits))
+    };
+    assert!(check(&json(r#","legend":null"#)).is_ok());
+    assert!(check(&json("")).unwrap_err().contains("lines and curves"));
+}

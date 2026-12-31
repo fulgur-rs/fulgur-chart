@@ -191,6 +191,8 @@ impl ShapeScale {
         let is_listed = domain.is_some();
         let (domain, ranks) = match domain {
             Some(listed) => {
+                // Values that share a label cannot be told apart here either.
+                super::stroke_dash::ascending_domain(&values, "shape")?;
                 let listed = listed
                     .as_array()
                     .ok_or("encoding.shape.scale.domain must be an array of values")?;
@@ -426,9 +428,10 @@ pub(super) fn take_shape(
 }
 
 /// The symbol that the legends of other channels show for a point: the constant, that of the
-/// first condition or that of the mark.
+/// first condition or that of the mark, unless `shows_mark` is not set.
 pub(in crate::frontend) fn legend_symbol(
     top: &Map<String, Value>,
+    shows_mark: bool,
 ) -> Result<Option<DatasetPointStyle>, String> {
     let shape = top
         .get("encoding")
@@ -441,6 +444,9 @@ pub(in crate::frontend) fn legend_symbol(
         .collect();
     alone.insert("encoding".into(), Value::Object(encoding));
     let has_constant = shape.and_then(|shape| shape.get("value")).is_some();
+    if !shows_mark && let Some(mark) = alone.get_mut("mark").and_then(Value::as_object_mut) {
+        mark.remove("shape");
+    }
     let taken = take_shape(&mut alone, false)?;
     let conditional = taken.outcomes.into_iter().next().flatten();
     Ok(conditional.filter(|_| !has_constant).or(taken.base))

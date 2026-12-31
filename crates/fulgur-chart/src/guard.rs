@@ -364,6 +364,11 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
     ) -> Result<(), String> {
         let legends = &node.legends().legends;
         validate_vega_legends(legends, limits)?;
+        counts.symbol_path_commands = counts
+            .symbol_path_commands
+            .saturating_add(legend_path_commands(legends));
+        check_symbol_path_commands(counts.symbol_path_commands)
+            .map_err(|error| format!("Vega-Lite composition: {error}"))?;
         if let Some(title) = node.title() {
             validate_titles(Some(&title.title), title.subtitle.as_ref(), limits)?;
         }
@@ -784,6 +789,18 @@ fn validate_titles(
 }
 
 /// Check the text, fonts and symbols of Vega-Lite legends, and how many entries they draw.
+/// How many lines and curves the symbols of `legends` have.
+fn legend_path_commands(legends: &[crate::ir::VegaLegend]) -> usize {
+    legends
+        .iter()
+        .flat_map(|legend| &legend.entries)
+        .map(|entry| match &entry.symbol.shape {
+            crate::ir::VegaLegendShape::Point(style) => path_commands(style),
+            _ => 0,
+        })
+        .fold(0, usize::saturating_add)
+}
+
 fn validate_vega_legends(
     legends: &[crate::ir::VegaLegend],
     limits: &InputLimits,
@@ -806,15 +823,6 @@ fn validate_vega_legends(
             limits.max_categorical_primitives
         ));
     }
-    let commands = legends
-        .iter()
-        .flat_map(|legend| &legend.entries)
-        .map(|entry| match &entry.symbol.shape {
-            crate::ir::VegaLegendShape::Point(style) => path_commands(style),
-            _ => 0,
-        })
-        .fold(0, usize::saturating_add);
-    check_symbol_path_commands(commands).map_err(|error| format!("legend: {error}"))?;
     for legend in legends {
         let labels = legend.entries.iter().map(|entry| &entry.label);
         if let Some(text) = labels
@@ -1018,25 +1026,31 @@ pub(crate) fn path_commands(style: &crate::ir::DatasetPointStyle) -> usize {
     }
 }
 
-/// How many lines and curves the symbols that are drawn from paths have in all points.
+/// How many lines and curves the symbols that are drawn from paths have in all points and
+/// legends.
 fn symbol_path_commands(spec: &ChartSpec) -> usize {
     let commands = path_commands;
-    spec.series.iter().fold(0_usize, |total, series| {
+    let legends = legend_path_commands(&spec.legend_options.vega_legends);
+    spec.series.iter().fold(legends, |total, series| {
         let Some(look) = series.line_style.as_deref() else {
             return total;
         };
         let points = series.points.len().max(series.values.len());
-        let own = look.points.style.iter().map(commands);
-        let common = look.point_style.as_ref().map_or(0, commands);
+        let own = &look.points.style;
+        if own.is_empty() {
+            let common = look.point_style.as_ref().map_or(0, commands);
+            return total.saturating_add(common.saturating_mul(points));
+        }
+        // The symbols of the points replace the common one.
+        let own = own.iter().cycle().take(points).map(commands);
         own.fold(total, usize::saturating_add)
-            .saturating_add(common.saturating_mul(points))
     })
 }
 
 pub(crate) fn check_symbol_path_commands(count: usize) -> Result<(), String> {
     if count > MAX_SYMBOL_PATH_COMMANDS {
         return Err(format!(
-            "the symbols of the points have {count} lines and curves, more than {MAX_SYMBOL_PATH_COMMANDS}"
+            "the symbols of the chart have {count} lines and curves, more than {MAX_SYMBOL_PATH_COMMANDS}"
         ));
     }
     Ok(())
@@ -1891,8 +1905,10 @@ pub(crate) fn validate_vega_text(spec: &ChartSpec, limits: &InputLimits) -> Resu
         // Following lines sit `line_height` apart. Layout adds the last line's offset and
         // `dx` / `dy` to a canvas position, so that sum must stay finite too.
         let last_line_offset = mark.line_height * budget.lines.saturating_sub(1) as f64;
+        // Charts measured without an image limit have an infinite one.
+        let canvas = Some(limits.max_dimension_px).filter(|side| side.is_finite());
         let furthest =
-            limits.max_dimension_px + last_line_offset.abs() + mark.dx.abs().max(mark.dy.abs());
+            canvas.unwrap_or_default() + last_line_offset.abs() + mark.dx.abs().max(mark.dy.abs());
         if !mark.line_height.is_finite() || !furthest.is_finite() {
             return Err(format!(
                 "Vega-Lite text mark {index} line height must keep line offsets finite"
@@ -5076,6 +5092,7 @@ mod tests {
             index_scale: 0,
             color_index_offset: 0,
             past_label_values: Vec::new(),
+            flex_spans: None,
             data_label: None,
             bar_starts: None,
             financial: None,
@@ -5129,6 +5146,7 @@ mod tests {
             index_scale: 0,
             color_index_offset: 0,
             past_label_values: Vec::new(),
+            flex_spans: None,
             data_label: None,
             bar_starts: None,
             financial: None,
@@ -5176,6 +5194,7 @@ mod tests {
             index_scale: 0,
             color_index_offset: 0,
             past_label_values: Vec::new(),
+            flex_spans: None,
             data_label: None,
             bar_starts: None,
             financial: None,
@@ -5222,6 +5241,7 @@ mod tests {
             index_scale: 0,
             color_index_offset: 0,
             past_label_values: Vec::new(),
+            flex_spans: None,
             data_label: None,
             bar_starts: None,
             financial: None,
