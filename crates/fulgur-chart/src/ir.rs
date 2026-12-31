@@ -2064,9 +2064,7 @@ pub struct VegaScaleSpec {
     pub constant: Option<f64>,
     pub clamp: Option<bool>,
     /// `range`, in pixels from the left or the top of the view.
-    pub range: Option<(f64, f64)>,
-    pub range_min: Option<f64>,
-    pub range_max: Option<f64>,
+    pub range: Option<VegaScaleRange>,
     /// `scale: null`: the values are pixels already.
     pub pixels: bool,
     /// What the scale uses for the properties above that no view sets.
@@ -2084,7 +2082,7 @@ pub struct VegaImplicitScale {
 impl VegaScaleSpec {
     /// The places of both ends of the domain on a `vertical` axis or on a horizontal one.
     pub fn placed(&self, vertical: bool) -> Option<VegaRange> {
-        let range = placed(self.range, self.range_min, self.range_max, vertical)?;
+        let range = placed(self.range, vertical)?;
         Some(VegaRange {
             pixels: self.pixels,
             ..range
@@ -2299,16 +2297,25 @@ pub struct VegaRange {
     pub pixels: bool,
 }
 
-/// The range that these properties of a scale set together.
-fn placed(
-    range: Option<(f64, f64)>,
-    min: Option<f64>,
-    max: Option<f64>,
-    vertical: bool,
-) -> Option<VegaRange> {
-    // Vega-Lite reads `rangeMin` and `rangeMax` only without a `range`.
-    let (first, last) = range.map_or((min, max), |(first, last)| (Some(first), Some(last)));
-    (first.is_some() || last.is_some()).then_some(VegaRange {
+/// What the range properties of a position scale say together.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum VegaScaleRange {
+    /// `range: "width"` or `"height"`: the whole side of the view.
+    Side,
+    /// `range`: the pixels of both ends.
+    Both(f64, f64),
+    /// `rangeMin` and `rangeMax`, which Vega-Lite reads only without a `range`.
+    Ends(Option<f64>, Option<f64>),
+}
+
+/// Where a scale with this range lies, if that is not the whole side of the view.
+fn placed(range: Option<VegaScaleRange>, vertical: bool) -> Option<VegaRange> {
+    let (first, last) = match range? {
+        VegaScaleRange::Side => return None,
+        VegaScaleRange::Both(first, last) => (Some(first), Some(last)),
+        VegaScaleRange::Ends(first, last) => (first, last),
+    };
+    Some(VegaRange {
         first,
         last,
         vertical,
@@ -2681,9 +2688,7 @@ pub struct VegaBandOptions {
     pub round: Option<bool>,
     pub reverse: Option<bool>,
     /// `range`, in pixels from the left or the top of the view.
-    pub range: Option<(f64, f64)>,
-    pub range_min: Option<f64>,
-    pub range_max: Option<f64>,
+    pub range: Option<VegaScaleRange>,
 }
 
 impl VegaBandOptions {
@@ -2734,7 +2739,7 @@ impl VegaBandOptions {
             round: self.round.or(self.config.round).unwrap_or(false),
             reverse: self.reverse.or(self.config.reverse).unwrap_or(false),
             length: None,
-            range: placed(self.range, self.range_min, self.range_max, false),
+            range: placed(self.range, false),
         }
     }
 }

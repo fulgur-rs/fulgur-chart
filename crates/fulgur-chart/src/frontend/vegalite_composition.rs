@@ -264,6 +264,14 @@ fn resolve_raw_node(
     match node {
         ExpandedCompositionNode::Unit(unit) => {
             let mut scales = raw_unit_scales(&unit.effective_spec, &unit.path, limits)?;
+            for channel in unit.position_scales.pixels() {
+                // Pixels are no part of a shared scale.
+                scales.kinds.remove(channel);
+                match channel {
+                    "x" => scales.domains.x = None,
+                    _ => scales.domains.y = None,
+                }
+            }
             scales.color_range = unit.legends.color_range();
             if scales.color_range.is_unscaled() {
                 scales.domains.color = None;

@@ -235,6 +235,25 @@ fn pixels_do_not_change_the_scale_of_other_layers() {
 }
 
 #[test]
+fn pixels_can_lie_over_categories() {
+    let bars = json!({"mark": "bar", "encoding": {
+        "x": categories(json!({})), "y": numbers("v", json!({}))}});
+    let points = json!({"mark": "circle", "encoding": {
+        "x": numbers("v", Value::Null), "y": numbers("v", json!({}))}});
+    for layers in [json!([bars, points]), json!([points, bars])] {
+        let drawn = draw(&json!({"data": data(), "width": 300, "height": 200, "layer": layers}));
+        assert_near(
+            &steps(&drawn.points),
+            &[0.0, 0.0, 50.0, -100.0, 100.0, -200.0],
+        );
+        // The bars keep their bands: 90 of 100 pixels, 5 pixels into each step.
+        let last = drawn.bars.last().unwrap();
+        assert_near(&last[2..], &[90.0, 200.0]);
+        assert_near(&[last[0] - drawn.points[0].0], &[205.0]);
+    }
+}
+
+#[test]
 fn the_first_range_of_a_shared_scale_wins_as_a_whole() {
     let layer = |scale: Value| {
         json!({"mark": "circle", "encoding": {
@@ -255,6 +274,11 @@ fn the_first_range_of_a_shared_scale_wins_as_a_whole() {
     assert_near(&points(max.clone(), range.clone()), &of(50.0));
     assert_near(&points(range, max.clone()), &of(100.0));
     assert_near(&points(min, max.clone()), &of(100.0));
+    // The side of the view is a range too.
+    let side = json!({"range": "width"});
+    let end = json!({"range": "width", "rangeMin": 100});
+    assert_near(&points(side, json!({"range": [50, 250]})), &of(150.0));
+    assert_near(&points(end, json!({})), &of(150.0));
     assert_near(&points(json!({}), max), &of(50.0));
 }
 
@@ -398,6 +422,20 @@ fn a_range_must_stay_inside_a_fitted_view() {
             assert!(error.contains("autosize"), "{error}");
         }
     }
+}
+
+#[test]
+fn padding_must_leave_a_part_of_the_range() {
+    let build = |scale: Value| {
+        let spec = spec("circle", numbers("n", scale), numbers("v", json!({})));
+        let chart = vegalite::parse(&spec.to_string(), true).unwrap();
+        build_scene_checked(&chart, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+    };
+    let error = build(json!({"rangeMin": 290, "padding": 10})).unwrap_err();
+    assert!(error.contains("padding"), "{error}");
+    assert!(build(json!({"rangeMin": 270, "padding": 10})).is_ok());
+    // More than half of the view, but not of the range.
+    assert!(build(json!({"range": [0, 1000], "padding": 200})).is_ok());
 }
 
 #[test]

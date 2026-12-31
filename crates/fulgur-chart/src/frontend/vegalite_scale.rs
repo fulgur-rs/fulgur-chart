@@ -9,7 +9,7 @@ use super::scale_config::ScaleConfig;
 use crate::ir::{
     AxisSpec, BandKind, BandPadding, BarThickness, ChartKind, ChartSpec, TimeUnit, VegaBandConfig,
     VegaBandOptions, VegaBandSpec, VegaBase, VegaImplicitScale, VegaNice, VegaNumericType,
-    VegaRuleShape, VegaScaleCurve, VegaScaleSpec, VegaTimeNice, XPositions,
+    VegaRuleShape, VegaScaleCurve, VegaScaleRange, VegaScaleSpec, VegaTimeNice, XPositions,
 };
 use crate::layout::vega_composition::{category_labels, remap_categories};
 use serde_json::{Map, Value};
@@ -282,7 +282,7 @@ impl PositionScales {
                     domain: Some((0.0, 1.0)),
                     domain_base: VegaBase::Zero,
                     nice: Some(VegaNice::Off),
-                    range: Some((0.0, 1.0)),
+                    range: Some(VegaScaleRange::Both(0.0, 1.0)),
                     pixels: true,
                     ..Default::default()
                 }));
@@ -293,13 +293,26 @@ impl PositionScales {
         Ok(scales)
     }
 
+    /// The channels with `scale: null`, whose values are pixels.
+    pub(in crate::frontend) fn pixels(&self) -> impl Iterator<Item = &'static str> {
+        [("x", &self.x), ("y", &self.y)]
+            .into_iter()
+            .filter(
+                |(_, scale)| matches!(scale, Some(PositionScale::Numeric(scale)) if scale.pixels),
+            )
+            .map(|(channel, _)| channel)
+    }
+
     /// Forget the ends that Vega-Lite puts in place of those of the view on the sides (`x`
     /// and `y`) where categories take their places by a step.
     pub(in crate::frontend) fn drop_ends(&mut self, stepped: (bool, bool)) {
         for (scale, stepped) in [(&mut self.x, stepped.0), (&mut self.y, stepped.1)] {
             match scale {
                 Some(PositionScale::Band(band)) if stepped => {
-                    (band.options.range_min, band.options.range_max) = (None, None);
+                    let options = &mut band.options;
+                    if matches!(options.range, Some(VegaScaleRange::Ends(..))) {
+                        options.range = None;
+                    }
                 }
                 Some(PositionScale::Untyped(raw)) if stepped => drop_range_ends(raw),
                 _ => {}
@@ -722,11 +735,14 @@ pub(in crate::frontend) fn set_time_scale(
 /// Vega turns the domain around when the padding takes more than the whole range.
 fn check_padded_range(scale: &VegaScaleSpec) -> Result<(), String> {
     let padding = scale.padding().unwrap_or(0.0);
-    let range = scale.range.or(scale.range_min.zip(scale.range_max));
-    match range {
-        Some((first, last)) if padding > 0.0 && (last - first).abs() <= 2.0 * padding => Err(
-            format!("range must be longer than the padding of {padding} pixels at both ends"),
-        ),
+    match scale.range {
+        Some(VegaScaleRange::Both(first, last) | VegaScaleRange::Ends(Some(first), Some(last)))
+            if padding > 0.0 && (last - first).abs() <= 2.0 * padding =>
+        {
+            Err(format!(
+                "range must be longer than the padding of {padding} pixels at both ends"
+            ))
+        }
         _ => Ok(()),
     }
 }
@@ -882,10 +898,6 @@ pub(in crate::frontend) fn merge_bands(
     first: &VegaBandOptions,
     second: &VegaBandOptions,
 ) -> VegaBandOptions {
-    let (range, range_min, range_max) = merge_ranges(
-        (first.range, first.range_min, first.range_max),
-        (second.range, second.range_min, second.range_max),
-    );
     VegaBandOptions {
         config: first.config,
         default: match (first.default, second.default) {
@@ -903,30 +915,13 @@ pub(in crate::frontend) fn merge_bands(
         align: first.align.or(second.align),
         round: first.round.or(second.round),
         reverse: first.reverse.or(second.reverse),
-        range,
-        range_min,
-        range_max,
-    }
-}
-
-type RangeProperties = (Option<(f64, f64)>, Option<f64>, Option<f64>);
-
-/// `range`, `rangeMin` and `rangeMax` set one range together: that of the first view wins.
-fn merge_ranges(first: RangeProperties, second: RangeProperties) -> RangeProperties {
-    if first == (None, None, None) {
-        second
-    } else {
-        first
+        range: first.range.or(second.range),
     }
 }
 
 /// Merge what a view and a later one set on the scale they share, as Vega-Lite does: the
 /// first value wins, and a scale covers all explicit domains.
 pub(in crate::frontend) fn merge(first: &VegaScaleSpec, second: &VegaScaleSpec) -> VegaScaleSpec {
-    let (range, range_min, range_max) = merge_ranges(
-        (first.range, first.range_min, first.range_max),
-        (second.range, second.range_min, second.range_max),
-    );
     VegaScaleSpec {
         domain: match (first.domain, second.domain) {
             (Some(a), Some(b)) if a != b => Some((
@@ -959,9 +954,7 @@ pub(in crate::frontend) fn merge(first: &VegaScaleSpec, second: &VegaScaleSpec) 
         exponent: first.exponent.or(second.exponent),
         constant: first.constant.or(second.constant),
         clamp: first.clamp.or(second.clamp),
-        range,
-        range_min,
-        range_max,
+        range: first.range.or(second.range),
         pixels: first.pixels,
         implicit: VegaImplicitScale {
             padding: first.implicit.padding.or(second.implicit.padding),
@@ -1048,29 +1041,31 @@ pub(in crate::frontend) fn set_scale(
 /// The farthest that a `range` may reach.
 const MAX_RANGE: f64 = 100_000.0;
 
-/// The `range` of a continuous scale: two pixels, or the side of the view that it has anyway.
+/// `range`, or `rangeMin` and `rangeMax` where there is none.
 fn parse_range(
     scale: &Map<String, Value>,
     channel: &str,
     path: &str,
-) -> Result<Option<(f64, f64)>, String> {
-    for key in ["rangeMin", "rangeMax"] {
-        if finite(scale, key, path)?.is_some_and(|end| end.abs() > MAX_RANGE) {
-            return Err(format!(
-                "{path}.{key} must be from -{MAX_RANGE} to {MAX_RANGE}"
-            ));
-        }
-    }
+) -> Result<Option<VegaScaleRange>, String> {
+    let end = |key: &str| match finite(scale, key, path)? {
+        Some(end) if end.abs() > MAX_RANGE => Err(format!(
+            "{path}.{key} must be from -{MAX_RANGE} to {MAX_RANGE}"
+        )),
+        end => Ok(end),
+    };
+    let (min, max) = (end("rangeMin")?, end("rangeMax")?);
     let side = if channel == "x" { "width" } else { "height" };
     match scale.get("range") {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(name)) if name == side => Ok(None),
+        None | Some(Value::Null) => {
+            Ok((min.is_some() || max.is_some()).then_some(VegaScaleRange::Ends(min, max)))
+        }
+        Some(Value::String(name)) if name == side => Ok(Some(VegaScaleRange::Side)),
         Some(Value::Array(ends)) => match ends[..] {
             [Value::Number(ref first), Value::Number(ref last)] => {
                 let ends = (first.as_f64(), last.as_f64());
                 match ends {
                     (Some(first), Some(last)) if first.abs().max(last.abs()) <= MAX_RANGE => {
-                        Ok(Some((first, last)))
+                        Ok(Some(VegaScaleRange::Both(first, last)))
                     }
                     _ => Err(format!(
                         "{path}.range must hold numbers from -{MAX_RANGE} to {MAX_RANGE}"
@@ -1191,8 +1186,6 @@ fn parse_position_scale(raw: &Value, channel: &str) -> Result<VegaScaleSpec, Str
         constant: number("constant")?,
         clamp: boolean("clamp")?,
         range: parse_range(scale, channel, &path)?,
-        range_min: number("rangeMin")?,
-        range_max: number("rangeMax")?,
         ..Default::default()
     })
 }
@@ -1260,8 +1253,6 @@ fn parse_time_scale(raw: &Value, channel: &str) -> Result<VegaScaleSpec, String>
         time_nice,
         utc,
         range: parse_range(scale, channel, &path)?,
-        range_min: finite(scale, "rangeMin", &path)?,
-        range_max: finite(scale, "rangeMax", &path)?,
         ..Default::default()
     })
 }
@@ -1428,8 +1419,6 @@ fn parse_band_scale(raw: &Value, channel: &str) -> Result<VegaBandSpec, String> 
             round: boolean("round")?,
             reverse: boolean("reverse")?,
             range: parse_range(scale, channel, &path)?,
-            range_min: finite(scale, "rangeMin", &path)?,
-            range_max: finite(scale, "rangeMax", &path)?,
         },
         domain,
         point_bar_size: None,

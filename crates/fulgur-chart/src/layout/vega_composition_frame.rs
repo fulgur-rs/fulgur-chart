@@ -295,7 +295,13 @@ fn check_ranges(
 ) -> Result<(), String> {
     let children = match node {
         VegaCompositionNode::Unit(leaf) => {
-            let view = (leaf.spec.width * scale.0, leaf.spec.height * scale.1);
+            let view = match scale {
+                (1.0, 1.0) => (leaf.spec.width, leaf.spec.height),
+                (x, y) => (
+                    (leaf.spec.width * x).max(MIN_VIEW_SIDE),
+                    (leaf.spec.height * y).max(MIN_VIEW_SIDE),
+                ),
+            };
             return check(&leaf.spec, sides, view)
                 .map_err(|error| format!("{}: {error}", leaf.path));
         }
