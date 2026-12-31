@@ -265,6 +265,7 @@ fn parse_prepared_value(
         scale_binding::drop_idle_selections(&mut value);
     }
     let quantile_sources = quantile_sources::quantile_sources(&value, config.as_ref());
+    color_bins::mark_layers(&mut value);
     // `filter` and `calculate` are applied to the data first (vegalite_transform.rs).
     transform::apply_transforms(&mut value, strict)?;
     sources::drop_names(&mut value, 0);
@@ -5422,7 +5423,11 @@ fn build_rect(
                 if let Some(v) = r.get(color_field).and_then(Value::as_f64)
                     && v.is_finite()
                 {
-                    cell_values[row][col] = Some(v);
+                    let cell = &mut cell_values[row][col];
+                    // A record without a color does not hide the ones below it.
+                    if cell.is_none() || !color_range.is_below_bins(v) {
+                        *cell = Some(v);
+                    }
                 }
             }
 

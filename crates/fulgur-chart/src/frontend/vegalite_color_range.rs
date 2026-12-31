@@ -518,7 +518,12 @@ impl ColorRange {
         // The range wins.
         let named = match (given("range"), scheme) {
             (Some(Value::Array(colors)), _) => {
-                let least = if numbers { 2 } else { 1 };
+                // Bins take the colors one by one; other numbers mix them.
+                let is_binned = range
+                    .classes
+                    .as_ref()
+                    .is_some_and(|classes| classes.is_binned());
+                let least = if numbers && !is_binned { 2 } else { 1 };
                 if !(least..=MAX_LISTED).contains(&colors.len()) {
                     return Err(format!(
                         "{PATH}.range must list {least} to {MAX_LISTED} colors"
@@ -621,6 +626,11 @@ impl ColorRange {
     /// Whether the numbers are dates.
     pub(in crate::frontend) fn has_dates(&self) -> bool {
         self.dates.is_some()
+    }
+
+    /// Whether the number is below the bins of the scale, which have no color for it.
+    pub(in crate::frontend) fn is_below_bins(&self, value: f64) -> bool {
+        matches!(&self.classes, Some(ClassRule::Bins(edges)) if edges.first() > Some(&value))
     }
 
     /// Whether Vega-Lite gives the two fields scales of the same kind, which views can share.

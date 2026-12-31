@@ -474,6 +474,9 @@ impl Context {
                 .as_ref()
                 .is_some_and(|table| table.parse_nothing || !table.known.is_empty());
         if let Some(table) = &mut table {
+            if !compiled.is_empty() {
+                super::color_bins::keep_numbers(object, &mut table.records, &self.meter)?;
+            }
             for (index, step) in compiled.iter().enumerate() {
                 converted |= self.apply_parses(table, &plan[index])?;
                 self.apply_step(table, step)

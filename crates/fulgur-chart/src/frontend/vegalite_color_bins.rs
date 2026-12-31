@@ -5,16 +5,25 @@
 //! else reads them. The name of the column says that it holds bins, and which ones.
 
 use super::bin::{BinParams, Bins};
-use super::expr::{JSON_FIELD_BYTES, Meter};
+use super::expr::{JSON_FIELD_BYTES, Meter, Record, V};
+use super::transform::{access_path, split_access_path};
+use super::transform_table::to_number;
 use crate::temporal::bounded_error_fragment;
 use serde_json::{Map, Value};
-use std::collections::HashSet;
+use std::collections::HashMap;
+use std::rc::Rc;
 
 /// Starts the name of a column of bins. What tells them apart follows, up to a colon.
 const PREFIX: &str = "\u{1}bin:";
 
 /// The key of a color scale for the numbers where its bins begin, and the end of the last one.
 pub(super) const EDGES_KEY: &str = "\u{0}bins";
+
+/// The key of a layer with steps of its own for the columns that keep the numbers of its bins,
+/// each with the extent of these.
+const SOURCES_KEY: &str = "\u{0}bin sources";
+
+const PATH: &str = "encoding.color";
 
 /// Vega-Lite's default `maxbins` for colors.
 const DEFAULT_MAXBINS: f64 = 6.0;
@@ -60,10 +69,11 @@ pub(super) fn write_color_bins(spec: &mut Value) -> Result<(), String> {
     let mut paths = Vec::new();
     collect(spec, &mut Vec::new(), &mut paths);
     let meter = Meter::new();
-    let mut written = HashSet::new();
+    let mut written = HashMap::new();
     for path in paths {
         write_view(spec, &path, &mut written, &meter)?;
     }
+    unmark(spec, 0);
     Ok(())
 }
 
@@ -119,14 +129,13 @@ fn read_params(bin: &Value, path: &str) -> Result<Option<BinParams>, String> {
     }
 }
 
-/// `written` holds the columns that the tables have already.
+/// `written` holds the columns that the tables have already, and their bins.
 fn write_view(
     spec: &mut Value,
     path: &[String],
-    written: &mut HashSet<(Vec<String>, String)>,
+    written: &mut HashMap<(Vec<String>, String), Bins>,
     meter: &Meter,
 ) -> Result<(), String> {
-    const PATH: &str = "encoding.color";
     let is_map = super::bin::value_at_path(spec, path)
         .and_then(|view| super::read_mark_name(view.as_object()?))
         == Some("geoshape");
@@ -159,7 +168,9 @@ fn write_view(
         }
     }
     let Some(params) = params else {
-        color.insert("type".to_owned(), "quantitative".into());
+        if color.contains_key("field") {
+            color.insert("type".to_owned(), "quantitative".into());
+        }
         write_color(spec, path, color);
         return Ok(());
     };
@@ -169,7 +180,16 @@ fn write_view(
         .ok_or_else(|| format!("{PATH}.bin requires a field"))?
         .to_owned();
     let tables = super::bin::view_tables(spec, path, "color");
-    let bins = bins_of(spec, &tables, &params, &field, meter)?;
+    let mut sources = Vec::with_capacity(tables.len());
+    for owner in tables {
+        let (bins, column) = source_of(spec, &owner, &params, &field)?;
+        sources.push((owner, bins, column));
+    }
+    // Layers with other data have bins of their own, but take the colors of the first ones.
+    let bins = match sources.first() {
+        Some((_, bins, _)) => *bins,
+        None => params.over_extent(None, &field, PATH)?,
+    };
     let edges = edges(bins).ok_or_else(|| format!("{PATH}.bin makes more than {MAX_BINS} bins"))?;
     let name = format!("{PREFIX}{}/{}/{}:{field}", bins.start, bins.stop, bins.step);
     write_scale(&mut color, edges, PATH)?;
@@ -178,38 +198,54 @@ fn write_view(
     // The colors of bins do not turn around with it.
     color.remove("sort");
 
-    // Vega has no color for what is below the bins or is missing, but keeps the records. They
-    // come first, as numbers without a bin.
-    let below = (bins.start - bins.step).min(bins.start.next_down());
-    let below = below.max(f64::MIN);
-    let missing = (below - bins.step).min(below.next_down()).max(f64::MIN);
-    for owner in tables {
+    for (owner, own, numbers) in sources {
+        // Vega has no color for what is below the bins or is missing, but keeps the records.
+        // They come first, as numbers without a bin.
+        let start = own.start.min(bins.start);
+        let below = (start - bins.step).min(start.next_down()).max(f64::MIN);
+        let missing = (below - bins.step).min(below.next_down()).max(f64::MIN);
         let column = (owner, name.clone());
-        if written.contains(&column) {
+        if let Some(known) = written.get(&column) {
+            if *known != own {
+                return Err(format!(
+                    "{PATH}.bin makes different bins in layers that share their data: give it \
+                     a step and an extent"
+                ));
+            }
             continue;
         }
         if let Some(records) = super::bin::table_at(spec, &column.0) {
             meter.charge(records.len().saturating_mul(RECORD_WORK + name.len() / 16))?;
             meter.allocate(records.len().saturating_mul(JSON_FIELD_BYTES + name.len()))?;
             // The parser of the mark reports a field that no record has.
-            let has_field = records.iter().any(|record| record.get(&field).is_some());
+            let has_field = records.iter().any(|record| record.get(&numbers).is_some());
+            if !has_field && numbers != field && !records.is_empty() {
+                return Err(format!(
+                    "{PATH}.bin of field {} is not supported after a transform of the layer \
+                     that makes new records",
+                    bounded_error_fragment(&field)
+                ));
+            }
             for record in records.iter_mut().filter_map(Value::as_object_mut) {
                 if has_field {
-                    let value = super::bin::bin_value(record, &field)?;
+                    let value = super::bin::bin_value(record, &numbers)?;
                     let start = match value {
-                        Some(value) => match bins.bin_start(value) {
+                        Some(value) => match own.bin_start(value) {
                             Some(start) => start,
-                            None if value < bins.start => below,
+                            None if value < own.start => below,
                             // Vega gives these the color of the first bin.
-                            None => bins.stop,
+                            None => own.stop.max(bins.stop),
                         },
                         None => missing,
                     };
                     record.insert(name.clone(), start.into());
                 }
+                if numbers != field {
+                    record.shift_remove(&numbers);
+                }
             }
         }
-        written.insert(column);
+        written.insert(column, own);
     }
     write_color(spec, path, color);
     Ok(())
@@ -223,82 +259,138 @@ fn write_color(spec: &mut Value, path: &[String], color: Map<String, Value>) {
     }
 }
 
-/// The bins of `field` in the `tables` of the layers below a view. Vega-Lite makes them of the
-/// data that the layers share, before their own filters. Without such data, each layer has bins
-/// of its own.
-fn bins_of(
+/// The numbers that the bins of `field` in the table at `owner` cover, and the column of these
+/// numbers. A layer with steps has kept both from before the steps.
+fn source_of(
     spec: &mut Value,
-    tables: &[Vec<String>],
+    owner: &[String],
     params: &BinParams,
     field: &str,
-    meter: &Meter,
-) -> Result<Bins, String> {
-    const PATH: &str = "encoding.color";
-    let all = params.over(spec, tables, field, PATH)?;
-    let mut whole = Vec::new();
-    for table in tables {
-        if params.over(spec, std::slice::from_ref(table), field, PATH)? == all {
-            whole.push(table.clone());
+) -> Result<(Bins, String), String> {
+    let kept = super::bin::value_at_path(spec, owner)
+        .and_then(|view| view.get(SOURCES_KEY)?.as_object())
+        .map(|sources| sources.get(&numbers_column(field)).cloned());
+    match kept {
+        None => {
+            let bins = params.over(spec, &[owner.to_vec()], field, PATH)?;
+            Ok((bins, field.to_owned()))
         }
-    }
-    if whole.len() == tables.len() {
-        return Ok(all);
-    }
-    let mut data = Vec::with_capacity(tables.len());
-    for table in tables {
-        data.push(super::bin::table_at(spec, table).map(std::mem::take));
-    }
-    let of = |table: &Vec<String>| {
-        let index = tables.iter().position(|other| other == table)?;
-        data[index].as_deref()
-    };
-    let mut is_shared = Ok(false);
-    if let Some(source) = whole.first().and_then(of) {
-        is_shared = holds_all(source, data.iter().flatten(), meter);
-    }
-    for (table, records) in tables.iter().zip(data) {
-        if let (Some(place), Some(records)) = (super::bin::table_at(spec, table), records) {
-            *place = records;
+        Some(Some(extent)) => {
+            let end = |index: usize| extent.get(index).and_then(Value::as_f64);
+            let bins = params.over_extent(end(0).zip(end(1)), field, PATH)?;
+            Ok((bins, numbers_column(field)))
         }
-    }
-    match is_shared? {
-        true => Ok(all),
-        false => Err(format!(
-            "{PATH}.bin makes different bins in the layers: give it a step and an extent"
+        Some(None) => Err(format!(
+            "{PATH}.bin of field {} is not supported in a layer with transforms yet",
+            bounded_error_fragment(field)
         )),
     }
 }
 
-/// Whether the records of all `tables` come from `source`, as after a filter.
-fn holds_all<'a>(
-    source: &[Value],
-    tables: impl Iterator<Item = &'a Vec<Value>>,
-    meter: &Meter,
-) -> Result<bool, String> {
-    let names = |records: &[Value]| -> HashSet<String> {
-        let records = records.iter().filter_map(Value::as_object);
-        records.flat_map(|record| record.keys().cloned()).collect()
+/// The column that keeps the numbers of `field` as they are before the steps of a layer.
+fn numbers_column(field: &str) -> String {
+    format!("\u{1}numbers:{field}")
+}
+
+/// Mark the layers whose own steps would change what the bins of their color see: Vega-Lite
+/// bins the numbers of a layer before its own `transform`. The steps then keep the numbers
+/// with [`keep_numbers`].
+pub(super) fn mark_layers(spec: &mut Value) {
+    mark_views(spec, &Map::new(), false, 0);
+}
+
+fn mark_views(view: &mut Value, shared: &Map<String, Value>, in_layer: bool, depth: usize) {
+    let Some(view) = view.as_object_mut().filter(|_| depth <= MAX_DEPTH) else {
+        return;
     };
-    let own = names(source);
-    for records in tables {
-        // Each layer has only the columns that it reads.
-        let mut shared: Vec<String> = names(records).intersection(&own).cloned().collect();
-        shared.retain(|name| !name.starts_with('\u{1}'));
-        let key = |record: &Value| -> Result<String, String> {
-            let values: Vec<_> = shared.iter().map(|name| record.get(name)).collect();
-            let key = serde_json::to_string(&values).map_err(|error| error.to_string())?;
-            meter.charge(RECORD_WORK + key.len() / 8)?;
-            meter.allocate(key.len())?;
-            Ok(key)
-        };
-        let known = source.iter().map(key).collect::<Result<HashSet<_>, _>>()?;
-        for record in records {
-            if !known.contains(&key(record)?) {
-                return Ok(false);
-            }
+    let own = view.get("encoding").and_then(Value::as_object);
+    let mut colors = shared.clone();
+    for channel in ["color", "fill", "stroke"] {
+        if let Some(definition) = own.and_then(|own| own.get(channel)) {
+            colors.insert(channel.to_owned(), definition.clone());
         }
     }
-    Ok(true)
+    let has_steps = |view: &Map<String, Value>| {
+        let steps = view.get("transform").and_then(Value::as_array);
+        steps.is_some_and(|steps| !steps.is_empty())
+    };
+    if in_layer && view.contains_key("mark") && has_steps(view) {
+        let makes_bins = |color: &&Value| {
+            let bin = color.get("bin").unwrap_or(&Value::Null);
+            !matches!(read_params(bin, PATH), Ok(None))
+        };
+        let fields = colors.values().filter(makes_bins);
+        let fields = fields.filter_map(|color| color.get("field")?.as_str());
+        let sources: Map<_, _> = fields
+            .map(|field| (numbers_column(field), Value::Null))
+            .collect();
+        if !sources.is_empty() {
+            view.insert(SOURCES_KEY.to_owned(), sources.into());
+        }
+    }
+    for key in super::mark_config::VIEWS {
+        let shared = if key == "layer" { &colors } else { &Map::new() };
+        match view.get_mut(key) {
+            Some(Value::Array(children)) => {
+                for child in children {
+                    mark_views(child, shared, key == "layer", depth + 1);
+                }
+            }
+            Some(child) => mark_views(child, shared, false, depth + 1),
+            None => {}
+        }
+    }
+}
+
+/// Keep the numbers for the bins of a view that [`mark_layers`] has marked, and their extent.
+pub(super) fn keep_numbers(
+    view: &mut Map<String, Value>,
+    records: &mut [Record],
+    meter: &Meter,
+) -> Result<(), String> {
+    let Some(sources) = view.get_mut(SOURCES_KEY).and_then(Value::as_object_mut) else {
+        return Ok(());
+    };
+    for (column, extent) in sources {
+        let field = column.split_once(':').map_or("", |(_, field)| field);
+        let access = split_access_path(field)?;
+        let name: Rc<str> = column.as_str().into();
+        let mut ends: Option<(f64, f64)> = None;
+        for record in records.iter_mut() {
+            meter.charge(RECORD_WORK + column.len() / 8)?;
+            let value = access_path(record, &access, meter)?;
+            let number = to_number(&value, meter)?.filter(|number| number.is_finite());
+            if let Some(number) = number {
+                let (min, max) = ends.unwrap_or((number, number));
+                ends = Some((min.min(number), max.max(number)));
+            }
+            let kept = number.map_or(V::Null, V::Num);
+            record.set(&name, kept, false, meter)?;
+        }
+        if let Some((min, max)) = ends {
+            *extent = vec![min, max].into();
+        }
+    }
+    Ok(())
+}
+
+/// Take the marks of [`mark_layers`] out.
+fn unmark(view: &mut Value, depth: usize) {
+    let Some(view) = view.as_object_mut().filter(|_| depth <= MAX_DEPTH) else {
+        return;
+    };
+    view.shift_remove(SOURCES_KEY);
+    for key in super::mark_config::VIEWS {
+        match view.get_mut(key) {
+            Some(Value::Array(children)) => {
+                children
+                    .iter_mut()
+                    .for_each(|child| unmark(child, depth + 1));
+            }
+            Some(child) => unmark(child, depth + 1),
+            None => {}
+        }
+    }
 }
 
 /// Where the bins begin, and the end of the last one.

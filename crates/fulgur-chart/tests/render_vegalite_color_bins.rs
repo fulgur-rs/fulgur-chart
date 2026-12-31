@@ -222,28 +222,87 @@ fn binned_data_has_a_gradient() {
     }
 }
 
-/// The layers make their bins together only of data that they share.
+/// The numbers that a layer draws from make its bins, before its own `transform`.
 #[test]
-fn layers_with_other_data_have_other_bins() {
+fn layers_make_bins_before_their_steps() {
     let spec = circles(json!(true), json!({}));
-    let layers = |changed: Value| {
-        let mut changed = changed;
-        changed["mark"] = json!("square");
+    let layers = |layers: Value| {
         json!({
-            "data": spec["data"], "encoding": spec["encoding"],
-            "layer": [{"mark": "circle"}, changed]
+            "width": 200, "height": 200,
+            "data": spec["data"], "encoding": spec["encoding"], "layer": layers
         })
     };
-    let filtered = render(&layers(json!({"transform": [{"filter": "datum.n < 20"}]})));
-    assert!(filtered.contains(">40<"));
-    for changed in [
-        json!({"transform": [{"calculate": "datum.n * 3", "as": "n"}]}),
-        json!({"data": {"values": [{"n": 100, "x": 1, "y": 1}]}}),
+    let only = layers(json!([{"mark": "circle", "transform": [{"filter": "datum.n < 20"}]}]));
+    assert_eq!(marks(&only), BLUES[..2]);
+    assert_eq!(texts(&only), ["10", "20", "30", "40", "n (binned)"]);
+
+    let changed = layers(json!([
+        {"mark": "circle"},
+        {"mark": "circle", "transform": [{"calculate": "datum.n * 3", "as": "n"}]}
+    ]));
+    assert_eq!(marks(&changed), [BLUES, BLUES].concat());
+
+    let grouped = layers(json!([{
+        "mark": "circle",
+        "transform": [{"aggregate": [{"op": "max", "field": "x", "as": "x"}], "groupby": ["n", "y"]}]
+    }]));
+    let error = error(&grouped);
+    assert!(
+        error.contains("transform of the layer that makes new records"),
+        "{error}"
+    );
+}
+
+/// Layers with other data have bins of their own, in the colors of the first layer.
+#[test]
+fn layers_with_other_data_have_other_bins() {
+    let numbers = [1, 3, 5, 7, 9, 12, 17, 24];
+    let records = |count: usize| -> Value {
+        let numbers = numbers[..count].iter().enumerate();
+        numbers
+            .map(|(x, n)| json!({"n": n, "x": x, "y": 1}))
+            .collect()
+    };
+    let spec = |first: usize, second: usize| {
+        json!({
+            "width": 200, "height": 200,
+            "encoding": circles(json!(true), json!({}))["encoding"],
+            "layer": [
+                {"mark": "circle", "data": {"values": records(first)}},
+                {"mark": "circle", "data": {"values": records(second)}}
+            ]
+        })
+    };
+    // Numbers above the bins of the first layer take its first color.
+    for (first, second, colors) in [
+        (5, 8, [0, 1, 2, 3, 4, 0, 0, 2, 2, 2, 0, 0, 0]),
+        (8, 5, [0, 0, 1, 1, 1, 2, 3, 4, 0, 0, 0, 1, 1]),
     ] {
-        let error = error(&layers(changed));
-        assert!(
-            error.contains("makes different bins in the layers"),
-            "{error}"
-        );
+        assert_eq!(marks(&spec(first, second)), colors.map(|bin| BLUES[bin]));
     }
+}
+
+/// A record without a color does not hide another one in its cell.
+#[test]
+fn cells_show_their_last_color() {
+    let rect = |numbers: [Value; 3], bin: Value, extra: Value| {
+        let mut spec = chart(json!("rect"), bin, extra);
+        let keys = ["a", "b", "a"].iter().zip(numbers);
+        let values: Value = keys
+            .map(|(k, n)| json!({"k": k, "g": "u", "n": n}))
+            .collect();
+        spec["data"]["values"] = values;
+        spec["encoding"]["x"] = json!({"field": "k", "type": "nominal", "axis": null});
+        spec["encoding"]["y"] = json!({"field": "g", "type": "nominal", "axis": null});
+        spec["encoding"]["color"]["legend"] = Value::Null;
+        render(&spec)
+    };
+    let missing = rect([json!(5), json!(25), Value::Null], json!(true), json!({}));
+    assert!(missing.contains("#bde5b5"), "{missing}");
+    let below = json!({"extent": [20, 40]});
+    let below = rect([json!(25), json!(35), json!(5)], below, json!({}));
+    assert!(below.contains("#69c5be"), "{below}");
+    let one = json!({"scale": {"range": ["#123456"]}});
+    let one = rect([json!(5), json!(25), json!(6)], json!(true), one);
+    assert_eq!(one.matches("#123456").count(), 2);
 }

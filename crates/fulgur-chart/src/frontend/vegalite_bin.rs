@@ -152,19 +152,26 @@ impl BinParams {
         field: &str,
         path: &str,
     ) -> Result<Bins, String> {
-        let bins = match self.extent {
-            Some((min, max)) => self.bins(min, max),
-            None => {
-                let mut extent: Option<(f64, f64)> = None;
-                for owner in tables {
-                    field_extent(table_at(spec, owner), field, &mut extent)?;
-                }
-                // A field without values has no bins: VL draws nothing.
-                let (min, max) = extent.unwrap_or((0.0, 0.0));
-                self.bins(min, max)
+        let mut extent = None;
+        if self.extent.is_none() {
+            for owner in tables {
+                field_extent(table_at(spec, owner), field, &mut extent)?;
             }
-        };
-        let bins = bins.aligned();
+        }
+        self.over_extent(extent, field, path)
+    }
+
+    /// The bins of numbers from the first to the second of `extent`, which is `None` without
+    /// any. An extent of the parameters wins.
+    pub(super) fn over_extent(
+        &self,
+        extent: Option<(f64, f64)>,
+        field: &str,
+        path: &str,
+    ) -> Result<Bins, String> {
+        // A field without values has no bins: VL draws nothing.
+        let (min, max) = self.extent.or(extent).unwrap_or((0.0, 0.0));
+        let bins = self.bins(min, max).aligned();
         if !(bins.start.is_finite() && bins.stop.is_finite() && bins.step > 0.0) {
             return Err(format!(
                 "{path}.bin could not derive finite bins for field {}",
