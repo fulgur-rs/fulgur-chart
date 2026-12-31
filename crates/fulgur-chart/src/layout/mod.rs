@@ -551,9 +551,13 @@ fn build_marks_scene(
         }
     }
     for (channel, axis) in [("x", &spec.x_axis), ("y", &spec.y_axis)] {
+        // Scales of dates keep their padding to themselves.
+        let scale = axis.ticks.vega_scale.as_deref();
+        let padding = scale.and_then(crate::ir::VegaScaleSpec::padding);
         if let Some(vega) = axis.ticks.vega
-            && vega.padding > 0.0
-            && vega.span().is_some_and(|span| span <= 2.0 * vega.padding)
+            && let padding = vega.padding.max(padding.unwrap_or(0.0))
+            && padding > 0.0
+            && vega.span().is_some_and(|span| span <= 2.0 * padding)
         {
             return Err(format!(
                 "encoding.{channel}.scale.padding leaves no room for the scale in the view"

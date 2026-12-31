@@ -458,8 +458,23 @@ pub(super) fn with_layer_axes(
             (index, spec)
         })
         .collect();
+    // The range of the grid lines. A view may have no scale across its axis: then an axis that
+    // its layer shares takes that of another view there, even of one without an axis.
+    let range_across = |owner, spec: &ChartSpec, horizontal: bool| {
+        if has_channel(spec, !horizontal) {
+            return across(spec, horizontal);
+        }
+        let (_, first) = view_across(layer, owner, horizontal)?;
+        let first = first?;
+        match specs
+            .iter()
+            .find(|(index, _)| std::ptr::eq(leaves[*index], first))
+        {
+            Some((_, spec)) => across(spec, horizontal),
+            None => across(&canvas(first), horizontal),
+        }
+    };
     let mut axes: Vec<ViewAxis<'_>> = Vec::new();
-    let all_owners = &owners;
     for ((owners, moved), horizontal) in owners.iter().zip(&moved).zip([true, false]) {
         // How far the axes on the default side and on the other one reach.
         let mut reach = [0.0_f64; 2];
@@ -485,25 +500,7 @@ pub(super) fn with_layer_axes(
                 moved: false,
                 grid: true,
                 outwards: 0.0,
-                across: across(spec, horizontal).or_else(|| {
-                    // The layer may not have a scale across: then a shared axis takes that
-                    // of another one.
-                    let scale = if horizontal {
-                        layer.resolve.x_scale
-                    } else {
-                        layer.resolve.y_scale
-                    };
-                    if scale != crate::ir::VegaResolutionMode::Shared {
-                        return None;
-                    }
-                    let others = &all_owners[usize::from(horizontal)];
-                    let own = others.iter().any(|other| std::ptr::eq(*other, *owner));
-                    let first = others.first().filter(|_| !own)?;
-                    let (_, spec) = specs
-                        .iter()
-                        .find(|(index, _)| std::ptr::eq(leaves[*index], *first))?;
-                    across(spec, horizontal)
-                }),
+                across: range_across(owner, spec, horizontal),
             };
             if axis.look().disabled {
                 // The next ones still are not the first, whose grid shows.
@@ -548,17 +545,28 @@ fn axis_of(spec: &ChartSpec, horizontal: bool) -> &AxisSpec {
     }
 }
 
-/// The views of a layer whose `horizontal` axes are drawn: the first one that has the
-/// channel when they share the axis, all of them otherwise.
-fn axis_owners(layer: &VegaLayerNode, horizontal: bool) -> Vec<&crate::ir::VegaCompositionLeaf> {
+/// Whether a view has the channel of its `horizontal` or of its vertical axis.
+fn has_channel(spec: &ChartSpec, horizontal: bool) -> bool {
+    let look = axis_of(spec, horizontal).ticks.vega_look.as_deref();
+    applies(spec) && look.is_none_or(|look| !look.absent)
+}
+
+/// The views of each child of a layer whose `horizontal` axes are drawn, and whether the
+/// children share one axis.
+fn axis_groups(
+    layer: &VegaLayerNode,
+    horizontal: bool,
+) -> (Vec<Vec<&crate::ir::VegaCompositionLeaf>>, bool) {
     let groups: Vec<Vec<_>> = layer
         .children
         .iter()
         .map(|child| match child {
             VegaCompositionNode::Unit(leaf) => {
-                let look = axis_of(&leaf.spec, horizontal).ticks.vega_look.as_deref();
-                let drawn = applies(&leaf.spec) && look.is_none_or(|look| !look.absent);
-                if drawn { vec![&**leaf] } else { Vec::new() }
+                if has_channel(&leaf.spec, horizontal) {
+                    vec![&**leaf]
+                } else {
+                    Vec::new()
+                }
             }
             VegaCompositionNode::Layer(nested) => axis_owners(nested, horizontal),
             VegaCompositionNode::Concat(_) => Vec::new(),
@@ -569,17 +577,48 @@ fn axis_owners(layer: &VegaLayerNode, horizontal: bool) -> Vec<&crate::ir::VegaC
     } else {
         layer.resolve.y_axis
     };
+    let shared = mode == VegaResolutionMode::Shared && groups.iter().all(|group| group.len() <= 1);
+    (groups, shared)
+}
+
+/// The views of a layer whose `horizontal` axes are drawn: the first one that has the
+/// channel when they share the axis, all of them otherwise.
+fn axis_owners(layer: &VegaLayerNode, horizontal: bool) -> Vec<&crate::ir::VegaCompositionLeaf> {
+    let (groups, shared) = axis_groups(layer, horizontal);
     let disabled = |leaf: &crate::ir::VegaCompositionLeaf| {
         let look = axis_of(&leaf.spec, horizontal).ticks.vega_look.as_deref();
         look.is_some_and(|look| look.disabled)
     };
-    let shared = mode == VegaResolutionMode::Shared && groups.iter().all(|group| group.len() <= 1);
     let owners = groups.into_iter().flatten();
     if shared {
         owners.take(1).filter(|leaf| !disabled(leaf)).collect()
     } else {
         owners.collect()
     }
+}
+
+/// The first view with a scale across the `horizontal` axis of `owner`, in the outermost
+/// layer that this axis belongs to. The flag tells whether that is `layer` itself. `None`
+/// if the layer does not hold the owner.
+fn view_across<'a>(
+    layer: &'a VegaLayerNode,
+    owner: &crate::ir::VegaCompositionLeaf,
+    horizontal: bool,
+) -> Option<(bool, Option<&'a crate::ir::VegaCompositionLeaf>)> {
+    let (moves_up, first) = layer.children.iter().find_map(|child| match child {
+        VegaCompositionNode::Unit(leaf) => std::ptr::eq(&**leaf, owner).then_some((true, None)),
+        VegaCompositionNode::Layer(nested) => view_across(nested, owner, horizontal),
+        VegaCompositionNode::Concat(_) => None,
+    })?;
+    if !moves_up || !axis_groups(layer, horizontal).1 {
+        return Some((false, first));
+    }
+    let mut leaves = Vec::new();
+    collect_leaves(layer, &mut leaves);
+    let first = leaves
+        .into_iter()
+        .find(|leaf| has_channel(&leaf.spec, !horizontal));
+    Some((true, first))
 }
 
 /// Which of the axes of a layer move to their other side, as Vega-Lite does while there are

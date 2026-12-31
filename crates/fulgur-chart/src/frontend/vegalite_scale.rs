@@ -1053,10 +1053,10 @@ fn parse_range(
         )),
         end => Ok(end),
     };
-    let (min, max) = (end("rangeMin")?, end("rangeMax")?);
     let side = if channel == "x" { "width" } else { "height" };
     match scale.get("range") {
         None | Some(Value::Null) => {
+            let (min, max) = (end("rangeMin")?, end("rangeMax")?);
             Ok((min.is_some() || max.is_some()).then_some(VegaScaleRange::Ends(min, max)))
         }
         Some(Value::String(name)) if name == side => Ok(Some(VegaScaleRange::Side)),

@@ -717,6 +717,7 @@ fn parse_unit_value_without_arc_geometry(
         .filter(|key| key.has_dates());
     if let Some(top) = value.as_object_mut() {
         resolve_drawn_records(top, limits.max_total_data_points, strict, color_time_keys)?;
+        color_time_keys.scales.numbers().write_mark_ranges(top)?;
         // Some marks accept only what they draw.
         if !strict && read_mark_name(top) == Some("trail") {
             ignored::drop_undrawn_channels(top)?;
@@ -739,6 +740,7 @@ fn parse_unit_value_without_arc_geometry(
             steps: scale_overrides.steps.unwrap_or((20.0, 20.0)),
             composed: !leaf.is_empty(),
             clamp: color_time_keys.scales.clamp(),
+            ranges: color_time_keys.scales.numbers(),
             sizes_are_widths: free_path.is_some(),
         };
         records = channels::take_channels(top, strict, &context)?;

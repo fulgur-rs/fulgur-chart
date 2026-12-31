@@ -427,13 +427,24 @@ fn a_range_must_stay_inside_a_fitted_view() {
 #[test]
 fn padding_must_leave_a_part_of_the_range() {
     let build = |scale: Value| {
-        let spec = spec("circle", numbers("n", scale), numbers("v", json!({})));
-        let chart = vegalite::parse(&spec.to_string(), true).unwrap();
-        build_scene_checked(&chart, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+        let mut before = None;
+        for (field, kind) in [("t", "temporal"), ("n", "quantitative")] {
+            let x = json!({"field": field, "type": kind, "scale": scale});
+            let spec = spec("circle", x, numbers("v", json!({})));
+            let chart = vegalite::parse(&spec.to_string(), true).unwrap();
+            let scene = build_scene_checked(&chart, &TextMeasurer::new(DEFAULT_FONT).unwrap());
+            if let Some(ok) = before.replace(scene.is_ok()) {
+                assert_eq!(ok, scene.is_ok(), "dates and numbers: {scale}");
+                return scene;
+            }
+        }
+        unreachable!()
     };
     let error = build(json!({"rangeMin": 290, "padding": 10})).unwrap_err();
     assert!(error.contains("padding"), "{error}");
     assert!(build(json!({"rangeMin": 270, "padding": 10})).is_ok());
+    // Ends that a `range` replaces do not matter.
+    assert!(build(json!({"range": [0, 300], "rangeMin": 1e9})).is_ok());
     // More than half of the view, but not of the range.
     assert!(build(json!({"range": [0, 1000], "padding": 200})).is_ok());
 }
@@ -497,6 +508,51 @@ fn grids_cover_the_shared_range_if_their_layer_has_no_scale_across() {
     assert_eq!(lengths("shared"), (true, false));
     // The axis of a scale of its own has nothing across.
     assert!(lengths("independent").1);
+}
+
+#[test]
+fn grids_take_the_range_of_the_view_that_shares_their_axis() {
+    let layer = |x: Value, resolve: Value| {
+        json!({"data": data(), "width": 300, "height": 200, "resolve": resolve, "layer": [
+            {"mark": "rule", "encoding": {"y": numbers("v", json!({}))}},
+            {"mark": "circle", "encoding": {"x": x, "y": numbers("v", json!({}))}}
+        ]})
+    };
+    let grid = |spec: &Value| {
+        let lines = draw(spec).lines;
+        let level = lines.iter().filter(|line| line[1] == line[3]);
+        level
+            .map(|line| (line[2] - line[0]).abs())
+            // Without ticks. The first ones are those of the rules.
+            .find(|length| *length > 10.0)
+            .unwrap()
+    };
+    let range = json!({"range": [20, 200]});
+    for mut x in [numbers("n", range.clone()), categories(range)] {
+        let independent = json!({"scale": {"y": "independent"}});
+        let nested = json!({"data": data(), "width": 300, "height": 200,
+            "layer": [layer(x.clone(), independent.clone())]});
+        assert_near(&[grid(&layer(x.clone(), json!({})))], &[180.0]);
+        // The rules have an axis of their own, and no x.
+        assert_near(&[grid(&nested)], &[300.0]);
+        // The range stays without an axis.
+        x["axis"] = Value::Null;
+        assert_near(&[grid(&layer(x, json!({})))], &[180.0]);
+    }
+}
+
+#[test]
+fn a_title_that_is_cut_off_does_not_count_against_a_range() {
+    let mut spec = spec(
+        "circle",
+        numbers("n", json!({"range": [0, 100]})),
+        numbers("v", json!({})),
+    );
+    spec["autosize"] = json!("fit");
+    spec["title"] = json!("A title that is much longer than the image ".repeat(4));
+    let chart = vegalite::parse(&spec.to_string(), true).unwrap();
+    let scene = build_scene_checked(&chart, &TextMeasurer::new(DEFAULT_FONT).unwrap()).unwrap();
+    assert_near(&[scene.width, scene.height], &[310.0, 210.0]);
 }
 
 #[test]
