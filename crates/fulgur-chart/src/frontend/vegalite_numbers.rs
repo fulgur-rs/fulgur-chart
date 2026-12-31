@@ -153,10 +153,26 @@ fn read_view(view: &mut Value, outer: Option<&Around<'_>>, depth: usize) -> Uses
             .or_else(|| main.and_then(|main| around.kind(main)));
         uses.add_channel(channel, definition, kind);
     }
-    // Vega-Lite reads the lengths of bars and areas as numbers before it sorts by them.
-    if matches!(super::read_mark_name(view), Some("bar" | "area")) {
+    // Vega-Lite reads the lengths of stacked bars and areas as numbers before it sorts by them.
+    let is_stacked = around.encoding.is_some_and(|encoding| {
+        !encoding.contains_key("x2")
+            && !encoding.contains_key("y2")
+            && !["x", "y"].iter().any(|channel| {
+                let stack = encoding.get(*channel).and_then(|own| own.get("stack"));
+                matches!(stack, Some(Value::Null | Value::Bool(false)))
+            })
+    });
+    if is_stacked && matches!(super::read_mark_name(view), Some("bar" | "area")) {
+        let is_length = |channel: &str| matches!(channel, "x" | "y");
+        // Lengths are not stacked by their own field.
+        let by: BTreeSet<String> = uses
+            .fields
+            .iter()
+            .filter(|(channel, _)| !is_length(channel))
+            .map(|(_, field)| field.clone())
+            .collect();
         uses.fields
-            .retain(|(channel, _)| !matches!(channel.as_str(), "x" | "y"));
+            .retain(|(channel, field)| !is_length(channel) || by.contains(field));
     }
     for key in ["mark", "facet"] {
         if let Some(value) = view.get(key) {
@@ -370,6 +386,35 @@ mod tests {
             let mut spec = spec(sort);
             read_numbers(&mut spec);
             assert_eq!(spec["layer"][0]["data"]["values"], values);
+        }
+    }
+
+    #[test]
+    fn stacked_lengths_are_numbers_before_they_sort() {
+        for (length, end, value) in [
+            (json!({}), Value::Null, json!(2)),
+            (json!({"aggregate": "sum"}), Value::Null, json!(2)),
+            (json!({"stack": null}), Value::Null, json!("2")),
+            (json!({"stack": false}), Value::Null, json!("2")),
+            (json!({}), json!({"field": "c"}), json!("2")),
+        ] {
+            let mut y = json!({"field": "b", "type": "quantitative"});
+            let more = length.as_object().unwrap().clone();
+            y.as_object_mut().unwrap().extend(more);
+            let mut encoding = json!({
+                "x": {"field": "a", "type": "nominal", "sort": "-y"},
+                "y": y
+            });
+            if !end.is_null() {
+                encoding["y2"] = end;
+            }
+            let mut spec = json!({
+                "data": {"values": [{"a": "p", "b": "2", "c": 1}]},
+                "mark": "bar",
+                "encoding": encoding
+            });
+            read_numbers(&mut spec);
+            assert_eq!(spec["data"]["values"][0]["b"], value, "{spec}");
         }
     }
 
