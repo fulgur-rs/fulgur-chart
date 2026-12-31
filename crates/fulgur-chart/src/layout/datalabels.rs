@@ -1500,11 +1500,15 @@ mod tests {
             stroke(3).is_none() && fill(3).a == 1.0,
             "null outline color"
         );
-        let svg = crate::render::render_chart(&spec);
-        assert!(
-            svg.contains(r##"stroke="#ff0000" stroke-width="3" stroke-linejoin="round" paint-order="stroke""##),
-            "{svg}"
-        );
+        // The SVG writer needs the default font.
+        #[cfg(feature = "default-font")]
+        {
+            let svg = crate::render::render_chart(&spec);
+            assert!(
+                svg.contains(r##"stroke="#ff0000" stroke-width="3" stroke-linejoin="round" paint-order="stroke""##),
+                "{svg}"
+            );
+        }
     }
 
     #[test]
@@ -1547,17 +1551,23 @@ mod tests {
         assert_eq!((a.r, a.g, a.b, a.a, blur), (0x12, 0x34, 0x56, 0.5, 6.0));
         assert_eq!(shadows[1].unwrap().0.r, 255);
         assert!(shadows[2].is_none() && shadows[3].is_none());
-        let svg = crate::render::render_chart(&spec);
-        // Outlined: the shadow copies the outline; else the fill.
-        assert!(
-            svg.contains(r#"<feGaussianBlur stdDeviation="3"/>"#),
-            "{svg}"
-        );
-        assert!(
-            svg.contains(r##"fill="none" stroke="#ff0000" stroke-opacity="0.5" stroke-width="2""##),
-            "{svg}"
-        );
-        assert!(svg.contains(r##"fill="#123456" fill-opacity="0.5" filter="url(#tshadow0)""##));
+        // The SVG writer needs the default font.
+        #[cfg(feature = "default-font")]
+        {
+            let svg = crate::render::render_chart(&spec);
+            // Outlined: the shadow copies the outline; else the fill.
+            assert!(
+                svg.contains(r#"<feGaussianBlur stdDeviation="3"/>"#),
+                "{svg}"
+            );
+            assert!(
+                svg.contains(
+                    r##"fill="none" stroke="#ff0000" stroke-opacity="0.5" stroke-width="2""##
+                ),
+                "{svg}"
+            );
+            assert!(svg.contains(r##"fill="#123456" fill-opacity="0.5" filter="url(#tshadow0)""##));
+        }
     }
 
     #[test]
