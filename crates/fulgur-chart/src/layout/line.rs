@@ -1996,109 +1996,16 @@ fn area_path_between(source: &[(f64, f64)], target: &[(f64, f64)]) -> Option<Str
     Some(d)
 }
 
-#[derive(Clone, Copy)]
-struct TrailVertex {
-    x: f64,
-    y: f64,
-    half_width: f64,
-}
-
-/// Build one closed outline around a variable-width polyline. Consecutive duplicate
-/// coordinates collapse to the widest point; every join is bounded by a 4× miter limit.
+/// The outline of a trail through `segment`, whose widths are those of its source points.
 fn trail_outline_path(segment: &[(f64, f64, usize)], widths: &[f64]) -> Option<String> {
-    let mut vertices = Vec::<TrailVertex>::with_capacity(segment.len());
-    for &(x, y, index) in segment {
-        let width = *widths.get(index)?;
-        if !x.is_finite() || !y.is_finite() || !width.is_finite() || width <= 0.0 {
-            return None;
-        }
-        if let Some(last) = vertices.last_mut()
-            && last.x == x
-            && last.y == y
-        {
-            last.half_width = last.half_width.max(width / 2.0);
-            continue;
-        }
-        vertices.push(TrailVertex {
-            x,
-            y,
-            half_width: width / 2.0,
-        });
-    }
-    if vertices.len() < 2 {
-        return None;
-    }
-
-    let mut normals = Vec::with_capacity(vertices.len() - 1);
-    for edge in vertices.windows(2) {
-        let dx = edge[1].x - edge[0].x;
-        let dy = edge[1].y - edge[0].y;
-        let length = dx.hypot(dy);
-        if !length.is_finite() || length == 0.0 {
-            return None;
-        }
-        normals.push((-dy / length, dx / length));
-    }
-
-    let side_points = |side: f64| {
-        let mut points = Vec::with_capacity(vertices.len() + 2);
-        let first = vertices[0];
-        points.push((
-            first.x + normals[0].0 * first.half_width * side,
-            first.y + normals[0].1 * first.half_width * side,
-        ));
-        for index in 1..vertices.len() - 1 {
-            let point = vertices[index];
-            let previous = normals[index - 1];
-            let next = normals[index];
-            let sum = (previous.0 + next.0, previous.1 + next.1);
-            let sum_length = sum.0.hypot(sum.1);
-            let miter = if sum_length > f64::EPSILON {
-                (sum.0 / sum_length, sum.1 / sum_length)
-            } else {
-                (f64::NAN, f64::NAN)
-            };
-            let denominator = miter.0 * next.0 + miter.1 * next.1;
-            let miter_length = point.half_width / denominator;
-            if denominator.is_finite()
-                && denominator.abs() > 1e-9
-                && miter_length.is_finite()
-                && miter_length.abs() <= point.half_width * 4.0
-            {
-                points.push((
-                    point.x + miter.0 * miter_length * side,
-                    point.y + miter.1 * miter_length * side,
-                ));
-            } else {
-                // A bevel uses both incident edge offsets and cannot extend without bound.
-                points.push((
-                    point.x + previous.0 * point.half_width * side,
-                    point.y + previous.1 * point.half_width * side,
-                ));
-                points.push((
-                    point.x + next.0 * point.half_width * side,
-                    point.y + next.1 * point.half_width * side,
-                ));
-            }
-        }
-        let last = *vertices.last().expect("at least two trail vertices");
-        let normal = *normals.last().expect("at least one trail edge");
-        points.push((
-            last.x + normal.0 * last.half_width * side,
-            last.y + normal.1 * last.half_width * side,
-        ));
-        points
-    };
-
-    let left = side_points(1.0);
-    let right = side_points(-1.0);
-    let mut d = String::new();
-    write!(d, "M {} {} ", fmt_num(left[0].0), fmt_num(left[0].1)).unwrap();
-    for &(x, y) in left.iter().skip(1).chain(right.iter().rev()) {
-        write!(d, "L {} {} ", fmt_num(x), fmt_num(y)).unwrap();
-    }
-    d.push('Z');
-    Some(d)
+    let points = segment
+        .iter()
+        .map(|&(x, y, index)| {
+            let width = *widths.get(index)?;
+            Some(super::vega_trail::TrailPoint { x, y, width })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    super::vega_trail::outline(&points)
 }
 
 pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
@@ -4899,9 +4806,9 @@ mod tests {
         let expected_prefix = format!(
             "M {} {} L {} {} ",
             fmt_num(x0),
-            fmt_num(y + 1.25),
+            fmt_num(y - 1.25),
             fmt_num(x1),
-            fmt_num(y + 2.0),
+            fmt_num(y - 2.0),
         );
         assert!(
             trail.starts_with(&expected_prefix),
@@ -4920,42 +4827,6 @@ mod tests {
             prim,
             Prim::ClippedPath { fill: Some(_), .. } | Prim::Circle { .. }
         )));
-    }
-
-    #[test]
-    fn trail_outline_uses_butt_caps_and_widest_duplicate_width() {
-        let straight = trail_outline_path(&[(0.0, 0.0, 0), (10.0, 0.0, 1)], &[2.0, 2.0])
-            .expect("two distinct points form a trail");
-        assert_eq!(straight, "M 0 1 L 10 1 L 10 -1 L 0 -1 Z");
-
-        let duplicate = trail_outline_path(
-            &[(0.0, 0.0, 0), (0.0, 0.0, 1), (10.0, 0.0, 2)],
-            &[1.0, 4.0, 2.0],
-        )
-        .expect("duplicate coordinates collapse");
-        assert!(
-            duplicate.starts_with("M 0 2 "),
-            "widest duplicate width is retained: {duplicate}"
-        );
-        assert_eq!(duplicate.matches("M ").count(), 1);
-        assert_eq!(duplicate.matches("Z").count(), 1);
-    }
-
-    #[test]
-    fn trail_outline_bevels_acute_turns_without_non_finite_geometry() {
-        let path = trail_outline_path(
-            &[(0.0, 0.0, 0), (10.0, 0.0, 1), (9.1, 0.1, 2)],
-            &[2.0, 2.0, 2.0],
-        )
-        .expect("acute turn still forms a path");
-        assert!(
-            path.matches("L ").count() >= 6,
-            "acute corner uses bevel offsets: {path}"
-        );
-        assert!(
-            !path.contains("NaN") && !path.contains("inf"),
-            "path must stay finite: {path}"
-        );
     }
 
     #[test]

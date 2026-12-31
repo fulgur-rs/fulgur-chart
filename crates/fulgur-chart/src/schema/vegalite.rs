@@ -16,6 +16,7 @@ pub enum VegaLiteSpec {
     Bar(Box<VlBarSpec>),
     TemporalTrail(VlTemporalTrailSpec),
     CategoricalTrail(VlCategoricalTrailSpec),
+    FreeTrail(Box<VlFreeTrailSpec>),
     TemporalLine(VlTemporalLineSpec),
     CategoricalLine(VlCategoricalLineSpec),
     FreeLine(Box<VlFreeLineSpec>),
@@ -7782,11 +7783,11 @@ pub struct VlTemporalTrailEncoding {
     pub x2: Option<VlErrorAxisChannel>,
     pub y: VlMeasure<VlTemporalYChannel, VlTemporalCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlFieldOrValue<VlTemporalColorChannel, VlConstantColor>>,
+    pub color: Option<VlFieldOrValue<VlTrailColorChannel<VlTemporalColorChannel>, VlConstantColor>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub size: Option<VlTrailSizeChannel>,
+    pub size: Option<VlTrailSize>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub fill: Option<VlFieldOrValue<VlTemporalColorChannel, VlConstantColor>>,
+    pub fill: Option<VlFieldOrValue<VlTrailColorChannel<VlTemporalColorChannel>, VlConstantColor>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opacity: Option<VlUnitValueDef>,
     #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
@@ -7847,11 +7848,13 @@ pub struct VlCategoricalTrailEncoding {
     pub x: VlCategoricalXChannel,
     pub y: VlMeasure<VlCategoricalYChannel, VlPositionCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlFieldOrValue<VlCategoricalColorChannel, VlConstantColor>>,
+    pub color:
+        Option<VlFieldOrValue<VlTrailColorChannel<VlCategoricalColorChannel>, VlConstantColor>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub size: Option<VlTrailSizeChannel>,
+    pub size: Option<VlTrailSize>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub fill: Option<VlFieldOrValue<VlCategoricalColorChannel, VlConstantColor>>,
+    pub fill:
+        Option<VlFieldOrValue<VlTrailColorChannel<VlCategoricalColorChannel>, VlConstantColor>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opacity: Option<VlUnitValueDef>,
     #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
@@ -7862,6 +7865,161 @@ pub struct VlCategoricalTrailEncoding {
     /// The order in which the records are connected.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub order: Option<VlPathOrder>,
+}
+
+/// A trail (mark: "trail") on ranks, names or dates: `y` is not a measure.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlFreeTrailSpec {
+    pub mark: MarkTrail,
+    pub data: VlData,
+    /// Data that views read by `data.name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<serde_json::Map<String, serde_json::Value>>,
+    /// Applied to the data before everything else.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transform: Option<Vec<VlTransform>>,
+    pub encoding: VlFreeTrailEncoding,
+    #[serde(rename = "$schema", skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<VlViewSize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<VlViewSize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<VlUnitTitle>,
+    /// Space around everything drawn, 5 px by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<VlPadding>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub autosize: Option<VlAutosize>,
+    /// Accessibility description. Accepted and not drawn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background: Option<String>,
+    /// The rectangle behind the view, over `config.view`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<Box<VlViewBackground>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub config: Option<VlChartConfig>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlFreeTrailEncoding {
+    pub x: VlMeasure<VlPointMeasureChannel, VlPositionCountChannel>,
+    /// The ends of the bins of `x` with `bin: "binned"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x2: Option<VlErrorAxisChannel>,
+    pub y: VlFreeLineYChannel,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<VlFieldOrValue<VlTrailColorChannel<VlTemporalColorChannel>, VlConstantColor>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<VlTrailSize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<VlFieldOrValue<VlTrailColorChannel<VlTemporalColorChannel>, VlConstantColor>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
+    pub fill_opacity: Option<VlUnitValueDef>,
+    /// Splits the data into one mark per value without a color or legend.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<VlDetails>,
+    /// The order in which the records are connected.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order: Option<VlPathOrder>,
+}
+
+/// The color of a trail. The records of one color make one trail, also for numbers.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlTrailColorChannel<C> {
+    Category(C),
+    Number(VlTrailNumericColorChannel),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlTrailNumericColorChannel {
+    pub field: String,
+    #[serde(rename = "type")]
+    pub field_type: VlQuantitativeType,
+    /// Which end of the scale takes the largest number.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_sort",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sort: Option<VlSort>,
+    /// Legend: `null` hides it (see [`VlLegend`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub legend: Option<Option<Box<VlLegend>>>,
+    /// Color scale (see [`VlColorScale`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scale: Option<Option<Box<VlColorScale>>>,
+    /// Legend title: a string, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
+}
+
+/// `encoding.size` of a trail: its width, from 1 to 4 px for the numbers of a field.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlTrailSize {
+    Field(VlTrailSizeChannel),
+    Count(VlTrailSizeCount),
+    Value(VlTrailSizeValueDef),
+}
+
+/// `{"value": <pixels>}`: a constant width.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlTrailSizeValueDef {
+    #[schemars(range(min = 0.0, max = 65536.0))]
+    pub value: f64,
+}
+
+/// The width shows the number of records.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlTrailSizeCount {
+    pub aggregate: VlCountOp,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlQuantitativeType>,
+    /// Size legend: `null` hides it (see [`VlLegend`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub legend: Option<Option<Box<VlLegend>>>,
+    /// From `rangeMin` 1 to `rangeMax` 4 by default. `null` uses the numbers as widths.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scale: Option<Option<VlNumberScale>>,
+    /// Legend title: a string, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
 }
 
 /// Quantitative trail size channel. Unlike point/square size, this maps to path width.
@@ -7875,6 +8033,8 @@ pub struct VlCategoricalTrailEncoding {
 ))]
 pub struct VlTrailSizeChannel {
     pub field: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aggregate: Option<VlAggregate>,
     /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
     #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
     pub time_unit: Option<VlTimeUnit>,
@@ -7887,6 +8047,20 @@ pub struct VlTrailSizeChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub legend: Option<Option<Box<VlLegend>>>,
+    /// From `rangeMin` 1 to `rangeMax` 4 by default. `null` uses the numbers as widths.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scale: Option<Option<VlNumberScale>>,
+    /// Legend title: a string, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]

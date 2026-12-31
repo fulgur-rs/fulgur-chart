@@ -48,6 +48,7 @@ pub mod vega_rect;
 pub(crate) mod vega_rule;
 pub(crate) mod vega_text;
 pub(crate) mod vega_tick;
+mod vega_trail;
 pub(crate) mod vega_view;
 pub mod violin;
 pub mod wordcloud;

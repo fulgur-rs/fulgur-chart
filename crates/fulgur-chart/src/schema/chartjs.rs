@@ -75,6 +75,7 @@ pub struct FinancialSpec {
     /// `options.maintainAspectRatio` is true (the default), the canvas keeps
     /// `options.aspectRatio` inside the container, so it can be smaller.
     /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    /// With `responsive: false` this is the canvas width attribute (default 300).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub width: Option<f64>,
@@ -82,6 +83,7 @@ pub struct FinancialSpec {
     /// `options.maintainAspectRatio` is true (the default), the canvas keeps
     /// `options.aspectRatio` inside the container, so it can be smaller.
     /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    /// With `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub height: Option<f64>,
@@ -193,6 +195,7 @@ pub struct BarSpec {
     /// `options.maintainAspectRatio` is true (the default), the canvas keeps
     /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
     /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    /// With `responsive: false` this is the canvas width attribute (default 300).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub width: Option<f64>,
@@ -200,6 +203,7 @@ pub struct BarSpec {
     /// `options.maintainAspectRatio` is true (the default), the canvas keeps
     /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
     /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    /// With `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub height: Option<f64>,
@@ -503,6 +507,11 @@ pub struct BarOptions {
         skip_serializing_if = "Option::is_none"
     )]
     pub maintain_aspect_ratio: Option<bool>,
+    /// Chart.js `options.responsive` (default true). `false` keeps the canvas at its
+    /// attribute size: the top-level `width` (default 300) and `height` (default
+    /// `width / aspectRatio`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub responsive: Option<bool>,
     /// Chart-wide `parsing` keys for bar / line object data.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parsing: Option<ObjectParsing>,
@@ -722,6 +731,7 @@ pub struct LineSpec {
     /// `options.maintainAspectRatio` is true (the default), the canvas keeps
     /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
     /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    /// With `responsive: false` this is the canvas width attribute (default 300).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub width: Option<f64>,
@@ -729,6 +739,7 @@ pub struct LineSpec {
     /// `options.maintainAspectRatio` is true (the default), the canvas keeps
     /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
     /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    /// With `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub height: Option<f64>,
@@ -1116,6 +1127,11 @@ pub struct LineOptions {
         skip_serializing_if = "Option::is_none"
     )]
     pub maintain_aspect_ratio: Option<bool>,
+    /// Chart.js `options.responsive` (default true). `false` keeps the canvas at its
+    /// attribute size: the top-level `width` (default 300) and `height` (default
+    /// `width / aspectRatio`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub responsive: Option<bool>,
     /// Chart-wide `parsing` keys for bar / line object data.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parsing: Option<ObjectParsing>,
@@ -1196,6 +1212,7 @@ pub struct PieSpec {
     /// `options.maintainAspectRatio` is true (the default), the canvas keeps
     /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
     /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    /// With `responsive: false` this is the canvas width attribute (default 300).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub width: Option<f64>,
@@ -1203,6 +1220,7 @@ pub struct PieSpec {
     /// `options.maintainAspectRatio` is true (the default), the canvas keeps
     /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
     /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    /// With `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub height: Option<f64>,
@@ -1353,6 +1371,11 @@ pub struct PieOptions {
         skip_serializing_if = "Option::is_none"
     )]
     pub maintain_aspect_ratio: Option<bool>,
+    /// Chart.js `options.responsive` (default true). `false` keeps the canvas at its
+    /// attribute size: the top-level `width` (default 300) and `height` (default
+    /// `width / aspectRatio`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub responsive: Option<bool>,
     /// Element defaults for the options a dataset leaves unset (Chart.js `options.elements`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub elements: Option<ElementsOptions>,
@@ -1392,6 +1415,7 @@ pub struct PolarAreaSpec {
     /// `options.maintainAspectRatio` is true (the default), the canvas keeps
     /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
     /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    /// With `responsive: false` this is the canvas width attribute (default 300).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub width: Option<f64>,
@@ -1399,6 +1423,7 @@ pub struct PolarAreaSpec {
     /// `options.maintainAspectRatio` is true (the default), the canvas keeps
     /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
     /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    /// With `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub height: Option<f64>,
@@ -1421,6 +1446,11 @@ pub struct PolarAreaOptions {
         skip_serializing_if = "Option::is_none"
     )]
     pub maintain_aspect_ratio: Option<bool>,
+    /// Chart.js `options.responsive` (default true). `false` keeps the canvas at its
+    /// attribute size: the top-level `width` (default 300) and `height` (default
+    /// `width / aspectRatio`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub responsive: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scales: Option<RadialLinearScales>,
     /// Element defaults for the options a dataset leaves unset (Chart.js `options.elements`).
@@ -1459,6 +1489,7 @@ pub struct ScatterSpec {
     /// `options.maintainAspectRatio` is true (the default), the canvas keeps
     /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
     /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    /// With `responsive: false` this is the canvas width attribute (default 300).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub width: Option<f64>,
@@ -1466,6 +1497,7 @@ pub struct ScatterSpec {
     /// `options.maintainAspectRatio` is true (the default), the canvas keeps
     /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
     /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    /// With `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub height: Option<f64>,
@@ -1556,6 +1588,11 @@ pub struct XYOptions {
         skip_serializing_if = "Option::is_none"
     )]
     pub maintain_aspect_ratio: Option<bool>,
+    /// Chart.js `options.responsive` (default true). `false` keeps the canvas at its
+    /// attribute size: the top-level `width` (default 300) and `height` (default
+    /// `width / aspectRatio`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub responsive: Option<bool>,
     /// Element defaults for the options a dataset leaves unset (Chart.js `options.elements`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub elements: Option<ElementsOptions>,
@@ -1592,6 +1629,7 @@ pub struct BubbleSpec {
     /// `options.maintainAspectRatio` is true (the default), the canvas keeps
     /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
     /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    /// With `responsive: false` this is the canvas width attribute (default 300).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub width: Option<f64>,
@@ -1599,6 +1637,7 @@ pub struct BubbleSpec {
     /// `options.maintainAspectRatio` is true (the default), the canvas keeps
     /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
     /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    /// With `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub height: Option<f64>,
@@ -1836,6 +1875,7 @@ pub struct RadarSpec {
     /// `options.maintainAspectRatio` is true (the default), the canvas keeps
     /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
     /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    /// With `responsive: false` this is the canvas width attribute (default 300).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub width: Option<f64>,
@@ -1843,6 +1883,7 @@ pub struct RadarSpec {
     /// `options.maintainAspectRatio` is true (the default), the canvas keeps
     /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
     /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    /// With `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub height: Option<f64>,
@@ -1923,6 +1964,11 @@ pub struct RadarOptions {
         skip_serializing_if = "Option::is_none"
     )]
     pub maintain_aspect_ratio: Option<bool>,
+    /// Chart.js `options.responsive` (default true). `false` keeps the canvas at its
+    /// attribute size: the top-level `width` (default 300) and `height` (default
+    /// `width / aspectRatio`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub responsive: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scales: Option<RadialLinearScales>,
     /// Element defaults for the options a dataset leaves unset (Chart.js `options.elements`).
@@ -1961,6 +2007,7 @@ pub struct MatrixSpec {
     /// `options.maintainAspectRatio` is true (the default), the canvas keeps
     /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
     /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    /// With `responsive: false` this is the canvas width attribute (default 300).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub width: Option<f64>,
@@ -1968,6 +2015,7 @@ pub struct MatrixSpec {
     /// `options.maintainAspectRatio` is true (the default), the canvas keeps
     /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
     /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    /// With `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub height: Option<f64>,
@@ -2151,6 +2199,11 @@ pub struct MatrixOptions {
         skip_serializing_if = "Option::is_none"
     )]
     pub maintain_aspect_ratio: Option<bool>,
+    /// Chart.js `options.responsive` (default true). `false` keeps the canvas at its
+    /// attribute size: the top-level `width` (default 300) and `height` (default
+    /// `width / aspectRatio`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub responsive: Option<bool>,
     /// Default text color (Chart.js `options.color`): colors the legend of a chart with
     /// scales. The heat map without scales draws no legend.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2196,6 +2249,7 @@ pub struct TreemapSpec {
     /// `options.maintainAspectRatio` is true (the default), the canvas keeps
     /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
     /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    /// With `responsive: false` this is the canvas width attribute (default 300).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub width: Option<f64>,
@@ -2203,6 +2257,7 @@ pub struct TreemapSpec {
     /// `options.maintainAspectRatio` is true (the default), the canvas keeps
     /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
     /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    /// With `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub height: Option<f64>,
@@ -2292,6 +2347,11 @@ pub struct TreemapOptions {
         skip_serializing_if = "Option::is_none"
     )]
     pub maintain_aspect_ratio: Option<bool>,
+    /// Chart.js `options.responsive` (default true). `false` keeps the canvas at its
+    /// attribute size: the top-level `width` (default 300) and `height` (default
+    /// `width / aspectRatio`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub responsive: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Default)]
@@ -2320,6 +2380,7 @@ pub struct ProgressSpec {
     /// `options.maintainAspectRatio` is true (the default), the canvas keeps
     /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
     /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    /// With `responsive: false` this is the canvas width attribute (default 300).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub width: Option<f64>,
@@ -2327,6 +2388,7 @@ pub struct ProgressSpec {
     /// `options.maintainAspectRatio` is true (the default), the canvas keeps
     /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
     /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    /// With `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub height: Option<f64>,
@@ -2369,6 +2431,11 @@ pub struct ProgressOptions {
         skip_serializing_if = "Option::is_none"
     )]
     pub maintain_aspect_ratio: Option<bool>,
+    /// Chart.js `options.responsive` (default true). `false` keeps the canvas at its
+    /// attribute size: the top-level `width` (default 300) and `height` (default
+    /// `width / aspectRatio`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub responsive: Option<bool>,
 }
 
 // ────────────────────────────────────────────────
@@ -2431,6 +2498,11 @@ pub struct ViolinOptions {
         skip_serializing_if = "Option::is_none"
     )]
     pub maintain_aspect_ratio: Option<bool>,
+    /// Chart.js `options.responsive` (default true). `false` keeps the canvas at its
+    /// attribute size: the top-level `width` (default 300) and `height` (default
+    /// `width / aspectRatio`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub responsive: Option<bool>,
 }
 
 // ────────────────────────────────────────────────
@@ -2447,6 +2519,7 @@ pub struct BoxplotSpec {
     /// `options.maintainAspectRatio` is true (the default), the canvas keeps
     /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
     /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    /// With `responsive: false` this is the canvas width attribute (default 300).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub width: Option<f64>,
@@ -2454,6 +2527,7 @@ pub struct BoxplotSpec {
     /// `options.maintainAspectRatio` is true (the default), the canvas keeps
     /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
     /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    /// With `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub height: Option<f64>,
@@ -2504,6 +2578,11 @@ pub struct BoxplotOptions {
         skip_serializing_if = "Option::is_none"
     )]
     pub maintain_aspect_ratio: Option<bool>,
+    /// Chart.js `options.responsive` (default true). `false` keeps the canvas at its
+    /// attribute size: the top-level `width` (default 300) and `height` (default
+    /// `width / aspectRatio`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub responsive: Option<bool>,
 }
 
 // ────────────────────────────────────────────────
@@ -2520,6 +2599,7 @@ pub struct SparklineSpec {
     /// `options.maintainAspectRatio` is true (the default), the canvas keeps
     /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
     /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    /// With `responsive: false` this is the canvas width attribute (default 300).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub width: Option<f64>,
@@ -2527,6 +2607,7 @@ pub struct SparklineSpec {
     /// `options.maintainAspectRatio` is true (the default), the canvas keeps
     /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
     /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    /// With `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub height: Option<f64>,
@@ -2590,6 +2671,11 @@ pub struct SparklineOptions {
         skip_serializing_if = "Option::is_none"
     )]
     pub maintain_aspect_ratio: Option<bool>,
+    /// Chart.js `options.responsive` (default true). `false` keeps the canvas at its
+    /// attribute size: the top-level `width` (default 300) and `height` (default
+    /// `width / aspectRatio`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub responsive: Option<bool>,
 }
 
 // ────────────────────────────────────────────────
@@ -2606,6 +2692,7 @@ pub struct GaugeSpec {
     /// `options.maintainAspectRatio` is true (the default), the canvas keeps
     /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
     /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    /// With `responsive: false` this is the canvas width attribute (default 300).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub width: Option<f64>,
@@ -2613,6 +2700,7 @@ pub struct GaugeSpec {
     /// `options.maintainAspectRatio` is true (the default), the canvas keeps
     /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
     /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    /// With `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub height: Option<f64>,
@@ -2662,6 +2750,11 @@ pub struct GaugeOptions {
         skip_serializing_if = "Option::is_none"
     )]
     pub maintain_aspect_ratio: Option<bool>,
+    /// Chart.js `options.responsive` (default true). `false` keeps the canvas at its
+    /// attribute size: the top-level `width` (default 300) and `height` (default
+    /// `width / aspectRatio`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub responsive: Option<bool>,
 }
 
 /// 針のスタイル。針の形状(長さ・太さ)は QuickChart 実物に合わせた内部定数で固定して
@@ -2698,6 +2791,7 @@ pub struct RadialGaugeSpec {
     /// `options.maintainAspectRatio` is true (the default), the canvas keeps
     /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
     /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    /// With `responsive: false` this is the canvas width attribute (default 300).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub width: Option<f64>,
@@ -2705,6 +2799,7 @@ pub struct RadialGaugeSpec {
     /// `options.maintainAspectRatio` is true (the default), the canvas keeps
     /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
     /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    /// With `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub height: Option<f64>,
@@ -2755,6 +2850,11 @@ pub struct RadialGaugeOptions {
         skip_serializing_if = "Option::is_none"
     )]
     pub maintain_aspect_ratio: Option<bool>,
+    /// Chart.js `options.responsive` (default true). `false` keeps the canvas at its
+    /// attribute size: the top-level `width` (default 300) and `height` (default
+    /// `width / aspectRatio`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub responsive: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2804,6 +2904,7 @@ pub struct OutlabeledPieSpec {
     /// `options.maintainAspectRatio` is true (the default), the canvas keeps
     /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
     /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    /// With `responsive: false` this is the canvas width attribute (default 300).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub width: Option<f64>,
@@ -2811,6 +2912,7 @@ pub struct OutlabeledPieSpec {
     /// `options.maintainAspectRatio` is true (the default), the canvas keeps
     /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
     /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    /// With `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub height: Option<f64>,
@@ -2833,6 +2935,11 @@ pub struct OutlabeledPieOptions {
         skip_serializing_if = "Option::is_none"
     )]
     pub maintain_aspect_ratio: Option<bool>,
+    /// Chart.js `options.responsive` (default true). `false` keeps the canvas at its
+    /// attribute size: the top-level `width` (default 300) and `height` (default
+    /// `width / aspectRatio`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub responsive: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Default)]
@@ -2883,6 +2990,7 @@ pub struct WordCloudSpec {
     /// `options.maintainAspectRatio` is true (the default), the canvas keeps
     /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
     /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    /// With `responsive: false` this is the canvas width attribute (default 300).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub width: Option<f64>,
@@ -2890,6 +2998,7 @@ pub struct WordCloudSpec {
     /// `options.maintainAspectRatio` is true (the default), the canvas keeps
     /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
     /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    /// With `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub height: Option<f64>,
@@ -2973,6 +3082,11 @@ pub struct WordCloudOptions {
         skip_serializing_if = "Option::is_none"
     )]
     pub maintain_aspect_ratio: Option<bool>,
+    /// Chart.js `options.responsive` (default true). `false` keeps the canvas at its
+    /// attribute size: the top-level `width` (default 300) and `height` (default
+    /// `width / aspectRatio`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub responsive: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -3027,6 +3141,7 @@ pub struct SankeySpec {
     /// `options.maintainAspectRatio` is true (the default), the canvas keeps
     /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
     /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    /// With `responsive: false` this is the canvas width attribute (default 300).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub width: Option<f64>,
@@ -3034,6 +3149,7 @@ pub struct SankeySpec {
     /// `options.maintainAspectRatio` is true (the default), the canvas keeps
     /// `options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.
     /// With `maintainAspectRatio: false` the canvas is exactly this size.
+    /// With `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub height: Option<f64>,
@@ -3062,6 +3178,11 @@ pub struct SankeyOptions {
         skip_serializing_if = "Option::is_none"
     )]
     pub maintain_aspect_ratio: Option<bool>,
+    /// Chart.js `options.responsive` (default true). `false` keeps the canvas at its
+    /// attribute size: the top-level `width` (default 300) and `height` (default
+    /// `width / aspectRatio`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub responsive: Option<bool>,
 }
 
 /// sankey が受理する plugins(title/subtitle のみ)。legend は描画されないため契約から外す。

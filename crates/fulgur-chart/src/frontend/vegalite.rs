@@ -82,7 +82,7 @@ pub(super) mod fields;
 #[path = "vegalite_format_config.rs"]
 pub(super) mod format_config;
 #[path = "vegalite_free_path.rs"]
-mod free_path;
+pub(in crate::frontend) mod free_path;
 #[path = "vegalite_grid.rs"]
 mod grid;
 #[path = "vegalite_guides.rs"]
@@ -716,6 +716,20 @@ fn parse_unit_value_without_arc_geometry(
         .filter(|key| key.has_dates());
     if let Some(top) = value.as_object_mut() {
         resolve_drawn_records(top, limits.max_total_data_points, strict, color_time_keys)?;
+        // Some marks accept only what they draw.
+        if !strict && read_mark_name(top) == Some("trail") {
+            ignored::drop_undrawn_channels(top)?;
+        }
+    }
+    // Trails on such a y, or with looks of points, are drawn as points. So are lines, below,
+    // whose channels are not those of points.
+    let mut free_path = match value.as_object().and_then(read_mark_name) {
+        Some("trail") => free_path::take_free_path(value, strict, limits)?,
+        _ => None,
+    };
+    // Its keys have been checked as those of a trail.
+    let strict = strict && free_path.is_none();
+    if let Some(top) = value.as_object_mut() {
         // Looks that differ from record to record (vegalite_channels.rs).
         let context = channels::ScaleContext {
             shapes: scale_overrides.shapes.clone(),
@@ -724,6 +738,7 @@ fn parse_unit_value_without_arc_geometry(
             steps: scale_overrides.steps.unwrap_or((20.0, 20.0)),
             composed: !leaf.is_empty(),
             clamp: color_time_keys.scales.clamp(),
+            sizes_are_widths: free_path.is_some(),
         };
         records = channels::take_channels(top, strict, &context)?;
         // The aggregates have read them by now, and some marks accept only what they draw.
@@ -732,7 +747,9 @@ fn parse_unit_value_without_arc_geometry(
         }
     }
     // Lines on a y that is not a measure are drawn as points (vegalite_free_path.rs).
-    let mut free_path = free_path::take_free_path(value, strict, limits)?;
+    if free_path.is_none() {
+        free_path = free_path::take_free_path(value, strict, limits)?;
+    }
     // Its keys have been checked as those of a line.
     let strict = strict && free_path.is_none();
     // Discrete / temporal positions on point marks (vegalite_point_scale.rs).
@@ -751,7 +768,7 @@ fn parse_unit_value_without_arc_geometry(
     )?;
     records.place(&mut spec)?;
     if let Some(path) = &mut free_path {
-        path.apply(&mut spec)?;
+        path.apply(&mut spec, &records)?;
     }
     point_axes.apply(&mut spec);
     axis_defaults::apply_axis_defaults(&mut spec);
@@ -868,7 +885,7 @@ fn parse_unit_after_aggregate(
         .and_then(Value::as_object)
         .ok_or_else(|| "encoding がありません".to_string())?;
     if matches!(kind, ChartKind::Line { .. } | ChartKind::Trail) {
-        validate_line_channel_types(encoding, false)?;
+        validate_line_channel_types(encoding, LineTypes::default())?;
     }
     if matches!(kind, ChartKind::Trail) {
         validate_trail_options(top, encoding)?;
@@ -2612,17 +2629,19 @@ fn channel_field(encoding: &Map<String, Value>, channel: &str) -> Option<String>
         .map(str::to_owned)
 }
 
+fn validate_trail_mark(top: &Map<String, Value>) -> Result<(), String> {
+    let mark = top.get("mark").and_then(Value::as_object);
+    match mark.and_then(|mark| mark.keys().find(|key| *key != "type")) {
+        Some(key) => Err(format!("mark.{key} is not supported for trail charts")),
+        None => Ok(()),
+    }
+}
+
 fn validate_trail_options(
     top: &Map<String, Value>,
     encoding: &Map<String, Value>,
 ) -> Result<(), String> {
-    if let Some(mark) = top.get("mark").and_then(Value::as_object) {
-        for key in mark.keys() {
-            if key != "type" {
-                return Err(format!("mark.{key} is not supported for trail charts"));
-            }
-        }
-    }
+    validate_trail_mark(top)?;
     if encoding
         .get("y")
         .and_then(Value::as_object)
@@ -3610,7 +3629,7 @@ fn build_categorical(
             }
         } else {
             for series in &mut series {
-                series.trail_widths = Some(Box::new(vec![1.0; series.values.len()]));
+                series.trail_widths = Some(Box::new(vec![TRAIL_WIDTH_PX; series.values.len()]));
             }
         }
     }
@@ -3663,6 +3682,8 @@ fn preflight_trail_shape(
 
 const TRAIL_WIDTH_MIN_PX: f64 = 1.0;
 const TRAIL_WIDTH_MAX_PX: f64 = 4.0;
+/// The width of a trail without a size.
+const TRAIL_WIDTH_PX: f64 = 2.0;
 
 /// Map an aggregated quantitative size to the shared trail-width scale.
 fn trail_width(value: f64, domain_min: f64, domain_max: f64) -> f64 {
@@ -3995,7 +4016,7 @@ fn build_temporal_line_with_overrides(
             }
         } else {
             for series in &mut series {
-                series.trail_widths = Some(Box::new(vec![1.0; series.values.len()]));
+                series.trail_widths = Some(Box::new(vec![TRAIL_WIDTH_PX; series.values.len()]));
             }
         }
     }
@@ -4578,9 +4599,13 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
                     &["field", "type"]
                 };
                 // encoding.<channel>.sort は離散スケールの並び順(vegalite_sort.rs)。
-                // The temporal x of an area / trail is continuous, so only its color sorts.
+                // The temporal x of an area / trail is continuous, so only its color sorts,
+                // and the names on the y of a trail.
                 let mut channel_allowed = channel_allowed.to_vec();
-                if (*channel == "color" || !(temporal_area || temporal_trail))
+                let is_discrete = !(temporal_area || temporal_trail)
+                    || *channel == "color"
+                    || *channel == "y" && free_path::is_free(encoding);
+                if is_discrete
                     && matches!(
                         *channel,
                         "x" | "y" | "color" | "xOffset" | "yOffset" | "theta"
@@ -4743,7 +4768,11 @@ fn check_geoshape_keys(top: &Map<String, Value>) -> Result<(), String> {
 /// line 専用のキーと値だけをここで型検査する。
 fn check_line_keys(top: &Map<String, Value>, encoding: &Map<String, Value>) -> Result<(), String> {
     let is_free = free_path::is_free(encoding);
-    validate_line_channel_types(encoding, is_free)?;
+    let types = LineTypes {
+        free_y: is_free,
+        numeric_color: false,
+    };
+    validate_line_channel_types(encoding, types)?;
     let temporal_line = path::PathScale::of(encoding).is_some();
     let line_shape_known = encoding.get("x").and_then(Value::as_object).is_some();
 
@@ -4874,17 +4903,33 @@ fn check_line_keys(top: &Map<String, Value>, encoding: &Map<String, Value>) -> R
     Ok(())
 }
 
-/// `is_free`: the parser of `vegalite_free_path.rs` reads the encoding.
-fn validate_line_channel_types(encoding: &Map<String, Value>, is_free: bool) -> Result<(), String> {
-    let y: &[&str] = if is_free {
+/// What the channels of a line may hold besides the usual types, if the parser of
+/// `vegalite_free_path.rs` reads them.
+#[derive(Clone, Copy, Default)]
+struct LineTypes {
+    /// The y is not a measure.
+    free_y: bool,
+    numeric_color: bool,
+}
+
+fn validate_line_channel_types(
+    encoding: &Map<String, Value>,
+    types: LineTypes,
+) -> Result<(), String> {
+    let y: &[&str] = if types.free_y {
         &["nominal", "ordinal", "temporal"]
     } else {
         &["quantitative"]
     };
+    let color: &[&str] = if types.numeric_color {
+        &["nominal", "ordinal", "quantitative"]
+    } else {
+        &["nominal", "ordinal"]
+    };
     for (channel_name, supported) in [
         ("x", &["temporal", "quantitative", "nominal", "ordinal"][..]),
         ("y", y),
-        ("color", &["nominal", "ordinal"][..]),
+        ("color", color),
     ] {
         let Some(field_type) = encoding
             .get(channel_name)

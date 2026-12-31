@@ -1355,7 +1355,8 @@ fn render_prim(
                 0.0,
                 distance((*x1, *y1), (*x2, *y2)),
             );
-            pixmap.stroke_path(
+            stroke_drawn(
+                pixmap,
                 &path,
                 &solid_paint(*stroke),
                 &stroke_style,
@@ -1381,7 +1382,8 @@ fn render_prim(
                 }
             }
             let Some(path) = b.finish() else { return };
-            pixmap.stroke_path(
+            stroke_drawn(
+                pixmap,
                 &path,
                 &solid_paint(*stroke),
                 &make_styled_stroke(*stroke_width, cap_join),
@@ -1415,7 +1417,8 @@ fn render_prim(
                 .sum();
             let mut stroke_style = make_styled_stroke(*stroke_width, cap_join);
             apply_stroke_dash(&mut stroke_style, dash, *dash_offset, path_length);
-            pixmap.stroke_path(
+            stroke_drawn(
+                pixmap,
                 &path,
                 &solid_paint(*stroke),
                 &stroke_style,
@@ -1443,7 +1446,8 @@ fn render_prim(
                 );
             }
             if let Some(stroke_color) = stroke {
-                pixmap.stroke_path(
+                stroke_drawn(
+                    pixmap,
                     &path,
                     &solid_paint(*stroke_color),
                     &make_styled_stroke(*stroke_width, cap_join),
@@ -1510,7 +1514,8 @@ fn render_prim(
                 );
             }
             if let Some(stroke_color) = stroke {
-                pixmap.stroke_path(
+                stroke_drawn(
+                    pixmap,
                     &path,
                     &solid_paint(*stroke_color),
                     &make_styled_stroke(*stroke_width, cap_join),
@@ -1537,7 +1542,8 @@ fn render_prim(
                 *dash_offset,
                 path_length_upper_bound(&path),
             );
-            pixmap.stroke_path(
+            stroke_drawn(
+                pixmap,
                 &path,
                 &solid_paint(*stroke),
                 &stroke_style,
@@ -1687,7 +1693,8 @@ fn render_prim(
                 inherited_clip,
             );
             if *stroke_width > 0.0 {
-                pixmap.stroke_path(
+                stroke_drawn(
+                    pixmap,
                     &path,
                     &solid_paint(*stroke),
                     &make_styled_stroke(*stroke_width, cap_join),
@@ -1754,7 +1761,8 @@ fn render_prim(
                 Some(mask),
             );
             if *stroke_width > 0.0 {
-                pixmap.stroke_path(
+                stroke_drawn(
+                    pixmap,
                     &path,
                     &solid_paint(*stroke),
                     &make_styled_stroke(*stroke_width, cap_join),
@@ -2617,6 +2625,21 @@ fn solid_paint(color: Color) -> Paint<'static> {
     let mut paint = Paint::default();
     paint.set_color(to_skia_color(&color));
     paint
+}
+
+/// Strokes `path` unless its width is zero or less: tiny-skia draws a hairline for width 0,
+/// whereas SVG `stroke-width="0"` (and Chart.js's falsy `borderWidth`) draws nothing.
+fn stroke_drawn(
+    pixmap: &mut Pixmap,
+    path: &tiny_skia::Path,
+    paint: &Paint<'_>,
+    stroke: &Stroke,
+    transform: Transform,
+    mask: Option<&Mask>,
+) {
+    if stroke.width > 0.0 {
+        pixmap.stroke_path(path, paint, stroke, transform, mask);
+    }
 }
 
 fn make_stroke(width: f64) -> Stroke {

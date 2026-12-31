@@ -314,7 +314,7 @@ fn check_path(
     let says = |key: &str| encoding.object("x").and_then(|x| x.get(key));
     let y_type = encoding.object("y").and_then(|y| y.get("type"));
     // `vegalite_free_path.rs` draws these in any direction.
-    let is_free = mark == "line"
+    let is_free = matches!(mark, "line" | "trail")
         && matches!(
             y_type.and_then(Value::as_str),
             Some("nominal" | "ordinal" | "temporal")

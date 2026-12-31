@@ -314,13 +314,13 @@ pub(in crate::frontend) fn take_mark_style(value: &mut Value) -> Result<MarkStyl
             .and_then(|encoding| encoding.get(channel))
             .is_some_and(|value| !value.is_null())
     };
-    let ranged = !matches!(name, "point" | "circle" | "square")
+    // The range of a binned channel is an `x2` too, which these marks have no use for.
+    let ranged = !matches!(name, "point" | "circle" | "square" | "line" | "trail")
         && (given("x2") || given("y2") || super::time_bars::date_channel(top).is_some());
-    // The ranged forms of the other marks read `clip` themselves. The range of a binned
-    // channel is an `x2` too, which paths have no use for.
+    // The ranged forms of the other marks read `clip` themselves.
     let reads_clip = match name {
         "area" => given("y2"),
-        _ => !matches!(name, "line" | "trail" | "tick" | "text" | "image"),
+        _ => !matches!(name, "tick" | "text" | "image"),
     };
     if ranged && reads_clip {
         return Ok(style);
