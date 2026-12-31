@@ -246,6 +246,13 @@ fn an_invisible_stack_keeps_the_alpha_of_its_color() {
         assert_eq!(half.as_deref(), Some("0.5"), "{opacity}");
         let value = json!({"color": {"value": "rgba(255, 0, 0, 0.5)"}});
         assert_eq!(alpha(mark("blue"), value).as_deref(), Some("0.5"));
+        for datum in [
+            json!({"datum": "z", "legend": null, "scale": {"range": ["rgba(255, 0, 0, 0.5)"]}}),
+            json!({"datum": "rgba(255, 0, 0, 0.5)", "legend": null, "scale": null}),
+        ] {
+            let scaled = alpha(mark("blue"), json!({"color": datum}));
+            assert_eq!(scaled.as_deref(), Some("0.5"), "{opacity} {datum}");
+        }
         assert_eq!(alpha(mark("blue"), json!({})), None);
     }
 }

@@ -76,8 +76,9 @@ pub(super) struct BarLook {
     is_hollow: bool,
     /// What the color channel reads.
     color_source: ColorSource,
-    /// The alpha of the constant that paints the bars, before any opacity.
-    color_alpha: f32,
+    /// The alpha of the color that paints the bars, before any opacity. `None` with a
+    /// constant that goes through the scale.
+    color_alpha: Option<f32>,
     width: Option<VegaBarSize>,
     height: Option<VegaBarSize>,
     bin_spacing: Option<f64>,
@@ -294,12 +295,11 @@ pub(super) fn take_bar_look(top: &mut Map<String, Value>) -> Result<Option<BarLo
     } else {
         ColorSource::Constant
     };
-    let own_color = match (of_color("value"), of_color("field")) {
-        (None, None) => top.get("mark").and_then(|mark| mark.get("color")),
-        (value, _) => value,
-    };
-    let own_color = own_color.and_then(Value::as_str).and_then(parse_color);
-    look.color_alpha = own_color.map_or(1.0, |color| color.a);
+    if of_color("field").is_none() {
+        let own = of_color("value").or_else(|| top.get("mark")?.get("color"));
+        let own = own.and_then(Value::as_str).and_then(parse_color);
+        look.color_alpha = Some(own.map_or(1.0, |color| color.a));
+    }
     let mut mark = match top.get_mut("mark") {
         Some(Value::Object(mark)) => std::mem::take(mark),
         Some(Value::String(name)) if own_colors || !encoded.is_empty() => {
@@ -556,12 +556,14 @@ impl BarLook {
         Ok(())
     }
 
-    /// Give the parsed bars their look. `parsed_as` has the place of each series in `records`.
+    /// Give the parsed bars their look. `parsed_as` has the place of each series in `records`,
+    /// and `scale_alpha` is that of the first color of the scale.
     pub(super) fn apply(
         &self,
         spec: &mut ChartSpec,
         records: &RecordStyles,
         parsed_as: &[usize],
+        scale_alpha: f32,
     ) -> Result<(), String> {
         // Set where Vega-Lite stacks the bars of a position.
         let stacks = [&spec.x_axis, &spec.y_axis]
@@ -587,7 +589,7 @@ impl BarLook {
         if self.is_hollow && self.stroke.is_none() {
             look.outline = look
                 .stroke_width
-                .and_then(|_| self.common_color(spec, records, parsed_as));
+                .and_then(|_| self.common_color(spec, records, parsed_as, scale_alpha));
         }
         match &mut spec.kind {
             ChartKind::Bar { horizontal, .. } => {
@@ -777,6 +779,7 @@ impl BarLook {
         spec: &ChartSpec,
         records: &RecordStyles,
         parsed_as: &[usize],
+        scale_alpha: f32,
     ) -> Option<Color> {
         if self.color_source == ColorSource::Field {
             return None;
@@ -794,7 +797,7 @@ impl BarLook {
         let whole = if opacity > 0.0 {
             color.a / opacity
         } else {
-            self.color_alpha
+            self.color_alpha.unwrap_or(scale_alpha)
         };
         Some(Color {
             a: whole * self.stroke_opacity as f32,

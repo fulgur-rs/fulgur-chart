@@ -572,9 +572,13 @@ pub(in crate::frontend) fn apply_mark_style(
         })
         .collect();
     let places = parsed_as.clone();
+    let scale_alpha = spec
+        .series
+        .first()
+        .map_or(1.0, |series| series.fill_at(0).a);
     apply_paint(spec, &style, records, parsed_as)?;
     match &style.bar {
-        Some(bar) => bar.apply(spec, records, &places),
+        Some(bar) => bar.apply(spec, records, &places, scale_alpha),
         None => Ok(()),
     }
 }
