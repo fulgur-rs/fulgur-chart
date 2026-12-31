@@ -8943,7 +8943,7 @@ pub enum VlViewStrokeJoin {
     Bevel,
 }
 
-/// `config.scale`: the defaults of position scales, which `encoding.<x|y>.scale` overrides.
+/// `config.scale`: the defaults of scales, which `encoding.<channel>.scale` overrides.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct VlScaleConfig {
@@ -8995,6 +8995,46 @@ pub struct VlScaleConfig {
     /// Whether scales include zero by default. Bars and areas always do.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub zero: Option<bool>,
+    /// The opacity of the smallest value, 0.3 by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub min_opacity: Option<f64>,
+    /// The opacity of the largest value, 0.8 by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub max_opacity: Option<f64>,
+    /// The area of the smallest point, 4 by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1000000.0))]
+    pub min_size: Option<f64>,
+    /// The area of the largest point, which otherwise depends on the steps of the view.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1000000.0))]
+    pub max_size: Option<f64>,
+    /// The width of the thinnest stroke or trail, 1 by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1000000.0))]
+    pub min_stroke_width: Option<f64>,
+    /// The width of the widest stroke or trail, 4 by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1000000.0))]
+    pub max_stroke_width: Option<f64>,
+    /// The size of the smallest bar or tick, 2 by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1000000.0))]
+    pub min_band_size: Option<f64>,
+    /// The size of the largest bar or tick.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1000000.0))]
+    pub max_band_size: Option<f64>,
+    /// The size of the smallest text, 8 by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1000000.0))]
+    pub min_font_size: Option<f64>,
+    /// The size of the largest text, 40 by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1000000.0))]
+    pub max_font_size: Option<f64>,
 }
 
 /// `config.axis` and the like: the defaults of position axes, which `encoding.<x|y>.axis`

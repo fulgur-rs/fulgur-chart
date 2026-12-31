@@ -2151,7 +2151,7 @@ fn parse_resolved_node(
                 .map_err(|error| prefix_path(&unit.path, error))?;
             // Constant dashes: fields are rejected by now.
             let (line_stroke, _) =
-                super::vegalite::stroke_dash::take_line_stroke(&mut effective, strict)
+                super::vegalite::stroke_dash::take_line_stroke(&mut effective, strict, [None; 2])
                     .map_err(|error| prefix_path(&unit.path, error))?;
             let order = super::vegalite::stack_order::take_stack_order(
                 &mut effective,
@@ -4296,7 +4296,7 @@ fn expand_node(
                 .and_then(|checked| checked.remove("data"));
             super::vegalite::mark::take_mark_style(&mut checked)
                 .map_err(|error| prefix_path(path, error))?;
-            super::vegalite::stroke_dash::take_line_stroke(&mut checked, true)
+            super::vegalite::stroke_dash::take_line_stroke(&mut checked, true, [None; 2])
                 .map_err(|error| prefix_path(path, error))?;
             if let (Some(data), Some(checked)) = (data, checked.as_object_mut()) {
                 checked.insert("data".into(), data);
