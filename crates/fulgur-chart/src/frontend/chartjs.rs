@@ -6044,9 +6044,17 @@ fn parse_chart(
                 } else {
                     None
                 };
-                // Only line charts draw past the axis range so far; elsewhere values stay
-                // clamped to the axis edge.
-                if matches!(kind, ChartKind::Line { .. }) && series_types[i] == SeriesType::Line {
+                // Only the lines of vertical line and mixed charts draw past the axis range
+                // so far; elsewhere values stay clamped to the axis edge.
+                if matches!(
+                    kind,
+                    ChartKind::Line { .. }
+                        | ChartKind::Mixed {
+                            horizontal: false,
+                            ..
+                        }
+                ) && series_types[i] == SeriesType::Line
+                {
                     if let Some(style) = line_style.as_mut() {
                         let axis = value_scales.dataset_axes.get(i).copied().unwrap_or(0);
                         style.clip = Some(resolve_dataset_clip(
@@ -6059,7 +6067,7 @@ fn parse_chart(
                     }
                 } else if strict && ds.clip.is_some() {
                     return Err(format!(
-                        "data.datasets[{i}].clip is only supported for line datasets on a vertical line chart"
+                        "data.datasets[{i}].clip is only supported for line datasets on a vertical line or mixed chart"
                     ));
                 }
                 if let (Some(objects), Some(style)) = (&objects, line_style.as_mut()) {

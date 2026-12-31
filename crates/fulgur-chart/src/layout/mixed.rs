@@ -77,6 +77,8 @@ pub(crate) fn build_checked_with_limits(
 
     let span_gap_cache = super::line::new_span_gap_cache(spec);
     let mut label_targets = Vec::new();
+    let values_escape = std::cell::RefCell::new(std::collections::HashMap::new());
+    let base_frame = &frame;
     for (series_index, ser) in spec.series.iter().enumerate().rev() {
         // Each dataset maps through its own value axis.
         let frame = frame.for_value_axis(ser.value_axis);
@@ -109,6 +111,10 @@ pub(crate) fn build_checked_with_limits(
                     transposed: false,
                     fill_boundaries: None,
                     stack_bottom: None,
+                    clip: Some(ClipContext {
+                        base_frame,
+                        values_escape: &values_escape,
+                    }),
                 },
                 series_index,
                 ser,
@@ -294,6 +300,7 @@ fn build_horizontal(
                 .clamp(layout.plot_left, layout.plot_right),
         )),
         stack_bottom: Some(layout.value_axis_bottom),
+        clip: None,
     };
     let span_gap_cache = super::line::new_span_gap_cache(spec);
     let mut label_targets = super::bar::horizontal_label_targets(spec, &layout.bars);
@@ -891,6 +898,16 @@ struct LineGeometry<'a> {
     /// The value scale box's `bottom`, unclamped: the frame-x where Chart.js
     /// `_buildStackLine` puts its boundary line on a horizontal chart.
     stack_bottom: Option<f64>,
+    /// What a dataset with a Chart.js `clip` needs to cut itself at its clip rectangle:
+    /// the chart's frame and, per value axis, whether some value lies past its bounds.
+    /// `None` (a horizontal chart) keeps values clamped to the axis edge.
+    clip: Option<ClipContext<'a>>,
+}
+
+/// See [`LineGeometry::clip`].
+struct ClipContext<'a> {
+    base_frame: &'a common::Frame,
+    values_escape: &'a std::cell::RefCell<std::collections::HashMap<usize, bool>>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -925,13 +942,24 @@ fn draw_line_dataset(
         }
     };
     let first_item = items.len();
+    // A dataset with a Chart.js clip keeps values past the axis range and is cut at its
+    // clip rectangle (`apply_dataset_clip`), like on a line chart.
+    let clip_context = geometry
+        .clip
+        .as_ref()
+        .filter(|_| super::line::series_clip(ser).is_some());
     // 有効点列: (x, y, 元カテゴリインデックス)。欠損・非有限値を除外。
     // 元インデックスは gap 検出とラベル lookup に使う。
     let valid: Vec<(f64, f64, usize)> = (0..spec.categories.len())
         .filter_map(|i| {
             let v = drawn_value(i)?;
             let x = (geometry.index_position)(i);
-            Some((x, frame.ys.map(common::clip_axis_value(v, &frame.ticks)), i))
+            let y = if clip_context.is_some() {
+                super::line::plotted_pixel(ser, v, &frame.ticks, &frame.ys)
+            } else {
+                frame.ys.map(common::clip_axis_value(v, &frame.ticks))
+            };
+            Some((x, y, i))
         })
         .collect();
 
@@ -1148,19 +1176,30 @@ fn draw_line_dataset(
     } else {
         (&spec.x_axis, spec.value_axis(ser.value_axis))
     };
-    let clip = common::chartjs_default_clip_rect(
-        (
-            frame.plot_left,
-            frame.plot_top,
-            frame.plot_right,
-            frame.plot_bottom,
-        ),
-        index_axis,
-        value_axis,
-        geometry.transposed,
-        common::chartjs_line_overflow(ser, ser.values.len()),
-    );
-    common::wrap_line_cap_join_clipped(items, line_start, line_style.map(|style| &**style), clip);
+    if clip_context.is_some() {
+        // `apply_dataset_clip` cuts the whole dataset, caps included.
+        common::wrap_line_cap_join(items, line_start, line_style.map(|style| &**style));
+    } else {
+        let clip = common::chartjs_default_clip_rect(
+            (
+                frame.plot_left,
+                frame.plot_top,
+                frame.plot_right,
+                frame.plot_bottom,
+            ),
+            index_axis,
+            value_axis,
+            geometry.transposed,
+            common::chartjs_line_overflow(ser, ser.values.len()),
+        );
+        common::wrap_line_cap_join_clipped(
+            items,
+            line_start,
+            line_style.map(|style| &**style),
+            clip,
+        );
+    }
+    let point_start = items.len();
 
     if geometry.transposed {
         for prim in &mut items[first_item..] {
@@ -1181,7 +1220,18 @@ fn draw_line_dataset(
                 (true, None) if !show_line || seg.len() < 2 => MARKER_R,
                 (true, None) => continue,
             };
-            if !drawn_value(cat)
+            if clip_context.is_some() {
+                // Chart.js `PointElement.draw`: a point whose hover-sized marker misses the
+                // chart area is skipped, whatever the dataset clip.
+                let margin = common::chartjs_point_size(ser, cat) / 2.0;
+                if !(cx > frame.plot_left - margin
+                    && cx < frame.plot_right + margin
+                    && cy > frame.plot_top - margin
+                    && cy < frame.plot_bottom + margin)
+                {
+                    continue;
+                }
+            } else if !drawn_value(cat)
                 .is_some_and(|value| common::axis_value_in_bounds(value, &frame.ticks))
             {
                 continue;
@@ -1199,6 +1249,34 @@ fn draw_line_dataset(
                 ser.marker_rotation_at(cat),
             );
         }
+    }
+
+    if let Some(context) = clip_context {
+        let fill_may_escape = line_start > first_item
+            && super::line::fill_may_escape(
+                spec,
+                context.base_frame,
+                frame,
+                ser,
+                offsets.is_some() && spec.series_value_stacked(ser),
+                &mut context.values_escape.borrow_mut(),
+            );
+        super::line::apply_dataset_clip(
+            items,
+            super::line::DatasetDrawRange {
+                fill_start: first_item,
+                line_start,
+                point_start,
+                separate_points: false,
+            },
+            ser,
+            frame,
+            // The points drawn, after decimation.
+            &segments.iter().flatten().copied().collect::<Vec<_>>(),
+            show_line,
+            fill_may_escape,
+            false,
+        );
     }
 
     // chartjs-plugin-datalabels labels sit on the point marker (`point` positioner).
@@ -2787,6 +2865,10 @@ mod tests {
 
         let scene = build(&spec, &measurer);
 
+        // Bars stay clamped; the line runs past the bounds and is cut at the chart area
+        // like Chart.js's dataset clip, which leaves no marker for the far-out points.
+        let mut markers = 0;
+        let mut clipped_lines = 0;
         for item in &scene.items {
             match item {
                 Prim::Rect { y, h, .. } => {
@@ -2796,23 +2878,33 @@ mod tests {
                         "bar bottom escaped plot: y={y}, h={h}"
                     );
                 }
-                Prim::Polyline { points, .. } => assert!(
-                    points
-                        .iter()
-                        .all(|(_, y)| *y >= frame.plot_top - 1e-9
-                            && *y <= frame.plot_bottom + 1e-9),
-                    "line escaped plot: {points:?}"
-                ),
+                Prim::Polyline { points, .. } => panic!("unclipped line: {points:?}"),
+                Prim::Group {
+                    clip: Some(clip),
+                    children,
+                    ..
+                } => {
+                    assert!((clip.y - frame.plot_top).abs() < 1e-9);
+                    assert!((clip.y + clip.h - frame.plot_bottom).abs() < 1e-9);
+                    for child in children {
+                        match child {
+                            Prim::Polyline { points, .. } => {
+                                clipped_lines += 1;
+                                assert!(points.iter().any(|(_, y)| *y < frame.plot_top));
+                                assert!(points.iter().any(|(_, y)| *y > frame.plot_bottom));
+                            }
+                            Prim::Circle { .. } => markers += 1,
+                            _ => {}
+                        }
+                    }
+                }
+                Prim::Circle { .. } => markers += 1,
                 _ => {}
             }
         }
+        assert_eq!(clipped_lines, 1);
         assert_eq!(
-            scene
-                .items
-                .iter()
-                .filter(|item| matches!(item, Prim::Circle { .. }))
-                .count(),
-            1,
+            markers, 1,
             "only the in-range line value should have a marker"
         );
     }
