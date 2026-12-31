@@ -615,8 +615,8 @@ fn strict_mode_rejects_what_is_not_drawn() {
             "sides",
         ),
         (
-            r#"{"annotations":[{"type":"line","arrowHeads":{}}]}"#,
-            "arrowHeads",
+            r#"{"annotations":[{"type":"line","shadowBlur":4}]}"#,
+            "shadowBlur",
         ),
         (r#"{"annotations":[{"type":"box","xMin":"zz"}]}"#, "zz"),
         (
@@ -994,4 +994,127 @@ fn scatter_and_bubble_charts_place_annotations_on_their_linear_scales() {
 "options":{"plugins":{"annotation":{"annotations":[{"type":"point","xValue":1,"yValue":2}]}}}}"#;
     let scene = render(bubble);
     assert!(!layers(&scene).is_empty());
+}
+
+fn styled_paths(layer: &Layer) -> Vec<&str> {
+    layer
+        .children
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::StyledPath { d, .. } => Some(d.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn line_arrow_heads_follow_the_plugin() {
+    // A 2px line across the area at y = 2 with an end head (length 12, width 6): the line
+    // stops `getLineAdjust` = 12 · 1 / 6 = 2px short of the tip, and the head's sides reach
+    // 12px back from the tip, 6px out.
+    let json = bar_with(
+        r#"{"annotations":[{"type":"line","scaleID":"y","value":2,"arrowHeads":{"end":{"display":true}}}]}"#,
+        "",
+    );
+    let scene = render(&json);
+    let layer = &layers(&scene)[0];
+    let a = layer.area;
+    let y = a.y(0.5);
+    let paths = styled_paths(layer);
+    assert_eq!(paths.len(), 2, "{:?}", layer.children);
+    let line = numbers(paths[0]);
+    assert_close(line[0], a.left, 0.01);
+    assert_close(line[2], a.right() - 2.0, 0.01);
+    assert_close(line[1], y, 0.01);
+    let head = numbers(paths[1]);
+    let expected = [
+        a.right() - 14.0,
+        y - 6.0,
+        a.right() - 2.0,
+        y,
+        a.right() - 14.0,
+        y + 6.0,
+    ];
+    for (actual, expected) in head.iter().zip(expected) {
+        assert_close(*actual, expected, 0.01);
+    }
+
+    // A filled head is closed and filled with its background, else the border color.
+    let json = bar_with(
+        r#"{"annotations":[{"type":"line","scaleID":"y","value":2,"borderColor":"red","arrowHeads":{"display":true,"fill":true,"start":{"backgroundColor":"blue"}}}]}"#,
+        "",
+    );
+    let scene = render(&json);
+    let fills: Vec<_> = layers(&scene)[0]
+        .children
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::Path { d, fill, .. } => Some((d.ends_with(" Z"), *fill)),
+            _ => None,
+        })
+        .collect();
+    let rgb = |r, g, b| Some(fulgur_chart::ir::Color { r, g, b, a: 1.0 });
+    assert_eq!(fills, vec![(true, rgb(0, 0, 255)), (true, rgb(255, 0, 0))]);
+}
+
+#[test]
+fn a_curved_line_bends_through_its_control_point() {
+    // The default control point is half the line's length above its centre; the
+    // quadratic curve is written as the equivalent cubic.
+    let json = bar_with(
+        r#"{"annotations":[{"type":"line","scaleID":"y","value":2,"curve":true}]}"#,
+        "",
+    );
+    let scene = render(&json);
+    let layer = &layers(&scene)[0];
+    let a = layer.area;
+    let y = a.y(0.5);
+    let paths = styled_paths(layer);
+    assert_eq!(paths.len(), 1, "{:?}", layer.children);
+    assert!(paths[0].contains(" C "), "{}", paths[0]);
+    let values = numbers(paths[0]);
+    let cp = ((a.left + a.right()) / 2.0, y - a.width / 2.0);
+    let expected = [
+        a.left,
+        y,
+        a.left + 2.0 / 3.0 * (cp.0 - a.left),
+        y + 2.0 / 3.0 * (cp.1 - y),
+        a.right() + 2.0 / 3.0 * (cp.0 - a.right()),
+        y + 2.0 / 3.0 * (cp.1 - y),
+        a.right(),
+        y,
+    ];
+    for (actual, expected) in values.iter().zip(expected) {
+        assert_close(*actual, expected, 0.01);
+    }
+}
+
+#[test]
+fn strict_mode_checks_arrow_heads_and_control_points() {
+    let ok = bar_with(
+        r#"{"annotations":[{"type":"line","scaleID":"y","value":2,"curve":true,"controlPoint":{"x":10,"y":"-20%"},"arrowHeads":{"length":8,"start":{"display":true,"fill":true,"borderDash":[2,2]}}}]}"#,
+        "",
+    );
+    chartjs::parse(&ok, true).unwrap();
+    for (annotation, needle) in [
+        (
+            r#"{"annotations":[{"type":"line","arrowHeads":{"shadowBlur":2}}]}"#,
+            "shadowBlur",
+        ),
+        (
+            r#"{"annotations":[{"type":"line","arrowHeads":{"end":{"length":"x"}}}]}"#,
+            "length",
+        ),
+        (
+            r#"{"annotations":[{"type":"line","controlPoint":{"z":1}}]}"#,
+            "z",
+        ),
+        (r#"{"annotations":[{"type":"box","curve":true}]}"#, "curve"),
+    ] {
+        let json = bar_with(annotation, "");
+        let error = chartjs::parse(&json, true)
+            .err()
+            .unwrap_or_else(|| panic!("{annotation} parsed"));
+        assert!(error.contains(needle), "{annotation}: {error}");
+    }
 }

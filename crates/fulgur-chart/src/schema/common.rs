@@ -712,6 +712,100 @@ pub struct AnnotationOptions {
     /// How a polygon's sides meet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub border_join_style: Option<crate::schema::chartjs::BorderJoinStyle>,
+    /// A line's arrow heads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrow_heads: Option<AnnotationArrowHeads>,
+    /// Draws a line as a quadratic curve through `controlPoint` (default false).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub curve: Option<bool>,
+    /// A curved line's control point, offset from the line's centre along (`x`) and across
+    /// (`y`) it, in pixels or percent of its length (default `{y: "-50%"}`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control_point: Option<AnnotationControlPoint>,
+}
+
+/// A line annotation's `arrowHeads`: options for both heads, and `start` / `end` for each.
+/// Unset border options come from the line.
+#[derive(Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AnnotationArrowHeads {
+    /// Shows the head (default false).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<bool>,
+    /// How far the head's sides reach back along the line (default 12).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length: Option<f64>,
+    /// How far each side reaches out from the line (default 6).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<f64>,
+    /// Closes and fills the head with `backgroundColor` (else the border color).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_color: Option<ColorString>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_color: Option<ColorString>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub border_width: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_dash: Option<Vec<f64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_dash_offset: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<AnnotationArrowHead>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<AnnotationArrowHead>,
+}
+
+/// One arrow head's options.
+#[derive(Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AnnotationArrowHead {
+    /// Shows the head (default false).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<bool>,
+    /// How far the head's sides reach back along the line (default 12).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length: Option<f64>,
+    /// How far each side reaches out from the line (default 6).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<f64>,
+    /// Closes and fills the head with `backgroundColor` (else the border color).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_color: Option<ColorString>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_color: Option<ColorString>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub border_width: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_dash: Option<Vec<f64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_dash_offset: Option<f64>,
+}
+
+/// A control point: one offset for both directions, or `x` / `y`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum AnnotationControlPoint {
+    Both(AnnotationOffset),
+    Sides {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        x: Option<AnnotationOffset>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        y: Option<AnnotationOffset>,
+    },
+}
+
+/// Pixels, or a percentage string such as `"-50%"`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum AnnotationOffset {
+    Pixels(f64),
+    Percent(String),
 }
 
 /// A dataset's `datalabels`: `false` hides its labels, `true` or an object overrides the

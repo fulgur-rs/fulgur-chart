@@ -4518,6 +4518,49 @@ pub struct AnnotationLabel {
     pub z: f64,
 }
 
+/// A line annotation's arrow heads (`arrowHeads.start` / `end`), each `None` when not
+/// displayed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AnnotationArrows {
+    pub start: Option<AnnotationArrowHead>,
+    pub end: Option<AnnotationArrowHead>,
+}
+
+/// One arrow head: two sides `length` back along the line and `width` out from it. Unset
+/// border options fall back to the line's (the plugin's option `_fallback`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct AnnotationArrowHead {
+    pub length: f64,
+    pub width: f64,
+    /// `fill: true` closes and fills the head.
+    pub fill: bool,
+    pub background_color: Option<Color>,
+    pub border_color: Option<Color>,
+    pub border_width: Option<f64>,
+    pub border_dash: Option<Vec<f64>>,
+    pub border_dash_offset: Option<f64>,
+}
+
+/// A size given in pixels or as a share of a length (`getSize` with negative percents
+/// allowed); anything else is the whole length.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AnnotationSize {
+    Pixels(f64),
+    Percent(f64),
+    Whole,
+}
+
+impl AnnotationSize {
+    /// The size against `length`.
+    pub fn of(self, length: f64) -> f64 {
+        match self {
+            AnnotationSize::Pixels(pixels) => pixels,
+            AnnotationSize::Percent(percent) => percent / 100.0 * length,
+            AnnotationSize::Whole => length,
+        }
+    }
+}
+
 /// What a chartjs-plugin-annotation annotation draws.
 #[derive(Clone, Debug, PartialEq)]
 pub enum AnnotationShape {
@@ -4529,6 +4572,10 @@ pub enum AnnotationShape {
         value: Option<f64>,
         end_value: Option<f64>,
         label: Option<Box<AnnotationLabel>>,
+        /// `arrowHeads`: the heads drawn at the start and end (`None`: neither).
+        arrows: Option<Box<AnnotationArrows>>,
+        /// `curve` with its `controlPoint`: a quadratic curve instead of a straight line.
+        curve: Option<(AnnotationSize, AnnotationSize)>,
     },
     /// `type: "box"`.
     Box { label: Option<Box<AnnotationLabel>> },

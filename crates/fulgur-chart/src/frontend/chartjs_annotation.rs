@@ -10,9 +10,9 @@ use serde_json::Value;
 
 use crate::color::parse_color;
 use crate::ir::{
-    AnnotationAxis, AnnotationDrawTime, AnnotationLabel, AnnotationPosition, AnnotationShape,
-    ChartJsAnnotation, ChartSpec, Color, DatasetPointStyle, LegendTextAlign, LineCap, LineJoin,
-    Theme, TimeOptions,
+    AnnotationArrowHead, AnnotationArrows, AnnotationAxis, AnnotationDrawTime, AnnotationLabel,
+    AnnotationPosition, AnnotationShape, AnnotationSize, ChartJsAnnotation, ChartSpec, Color,
+    DatasetPointStyle, LegendTextAlign, LineCap, LineJoin, Theme, TimeOptions,
 };
 use crate::schema::common::ScaleBound;
 
@@ -445,6 +445,87 @@ pub(super) fn adjust_scale_ranges(spec: &mut ChartSpec, parsed: &Parsed, horizon
     widen(index_axis, parsed.index_limits);
 }
 
+/// A line's `arrowHeads`: `start` and `end` read their options from themselves, then
+/// `arrowHeads` (defaults: hidden, length 12, width 6, no fill), then the line.
+fn arrow_heads(options: &Value) -> Option<Box<AnnotationArrows>> {
+    let heads = options
+        .get("arrowHeads")
+        .filter(|heads| heads.is_object())?;
+    let maximum = crate::guard::DEFAULT_MAX_DIMENSION_PX;
+    let side = |name: &str| -> Option<AnnotationArrowHead> {
+        let own = heads.get(name).filter(|own| own.is_object());
+        let get = |key: &str| {
+            own.and_then(|own| own.get(key))
+                .filter(|value| !value.is_null())
+                .or_else(|| heads.get(key).filter(|value| !value.is_null()))
+        };
+        if get("display").and_then(Value::as_bool) != Some(true) {
+            return None;
+        }
+        // Border and background options go on to the line's.
+        let inherited = |key: &str| get(key).or_else(|| options.get(key).filter(|v| !v.is_null()));
+        let size = |key: &str, default: f64| {
+            get(key)
+                .and_then(Value::as_f64)
+                .filter(|value| value.is_finite())
+                .unwrap_or(default)
+                .clamp(-maximum, maximum)
+        };
+        let colour = |key: &str| inherited(key).and_then(Value::as_str).and_then(parse_color);
+        Some(AnnotationArrowHead {
+            length: size("length", 12.0),
+            width: size("width", 6.0),
+            fill: get("fill") == Some(&Value::Bool(true)),
+            background_color: colour("backgroundColor"),
+            border_color: colour("borderColor"),
+            border_width: inherited("borderWidth")
+                .and_then(Value::as_f64)
+                .filter(|width| width.is_finite())
+                .map(|width| width.clamp(0.0, maximum)),
+            border_dash: inherited("borderDash")
+                .map(|items| dash(&serde_json::json!({ "borderDash": items }))),
+            border_dash_offset: inherited("borderDashOffset")
+                .and_then(Value::as_f64)
+                .filter(|offset| offset.is_finite())
+                .map(|offset| offset.clamp(-maximum, maximum)),
+        })
+    };
+    let arrows = AnnotationArrows {
+        start: side("start"),
+        end: side("end"),
+    };
+    (arrows.start.is_some() || arrows.end.is_some()).then(|| Box::new(arrows))
+}
+
+/// A curved line's `controlPoint` (`toPosition(controlPoint, 0)` over the default
+/// `{y: "-50%"}`): offsets from the line's centre along and across it.
+fn control_point(value: Option<&Value>) -> (AnnotationSize, AnnotationSize) {
+    let size = |value: Option<&Value>, default: AnnotationSize| match value {
+        None | Some(Value::Null) => default,
+        Some(Value::Number(number)) => number
+            .as_f64()
+            .filter(|n| n.is_finite())
+            .map_or(AnnotationSize::Whole, AnnotationSize::Pixels),
+        Some(Value::String(text)) => text
+            .strip_suffix('%')
+            .and_then(|percent| percent.trim().parse::<f64>().ok())
+            .filter(|percent| percent.is_finite())
+            .map_or(AnnotationSize::Whole, AnnotationSize::Percent),
+        Some(_) => AnnotationSize::Whole,
+    };
+    match value {
+        Some(Value::Object(point)) => (
+            size(point.get("x"), AnnotationSize::Pixels(0.0)),
+            size(point.get("y"), AnnotationSize::Percent(-50.0)),
+        ),
+        None | Some(Value::Null) => (AnnotationSize::Pixels(0.0), AnnotationSize::Percent(-50.0)),
+        Some(other) => {
+            let one = size(Some(other), AnnotationSize::Pixels(0.0));
+            (one, one)
+        }
+    }
+}
+
 /// A shape's size or angle: finite, clamped to the pixel limit, `default` when unset.
 fn shape_number(options: &Value, key: &str, default: f64) -> f64 {
     let maximum = crate::guard::DEFAULT_MAX_DIMENSION_PX;
@@ -773,6 +854,9 @@ fn resolve(
                     value,
                     end_value,
                     label,
+                    arrows: arrow_heads(options),
+                    curve: (options.get("curve").and_then(Value::as_bool) == Some(true))
+                        .then(|| control_point(options.get("controlPoint"))),
                 },
                 2.0,
                 None,
@@ -939,7 +1023,27 @@ const COMMON_KEYS: &[&str] = &[
     "borderDashOffset",
 ];
 
-const LINE_KEYS: &[&str] = &["scaleID", "value", "endValue", "label"];
+const LINE_KEYS: &[&str] = &[
+    "scaleID",
+    "value",
+    "endValue",
+    "label",
+    "arrowHeads",
+    "curve",
+    "controlPoint",
+];
+/// The options of `arrowHeads` and of its `start` / `end`.
+const ARROW_KEYS: &[&str] = &[
+    "display",
+    "length",
+    "width",
+    "fill",
+    "backgroundColor",
+    "borderColor",
+    "borderWidth",
+    "borderDash",
+    "borderDashOffset",
+];
 const BOX_KEYS: &[&str] = &["backgroundColor", "borderRadius", "label"];
 const POINT_KEYS: &[&str] = &[
     "backgroundColor",
@@ -1087,6 +1191,25 @@ pub(super) fn check(plugin: &Value, path: &str) -> Result<(), String> {
             check_object(merged_map, &allowed, &item_path)?;
         }
         check_values(&merged, &item_path)?;
+        if let Some(heads) = merged.get("arrowHeads").filter(|heads| !heads.is_null()) {
+            let heads_path = format!("{item_path}.arrowHeads");
+            let Some(map) = heads.as_object() else {
+                return Err(format!("{heads_path}: expected an object"));
+            };
+            let keys: Vec<&str> = ARROW_KEYS.iter().copied().chain(["start", "end"]).collect();
+            check_object(map, &keys, &heads_path)?;
+            check_values(heads, &heads_path)?;
+            for side in ["start", "end"] {
+                let Some(head) = heads.get(side).filter(|head| !head.is_null()) else {
+                    continue;
+                };
+                let Some(map) = head.as_object() else {
+                    return Err(format!("{heads_path}.{side}: expected an object"));
+                };
+                check_object(map, ARROW_KEYS, &format!("{heads_path}.{side}"))?;
+                check_values(head, &format!("{heads_path}.{side}"))?;
+            }
+        }
         if let Some(label) = merged.get("label").filter(|label| !label.is_null()) {
             let Some(label_map) = label.as_object() else {
                 return Err(format!("{item_path}.label: expected an object"));
@@ -1122,6 +1245,25 @@ fn check_values(options: &Value, path: &str) -> Result<(), String> {
             "z" | "xAdjust" | "yAdjust" | "borderDashOffset" => finite(value),
             "rotation" => finite(value) || value.as_str() == Some("auto"),
             "radius" => finite(value),
+            "length" | "width" => finite(value),
+            "fill" | "curve" => value.is_boolean(),
+            "controlPoint" => {
+                let one = |value: &Value| {
+                    value.is_null()
+                        || finite(value)
+                        || value.as_str().is_some_and(|text| {
+                            text.strip_suffix('%')
+                                .is_some_and(|p| p.trim().parse::<f64>().is_ok_and(f64::is_finite))
+                        })
+                };
+                match value {
+                    Value::Object(point) => {
+                        check_object(point, &["x", "y"], &format!("{path}.controlPoint"))?;
+                        point.values().all(one)
+                    }
+                    other => one(other),
+                }
+            }
             "sides" => {
                 finite(value) && value.as_f64() <= Some(crate::guard::MAX_ANNOTATION_POLYGON_SIDES)
             }
