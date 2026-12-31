@@ -1648,6 +1648,22 @@
               "type": "null"
             }
           ]
+        },
+        "textStrokeColor": {
+          "description": "Text outline color (the label color by default).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "textStrokeWidth": {
+          "description": "Text outline width in pixels (default 0: no outline).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
         }
       },
       "additionalProperties": false
