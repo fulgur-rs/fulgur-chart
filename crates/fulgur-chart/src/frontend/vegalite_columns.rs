@@ -214,10 +214,15 @@ fn keeps_apart(views: &[&[Value]], reads: &HashMap<&str, bool>) -> bool {
             let mut hasher = DefaultHasher::new();
             for record in records {
                 match record.as_object() {
-                    Some(record) => record
-                        .iter()
-                        .filter(|(name, _)| !only_read || reads[name.as_str()])
-                        .for_each(|cell| cell.hash(&mut hasher)),
+                    Some(record) => {
+                        let cells = record.iter();
+                        let mut cells: Vec<_> = cells
+                            .filter(|(name, _)| !only_read || reads[name.as_str()])
+                            .collect();
+                        // Records are the same in any order of their columns.
+                        cells.sort_unstable_by_key(|(name, _)| name.as_str());
+                        cells.hash(&mut hasher);
+                    }
                     None => record.hash(&mut hasher),
                 }
                 0xff_u8.hash(&mut hasher);
@@ -353,6 +358,9 @@ mod tests {
         assert_eq!(left(json!({"layer": [layer(1, 1), layer(2, 1)]})), 2);
         assert_eq!(left(json!({"layer": [layer(1, 1), layer(1, 1)]})), 1);
         assert_eq!(left(json!({"layer": [layer(1, 1), layer(1, 2)]})), 1);
+        let mut views = json!({"layer": [layer(1, 1), layer(2, 1)]});
+        views["layer"][1]["data"]["values"][0] = json!({"unread": 2, "a": 1});
+        assert_eq!(left(views), 2);
     }
 
     #[test]
