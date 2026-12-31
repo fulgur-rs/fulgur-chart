@@ -462,6 +462,39 @@ pub struct AnnotationCommonOptions {
     pub x_value: Option<AnnotationValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub y_value: Option<AnnotationValue>,
+    /// What a line annotation's label takes when its own and its type's defaults leave it
+    /// unset (a box or ellipse label falls back to its box instead).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<AnnotationCommonLabel>,
+}
+
+/// `common.label`: the line label options the line type's defaults leave undefined.
+#[derive(Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AnnotationCommonLabel {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draw_time: Option<AnnotationDrawTimeName>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub z: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_stroke_color: Option<ColorString>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font: Option<AnnotationCommonLabelFont>,
+}
+
+/// `common.label.font`: the font keys a line label's defaults leave undefined.
+#[derive(Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AnnotationCommonLabelFont {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_height: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub size: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]

@@ -1954,3 +1954,50 @@ fn a_scope_type_draws_that_shape_as_chart_js_does() {
     });
     assert!(closed, "{:?}", layer.children.len());
 }
+
+#[test]
+fn common_label_gives_line_labels_what_their_defaults_leave_unset() {
+    let svg = |json: &str| fulgur_chart::svg::render_svg(&render(json), "sans-serif");
+    // A line label takes `common.label`'s font size, family and style and its text stroke
+    // color; its color and rotation have defaults, so `common` cannot reach them. A box
+    // label falls back to its box instead.
+    let common = bar_with(
+        r#"{"common":{"label":{"font":{"size":30,"family":"serif"},"textStrokeColor":"red"}},"annotations":[
+{"type":"line","scaleID":"y","value":1,"label":{"display":true,"content":"Line","textStrokeWidth":2,"font":{"style":"italic"}}},
+{"type":"box","xMin":2,"xMax":3,"yMin":2,"yMax":3,"label":{"display":true,"content":"Box"}}]}"#,
+        "",
+    );
+    let inline = bar_with(
+        r#"{"annotations":[
+{"type":"line","scaleID":"y","value":1,"label":{"display":true,"content":"Line","textStrokeWidth":2,"textStrokeColor":"red","font":{"style":"italic","size":30,"family":"serif"}}},
+{"type":"box","xMin":2,"xMax":3,"yMin":2,"yMax":3,"label":{"display":true,"content":"Box"}}]}"#,
+        "",
+    );
+    assert_eq!(svg(&common), svg(&inline));
+    // An own value wins.
+    let own = bar_with(
+        r#"{"common":{"label":{"font":{"size":30}}},"annotations":[
+{"type":"line","scaleID":"y","value":1,"label":{"display":true,"content":"Line","font":{"size":10}}}]}"#,
+        "",
+    );
+    let plain = bar_with(
+        r#"{"annotations":[
+{"type":"line","scaleID":"y","value":1,"label":{"display":true,"content":"Line","font":{"size":10}}}]}"#,
+        "",
+    );
+    assert_eq!(svg(&own), svg(&plain));
+    // Strict mode refuses what `common.label` cannot give.
+    for bad in [
+        r#"{"color":"red"}"#,
+        r#"{"rotation":30}"#,
+        r#"{"font":{"weight":"normal"}}"#,
+        r#"{"textStrokeColor":"nope"}"#,
+        r#"{"font":3}"#,
+    ] {
+        let spec = bar_with(
+            &format!(r#"{{"common":{{"label":{bad}}},"annotations":[]}}"#),
+            "",
+        );
+        assert!(chartjs::parse(&spec, true).is_err(), "{bad}");
+    }
+}

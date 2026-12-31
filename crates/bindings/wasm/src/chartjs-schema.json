@@ -4327,6 +4327,85 @@
               "type": "null"
             }
           ]
+        },
+        "label": {
+          "description": "What a line annotation's label takes when its own and its type's defaults leave it\nunset (a box or ellipse label falls back to its box instead).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationCommonLabel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnnotationCommonLabel": {
+      "description": "`common.label`: the line label options the line type's defaults leave undefined.",
+      "type": "object",
+      "properties": {
+        "drawTime": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationDrawTimeName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "z": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "textStrokeColor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "font": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationCommonLabelFont"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnnotationCommonLabelFont": {
+      "description": "`common.label.font`: the font keys a line label's defaults leave undefined.",
+      "type": "object",
+      "properties": {
+        "family": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lineHeight": true,
+        "size": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "style": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false
