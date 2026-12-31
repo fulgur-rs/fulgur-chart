@@ -132,6 +132,8 @@ pub(super) mod scale_config;
 #[path = "vegalite_shape.rs"]
 pub(super) mod shape;
 pub(crate) use shape::named_symbol;
+#[path = "vegalite_bar_rows.rs"]
+mod bar_rows;
 #[path = "vegalite_sort.rs"]
 pub(in crate::frontend) mod sort;
 #[path = "vegalite_sources.rs"]
@@ -302,6 +304,8 @@ fn parse_prepared_value(
     let mut color_time_keys = timeunit::apply_time_units(&mut value, limits)?;
     // Bars over a time unit end with it (vegalite_time_bars.rs).
     time_bars::write_ends(&mut value, &mut color_time_keys, limits)?;
+    // Bars that share a category show each of their records (vegalite_bar_rows.rs).
+    bar_rows::write_rows(&mut value, &color_time_keys);
     color_time_keys.axes = axis_config;
     color_time_keys.scales = scale_config;
     color_time_keys.quantile_sources = quantile_sources;
@@ -568,10 +572,12 @@ pub(super) fn preflight_composition_unit(
 }
 
 /// `bar` / `rect` with `x2` or `y2` is a ranged mark (gantt, floating bars, arbitrary
-/// rectangles), and so is a bar at a date, which has a width of its own. It shares the rule mark's typed endpoint parsing and is drawn as filled
-/// rectangles.
+/// rectangles), and so is a bar at a date, which has a width of its own, and one that shows
+/// each record of a category. It shares the rule mark's typed endpoint parsing and is drawn
+/// as filled rectangles.
 pub(crate) fn is_ranged_bar_or_rect(object: &Map<String, Value>) -> bool {
     time_bars::date_channel(object).is_some()
+        || bar_rows::channel_of(object).is_some()
         || matches!(read_mark_name(object), Some("bar" | "rect"))
             && object
                 .get("encoding")
@@ -5040,7 +5046,11 @@ pub(super) fn read_mark_name(top: &Map<String, Value>) -> Option<&str> {
 
 /// Whether an earlier step wrote this key, not the spec.
 fn is_internal_key(key: &str) -> bool {
-    key == bin::RANGE_KEY || key == time_bars::UNIT_KEY || mark_config::is_own_key(key)
+    key == bin::RANGE_KEY
+        || key == time_bars::UNIT_KEY
+        || key == bar_rows::ROWS_KEY
+        || key == bar_rows::STACK_KEY
+        || mark_config::is_own_key(key)
 }
 
 /// `obj` のキーを `allowed` に照らし、最初の未知キーを `Err(パス)` で返す。

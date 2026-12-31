@@ -241,7 +241,8 @@ struct RectAxis<'a> {
     /// The gap between bins, on an axis that has them.
     spacing: Option<f64>,
     look: &'a VegaBarLook,
-    /// Milliseconds from the first end to both sides of a part of the unit.
+    /// The way from the first end to both sides of a part of the unit
+    /// ([`crate::ir::VegaRuleSlots::sides`]).
     slot: Option<(f64, f64)>,
 }
 
@@ -294,6 +295,16 @@ impl RectAxis<'_> {
             let size = match self.look.thickness {
                 Some(size) => super::vega_bar::thickness(size, Some((second - first).abs())),
                 None => (second - first).abs().max(MIN_BIN_SIZE),
+            };
+            return Ok(centered((first + second) / 2.0, size));
+        }
+        if let (Some((first, second)), VegaRulePosition::Category(_)) = (self.slot, start) {
+            let (low, high) = start_extent;
+            let side = |share: f64| low + share * (high - low);
+            let (first, second) = (side(first), side(second));
+            let size = match self.look.thickness {
+                Some(size) => super::vega_bar::thickness(size, Some(second - first)),
+                None => second - first,
             };
             return Ok(centered((first + second) / 2.0, size));
         }

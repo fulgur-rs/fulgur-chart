@@ -3753,22 +3753,27 @@ pub struct VegaRuleData {
     pub paint_order: Vec<usize>,
 }
 
-/// The places of bars that share a unit of time, across their values.
+/// The places of bars that share a unit of time or a category, across their values.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VegaRuleSlots {
     /// The place of each segment.
     pub places: Vec<usize>,
     pub count: usize,
-    /// How long the unit lasts in milliseconds. A tenth stays free on both sides.
-    pub length: f64,
+    /// How long the unit lasts in milliseconds. `None` where the bars share the band of a
+    /// category.
+    pub length: Option<f64>,
 }
 
 impl VegaRuleSlots {
-    /// The milliseconds from the start of the unit to both sides of a segment.
+    /// The way from the start of the unit to both sides of a segment: milliseconds of a time,
+    /// of which a tenth stays free on both sides, or parts of a band.
     pub fn sides(&self, segment: usize) -> (f64, f64) {
         let place = self.places.get(segment).copied().unwrap_or(0) as f64;
-        let width = 0.8 / self.count.max(1) as f64;
-        let side = |place: f64| (0.1 + place * width) * self.length;
+        let count = self.count.max(1) as f64;
+        let side = |place: f64| match self.length {
+            Some(length) => (0.1 + place * 0.8 / count) * length,
+            None => place / count,
+        };
         (side(place), side(place + 1.0))
     }
 }

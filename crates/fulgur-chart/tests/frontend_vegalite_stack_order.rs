@@ -130,7 +130,7 @@ fn layered_stacks_use_the_same_order() {
 #[test]
 fn unsupported_orders_are_rejected() {
     let other_field = spec(
-        "bar",
+        "area",
         false,
         r#","order":{"field":"y","type":"quantitative"}"#,
     );

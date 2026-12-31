@@ -416,10 +416,9 @@ fn unknown_keys_are_errors_in_strict_mode_only() {
     let y = json!({"field": "v", "type": "quantitative"});
     let plain = over("yearmonth", json!({"y": y}));
     let expected = bars(&plain);
-    let mut spec = plain.clone();
+    let mut spec = plain;
     spec["name"] = json!("n");
     spec["mark"] = json!({"type": "bar", "cursor": "pointer", "aria": false});
-    spec["encoding"]["detail"] = json!({"field": "g"});
     spec["encoding"]["x"]["sort"] = json!("-y");
     spec["config"] = json!({"font": "Arial", "view": {"stroke": null}});
     assert!(vegalite::parse(&spec.to_string(), true).is_err());
@@ -433,13 +432,6 @@ fn unknown_keys_are_errors_in_strict_mode_only() {
     );
     drawn.retain(|bar| bar.fill == BLUE);
     assert_eq!(drawn, expected);
-
-    let mut spec = plain;
-    spec["encoding"]["opacity"] = json!({"field": "v", "type": "quantitative"});
-    for strict in [true, false] {
-        let error = vegalite::parse(&spec.to_string(), strict).unwrap_err();
-        assert!(error.contains("encoding.opacity"), "{error}");
-    }
 }
 
 #[test]

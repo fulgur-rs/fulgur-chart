@@ -737,8 +737,8 @@ fn key_role(mark: &str, path_scale: Option<super::path::PathScale>, channel: &st
 fn renderer_group_channels(mark: &str, encoding: &Map<String, Value>) -> &'static [&'static str] {
     match mark {
         // A ranged (binned) bar keeps both endpoints of each bar.
-        "bar" if is_horizontal_aggregate(encoding) => &["y", "y2", "color", "yOffset"],
-        "bar" => &["x", "x2", "color", "xOffset"],
+        "bar" if is_horizontal_aggregate(encoding) => &["y", "y2", "color", "yOffset", "detail"],
+        "bar" => &["x", "x2", "color", "xOffset", "detail"],
         // The end of the bins on x.
         "line" if super::free_path::is_free(encoding) => &["x", "x2", "y", "color", "detail"],
         "line" => &["x", "x2", "color", "detail"],
