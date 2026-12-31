@@ -1756,6 +1756,17 @@ impl VegaTickChange {
 }
 
 impl AxisSpec {
+    /// Whether the values are pixels of a Vega-Lite view (`scale: null`).
+    pub(crate) fn holds_pixels(&self) -> bool {
+        self.range().is_some_and(|range| range.pixels)
+    }
+
+    /// Where a Vega-Lite scale lies in its view, if it does not fill it.
+    pub(crate) fn range(&self) -> Option<VegaRange> {
+        let continuous = self.ticks.vega.and_then(|vega| vega.range);
+        continuous.or(self.band_padding.range)
+    }
+
     /// This axis, and how it looks on the other side of a Vega-Lite view.
     pub(crate) fn sides(&self) -> impl Iterator<Item = &Self> {
         let look = self.ticks.vega_look.as_deref();
@@ -2056,6 +2067,10 @@ pub struct VegaScaleSpec {
     /// `constant` of a symlog scale.
     pub constant: Option<f64>,
     pub clamp: Option<bool>,
+    /// `range`, in pixels from the left or the top of the view.
+    pub range: Option<VegaScaleRange>,
+    /// `scale: null`: the values are pixels already.
+    pub pixels: bool,
     /// What the scale uses for the properties above that no view sets.
     pub implicit: VegaImplicitScale,
 }
@@ -2069,6 +2084,15 @@ pub struct VegaImplicitScale {
 }
 
 impl VegaScaleSpec {
+    /// The places of both ends of the domain on a `vertical` axis or on a horizontal one.
+    pub fn placed(&self, vertical: bool) -> Option<VegaRange> {
+        let range = placed(self.range, vertical)?;
+        Some(VegaRange {
+            pixels: self.pixels,
+            ..range
+        })
+    }
+
     pub fn padding(&self) -> Option<f64> {
         self.padding.or(self.implicit.padding)
     }
@@ -2246,6 +2270,79 @@ pub struct VegaTicks {
     pub curve: VegaScaleCurve,
     /// Marks outside the domain sit on its ends.
     pub clamp: bool,
+    /// Where the domain lies in the view, if it does not fill it.
+    pub range: Option<VegaRange>,
+}
+
+impl VegaTicks {
+    /// The number of pixels that the domain covers, once the plot area is resolved.
+    pub(crate) fn span(&self) -> Option<f64> {
+        let extent = self.extent?;
+        Some(self.range.map_or(extent, |range| {
+            let (first, last) = range.ends(extent);
+            (last - first).abs()
+        }))
+    }
+}
+
+/// Vega-Lite `range` of a continuous position scale: the pixels, from the left or the top
+/// of the view, that the smallest and the largest value have. An end that is not given is
+/// that of the view.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VegaRange {
+    pub first: Option<f64>,
+    pub last: Option<f64>,
+    /// Values grow from the bottom to the top.
+    pub vertical: bool,
+    /// The length of the view, where a layer draws its marks for another one and stretches
+    /// them afterwards.
+    pub view: Option<f64>,
+    /// There is no scale: the values are pixels.
+    pub pixels: bool,
+}
+
+/// What the range properties of a position scale say together.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum VegaScaleRange {
+    /// `range: "width"` or `"height"`: the whole side of the view.
+    Side,
+    /// `range`: the pixels of both ends.
+    Both(f64, f64),
+    /// `rangeMin` and `rangeMax`, which Vega-Lite reads only without a `range`.
+    Ends(Option<f64>, Option<f64>),
+}
+
+/// Where a scale with this range lies, if that is not the whole side of the view.
+fn placed(range: Option<VegaScaleRange>, vertical: bool) -> Option<VegaRange> {
+    let (first, last) = match range? {
+        VegaScaleRange::Side => return None,
+        VegaScaleRange::Both(first, last) => (Some(first), Some(last)),
+        VegaScaleRange::Ends(first, last) => (first, last),
+    };
+    Some(VegaRange {
+        first,
+        last,
+        vertical,
+        view: None,
+        pixels: false,
+    })
+}
+
+impl VegaRange {
+    /// Both ends in a view of this side.
+    pub(crate) fn ends(self, extent: f64) -> (f64, f64) {
+        let (first, last) = if self.vertical {
+            (extent, 0.0)
+        } else {
+            (0.0, extent)
+        };
+        let scale = match self.view {
+            Some(view) if view > 0.0 => extent / view,
+            _ => 1.0,
+        };
+        let end = |end: Option<f64>, side| end.map_or(side, |end| end * scale);
+        (end(self.first, first), end(self.last, last))
+    }
 }
 
 /// Chart.js `ticks.align`: how tick labels line up with their ticks along the axis.
@@ -2429,6 +2526,8 @@ pub struct BandPadding {
     /// The length of the axis whose pixels `round` is about, where the canvas is stretched to
     /// it afterwards.
     pub length: Option<f64>,
+    /// Where the bands lie, if they do not fill the axis.
+    pub range: Option<VegaRange>,
 }
 
 impl Default for BandPadding {
@@ -2456,6 +2555,7 @@ impl BandPadding {
             round: false,
             reverse: false,
             length: None,
+            range: None,
         }
     }
 
@@ -2507,6 +2607,17 @@ impl BandPadding {
     /// The `(center, step)` of category `index` of `count` on an axis from `start` to `end`.
     /// With rounded bands the step is the one that `1 - inner` gives the size of a band for.
     pub(crate) fn position(self, index: usize, count: usize, start: f64, end: f64) -> (f64, f64) {
+        if let Some(range) = self.range {
+            let (first, last) = range.ends(end - start);
+            let plain = Self {
+                range: None,
+                length: None,
+                reverse: self.reverse != (last < first),
+                ..self
+            };
+            let (first, last) = (first.min(last), first.max(last));
+            return plain.position(index, count, start + first, start + last);
+        }
         let (step, first, band) = self.bands(count, end - start);
         let index = if self.reverse {
             count.max(1) as f64 - 1.0 - index as f64
@@ -2580,6 +2691,8 @@ pub struct VegaBandOptions {
     pub align: Option<f64>,
     pub round: Option<bool>,
     pub reverse: Option<bool>,
+    /// `range`, in pixels from the left or the top of the view.
+    pub range: Option<VegaScaleRange>,
 }
 
 impl VegaBandOptions {
@@ -2630,6 +2743,7 @@ impl VegaBandOptions {
             round: self.round.or(self.config.round).unwrap_or(false),
             reverse: self.reverse.or(self.config.reverse).unwrap_or(false),
             length: None,
+            range: placed(self.range, false),
         }
     }
 }
@@ -4539,6 +4653,33 @@ pub enum AnnotationShape {
     Box { label: Option<Box<AnnotationLabel>> },
     /// `type: "label"`: the label is the annotation.
     Label(Box<AnnotationLabel>),
+    /// `type: "point"`: a Chart.js point style of `radius`, at (`xValue`, `yValue`) or
+    /// centred in the box of the min / max values. Away from a value point, a `radius` of
+    /// 0 takes half the box's shorter side (`resolvePointProperties`).
+    Point {
+        style: DatasetPointStyle,
+        radius: f64,
+        /// Degrees, clockwise.
+        rotation: f64,
+        /// `xAdjust`, `yAdjust`.
+        adjust: (f64, f64),
+    },
+    /// `type: "ellipse"`: the ellipse inscribed in the box of the min / max values, turned
+    /// by `rotation` degrees around its centre.
+    Ellipse {
+        rotation: f64,
+        label: Option<Box<AnnotationLabel>>,
+    },
+    /// `type: "polygon"`: a regular polygon of `sides` corners on the circle a point
+    /// annotation would take, the first corner `rotation` degrees clockwise from the top.
+    Polygon {
+        sides: f64,
+        radius: f64,
+        rotation: f64,
+        adjust: (f64, f64),
+        cap: LineCap,
+        join: LineJoin,
+    },
 }
 
 /// One chartjs-plugin-annotation annotation, resolved against the plugin's defaults.

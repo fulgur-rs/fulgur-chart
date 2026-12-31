@@ -7016,8 +7016,14 @@ fn parse_chart(
     // chartjs-plugin-annotation reads its values against the whole label list.
     let annotation_kind = matches!(
         kind,
-        ChartKind::Bar { .. } | ChartKind::Line { .. } | ChartKind::Mixed { .. }
+        ChartKind::Bar { .. }
+            | ChartKind::Line { .. }
+            | ChartKind::Mixed { .. }
+            | ChartKind::Scatter
+            | ChartKind::Bubble
     );
+    // Scatter and bubble charts put their x values on a linear (or time) scale.
+    let point_chart = matches!(kind, ChartKind::Scatter | ChartKind::Bubble);
     let mut annotations = if annotation_kind {
         let horizontal_value_ids = ["x".to_owned()];
         let horizontal = index_axis_name == Some("y");
@@ -7028,6 +7034,7 @@ fn parse_chart(
         };
         let index = match index_time.filter(|_| index_temporal) {
             Some(time) => annotation::ScaleParser::Temporal(time),
+            None if point_chart => annotation::ScaleParser::Linear,
             None => annotation::ScaleParser::Category(&categories),
         };
         let value_ids: &[String] = if horizontal {
@@ -7985,7 +7992,7 @@ fn nonnegative_finite(value: Option<f64>) -> Option<f64> {
     value.filter(|value| value.is_finite() && *value >= 0.0)
 }
 
-fn legend_point_style(value: &str) -> Option<LegendPointStyle> {
+pub(super) fn legend_point_style(value: &str) -> Option<LegendPointStyle> {
     Some(match value {
         "circle" => LegendPointStyle::Circle,
         "cross" => LegendPointStyle::Cross,
@@ -8352,9 +8359,10 @@ fn check_unknown_keys(
                     "colors",
                 ]
             };
-            // chartjs-plugin-annotation is drawn on bar, line and mixed charts.
+            // chartjs-plugin-annotation is drawn on bar, line, mixed, scatter and bubble
+            // charts.
             let with_annotation: Vec<&str>;
-            let allowed_plugins = if bar_root || line_root {
+            let allowed_plugins = if bar_root || line_root || scatter_root {
                 with_annotation = allowed_plugins
                     .iter()
                     .copied()

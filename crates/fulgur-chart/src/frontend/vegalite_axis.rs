@@ -847,9 +847,10 @@ impl ChannelAxis {
             has_share: false,
             orients,
             // A constant `value` is a position in pixels and has no scale.
-            absent: !["field", "aggregate", "datum"]
-                .iter()
-                .any(|key| definition.get(*key).is_some_and(|value| !value.is_null())),
+            absent: definition.get("scale").is_some_and(Value::is_null)
+                || !["field", "aggregate", "datum"]
+                    .iter()
+                    .any(|key| definition.get(*key).is_some_and(|value| !value.is_null())),
             kind,
             ten_ticks: Some(unit.as_ref().is_some_and(TimeUnit::has_ten_ticks)),
             unit,

@@ -417,7 +417,7 @@ pub struct DataLabelPaddingSides {
 }
 
 /// chartjs-plugin-annotation options (`options.plugins.annotation`) for bar, line and mixed
-/// charts: line, box and label annotations. Events, animations, callouts, arrow heads and
+/// charts: line, box, label, point, ellipse and polygon annotations. Events, animations, callouts, arrow heads and
 /// scriptable options are not supported.
 #[derive(Serialize, Deserialize, JsonSchema, Default)]
 #[serde(deny_unknown_fields)]
@@ -477,6 +477,18 @@ pub enum AnnotationType {
     Line,
     Box,
     Label,
+    Point,
+    Ellipse,
+    Polygon,
+}
+
+/// A point annotation's `pointStyle`: a Chart.js point style. A boolean draws the default
+/// circle, as the plugin does.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum AnnotationPointStyle {
+    Style(LegendPointStyle),
+    Toggle(bool),
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, PartialEq, Eq)]
@@ -602,8 +614,10 @@ pub struct AnnotationLabelOptions {
 }
 
 /// One annotation. `type` picks what it draws (default `line`): a `line` (across the chart at `value` of
-/// `scaleID`, or between the min / max values), a `box` (the min / max values) or a
-/// `label` (text at `xValue` / `yValue`, or in the middle of the min / max values).
+/// `scaleID`, or between the min / max values), a `box` (the min / max values), a
+/// `label` (text at `xValue` / `yValue`, or in the middle of the min / max values), a
+/// `point` or `polygon` (`radius` around `xValue` / `yValue`, or in the middle of the min /
+/// max values) or an `ellipse` (inscribed in the min / max values).
 #[derive(Serialize, Deserialize, JsonSchema, Default)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AnnotationOptions {
@@ -677,8 +691,27 @@ pub struct AnnotationOptions {
     pub x_adjust: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub y_adjust: Option<f64>,
+    /// Degrees clockwise: a label's turn (`"auto"` along its line), or a point's,
+    /// ellipse's or polygon's (a number).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rotation: Option<AnnotationRotation>,
+    /// A point annotation's shape (default `circle`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point_style: Option<AnnotationPointStyle>,
+    /// A point's or polygon's radius (default 10). Away from `xValue` / `yValue`, 0 takes
+    /// half the shorter side of the min / max box.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radius: Option<f64>,
+    /// A polygon's corners (default 3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(max = 1000.0))]
+    pub sides: Option<f64>,
+    /// How a polygon's outline ends where a dash breaks it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_cap_style: Option<crate::schema::chartjs::BorderCapStyle>,
+    /// How a polygon's sides meet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_join_style: Option<crate::schema::chartjs::BorderJoinStyle>,
 }
 
 /// A dataset's `datalabels`: `false` hides its labels, `true` or an object overrides the

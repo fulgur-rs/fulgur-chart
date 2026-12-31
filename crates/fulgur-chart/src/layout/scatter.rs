@@ -1322,6 +1322,8 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         }
     }
 
+    // chartjs-plugin-annotation layers go around the datasets.
+    let datasets_start = items.len();
     // 5. showLine=true の scatter dataset は入力順に点をつなぐ。
     for ser in &spec.series {
         let Some(line_style) = ser.line_style.as_ref() else {
@@ -1369,6 +1371,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         super::common::wrap_line_cap_join_clipped(&mut items, line_start, Some(line_style), clip);
     }
 
+    let mut datasets_end = items.len();
     // 6. 点。共有 scatter_points(単一真実源)から描画。
     if let ChartKind::MatrixCells(cells) = &spec.kind {
         super::matrix_cells::draw(&mut items, spec, cells, &layout);
@@ -1447,6 +1450,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
                 }
             }
         }
+        datasets_end = items.len();
         // chartjs-plugin-datalabels draws after the datasets (`afterDatasetsDraw`). Its
         // `point` positioner spans the marker's radius; with no scale centre the direction
         // is up (`orient` with a null x origin). Chart.js keeps the element of a point past
@@ -1626,6 +1630,11 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             spec, title, cx, y, anchor, None, ink,
         ));
     }
+    super::chartjs_annotation::draw_points(spec, &layout, m).insert_into(
+        &mut items,
+        datasets_start,
+        datasets_end,
+    );
 
     Scene {
         width: spec.width,

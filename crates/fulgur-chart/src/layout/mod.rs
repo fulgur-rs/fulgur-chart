@@ -553,9 +553,7 @@ fn build_marks_scene(
     for (channel, axis) in [("x", &spec.x_axis), ("y", &spec.y_axis)] {
         if let Some(vega) = axis.ticks.vega
             && vega.padding > 0.0
-            && vega
-                .extent
-                .is_some_and(|extent| extent <= 2.0 * vega.padding)
+            && vega.span().is_some_and(|span| span <= 2.0 * vega.padding)
         {
             return Err(format!(
                 "encoding.{channel}.scale.padding leaves no room for the scale in the view"

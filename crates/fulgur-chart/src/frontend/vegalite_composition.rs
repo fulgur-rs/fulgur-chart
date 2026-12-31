@@ -264,6 +264,14 @@ fn resolve_raw_node(
     match node {
         ExpandedCompositionNode::Unit(unit) => {
             let mut scales = raw_unit_scales(&unit.effective_spec, &unit.path, limits)?;
+            for channel in unit.position_scales.pixels() {
+                // Pixels are no part of a shared scale.
+                scales.kinds.remove(channel);
+                match channel {
+                    "x" => scales.domains.x = None,
+                    _ => scales.domains.y = None,
+                }
+            }
             scales.color_range = unit.legends.color_range();
             if scales.color_range.is_unscaled() {
                 scales.domains.color = None;
@@ -2122,6 +2130,8 @@ fn parse_resolved_node(
                 .cloned()
                 .unwrap_or_default();
             super::vegalite::view_size::write_view_size(&mut effective, view);
+            let mut position_scales = unit.position_scales;
+            position_scales.drop_ends(view.stepped);
             let draws_part = unit.whole_rows.is_some();
             let overrides = VegaUnitScaleOverrides {
                 color_range: scales
@@ -2160,7 +2170,7 @@ fn parse_resolved_node(
                 &unit.path,
             )
             .map_err(|error| prefix_path(&unit.path, error))?;
-            unit.position_scales
+            position_scales
                 .apply(&mut spec, true, view.steps, limits)
                 .map_err(|error| prefix_path(&unit.path, error))?;
             unit.position_axes
@@ -3088,6 +3098,18 @@ fn check_composition_dimension(
 pub(in crate::frontend) fn parsed_leaf_domains(
     spec: &crate::ir::ChartSpec,
 ) -> crate::ir::VegaLeafScaleDomains {
+    let mut domains = drawn_leaf_domains(spec);
+    // Values that are pixels have no scale to share.
+    if spec.x_axis.holds_pixels() {
+        domains.x = None;
+    }
+    if spec.y_axis.holds_pixels() {
+        domains.y = None;
+    }
+    domains
+}
+
+fn drawn_leaf_domains(spec: &crate::ir::ChartSpec) -> crate::ir::VegaLeafScaleDomains {
     use crate::ir::{ChartKind, ErrorMarkOrient, VegaBoxPlotOrient, XPositions};
     let mut domains = crate::ir::VegaLeafScaleDomains::default();
     if let XPositions::Temporal { unix_millis } = &spec.x_positions {
@@ -3792,17 +3814,27 @@ fn set_numeric_scale(
         crate::ir::VegaCompositionNode::Unit(leaf) => {
             let temporal = super::vegalite::scale::is_temporal(&leaf.spec, channel);
             let axis = position_axis_mut(&mut leaf.spec, channel);
+            if axis.holds_pixels() {
+                return Ok(());
+            }
             if temporal {
                 if scale.set != crate::ir::VegaScaleSpec::default() {
-                    super::vegalite::scale::set_time_scale(axis, scale.set.clone()).map_err(
-                        |error| format!("{}.encoding.{channel}.scale {error}", leaf.path),
-                    )?;
+                    super::vegalite::scale::set_time_scale(axis, scale.set.clone(), channel == "y")
+                        .map_err(|error| {
+                            format!("{}.encoding.{channel}.scale {error}", leaf.path)
+                        })?;
                 }
                 return Ok(());
             }
             if axis.ticks.vega.is_some() {
-                super::vegalite::scale::set_scale(axis, scale.set.clone(), scale.zero, scale.nice)
-                    .map_err(|error| format!("{}.encoding.{channel}.scale {error}", leaf.path))?;
+                super::vegalite::scale::set_scale(
+                    axis,
+                    scale.set.clone(),
+                    scale.zero,
+                    scale.nice,
+                    channel == "y",
+                )
+                .map_err(|error| format!("{}.encoding.{channel}.scale {error}", leaf.path))?;
                 axis.ticks.step_size = scale.bin_step;
                 if let Some(vega) = axis.ticks.vega.as_mut() {
                     vega.bins = scale.bins;
@@ -4078,8 +4110,8 @@ fn apply_ir_domain(
 ) {
     match node {
         crate::ir::VegaCompositionNode::Unit(leaf) => match channel {
-            "x" => leaf.scales.x = Some(domain.clone()),
-            "y" => leaf.scales.y = Some(domain.clone()),
+            "x" if !leaf.spec.x_axis.holds_pixels() => leaf.scales.x = Some(domain.clone()),
+            "y" if !leaf.spec.y_axis.holds_pixels() => leaf.scales.y = Some(domain.clone()),
             _ => {}
         },
         crate::ir::VegaCompositionNode::Layer(layer) => {
@@ -4194,6 +4226,7 @@ fn expand_node(
             effective_object.insert("encoding".into(), encoding);
         }
         super::vegalite::fields::drop_empty_positions(&mut effective);
+        super::vegalite::scale::hide_axes_of_pixels(&mut effective);
         super::vegalite::bar_look::write_range_orientation(
             &mut effective,
             color_time_keys.scales.leaves_room(),

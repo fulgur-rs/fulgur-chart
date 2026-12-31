@@ -267,21 +267,36 @@ impl TimeUnit {
         let text = |date: Option<PrimitiveDateTime>| {
             date.map_or(Value::Null, |date| Value::String(rfc3339(date)))
         };
+        // Few units hold most records.
+        let mut known: Option<(Value, Value, Value)> = None;
         for record in records.iter_mut().filter_map(Value::as_object_mut) {
+            let own = record.get(field);
+            if let Some((_, first, last)) = known.as_ref().filter(|known| own == Some(&known.0)) {
+                if let Some((name, _)) = shifted {
+                    record.insert(name.to_owned(), first.clone());
+                }
+                record.insert(end.to_owned(), last.clone());
+                continue;
+            }
+            let own = own.cloned();
             let start = read_timestamp(record, field)?
                 .map(|start| PrimitiveDateTime::new(start.date(), start.time()));
             let next = start.and_then(|start| self.end(start));
-            let Some((name, share)) = shifted else {
-                record.insert(end.to_owned(), text(next));
-                continue;
-            };
-            let back = |from: Option<PrimitiveDateTime>, to: Option<PrimitiveDateTime>| {
+            let back = |from: Option<PrimitiveDateTime>, to: Option<PrimitiveDateTime>, share| {
                 let (from, to) = (from?, to?);
                 to.checked_sub((to - from) * share)
             };
-            let previous = start.and_then(|start| self.neighbor(start, -1));
-            record.insert(name.to_owned(), text(back(previous, start)));
-            record.insert(end.to_owned(), text(back(start, next)));
+            let (first, last) = match shifted {
+                Some((name, share)) => {
+                    let previous = start.and_then(|start| self.neighbor(start, -1));
+                    let first = text(back(previous, start, share));
+                    record.insert(name.to_owned(), first.clone());
+                    (first, text(back(start, next, share)))
+                }
+                None => (Value::Null, text(next)),
+            };
+            record.insert(end.to_owned(), last.clone());
+            known = own.map(|own| (own, first, last));
         }
         Ok(())
     }

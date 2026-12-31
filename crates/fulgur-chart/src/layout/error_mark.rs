@@ -86,6 +86,8 @@ pub(crate) struct ErrorMarkFrame {
     y_mapper: AxisMapper,
     /// Whether the Vega scales of x and y start on the other side.
     range_reversed: (bool, bool),
+    /// Where the scales lie in the view, if they do not fill it.
+    ranges: (Option<crate::ir::VegaRange>, Option<crate::ir::VegaRange>),
 }
 
 impl ErrorMarkFrame {
@@ -145,12 +147,20 @@ impl ErrorMarkFrame {
                     let center = self.map_position(axis, ErrorPosition::Category(0))?;
                     return Ok(center - band / 2.0);
                 }
-                Ok(match (axis, self.range_reversed) {
-                    (ErrorAxis::X, (false, _)) => self.plot_left,
-                    (ErrorAxis::X, (true, _)) => self.plot_right,
-                    (ErrorAxis::Y, (_, false)) => self.plot_bottom,
-                    (ErrorAxis::Y, (_, true)) => self.plot_top,
-                })
+                let (start, end) = self.full_axis_extent(axis);
+                let (low, reversed, range) = match axis {
+                    ErrorAxis::X => (start, self.range_reversed.0, self.ranges.0),
+                    ErrorAxis::Y => (start.min(end), self.range_reversed.1, self.ranges.1),
+                };
+                let extent = (end - start).abs();
+                let (first, last) = range.map_or(
+                    match axis {
+                        ErrorAxis::X => (0.0, extent),
+                        ErrorAxis::Y => (extent, 0.0),
+                    },
+                    |range| range.ends(extent),
+                );
+                Ok(low + if reversed { last } else { first })
             }
             VegaRulePosition::FullAxisStart => Ok(match axis {
                 ErrorAxis::X => self.plot_left,
@@ -186,6 +196,15 @@ impl ErrorMarkFrame {
             ErrorAxis::X => (self.plot_left, self.plot_right),
             ErrorAxis::Y => (self.plot_top, self.plot_bottom),
         }
+    }
+
+    /// The sign of a step to the next value on the screen, by the `reverse` of the scale only.
+    pub(crate) fn direction(&self, axis: ErrorAxis) -> f64 {
+        let reversed = match axis {
+            ErrorAxis::X => self.range_reversed.0,
+            ErrorAxis::Y => !self.range_reversed.1,
+        };
+        if reversed { -1.0 } else { 1.0 }
     }
 
     /// Pixel width of one category step on a categorical axis.
@@ -641,6 +660,7 @@ fn compute_frame_for_domains(
     };
     ErrorMarkFrame {
         range_reversed: (reversed(&spec.x_axis), reversed(&spec.y_axis)),
+        ranges: (spec.x_axis.range(), spec.y_axis.range()),
         width: spec.width,
         height: spec.height,
         plot_left,

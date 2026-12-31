@@ -2406,6 +2406,31 @@ pub struct VlPositionScale {
     /// Keep marks from outside the domain at its ends.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clamp: Option<bool>,
+    /// Where the domain lies: two numbers of pixels from the left or the top of the view.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub range: Option<VlPositionRange>,
+    /// In place of the first number of the range.
+    #[serde(rename = "rangeMin", skip_serializing_if = "Option::is_none")]
+    pub range_min: Option<serde_json::Number>,
+    /// In place of the second number of the range.
+    #[serde(rename = "rangeMax", skip_serializing_if = "Option::is_none")]
+    pub range_max: Option<serde_json::Number>,
+}
+
+/// `range` of a continuous position scale.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlPositionRange {
+    Pixels([serde_json::Number; 2]),
+    Side(VlRangeSide),
+}
+
+/// The whole side of the view.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlRangeSide {
+    Width,
+    Height,
 }
 
 /// The scale of a position channel whose type decides what it takes.
@@ -2421,7 +2446,7 @@ pub enum VlAnyPositionScale {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum VlContinuousScale {
-    Quantitative(VlPositionScale),
+    Quantitative(Box<VlPositionScale>),
     Temporal(Box<VlTimeScale>),
 }
 
@@ -2450,6 +2475,15 @@ pub struct VlTimeScale {
     pub zero: Option<bool>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub scale_type: Option<VlTimeScaleType>,
+    /// Where the domain lies: two numbers of pixels from the left or the top of the view.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub range: Option<VlPositionRange>,
+    /// In place of the first number of the range.
+    #[serde(rename = "rangeMin", skip_serializing_if = "Option::is_none")]
+    pub range_min: Option<serde_json::Number>,
+    /// In place of the second number of the range.
+    #[serde(rename = "rangeMax", skip_serializing_if = "Option::is_none")]
+    pub range_max: Option<serde_json::Number>,
 }
 
 /// A date: milliseconds or a value of the channel's time unit, a date string, or a
@@ -2519,6 +2553,15 @@ pub struct VlCategoryScale {
     pub zero: Option<bool>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub scale_type: Option<VlCategoryScaleType>,
+    /// Where the bands lie: two numbers of pixels from the left or the top of the view.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub range: Option<VlPositionRange>,
+    /// In place of the first number of the range.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub range_min: Option<serde_json::Number>,
+    /// In place of the second number of the range.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub range_max: Option<serde_json::Number>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
