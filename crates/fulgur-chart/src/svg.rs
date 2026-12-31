@@ -536,9 +536,13 @@ fn write_prim(
             // A shadow is a blurred copy underneath: of the outline when there is one, else
             // of the fill. The filter region bounds the text generously in its own
             // (rotated) user space: no glyph is wider than 1.5 em.
-            let outlined = text.stroke.as_deref().filter(|stroke| stroke.width > 0.0);
+            let outlined = text
+                .stroke
+                .as_deref()
+                .filter(|stroke| stroke.width > 0.0 && stroke.width.is_finite());
             if let Some(shadow) = text.shadow.as_deref().filter(|shadow| {
                 shadow.blur > 0.0
+                    && shadow.blur.is_finite()
                     && shadow.color.a > 0.0
                     && (outlined.is_some() || text.fill.a > 0.0)
             }) {

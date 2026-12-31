@@ -609,11 +609,23 @@ pub(crate) fn draw(
                 color: faded(color, style.opacity),
                 width: style.text_stroke_width,
             });
+        // Canvas casts the shadow from the drawn outline (or else fill), so its alpha also
+        // scales the shadow's.
+        let source_alpha = match &outline {
+            Some(_) => style.text_stroke_color.map_or(0.0, |color| color.a),
+            None => style.color.map_or(0.0, |color| color.a),
+        };
         let shadow = style
             .text_shadow_color
             .filter(|_| style.text_shadow_blur > 0.0)
             .map(|color| TextShadow {
-                color: faded(color, style.opacity),
+                color: faded(
+                    Color {
+                        a: color.a * source_alpha,
+                        ..color
+                    },
+                    style.opacity,
+                ),
                 blur: style.text_shadow_blur,
             });
         if style.color.is_some() || outline.is_some() {
@@ -1512,7 +1524,9 @@ mod tests {
             "[10]",
             r##"{"color":"#123456","textShadowBlur":6,"opacity":0.5,"labels":{
                 "a":{},"b":{"textShadowColor":"red","textStrokeWidth":2},
-                "c":{"textShadowColor":null},"d":{"textShadowBlur":0}}}"##,
+                "c":{"textShadowColor":null},"d":{"textShadowBlur":0},
+                "e":{"color":"rgba(0,0,0,0.5)"},"f":{"textStrokeWidth":2,
+                "textStrokeColor":"rgba(0,0,0,0)","textShadowColor":"red"}}}"##,
         ));
         let scene = scene(&spec);
         let shadows: Vec<Option<(crate::ir::Color, f64)>> = scene
@@ -1525,7 +1539,10 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(shadows.len(), 4);
+        assert_eq!(shadows.len(), 6);
+        // The shadow also takes the alpha of what casts it: the fill, or the outline.
+        assert_eq!(shadows[4].unwrap().0.a, 0.5 * 0.5 * 0.5);
+        assert_eq!(shadows[5].unwrap().0.a, 0.0);
         let (a, blur) = shadows[0].unwrap();
         assert_eq!((a.r, a.g, a.b, a.a, blur), (0x12, 0x34, 0x56, 0.5, 6.0));
         assert_eq!(shadows[1].unwrap().0.r, 255);

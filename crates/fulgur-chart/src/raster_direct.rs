@@ -607,7 +607,11 @@ fn scene_to_pixmap_with(
         .ok_or_else(|| format!("Pixmap allocation failed: invalid dimensions {w}x{h}"))?;
 
     let transform = Transform::from_scale(scale, scale);
-    let mut glyph_cache = GlyphCache::default();
+    let mut glyph_cache = GlyphCache {
+        // Shadow buffers may cover the canvas a few times over, never more than the cap.
+        shadow_pixels: MAX_TEXT_SHADOW_PIXELS.min(4 * u64::from(w) * u64::from(h)),
+        ..GlyphCache::default()
+    };
     let mut clip_masks: HashMap<ClipMaskKey, Mask> = HashMap::new();
     render_items(
         &mut pixmap,
@@ -2170,9 +2174,12 @@ fn draw_text_shadow(
     let y0 = (f64::from(top) - margin).max(-reach).floor();
     let x1 = (f64::from(right) + margin).min(w + reach).ceil();
     let y1 = (f64::from(bottom) + margin).min(h + reach).ceil();
+    // A shadow wholly off the canvas draws nothing.
     if !(x0.is_finite() && y0.is_finite() && x1.is_finite() && y1.is_finite())
-        || x1 <= x0
-        || y1 <= y0
+        || x1 <= x0.max(0.0)
+        || y1 <= y0.max(0.0)
+        || x0 >= w
+        || y0 >= h
     {
         return;
     }
@@ -2207,6 +2214,7 @@ fn gaussian_blur(pixmap: &mut Pixmap, sigma: f64) {
         return;
     }
     let (w, h) = (pixmap.width() as usize, pixmap.height() as usize);
+    let weights = gaussian_weights(sigma);
     let data = pixmap.data_mut();
     for horizontal in [true, false] {
         let (lines, len) = if horizontal { (h, w) } else { (w, h) };
@@ -2219,12 +2227,13 @@ fn gaussian_blur(pixmap: &mut Pixmap, sigma: f64) {
         };
         let mut src = vec![0u8; len * 4];
         let mut dst = vec![0u8; len * 4];
+        let mut prefix = vec![0u64; (len + 1) * 4];
         for line in 0..lines {
             for i in 0..len {
                 let at = index(line, i);
                 src[i * 4..i * 4 + 4].copy_from_slice(&data[at..at + 4]);
             }
-            blur_line(&mut src, &mut dst, sigma);
+            blur_line(&mut src, &mut dst, &mut prefix, &weights, sigma);
             for i in 0..len {
                 let at = index(line, i);
                 data[at..at + 4].copy_from_slice(&src[i * 4..i * 4 + 4]);
@@ -2233,14 +2242,23 @@ fn gaussian_blur(pixmap: &mut Pixmap, sigma: f64) {
     }
 }
 
-/// Blurs one line of RGBA pixels in place (`scratch` is a buffer of the same length).
-fn blur_line(line: &mut [u8], scratch: &mut [u8], sigma: f64) {
+/// The exact Gaussian kernel used below a standard deviation of 2 (empty from 2 up).
+fn gaussian_weights(sigma: f64) -> Vec<f64> {
+    if sigma >= 2.0 {
+        return Vec::new();
+    }
+    let radius = (3.0 * sigma).ceil() as isize;
+    (-radius..=radius)
+        .map(|d| (-(d * d) as f64 / (2.0 * sigma * sigma)).exp())
+        .collect()
+}
+
+/// Blurs one line of RGBA pixels in place. `scratch` has the line's length and `prefix`
+/// one more pixel; `weights` is [`gaussian_weights`] of `sigma`.
+fn blur_line(line: &mut [u8], scratch: &mut [u8], prefix: &mut [u64], weights: &[f64], sigma: f64) {
     let len = line.len() / 4;
     if sigma < 2.0 {
-        let radius = (3.0 * sigma).ceil() as isize;
-        let weights: Vec<f64> = (-radius..=radius)
-            .map(|d| (-(d * d) as f64 / (2.0 * sigma * sigma)).exp())
-            .collect();
+        let radius = (weights.len() / 2) as isize;
         let total: f64 = weights.iter().sum();
         for i in 0..len {
             for c in 0..4 {
@@ -2264,14 +2282,13 @@ fn blur_line(line: &mut [u8], scratch: &mut [u8], sigma: f64) {
     } else {
         [(-half, half - 1), (-half + 1, half), (-half, half)]
     };
-    let mut prefix = vec![0u32; (len + 1) * 4];
     for (lo, hi) in windows {
         for i in 0..len {
             for c in 0..4 {
-                prefix[(i + 1) * 4 + c] = prefix[i * 4 + c] + u32::from(line[i * 4 + c]);
+                prefix[(i + 1) * 4 + c] = prefix[i * 4 + c] + u64::from(line[i * 4 + c]);
             }
         }
-        let size = (hi - lo + 1) as u32;
+        let size = (hi - lo + 1) as u64;
         for i in 0..len as isize {
             let a = (i + lo).clamp(0, len as isize) as usize;
             let b = (i + hi + 1).clamp(0, len as isize) as usize;
@@ -2779,11 +2796,19 @@ mod tests {
 
     #[test]
     fn blurs_keep_the_ink_and_spread_it_evenly() {
-        for sigma in [0.8, 3.0, 4.2] {
+        // 2.5 and 4.2 take odd and even box sizes (5 and 8).
+        for sigma in [0.8, 2.5, 4.2] {
             let mut line = vec![0u8; 64 * 4];
             line[32 * 4..32 * 4 + 4].copy_from_slice(&[200, 100, 50, 200]);
             let mut scratch = vec![0u8; line.len()];
-            blur_line(&mut line, &mut scratch, sigma);
+            let mut prefix = vec![0u64; line.len() + 4];
+            blur_line(
+                &mut line,
+                &mut scratch,
+                &mut prefix,
+                &gaussian_weights(sigma),
+                sigma,
+            );
             let alpha: Vec<u32> = line.chunks(4).map(|p| u32::from(p[3])).collect();
             let total: u32 = alpha.iter().sum();
             assert!((190..=210).contains(&total), "sigma {sigma}: {total}");
@@ -2795,6 +2820,13 @@ mod tests {
                 .unwrap();
             assert!((31..=33).contains(&peak.0), "centred: {peak:?}");
             // The spread grows with sigma.
+            for k in 1..20 {
+                assert_eq!(
+                    alpha[32 - k],
+                    alpha[32 + k],
+                    "sigma {sigma}: symmetric at {k}"
+                );
+            }
             let spread = alpha.iter().filter(|a| **a > 0).count();
             assert!(spread as f64 >= 2.0 * sigma, "sigma {sigma}: {spread}");
         }
