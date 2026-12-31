@@ -79,6 +79,7 @@ pub(super) fn parse_rule_spec(
     scale_overrides: &super::super::vegalite_composition::VegaUnitScaleOverrides,
     color_time_key: Option<&super::timeunit::ColorTimeKey>,
     looks: &RecordStyles,
+    strict: bool,
 ) -> Result<ChartSpec, String> {
     let mark_name = super::read_mark_name(top).unwrap_or_default();
     let range_mark = matches!(mark_name, "bar" | "rect");
@@ -104,7 +105,8 @@ pub(super) fn parse_rule_spec(
             limits.max_categorical_primitives
         ));
     }
-    validate_schema(top)?;
+    // Without strict mode, unknown options of the whole chart are no concern of a bar.
+    validate_schema(top, strict || super::time_bars::across(top).is_none())?;
     super::temporal_config(top)?;
 
     let mark = top.get("mark").and_then(Value::as_object);
@@ -113,13 +115,14 @@ pub(super) fn parse_rule_spec(
         .and_then(Value::as_object)
         .ok_or_else(|| "rule mark requires an encoding object".to_string())?;
     let mut records = super::parse_data_values(top.get("data"))?;
-    if records.is_empty() {
+    let on_time = super::time_bars::across(top).is_some();
+    if records.is_empty() && !on_time {
         return Err("rule mark data.values must contain at least one record".into());
     }
     if range_mark {
         retain_binned_records(encoding, &mut records);
     }
-    if records.is_empty() {
+    if records.is_empty() && !on_time {
         return Err("binned bar has no record with a bin".into());
     }
 
@@ -518,7 +521,9 @@ pub(super) fn parse_rule_spec(
         });
     }
 
-    let slots = unit_slots(encoding, across_time, &records, &orders);
+    // Parts of a facet and layers share the places.
+    let whole_rows = scale_overrides.whole_rows.as_deref().map(Vec::as_slice);
+    let slots = unit_slots(encoding, across_time, &records, whole_rows, &orders);
     if let Some(slots) = &slots
         && slots.count > limits.max_series
     {
@@ -528,6 +533,7 @@ pub(super) fn parse_rule_spec(
         ));
     }
     let mut stacks = false;
+    let mut paint_order = Vec::new();
     if x_baseline || y_baseline {
         let value_channel = if y_baseline { "y" } else { "x" };
         // Vega-Lite stacks by default only when a non-position channel splits the
@@ -548,27 +554,38 @@ pub(super) fn parse_rule_spec(
     }
     if series.len() == segments.len() && stacks {
         let stack = super::value_stack(encoding, if y_baseline { "y" } else { "x" })?;
-        if stack != super::StackMode::Overlay {
-            let whole_total = scale_overrides.stack_total;
+        let overlaid = stack == super::StackMode::Overlay;
+        let descending = stack_direction(encoding, color_field.as_deref(), color_time_key)?;
+        let ranks = |listed: Option<&[String]>| -> Vec<usize> {
             let ranks = stack_ranks(
                 &records,
                 encoding,
                 color_field.as_deref(),
                 &color_categories,
                 color_time_key,
-                scale_overrides.stack_values.as_deref().map(Vec::as_slice),
+                listed,
                 y_baseline,
             );
-            let ranks: Vec<usize> = series
+            let rank = |index: &usize| {
+                let label = color_domain.get(*index)?;
+                ranks.get(label.as_str()).copied()
+            };
+            series
                 .iter()
-                .map(|index| {
-                    let label = color_domain.get(*index).map(String::as_str);
-                    label
-                        .and_then(|label| ranks.get(label))
-                        .map_or(0, |rank| *rank)
-                })
-                .collect();
-            let descending = stack_direction(encoding, color_field.as_deref(), color_time_key)?;
+                .map(|index| rank(index).unwrap_or(0))
+                .collect()
+        };
+        if overlaid && let Some(descending) = descending {
+            let ranks = ranks(None);
+            paint_order = (0..segments.len()).collect();
+            paint_order.sort_by(|a, b| {
+                let order = ranks[*a].cmp(&ranks[*b]);
+                if descending { order.reverse() } else { order }
+            });
+        }
+        if !overlaid {
+            let whole_total = scale_overrides.stack_total;
+            let ranks = ranks(scale_overrides.stack_values.as_deref().map(Vec::as_slice));
             let direction = PileOrder {
                 vertical: y_baseline,
                 descending: descending.unwrap_or(y_baseline),
@@ -693,6 +710,7 @@ pub(super) fn parse_rule_spec(
         shape,
         look: crate::ir::VegaBarLook::default(),
         slots,
+        paint_order,
     };
 
     Ok(ChartSpec {
@@ -892,22 +910,83 @@ pub(super) fn drop_unbinned_records(
     Ok(())
 }
 
+const TOP_KEYS: [&str; 9] = [
+    "mark",
+    "data",
+    "encoding",
+    "$schema",
+    "width",
+    "height",
+    "title",
+    "background",
+    "config",
+];
+const BAR_KEYS: [&str; 5] = ["type", "color", "opacity", "clip", "orient"];
+/// Those of the times that a bar stands across, and of the values it runs along.
+const ACROSS_KEYS: [&str; 4] = ["field", "type", "sort", "bandPosition"];
+const VALUE_KEYS: [&str; 5] = ["field", "type", "sort", "bin", "stack"];
+const COLOR_KEYS: [&str; 4] = ["field", "type", "value", "sort"];
+
+/// Drop what a bar on a time axis does not know, as bars over categories do without strict
+/// mode. What changes the data or a scale stays, and is an error.
+pub(super) fn drop_unknown_keys(top: &mut Map<String, Value>) {
+    const TELLING: [&str; 8] = [
+        "aggregate",
+        "bin",
+        "timeUnit",
+        "condition",
+        "scale",
+        "legend",
+        "datum",
+        "value",
+    ];
+    fn retain(object: Option<&mut Value>, known: &[&str], telling: &[&str]) {
+        if let Some(object) = object.and_then(Value::as_object_mut) {
+            object.retain(|key, value| {
+                known.contains(&key.as_str())
+                    || super::is_internal_key(key)
+                    || telling.contains(&key.as_str()) && !value.is_null()
+            });
+        }
+    }
+    let Some(across) = super::time_bars::across(top) else {
+        return;
+    };
+    top.retain(|key, _| TOP_KEYS.contains(&key.as_str()));
+    retain(top.get_mut("mark"), &BAR_KEYS, &[]);
+    let (along, offset) = match across {
+        "x" => ("y", "xOffset"),
+        _ => ("x", "yOffset"),
+    };
+    let channels = ["x", "y", "x2", "y2", "color", "order", offset];
+    retain(top.get_mut("encoding"), &channels, &[]);
+    let Some(encoding) = top.get_mut("encoding").and_then(Value::as_object_mut) else {
+        return;
+    };
+    retain(encoding.get_mut(across), &ACROSS_KEYS, &TELLING);
+    retain(encoding.get_mut(along), &VALUE_KEYS, &TELLING);
+    retain(encoding.get_mut("color"), &COLOR_KEYS, &TELLING);
+    for channel in [offset, "order"] {
+        retain(
+            encoding.get_mut(channel),
+            &["field", "type", "sort"],
+            &TELLING,
+        );
+    }
+    // Continuous scales have no other order than up and down.
+    for channel in [across, along] {
+        if let Some(channel) = encoding.get_mut(channel).and_then(Value::as_object_mut)
+            && channel
+                .get("sort")
+                .is_some_and(|sort| sort != "ascending" && sort != "descending")
+        {
+            channel.remove("sort");
+        }
+    }
+}
+
 fn check_unknown_keys(top: &Map<String, Value>) -> Result<(), String> {
-    super::check_object(
-        top,
-        &[
-            "mark",
-            "data",
-            "encoding",
-            "$schema",
-            "width",
-            "height",
-            "title",
-            "background",
-            "config",
-        ],
-        "",
-    )?;
+    super::check_object(top, &TOP_KEYS, "")?;
     let mark_name = super::read_mark_name(top);
     let allowed_mark_keys: &[&str] = match mark_name {
         Some("rule") => &[
@@ -919,7 +998,7 @@ fn check_unknown_keys(top: &Map<String, Value>) -> Result<(), String> {
             "clip",
             "orient",
         ],
-        Some("bar") => &["type", "color", "opacity", "clip", "orient"],
+        Some("bar") => &BAR_KEYS,
         Some("rect") => &["type", "color", "opacity", "clip"],
         _ => {
             return Err("rule mark must be \"rule\" or an object with type \"rule\"".into());
@@ -961,10 +1040,8 @@ fn check_unknown_keys(top: &Map<String, Value>) -> Result<(), String> {
             let allowed: &[&str] = match key {
                 "x" | "y" if mark_name == Some("rule") => &["field", "type", "sort"],
                 // Read by `time_bars::write_ends`.
-                "x" | "y" if super::time_bars::across(top) == Some(key) => {
-                    &["field", "type", "sort", "bandPosition"]
-                }
-                "x" | "y" => &["field", "type", "sort", "bin", "stack"],
+                "x" | "y" if super::time_bars::across(top) == Some(key) => &ACROSS_KEYS,
+                "x" | "y" => &VALUE_KEYS,
                 _ => &["field", "type"],
             };
             super::check_object(channel, allowed, &format!("encoding.{key}"))?;
@@ -978,7 +1055,7 @@ fn check_unknown_keys(top: &Map<String, Value>) -> Result<(), String> {
         }
     }
     if let Some(color) = encoding.get("color").and_then(Value::as_object) {
-        super::check_object(color, &["field", "type", "value", "sort"], "encoding.color")?;
+        super::check_object(color, &COLOR_KEYS, "encoding.color")?;
     }
     Ok(())
 }
@@ -1030,10 +1107,10 @@ fn apply_bin_axis(
     }
 }
 
-fn validate_schema(top: &Map<String, Value>) -> Result<(), String> {
+fn validate_schema(top: &Map<String, Value>, with_config: bool) -> Result<(), String> {
     let mut validation_top = top
         .iter()
-        .filter(|(key, _)| key.as_str() != "data")
+        .filter(|(key, _)| key.as_str() != "data" && (with_config || key.as_str() != "config"))
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect::<Map<String, Value>>();
     validation_top.insert("data".into(), serde_json::json!({"values": []}));
@@ -1068,6 +1145,8 @@ fn position_kind(
                 Value::Bool(_) => Some(PositionKind::Category),
                 _ => None,
             })
+            // Only aggregates come here without a type.
+            .or_else(|| records.is_empty().then_some(PositionKind::Quantitative))
             .ok_or_else(|| format!("field {field} has no inferable values"))?,
     };
     Ok(kind)
@@ -1403,7 +1482,7 @@ fn stack_ranks(
     } else if let Some(key) = time_key {
         // Time units stack by their dates. A missing one has none and comes first.
         ascending.sort_by_key(|label| key.date(label));
-    } else if sort.is_some_and(|sort| sort != "ascending") {
+    } else if sort.is_some_and(|sort| sort != "ascending") || encoding.contains_key("order") {
         let numeric: std::collections::HashSet<String> = records
             .iter()
             .filter(|record| {
@@ -1426,6 +1505,7 @@ fn unit_slots(
     encoding: &Map<String, Value>,
     across_time: Option<&str>,
     records: &[Map<String, Value>],
+    whole_rows: Option<&[Map<String, Value>]>,
     orders: &super::sort::CategoryOrders,
 ) -> Option<crate::ir::VegaRuleSlots> {
     let across = across_time?;
@@ -1433,7 +1513,7 @@ fn unit_slots(
     let length = super::time_bars::unit_length(encoding, across)?;
     let channel = format!("{across}Offset");
     let field = super::channel_field(encoding, &channel)?;
-    let labels = orders.channel_categories(&channel, records, Some(&field));
+    let labels = orders.channel_categories(&channel, whole_rows.unwrap_or(records), Some(&field));
     let index: HashMap<&str, usize> = labels
         .iter()
         .enumerate()
@@ -1598,6 +1678,7 @@ mod tests {
             &overrides,
             None,
             &RecordStyles::default(),
+            true,
         )
         .expect_err("the full shared color domain must honor max_series");
 

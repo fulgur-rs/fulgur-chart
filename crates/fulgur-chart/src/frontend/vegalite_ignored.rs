@@ -23,11 +23,14 @@ pub(super) fn reject_ignored_data(value: &Value) -> Result<(), String> {
 }
 
 /// The part of [`reject_ignored_data`] that strict mode needs as well: definitions made of
-/// keys it knows, on lines, areas and trails that cannot draw them.
+/// keys it knows, on lines, areas, trails and bars at dates that cannot draw them.
 pub(super) fn reject_undrawn_paths(value: &Value) -> Result<(), String> {
     visit(value, &mut Vec::new(), "", 0, |object, mark, encoding| {
         if super::is_ranged_area(object) {
             return Ok(());
+        }
+        if super::time_bars::date_channel(object).is_some() {
+            return check_unit(object, mark, encoding);
         }
         check_path(object, mark, encoding)
     })
@@ -389,7 +392,8 @@ fn check_unit(
     mark: &str,
     encoding: &Encoding<'_, '_>,
 ) -> Result<(), Ignored> {
-    let is_ranged = super::is_ranged_bar_or_rect(object);
+    let is_ranged =
+        super::is_ranged_bar_or_rect(object) && super::time_bars::date_channel(object).is_none();
     if is_ranged && !color_is_overridden(object, encoding) && shares_number_legend(encoding) {
         return Err((
             "encoding.opacity".into(),

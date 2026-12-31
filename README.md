@@ -464,8 +464,8 @@ numerically, everything else by label). `encoding.<channel>.sort` accepts `"asce
 a channel name such as `"-y"` or `{"encoding": "y", "order": "descending"}`, and
 `{"field", "op", "order"}` with `count`, `valid`, `distinct`, `sum`, `mean`, `median`, `min`, or
 `max`. The default `op` is `sum` on bars and areas, which stack even without `color`, unless `stack` is disabled, the field splits the stacks or an `aggregate` has no field to stack by, and `min` otherwise. A scale with both `x` and `x2` (or `y` and `y2`) fields only sorts by `count`, `min` and `max`. Sorting applies to
-every mark except `geoshape` and `image` (strict mode rejects a `sort` on the temporal `x` of a line,
-area, or trail). In `layer` /
+every mark except `geoshape` and `image` (a temporal axis can only be turned around: strict mode
+rejects any other `sort` on it for bars, and every `sort` for lines, areas and trails). In `layer` /
 `concat`, a shared scale sorts the categories of all its views once: a `sort` that every view agrees
 on is kept, `null` leaves the order to the other views, and conflicting sorts fall back to
 ascending. There are two exceptions. When the views read different tables, a sort by a field is kept

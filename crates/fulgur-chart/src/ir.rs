@@ -3717,6 +3717,8 @@ pub struct VegaRuleData {
     pub look: VegaBarLook,
     /// Bars side by side over a unit of time.
     pub slots: Option<VegaRuleSlots>,
+    /// The segments in the order they are painted in. Empty for their own order.
+    pub paint_order: Vec<usize>,
 }
 
 /// The places of bars that share a unit of time, across their values.

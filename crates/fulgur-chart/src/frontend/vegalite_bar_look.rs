@@ -79,7 +79,9 @@ const CONTINUOUS_BAND: f64 = 5.0;
 /// Write what the orientation of a bar with `x2` or `y2` decides, before the aggregates and
 /// scales are taken out of the unit: an aggregate on one axis points the bar along it, and
 /// the numbers or times across the bar leave it room at the ends of their scale.
-pub(in crate::frontend) fn write_range_orientation(view: &mut Value) {
+///
+/// `config.scale.continuousPadding` takes the place of that room (`keeps_room` is false).
+pub(in crate::frontend) fn write_range_orientation(view: &mut Value, keeps_room: bool) {
     let Some(view) = view.as_object_mut() else {
         return;
     };
@@ -159,7 +161,9 @@ pub(in crate::frontend) fn write_range_orientation(view: &mut Value) {
             .entry("scale")
             .or_insert_with(|| Value::Object(Map::new()))
     {
-        scale.entry("padding").or_insert(CONTINUOUS_BAND.into());
+        if keeps_room {
+            scale.entry("padding").or_insert(CONTINUOUS_BAND.into());
+        }
         if !is_time && !scale.contains_key("domain") {
             scale.entry("zero").or_insert(false.into());
         }

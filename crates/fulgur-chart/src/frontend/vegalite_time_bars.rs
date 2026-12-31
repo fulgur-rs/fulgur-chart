@@ -4,6 +4,8 @@
 //! with the gap of a bin between neighbors. A bar at a date without a unit is a few pixels
 //! wide. Both share a time scale with the lines, points and texts around them.
 
+use std::collections::HashSet;
+
 use serde_json::{Map, Value};
 
 use super::timeunit::ColorTimeKeys;
@@ -99,6 +101,8 @@ fn shift(channel: &Value) -> Result<Option<f64>, String> {
 /// Give the bars over time units the end of the unit.
 pub(super) fn write_ends(spec: &mut Value, keys: &mut ColorTimeKeys) -> Result<(), String> {
     let mut found = Vec::new();
+    // Layers that inherit their data and encoding ask for the same columns.
+    let mut written = HashSet::new();
     collect(spec, &Map::new(), &mut Vec::new(), 0, keys, &mut found);
     for (leaf, channel, own) in found {
         let field = own["field"].as_str().unwrap_or_default().to_owned();
@@ -117,6 +121,7 @@ pub(super) fn write_ends(spec: &mut Value, keys: &mut ColorTimeKeys) -> Result<(
                 .is_some_and(|data| !data.is_null())
         };
         if let Some(length) = (0..=leaf.len()).rev().find(is_owner)
+            && written.insert((leaf[..length].to_vec(), end.clone(), field.clone()))
             && let Some(records) = super::bin::table_at(spec, &leaf[..length])
         {
             let shifted = shifted

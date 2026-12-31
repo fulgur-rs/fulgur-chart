@@ -39,6 +39,23 @@ fn takes_order(top: &Map<String, Value>) -> bool {
         && !super::is_ranged_bar_or_rect(top)
 }
 
+/// Let an `order` by the source of a time-unit color name the derived field, as the color does.
+fn name_derived_field(top: &mut Map<String, Value>, keys: &ColorTimeKeys, leaf: &str) {
+    let Some(encoding) = top.get_mut("encoding").and_then(Value::as_object_mut) else {
+        return;
+    };
+    let Some(field) = super::channel_field(encoding, "color") else {
+        return;
+    };
+    let source = super::timeunit::color_time_key(keys, &field, leaf).map(|key| &key.source);
+    if let Some(Value::Object(order)) = encoding.get_mut("order")
+        && order.get("field").and_then(Value::as_str) == source.map(String::as_str)
+        && source.is_some()
+    {
+        order.insert("field".to_owned(), field.into());
+    }
+}
+
 /// Take `encoding.order` out of a bar or area. It must name the color field.
 pub(in crate::frontend) fn take_stack_order(
     value: &mut Value,
@@ -51,6 +68,10 @@ pub(in crate::frontend) fn take_stack_order(
         return Ok(StackOrder::default());
     };
     if !takes_order(top) {
+        // The rule parser reads the order of bars over time.
+        if super::time_bars::across(top).is_some() {
+            name_derived_field(top, color_time_keys, leaf);
+        }
         return Ok(StackOrder::default());
     }
     let Some(encoding) = top.get_mut("encoding").and_then(Value::as_object_mut) else {
@@ -124,8 +145,12 @@ pub(in crate::frontend) fn take_stack_order(
 /// `color.sort` is custom, in which case the series names are sorted by value
 /// (numbers numerically, other values as strings). The legend keeps the domain order
 /// the series arrived in.
+///
+/// Bars that lie over each other instead are painted by their `order`.
 pub(in crate::frontend) fn apply_stack_order(spec: &mut ChartSpec, order: StackOrder) {
+    let overlaid = !spec.vega_bar_rows.is_empty() && order.descending.is_some();
     let on_y = match spec.kind {
+        _ if overlaid => true,
         ChartKind::Bar {
             horizontal,
             placement_stacked: true,
@@ -196,6 +221,14 @@ pub(in crate::frontend) fn apply_stack_order(spec: &mut ChartSpec, order: StackO
     }
     if descending {
         stack.reverse();
+    }
+    if overlaid {
+        for (position, &domain) in stack.iter().enumerate() {
+            if let Some(rows) = spec.vega_bar_rows.get_mut(domain) {
+                rows.fill(position);
+            }
+        }
+        return;
     }
     if stack.iter().copied().eq(0..count) {
         return;

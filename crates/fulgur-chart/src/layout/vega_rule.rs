@@ -142,7 +142,15 @@ fn build_with_frame(
             dash: data.stroke_dash.clone(),
         });
     }
-    for (index, (shape, segment)) in bars.into_iter().zip(&data.segments).enumerate() {
+    let painted: Vec<usize> = if data.paint_order.len() == bars.len() {
+        data.paint_order.clone()
+    } else {
+        (0..bars.len()).collect()
+    };
+    for index in painted {
+        let (Some(&shape), Some(segment)) = (bars.get(index), data.segments.get(index)) else {
+            continue;
+        };
         let stack = stacks.get(&stack_key(data, index)).copied();
         lines.push(super::vega_bar::primitive(
             shape.bounds,

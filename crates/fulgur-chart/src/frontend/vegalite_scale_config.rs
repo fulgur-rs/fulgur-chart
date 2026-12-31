@@ -115,6 +115,11 @@ impl ScaleConfig {
         }
     }
 
+    /// Whether bars at numbers or dates have their usual room at the ends of the scale.
+    pub(in crate::frontend) fn leaves_room(&self) -> bool {
+        self.continuous_padding.is_none()
+    }
+
     /// Whether the scales of numbers, such as sizes, keep to their range.
     pub(super) fn clamp(&self) -> bool {
         self.clamp == Some(true)

@@ -337,3 +337,126 @@ fn overlaid_bars_keep_their_order_on_a_shared_axis() {
     let fills = bars(&spec).into_iter().filter(wide).map(|bar| bar.fill);
     assert_eq!(fills.collect::<Vec<_>>(), [ORANGE, BLUE, BLUE, ORANGE]);
 }
+
+#[test]
+fn an_order_decides_which_bar_lies_on_top() {
+    let spec = |x: Value, sort: &str| {
+        json!({
+            "data": {"values": [
+                {"c": "2024-01-01", "g": "b", "v": 9}, {"c": "2024-01-01", "g": "a", "v": 4},
+                {"c": "2024-02-01", "g": "a", "v": 4}, {"c": "2024-02-01", "g": "b", "v": 9}
+            ]},
+            "mark": "bar",
+            "encoding": {
+                "x": x,
+                "y": {"field": "v", "type": "quantitative", "stack": null},
+                "color": {"field": "g"},
+                "order": {"field": "g", "sort": sort}
+            }
+        })
+    };
+    for x in [
+        json!({"field": "c", "type": "nominal"}),
+        json!({"field": "c", "type": "temporal", "timeUnit": "yearmonth"}),
+    ] {
+        for (sort, order) in [
+            ("ascending", [BLUE, BLUE, ORANGE, ORANGE]),
+            ("descending", [ORANGE, ORANGE, BLUE, BLUE]),
+        ] {
+            // The symbols of the legend are smaller.
+            let drawn = bars(&spec(x.clone(), sort)).into_iter();
+            let fills = drawn.filter(|bar| bar.h > 50.0);
+            let fills: Vec<_> = fills.map(|bar| bar.fill).collect();
+            assert_eq!(fills, order, "{x} {sort}");
+        }
+    }
+}
+
+#[test]
+fn an_order_names_the_source_of_a_color_over_time_units() {
+    let color = json!({"field": "t", "type": "ordinal", "timeUnit": "date"});
+    let stacks = |sort: &str| {
+        let order = json!({"field": "t", "sort": sort});
+        bars(&over("yearmonth", json!({"color": color, "order": order})))
+    };
+    // January holds two dates, the lower one of which is the first in the order.
+    let top = |bars: Vec<Bar>, fill: [u8; 3]| {
+        let found = bars
+            .into_iter()
+            .find(|bar| bar.fill == fill && bar.h > 20.0);
+        found.expect("a bar of that color").y
+    };
+    let first = bars(&over("yearmonth", json!({"color": color})))[0].fill;
+    assert_ne!(
+        top(stacks("ascending"), first),
+        top(stacks("descending"), first)
+    );
+}
+
+#[test]
+fn facets_and_layers_share_the_places_in_a_unit() {
+    let mut spec = over("yearmonth", json!({"xOffset": {"field": "g"}}));
+    let expected = bars(&spec)[0].w;
+    // The first part has one group only.
+    spec["data"] = json!({"values": [
+        {"t": "2024-01-05", "v": 3, "g": "a", "f": 1}, {"t": "2024-04-05", "v": 3, "g": "a", "f": 1},
+        {"t": "2024-01-05", "v": 3, "g": "a", "f": 2}, {"t": "2024-04-05", "v": 3, "g": "b", "f": 2}
+    ]});
+    let whole = bars(&spec);
+    assert!(near(whole[0].w, expected), "{whole:?}");
+    spec["encoding"]["column"] = json!({"field": "f"});
+    let parts = bars(&spec);
+    assert_eq!(parts.len(), 4);
+    assert!(near(parts[0].w, expected), "{parts:?}");
+}
+
+#[test]
+fn unknown_keys_are_errors_in_strict_mode_only() {
+    let y = json!({"field": "v", "type": "quantitative"});
+    let plain = over("yearmonth", json!({"y": y}));
+    let expected = bars(&plain);
+    let mut spec = plain.clone();
+    spec["name"] = json!("n");
+    spec["mark"] = json!({"type": "bar", "cursor": "pointer", "aria": false});
+    spec["encoding"]["detail"] = json!({"field": "g"});
+    spec["encoding"]["x"]["sort"] = json!("-y");
+    spec["config"] = json!({"font": "Arial", "view": {"stroke": null}});
+    assert!(vegalite::parse(&spec.to_string(), true).is_err());
+    let chart = vegalite::parse(&spec.to_string(), false).unwrap();
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let (mut drawn, mut texts) = (Vec::new(), Vec::new());
+    collect(
+        &build_scene(&chart, &measurer).items,
+        &mut drawn,
+        &mut texts,
+    );
+    drawn.retain(|bar| bar.fill == BLUE);
+    assert_eq!(drawn, expected);
+
+    let mut spec = plain;
+    spec["encoding"]["opacity"] = json!({"field": "v", "type": "quantitative"});
+    for strict in [true, false] {
+        let error = vegalite::parse(&spec.to_string(), strict).unwrap_err();
+        assert!(error.contains("encoding.opacity"), "{error}");
+    }
+}
+
+#[test]
+fn a_time_axis_without_dates_is_empty() {
+    for values in [json!([]), json!([{"t": null, "v": 3, "g": "a"}])] {
+        let mut spec = over("yearmonth", json!({}));
+        spec["data"] = json!({"values": values});
+        assert!(bars(&spec).is_empty());
+    }
+}
+
+#[test]
+fn the_configured_padding_replaces_that_of_dates() {
+    let mut spec = json!({
+        "data": data(), "mark": "bar",
+        "encoding": {"x": {"field": "t", "type": "temporal"}, "y": {"field": "v", "type": "quantitative"}}
+    });
+    let first = bars(&spec)[0];
+    spec["config"] = json!({"scale": {"continuousPadding": 20}});
+    assert!(near(bars(&spec)[0].x, first.x + 15.0));
+}

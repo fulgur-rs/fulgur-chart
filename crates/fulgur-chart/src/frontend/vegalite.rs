@@ -341,7 +341,7 @@ fn parse_prepared_value(
     mark::drop_overridden_color(&mut value);
     mark::write_line_size(&mut value)?;
     fields::drop_empty_positions(&mut value);
-    bar_look::write_range_orientation(&mut value);
+    bar_look::write_range_orientation(&mut value, color_time_keys.scales.leaves_room());
     aggregate::write_position_types(&mut value);
     color_range::ColorRange::take_scale(&mut value)?;
     // The view size and the shape and stroke domains read the drawn records
@@ -772,6 +772,9 @@ fn parse_unit_after_aggregate(
     x_bins: Option<&point_scale::BinFields>,
     color_time_key: Option<&timeunit::ColorTimeKey>,
 ) -> Result<ChartSpec, String> {
+    if !strict && let Some(top) = value.as_object_mut() {
+        rule::drop_unknown_keys(top);
+    }
     let object = value
         .as_object()
         .ok_or_else(|| "トップレベルは object でなければなりません".to_string())?;
@@ -780,7 +783,14 @@ fn parse_unit_after_aggregate(
         return tick::parse_tick_spec(object, limits, scale_overrides);
     }
     if read_mark_name(object) == Some("rule") || is_ranged_bar_or_rect(object) {
-        return rule::parse_rule_spec(object, limits, scale_overrides, color_time_key, records);
+        return rule::parse_rule_spec(
+            object,
+            limits,
+            scale_overrides,
+            color_time_key,
+            records,
+            strict,
+        );
     }
     if read_mark_name(object) == Some("boxplot") {
         let top = value.as_object_mut().expect("object checked above");
@@ -4984,13 +4994,14 @@ pub(super) fn read_mark_name(top: &Map<String, Value>) -> Option<&str> {
 }
 
 /// `obj` のキーを `allowed` に照らし、最初の未知キーを `Err(パス)` で返す。
+/// Whether an earlier step wrote this key, not the spec.
+fn is_internal_key(key: &str) -> bool {
+    key == bin::RANGE_KEY || key == time_bars::UNIT_KEY || mark_config::is_own_key(key)
+}
+
 fn check_object(obj: &Map<String, Value>, allowed: &[&str], path: &str) -> Result<(), String> {
     for key in obj.keys() {
-        if !allowed.contains(&key.as_str())
-            && key != bin::RANGE_KEY
-            && key != time_bars::UNIT_KEY
-            && !mark_config::is_own_key(key)
-        {
+        if !allowed.contains(&key.as_str()) && !is_internal_key(key) {
             let full = if path.is_empty() {
                 bounded_error_fragment(key)
             } else {
