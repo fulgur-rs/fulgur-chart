@@ -21,6 +21,7 @@
 //! A field that no record has is left alone, so that the mark parsers report the likely
 //! typo.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 use serde_json::{Map, Value};
@@ -454,7 +455,7 @@ fn check_color_numbers(
 
 /// Write the category of a missing value into the records that lack `field`.
 pub(in crate::frontend) fn label_missing_categories(
-    records: &mut [Map<String, Value>],
+    records: &mut [Cow<'_, Map<String, Value>>],
     field: &str,
 ) {
     for record in records {
@@ -463,6 +464,7 @@ pub(in crate::frontend) fn label_missing_categories(
             Some(Value::Null) => NULL_LABEL,
             Some(_) => continue,
         };
+        let record = record.to_mut();
         record.insert(field.to_owned(), Value::from(label));
     }
 }

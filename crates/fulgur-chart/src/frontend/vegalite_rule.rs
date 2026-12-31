@@ -8,6 +8,7 @@ use crate::ir::{
     VegaRuleSegment, VegaRuleShape, XPositions,
 };
 use serde_json::{Map, Value};
+use std::borrow::Borrow;
 use std::collections::HashMap;
 
 /// `config.rule.color`.
@@ -816,9 +817,9 @@ pub(super) fn channel_along(
 /// a bar ranged on one axis whose other axis is quantitative stands on the zero
 /// baseline and stacks there unless `stack` overlays it. Composition uses this to
 /// rank colors by the summed measure the same way.
-pub(super) fn ranged_stacked_channel(
+pub(super) fn ranged_stacked_channel<R: Borrow<Map<String, Value>>>(
     top: &Map<String, Value>,
-    records: &[Map<String, Value>],
+    records: &[R],
 ) -> Result<Option<&'static str>, String> {
     if super::read_mark_name(top) != Some("bar") {
         return Ok(None);
@@ -937,17 +938,30 @@ pub(super) fn drop_unbinned_records(
     else {
         return Ok(());
     };
-    if values.len() > max_total_data_points {
+    check_record_count(values.len(), max_total_data_points)?;
+    retain_binned_rows(&encoding, values);
+    Ok(())
+}
+
+pub(super) fn check_record_count(count: usize, max_total_data_points: usize) -> Result<(), String> {
+    if count > max_total_data_points {
         return Err(format!(
-            "rule mark point count {} exceeds max_total_data_points limit {max_total_data_points} (pre-allocation)",
-            values.len()
+            "rule mark point count {count} exceeds max_total_data_points limit {max_total_data_points} (pre-allocation)"
         ));
     }
+    Ok(())
+}
+
+/// Drop the `rows` without a bin on a binned channel of `encoding`.
+pub(super) fn retain_binned_rows<R: Borrow<Value>>(
+    encoding: &Map<String, Value>,
+    rows: &mut Vec<R>,
+) {
     for (channel, secondary) in [("x", "x2"), ("y", "y2")] {
-        if is_binned(&encoding, channel) || super::time_bars::covers_units(&encoding, channel) {
-            let fields = [channel, secondary].map(|name| super::channel_field(&encoding, name));
-            values.retain(|record| {
-                let Some(record) = record.as_object() else {
+        if is_binned(encoding, channel) || super::time_bars::covers_units(encoding, channel) {
+            let fields = [channel, secondary].map(|name| super::channel_field(encoding, name));
+            rows.retain(|record| {
+                let Some(record) = record.borrow().as_object() else {
                     return true;
                 };
                 fields
@@ -957,7 +971,6 @@ pub(super) fn drop_unbinned_records(
             });
         }
     }
-    Ok(())
 }
 
 const TOP_KEYS: [&str; 9] = [
@@ -1189,8 +1202,8 @@ fn channel_present(encoding: &Map<String, Value>, key: &str) -> bool {
     encoding.get(key).is_some_and(|value| !value.is_null())
 }
 
-fn position_kind(
-    records: &[Map<String, Value>],
+fn position_kind<R: Borrow<Map<String, Value>>>(
+    records: &[R],
     encoding: &Map<String, Value>,
     channel: &str,
     field: &str,
@@ -1203,7 +1216,10 @@ fn position_kind(
         Some(value) => return Err(format!("encoding.{channel}.type {value:?} is unsupported")),
         None => records
             .iter()
-            .filter_map(|record| record.get(field).filter(|value| !value.is_null()))
+            .filter_map(|record| {
+                let value = record.borrow().get(field);
+                value.filter(|value| !value.is_null())
+            })
             .find_map(|value| match value {
                 Value::Number(_) => Some(PositionKind::Quantitative),
                 Value::String(_) => Some(PositionKind::Category),

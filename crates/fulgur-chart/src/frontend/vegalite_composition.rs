@@ -7,6 +7,7 @@ use super::vegalite::scale::PositionScales;
 use super::vegalite::view_size::ViewDefaults;
 use crate::ir::{ChartJsTitleAlign, VegaTitle};
 use serde_json::Value;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
@@ -89,8 +90,8 @@ struct CompositionBudget {
 }
 
 #[derive(Clone, Debug, Default)]
-struct VegaInheritedSpec {
-    data: Option<Rc<Value>>,
+struct VegaInheritedSpec<'v> {
+    data: Option<&'v Value>,
     encoding: Option<Value>,
     width: Option<Value>,
     height: Option<Value>,
@@ -576,8 +577,12 @@ fn raw_unit_scales(
     let records = raw_scale_records(object, mark);
     // 横棒は x が値軸・y がカテゴリ軸になる。type 省略時の既定もそれに合わせる。
     let bar_horizontal = mark == "bar"
-        && super::vegalite::bar_is_horizontal(object.get("mark"), &encoding, records.iter())
-            .map_err(|error| format!("{}: {error}", path_or_root(path)))?;
+        && super::vegalite::bar_is_horizontal(
+            object.get("mark"),
+            &encoding,
+            records.iter().map(Cow::as_ref),
+        )
+        .map_err(|error| format!("{}: {error}", path_or_root(path)))?;
     let mut domains = crate::ir::VegaLeafScaleDomains::default();
     let mut kinds = BTreeMap::new();
     let mut category_values = BTreeMap::new();
@@ -833,13 +838,17 @@ fn shared_domain<'a>(
             .filter(|output| *output != field);
         for row in rows.iter_mut().filter(|_| has_aggregate) {
             if let Some(value) = output.and_then(|output| row.get(output)).cloned() {
-                row.insert(field.to_owned(), value);
+                row.to_mut().insert(field.to_owned(), value);
             }
         }
         drawn_records = Some(rows);
     }
     let (mut records, measure, layers) = match summary {
-        Some(summary) => (summary.rows, Some(summary.measure), summary.layers),
+        Some(summary) => (
+            summary.rows.into_iter().map(Cow::Owned).collect(),
+            Some(summary.measure),
+            summary.layers,
+        ),
         None => {
             // The leaf's scales come from the spec without its aggregates and the stacks of
             // points.
@@ -909,7 +918,7 @@ fn raw_channel_kind(
     mark: &str,
     bar_horizontal: bool,
     binding: &serde_json::Map<String, Value>,
-    records: &[serde_json::Map<String, Value>],
+    records: &[RawRecord<'_>],
     field: &str,
 ) -> Result<RawScaleType, String> {
     use RawScaleType::{Categories, Numeric, Temporal};
@@ -966,10 +975,14 @@ fn raw_channel_kind(
     })
 }
 
-fn raw_scale_records(
-    object: &serde_json::Map<String, Value>,
+/// A record as the scales read it, borrowed from the data where it can be: the views of a
+/// composition may share one large table.
+type RawRecord<'a> = Cow<'a, serde_json::Map<String, Value>>;
+
+fn raw_scale_records<'a>(
+    object: &'a serde_json::Map<String, Value>,
     mark: &str,
-) -> Vec<serde_json::Map<String, Value>> {
+) -> Vec<RawRecord<'a>> {
     let Some(values) = object
         .get("data")
         .and_then(Value::as_object)
@@ -1003,19 +1016,21 @@ fn raw_scale_records(
     raw_scale_record(values).into_iter().collect()
 }
 
-fn raw_scale_record(value: &Value) -> Option<serde_json::Map<String, Value>> {
-    let mut record = value.as_object()?.clone();
-    if let Some(properties) = record.get("properties").and_then(Value::as_object).cloned() {
-        for (key, value) in properties {
-            record.entry(key.clone()).or_insert_with(|| value.clone());
-        }
+fn raw_scale_record(value: &Value) -> Option<RawRecord<'_>> {
+    let record = value.as_object()?;
+    let Some(properties) = record.get("properties").and_then(Value::as_object) else {
+        return Some(Cow::Borrowed(record));
+    };
+    let mut record = record.clone();
+    for (key, value) in properties {
+        record.entry(key.clone()).or_insert_with(|| value.clone());
     }
-    Some(record)
+    Some(Cow::Owned(record))
 }
 
 fn raw_channel_domain(
     kind: RawScaleType,
-    records: &[serde_json::Map<String, Value>],
+    records: &[RawRecord<'_>],
     field: &str,
 ) -> Option<crate::ir::VegaScaleDomain> {
     use crate::ir::VegaScaleDomain;
@@ -1068,7 +1083,7 @@ fn raw_category_value_type(value: &Value) -> Option<RawCategoryValueType> {
 }
 
 fn raw_category_value_types(
-    records: &[serde_json::Map<String, Value>],
+    records: &[RawRecord<'_>],
     field: &str,
 ) -> Vec<(String, RawCategoryValueType)> {
     let mut label_types = BTreeMap::<String, u8>::new();
@@ -1108,10 +1123,7 @@ fn raw_category_value_types(
         .collect()
 }
 
-fn numeric_field_domain(
-    records: &[serde_json::Map<String, Value>],
-    field: &str,
-) -> Option<(f64, f64)> {
+fn numeric_field_domain(records: &[RawRecord<'_>], field: &str) -> Option<(f64, f64)> {
     let mut values = records
         .iter()
         .filter_map(|record| record.get(field).and_then(Value::as_f64))
@@ -4220,11 +4232,11 @@ fn preflight_composition(
     Ok(budget)
 }
 
-fn expand_node(
-    value: &Value,
-    inherited: &VegaInheritedSpec,
+fn expand_node<'v>(
+    value: &'v Value,
+    inherited: &VegaInheritedSpec<'v>,
     strict: bool,
-    color_time_keys: &super::vegalite::timeunit::ColorTimeKeys,
+    color_time_keys: &'v super::vegalite::timeunit::ColorTimeKeys,
     path: &str,
     composition_depth: usize,
 ) -> Result<ExpandedCompositionNode, String> {
@@ -4255,7 +4267,7 @@ fn expand_node(
         }
         let own_encoding = effective_object.get("encoding").cloned();
         let encoding = merge_encoding(inherited.encoding.as_ref(), own_encoding.as_ref(), path)?;
-        let data = object.get("data").or(inherited.data.as_deref());
+        let data = object.get("data").or(inherited.data);
         if let Some(data) = data {
             let data = super::vegalite::fields::data_of(data, encoding.as_ref());
             effective_object.insert("data".into(), data);
@@ -4294,13 +4306,27 @@ fn expand_node(
                 super::vegalite::missing::has_missing_values(effective)
                     || super::vegalite::point_stack::has_stack(effective)
             }))
-        .then(|| effective.clone());
+        .then(|| {
+            // Moves the data, of which `effective` gets what its aggregates leave.
+            let data = effective.get_mut("data").map(Value::take);
+            let mut raw_spec = effective.clone();
+            if let (Some(slot), Some(data)) = (raw_spec.get_mut("data"), data) {
+                *slot = data;
+            }
+            raw_spec
+        });
+        let raw_data = raw_spec.as_ref().and_then(|raw_spec| raw_spec.get("data"));
         let share_axes = super::vegalite::axis_defaults::share_axes(&effective);
         let effective_object = effective.as_object_mut().expect("object checked above");
         super::vegalite::mark::write_aggregate_opacity(effective_object);
         super::vegalite::view_size::write_aggregate_types(effective_object);
-        super::vegalite::apply_encoding_aggregate(effective_object, strict, color_time_keys)
-            .map_err(|error| prefix_path(path, error))?;
+        super::vegalite::apply_encoding_aggregate(
+            effective_object,
+            raw_data,
+            strict,
+            color_time_keys,
+        )
+        .map_err(|error| prefix_path(path, error))?;
         for (key, inherited_value) in [("width", &inherited.width), ("height", &inherited.height)] {
             if !effective_object.contains_key(key)
                 && let Some(value) = inherited_value
@@ -4598,17 +4624,17 @@ fn without_members(object: &serde_json::Map<String, Value>, names: &[&str]) -> V
         .collect()
 }
 
-fn inherited_at_node(
-    object: &serde_json::Map<String, Value>,
-    inherited: &VegaInheritedSpec,
+fn inherited_at_node<'v>(
+    object: &'v serde_json::Map<String, Value>,
+    inherited: &VegaInheritedSpec<'v>,
     operator: &str,
     path: &str,
-) -> Result<VegaInheritedSpec, String> {
+) -> Result<VegaInheritedSpec<'v>, String> {
     let data = match object.get("data") {
-        Some(value) => Some(Rc::new(value.clone())),
-        None => inherited.data.clone(),
+        Some(value) => Some(value),
+        None => inherited.data,
     };
-    if let Some(data) = &data {
+    if let Some(data) = data {
         validate_inline_data(data, &format!("{}.data", path_or_root(path)))?;
     }
     let encoding = if operator == "layer" {
@@ -4741,7 +4767,7 @@ fn preflight_node(
                 node_path(path)
             ));
         }
-        let effective_data = object.get("data").or(inherited.data.as_deref());
+        let effective_data = object.get("data").or(inherited.data);
         if let Some(data) = effective_data {
             validate_inline_data(data, &format!("{}.data", path_or_root(path)))?;
         }

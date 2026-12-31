@@ -8,7 +8,7 @@
 
 use super::{category_value, field_category};
 use serde_json::{Map, Value};
-use std::borrow::Cow;
+use std::borrow::{Borrow, Cow};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
@@ -227,10 +227,10 @@ impl CategoryOrders {
     /// Distinct labels of `field` as encoded by `channel`, in that channel's own sort:
     /// channels are independent scales, so one without a sort uses the default
     /// ascending order even when another channel sorts the same field.
-    pub(in crate::frontend) fn channel_categories(
+    pub(in crate::frontend) fn channel_categories<R: Borrow<Map<String, Value>>>(
         &self,
         channel: &str,
-        records: &[Map<String, Value>],
+        records: &[R],
         field: Option<&str>,
     ) -> Vec<String> {
         let labels = super::distinct_categories(records, field);
@@ -267,10 +267,10 @@ impl CategoryOrders {
     /// The labels of a ranged channel whose mark is drawn from an aggregated table: a sort
     /// by a measure ranks the primary labels by `records` and the secondary ones by
     /// `secondary_rows`, the aggregated table.
-    pub(super) fn union_categories<'a>(
+    pub(super) fn union_categories<'a, R: Borrow<Map<String, Value>>>(
         &self,
         channel: &str,
-        records: &[Map<String, Value>],
+        records: &[R],
         field: &str,
         secondary: &str,
         secondary_rows: impl Iterator<Item = &'a Map<String, Value>>,
@@ -282,7 +282,9 @@ impl CategoryOrders {
                 op,
                 descending,
             } => {
-                let primary = records.iter().map(|record| LabeledRow::new(record, field));
+                let primary = records
+                    .iter()
+                    .map(|record| LabeledRow::new(record.borrow(), field));
                 let secondary = secondary_rows.map(|record| LabeledRow::new(record, secondary));
                 rank_labels(
                     labels,
@@ -700,9 +702,9 @@ fn default_op(
 
 /// Order the distinct `labels` of `fields`: one field, or a ranged channel's primary and
 /// secondary fields, where the sort is keyed by the primary one.
-fn order_labels(
+fn order_labels<R: Borrow<Map<String, Value>>>(
     labels: Vec<String>,
-    records: &[Map<String, Value>],
+    records: &[R],
     fields: &[&str],
     sort: &CategorySort,
 ) -> Vec<String> {
@@ -745,16 +747,22 @@ fn order_labels(
             op,
             descending,
         } => {
-            let rows = fields
-                .iter()
-                .flat_map(|field| records.iter().map(|record| LabeledRow::new(record, field)));
+            let rows = fields.iter().flat_map(|field| {
+                records
+                    .iter()
+                    .map(|record| LabeledRow::new(record.borrow(), field))
+            });
             rank_labels(labels, rows, measure.as_deref(), *op, *descending)
         }
     }
 }
 
 /// The labels of `field`, then those of only `secondary`, in data order.
-fn union_labels(records: &[Map<String, Value>], field: &str, secondary: &str) -> Vec<String> {
+fn union_labels<R: Borrow<Map<String, Value>>>(
+    records: &[R],
+    field: &str,
+    secondary: &str,
+) -> Vec<String> {
     let mut labels = super::distinct_categories(records, Some(field));
     let mut seen: HashSet<String> = labels.iter().cloned().collect();
     labels.extend(
@@ -905,13 +913,13 @@ fn index_labels(order: &[String]) -> HashMap<&str, usize> {
 
 /// For each label of any of `fields`, the smallest rank of the primary field's label
 /// among the records it appears in.
-fn primary_rank(
-    records: &[Map<String, Value>],
+fn primary_rank<R: Borrow<Map<String, Value>>>(
+    records: &[R],
     fields: &[&str],
     order: &HashMap<&str, usize>,
 ) -> HashMap<String, usize> {
     let mut ranks: HashMap<String, usize> = HashMap::new();
-    for record in records {
+    for record in records.iter().map(Borrow::borrow) {
         let primary = field_category(record, Some(fields[0]));
         let Some(&rank) = order.get(primary.as_str()) else {
             continue;
@@ -929,14 +937,17 @@ fn primary_rank(
 /// Ascending in the fields' natural order: numbers numerically, booleans false first,
 /// and everything else by label. A mixed domain keeps each kind's own order, with numbers
 /// first, then booleans, then the remaining labels. Missing values come before them all.
-fn natural_sort(
+fn natural_sort<R: Borrow<Map<String, Value>>>(
     mut labels: Vec<String>,
-    records: &[Map<String, Value>],
+    records: &[R],
     fields: &[&str],
 ) -> Vec<String> {
     let mut first_value: HashMap<String, &Value> = HashMap::new();
     for field in fields {
-        for value in records.iter().filter_map(|record| record.get(*field)) {
+        for value in records
+            .iter()
+            .filter_map(|record| record.borrow().get(*field))
+        {
             first_value.entry(category_value(value)).or_insert(value);
         }
     }

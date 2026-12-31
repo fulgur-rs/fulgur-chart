@@ -18,6 +18,7 @@ use crate::ir::*;
 use crate::palette::{VEGALITE_PALETTE, vegalite_theme};
 use crate::temporal::{bounded_error_fragment, vega_millis};
 use serde_json::{Map, Value};
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
@@ -373,10 +374,17 @@ fn parse_prepared_value(
             missing::normalize_missing_values(top, limits.max_total_data_points)?;
         } else if missing::has_missing_values(top) || legends.color_range().needs_numbers() {
             // A spec this cannot resolve fails below, with the error of its mark.
-            let mut resolved = top.clone();
+            let mut resolved = without_records(top);
             view_size::write_aggregate_types(&mut resolved);
             let max_records = limits.max_total_data_points;
-            if resolve_drawn_records(&mut resolved, max_records, strict, &color_time_keys).is_ok() {
+            let is_resolved = match top.get("data") {
+                Some(data) => {
+                    let resolved = &mut resolved;
+                    resolve_shared_records(resolved, data, max_records, strict, &color_time_keys)
+                }
+                None => resolve_drawn_records(&mut resolved, max_records, strict, &color_time_keys),
+            };
+            if is_resolved.is_ok() {
                 drawn = Some(Value::Object(resolved));
             }
         }
@@ -531,20 +539,77 @@ pub(super) fn take_interpolation(value: &mut Value) -> Result<(), String> {
 /// Composition leaves call this during expansion, after `preflight_composition` has
 /// already bounded the raw rows of every view by `max_total_data_points`.
 /// See [`rule::ranged_stacked_channel`].
-pub(super) fn ranged_stacked_channel(
+pub(super) fn ranged_stacked_channel<R: Borrow<Map<String, Value>>>(
     top: &Map<String, Value>,
-    records: &[Map<String, Value>],
+    records: &[R],
 ) -> Result<Option<&'static str>, String> {
     rule::ranged_stacked_channel(top, records)
 }
 
 /// Ranged bars and rects first drop records without a bin, as standalone units do.
+///
+/// With `data`, that of `top` is only a placeholder and `data` is read in its place.
 pub(super) fn apply_encoding_aggregate(
     top: &mut Map<String, Value>,
+    data: Option<&Value>,
     strict: bool,
     color_time_keys: &timeunit::ColorTimeKeys,
 ) -> Result<(), String> {
-    resolve_drawn_records(top, usize::MAX, strict, color_time_keys)
+    match data {
+        Some(data) => resolve_shared_records(top, data, usize::MAX, strict, color_time_keys),
+        None => resolve_drawn_records(top, usize::MAX, strict, color_time_keys),
+    }
+}
+
+/// A copy of `top` with a placeholder for its data, for [`resolve_shared_records`].
+fn without_records(top: &Map<String, Value>) -> Map<String, Value> {
+    top.iter()
+        .map(|(key, value)| {
+            let is_data = key == "data";
+            (
+                key.clone(),
+                if is_data { Value::Null } else { value.clone() },
+            )
+        })
+        .collect()
+}
+
+/// [`resolve_drawn_records`] for a `top` whose data is only a placeholder of `data`. The
+/// records are often many and their aggregates few, so they are only copied for a view that
+/// draws them one by one.
+fn resolve_shared_records(
+    top: &mut Map<String, Value>,
+    data: &Value,
+    max_records: usize,
+    strict: bool,
+    color_time_keys: &timeunit::ColorTimeKeys,
+) -> Result<(), String> {
+    let table = data
+        .as_object()
+        .and_then(|data| Some((data, data.get("values")?.as_array()?)));
+    let Some((members, values)) = table.filter(|_| aggregate::has_aggregate(top)) else {
+        top.insert("data".into(), data.clone());
+        return resolve_drawn_records(top, max_records, strict, color_time_keys);
+    };
+    let mut rows: Vec<&Value> = values.iter().collect();
+    if is_ranged_bar_or_rect(top) {
+        rule::check_record_count(rows.len(), max_records)?;
+        if let Some(encoding) = top.get("encoding").and_then(Value::as_object) {
+            rule::retain_binned_rows(encoding, &mut rows);
+        }
+    }
+    text::reject_ends(top)?;
+    let stack = point_stack::take_stack(top)?;
+    let drawn = aggregate::aggregate_rows(top, &rows, max_records)?
+        .unwrap_or_else(|| rows.into_iter().cloned().collect());
+    let mut drawn = Some(Value::Array(drawn));
+    let members = members.iter().map(|(key, value)| {
+        let rows = (key == "values").then(|| drawn.take()).flatten();
+        (key.clone(), rows.unwrap_or_else(|| value.clone()))
+    });
+    let data = Value::Object(members.collect());
+    top.insert("data".into(), data);
+    finish_drawn_records(top, stack, max_records, strict, color_time_keys)
 }
 
 /// Replace the records with the ones the mark draws: aggregated, and without those that
@@ -563,6 +628,17 @@ fn resolve_drawn_records(
     text::reject_ends(top)?;
     let stack = point_stack::take_stack(top)?;
     aggregate::apply_encoding_aggregate(top, max_records)?;
+    finish_drawn_records(top, stack, max_records, strict, color_time_keys)
+}
+
+/// What [`resolve_drawn_records`] does after the aggregates.
+fn finish_drawn_records(
+    top: &mut Map<String, Value>,
+    stack: Option<point_stack::PointStack>,
+    max_records: usize,
+    strict: bool,
+    color_time_keys: &timeunit::ColorTimeKeys,
+) -> Result<(), String> {
     channels::evaluate_conditions(top, strict, color_time_keys)?;
     missing::normalize_missing_values(top, max_records)?;
     if let Some(stack) = stack {
@@ -3265,10 +3341,10 @@ fn stack_by_fields<'a>(
 /// label there) into the leaf's `encoding.<channel>.sort` order, so a composition
 /// wrapper does not change the category order or the category-to-color mapping. Returns
 /// that order.
-pub(super) fn sort_composition_categories(
+pub(super) fn sort_composition_categories<R: Borrow<Map<String, Value>>>(
     unit: &Map<String, Value>,
     stacked: Option<&str>,
-    records: &[Map<String, Value>],
+    records: &[R],
     channel: &str,
     values: &mut [String],
     raw_label: impl Fn(&Value) -> Option<String>,
@@ -3296,7 +3372,10 @@ pub(super) fn sort_composition_categories(
         .map(|(index, label)| (label.as_str(), index))
         .collect();
     let mut raw_rank: HashMap<String, usize> = HashMap::new();
-    for value in records.iter().filter_map(|record| record.get(&field)) {
+    for value in records
+        .iter()
+        .filter_map(|record| record.borrow().get(&field))
+    {
         if let Some(raw) = raw_label(value)
             && let Some(index) = rank.get(category_value(value).as_str())
         {
@@ -3314,6 +3393,9 @@ fn composite_color_domain(
     unit: &Map<String, Value>,
     limits: &crate::guard::InputLimits,
 ) -> Option<Vec<String>> {
+    if !summarizes_records(unit) {
+        return None;
+    }
     let mut unit = unit.clone();
     match read_mark_name(&unit)? {
         "errorbar" | "errorband" => {
@@ -3332,6 +3414,14 @@ fn composite_color_domain(
     }
 }
 
+/// Whether the mark is an error mark or a boxplot, which draw summaries of their records.
+fn summarizes_records(unit: &Map<String, Value>) -> bool {
+    matches!(
+        read_mark_name(unit),
+        Some("errorbar" | "errorband" | "boxplot")
+    )
+}
+
 /// What an error mark or boxplot draws in place of its records.
 pub(super) struct CompositeSummary {
     pub(super) rows: Vec<Map<String, Value>>,
@@ -3348,6 +3438,10 @@ pub(super) fn composite_summary(
     channel: &str,
     limits: &crate::guard::InputLimits,
 ) -> Option<CompositeSummary> {
+    // The other marks may have a large table, which is not to be copied for nothing.
+    if !summarizes_records(unit) {
+        return None;
+    }
     // Mark styles are taken out before a composed leaf is parsed.
     let mut value = Value::Object(unit.clone());
     mark::take_mark_style(&mut value).ok()?;
@@ -3392,11 +3486,14 @@ pub(super) fn number_category(value: &serde_json::Number) -> String {
 /// first-seen 順を保ちつつ HashSet で dedup。従来の `out.iter().any(...)` は
 /// O(records × distinct) で 100k+ records / distinct labels で quadratic 化し、
 /// 100k 件級の parse が billions of string compare を走る CPU DoS になっていた。
-fn distinct_categories(records: &[Map<String, Value>], field: Option<&str>) -> Vec<String> {
+fn distinct_categories<R: Borrow<Map<String, Value>>>(
+    records: &[R],
+    field: Option<&str>,
+) -> Vec<String> {
     let mut seen: HashSet<String> = HashSet::new();
     let mut out: Vec<String> = Vec::new();
     for r in records {
-        let v = field_category(r, field);
+        let v = field_category(r.borrow(), field);
         if seen.insert(v.clone()) {
             out.push(v);
         }

@@ -260,17 +260,56 @@ pub(super) fn apply_encoding_aggregate(
     top: &mut Map<String, Value>,
     max_records: usize,
 ) -> Result<(), String> {
-    let Some(encoding) = top.get("encoding").and_then(Value::as_object) else {
-        return Ok(());
-    };
     if !has_aggregate(top) {
         return Ok(());
     }
+    // Out of the way, for the encoding to be rewritten while the rows are borrowed.
+    let mut data = top.get_mut("data").map(Value::take);
+    let values = data
+        .as_ref()
+        .and_then(Value::as_object)
+        .and_then(|data| data.get("values"))
+        .and_then(Value::as_array);
+    let aggregated = match values {
+        Some(values) => aggregate_rows(top, &values.iter().collect::<Vec<_>>(), max_records),
+        // data.values の形式違反(配列でない)は既存パーサのエラーメッセージに任せる。
+        None => check_aggregates(top).map(|_| None),
+    };
+    if let (Ok(Some(_)), Some(Value::Object(data))) = (&aggregated, &mut data) {
+        data.insert("values".into(), Value::Null);
+    }
+    if let (Some(slot), Some(data)) = (top.get_mut("data"), data) {
+        *slot = data;
+    }
+    if let Some(rows) = aggregated?
+        && let Some(data) = top.get_mut("data").and_then(Value::as_object_mut)
+    {
+        data.insert("values".into(), Value::Array(rows));
+    }
+    Ok(())
+}
+
+/// What the aggregates of an encoding compute, and by what they group.
+struct Aggregates {
+    mark: String,
+    allowed: &'static [&'static str],
+    measures: Vec<Measure>,
+    group_keys: Vec<GroupKey>,
+}
+
+/// Read the aggregates in the encoding of `top`. `None` if the mark's parser has to report it.
+fn check_aggregates(top: &Map<String, Value>) -> Result<Option<Aggregates>, String> {
+    let Some(encoding) = top.get("encoding").and_then(Value::as_object) else {
+        return Ok(None);
+    };
+    if !has_aggregate(top) {
+        return Ok(None);
+    }
     let Some(mark) = super::read_mark_name(top) else {
-        return Ok(());
+        return Ok(None);
     };
     let Some(allowed) = aggregate_channels(mark, encoding) else {
-        return Ok(());
+        return Ok(None);
     };
 
     let measures = parse_measures(encoding, mark, allowed)?;
@@ -326,23 +365,41 @@ pub(super) fn apply_encoding_aggregate(
             ));
         }
     }
+    Ok(Some(Aggregates {
+        mark: mark.to_owned(),
+        allowed,
+        measures,
+        group_keys,
+    }))
+}
 
-    // data.values の形式違反(配列でない・object でない要素)は既存パーサの
-    // エラーメッセージに任せるため、ここでは書き換えずに戻る。
-    let Some(values) = top
-        .get("data")
-        .and_then(Value::as_object)
-        .and_then(|data| data.get("values"))
-        .and_then(Value::as_array)
-    else {
-        return Ok(());
+/// Resolve the aggregates in the encoding of `top`, whose data has the `rows`, and return the
+/// aggregated rows. `None` leaves everything as it is.
+pub(super) fn aggregate_rows(
+    top: &mut Map<String, Value>,
+    rows: &[&Value],
+    max_records: usize,
+) -> Result<Option<Vec<Value>>, String> {
+    let Some(aggregates) = check_aggregates(top)? else {
+        return Ok(None);
     };
-    let Some(records) = values
+    let Aggregates {
+        mark,
+        allowed,
+        measures,
+        group_keys,
+    } = aggregates;
+    let mark = mark.as_str();
+    let Some(encoding) = top.get("encoding").and_then(Value::as_object) else {
+        return Ok(None);
+    };
+    // object でない要素も既存パーサのエラーメッセージに任せるため、ここでは書き換えずに戻る。
+    let Some(records) = rows
         .iter()
-        .map(Value::as_object)
+        .map(|row| row.as_object())
         .collect::<Option<Vec<_>>>()
     else {
-        return Ok(());
+        return Ok(None);
     };
     if records.len() > max_records {
         return Err(format!(
@@ -367,9 +424,6 @@ pub(super) fn apply_encoding_aggregate(
         .collect();
     let bar_aggregated_x = (mark == "bar").then_some(allowed == ["x"]);
 
-    if let Some(data) = top.get_mut("data").and_then(Value::as_object_mut) {
-        data.insert("values".into(), Value::Array(aggregated));
-    }
     if let Some(encoding) = top.get_mut("encoding").and_then(Value::as_object_mut) {
         for (channel, order) in field_sorts {
             if let Some(channel) = encoding.get_mut(&channel).and_then(Value::as_object_mut) {
@@ -409,32 +463,32 @@ pub(super) fn apply_encoding_aggregate(
         }
     }
     if let Some(aggregated_x) = bar_aggregated_x {
-        check_bar_orientation(top, aggregated_x)?;
+        check_bar_orientation(top, &aggregated, aggregated_x)?;
     }
-    Ok(())
+    Ok(Some(aggregated))
 }
 
 /// The bar renderer picks its orientation from `mark.orient` and the rewritten
 /// channels. A bar aggregated along the other axis would swap categories and values,
 /// so reject it instead of drawing the wrong chart.
-fn check_bar_orientation(top: &Map<String, Value>, aggregated_x: bool) -> Result<(), String> {
+/// `rows` are the aggregated ones.
+fn check_bar_orientation(
+    top: &Map<String, Value>,
+    rows: &[Value],
+    aggregated_x: bool,
+) -> Result<(), String> {
     // A ranged bar (x2 / y2, e.g. a binned histogram) draws one rectangle per record
     // from its endpoints, so it has no category axis to disagree with.
     if super::is_ranged_bar_or_rect(top) {
         return Ok(());
     }
-    let (Some(encoding), Some(records)) = (
-        top.get("encoding").and_then(Value::as_object),
-        top.get("data")
-            .and_then(|data| data.get("values"))
-            .and_then(Value::as_array),
-    ) else {
+    let Some(encoding) = top.get("encoding").and_then(Value::as_object) else {
         return Ok(());
     };
     let horizontal = super::bar_is_horizontal(
         top.get("mark"),
         encoding,
-        records.iter().filter_map(Value::as_object),
+        rows.iter().filter_map(Value::as_object),
     )?;
     if horizontal == aggregated_x {
         return Ok(());
@@ -485,7 +539,6 @@ fn resolve_field_sorts(
         &field_only,
         super::stacked_measure(encoding, mark, horizontal),
     )?;
-    let owned: Vec<Map<String, Value>> = records.iter().map(|record| (*record).clone()).collect();
     let mut resolved = Vec::new();
     for (name, channel) in encoding {
         if !by_field(channel) {
@@ -499,11 +552,11 @@ fn resolve_field_sorts(
             .and_then(|secondary| secondary.get("field"))
             .and_then(Value::as_str);
         let order = match secondary {
-            None => orders.channel_categories(name, &owned, Some(field)).into(),
+            None => orders.channel_categories(name, records, Some(field)).into(),
             Some(secondary) => {
                 let rows = aggregated.iter().filter_map(Value::as_object);
                 super::sort::resolved_sort(
-                    orders.union_categories(name, &owned, field, secondary, rows),
+                    orders.union_categories(name, records, field, secondary, rows),
                 )
             }
         };

@@ -13,6 +13,7 @@ use crate::frontend::vegalite::missing::is_missing_label;
 use crate::frontend::vegalite::{distinct_categories, is_aggregate, stack_by_fields};
 use crate::frontend::vegalite_boxplot::DEFAULT_EXTENT;
 use serde_json::{Map, Value};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hasher};
 use std::rc::Rc;
@@ -23,10 +24,10 @@ pub(in crate::frontend) struct SharedDomain<'a> {
     /// data, or the summaries an error mark or boxplot draws.
     pub(in crate::frontend) unit: &'a Map<String, Value>,
     pub(in crate::frontend) mark: &'a str,
-    pub(in crate::frontend) records: Vec<Map<String, Value>>,
+    pub(in crate::frontend) records: Vec<Cow<'a, Map<String, Value>>>,
     /// The rows the view draws, when they are not the records: those of its aggregates
     /// or the ones that miss no value.
-    pub(in crate::frontend) drawn_records: Option<Vec<Map<String, Value>>>,
+    pub(in crate::frontend) drawn_records: Option<Vec<Cow<'a, Map<String, Value>>>>,
     pub(in crate::frontend) channel: &'a str,
     pub(in crate::frontend) field: &'a str,
     /// The `x2` / `y2` field of a ranged mark, whose labels join the domain.
@@ -180,7 +181,7 @@ impl<'a> DataIds<'a> {
 struct End<'a> {
     field: &'a str,
     table: Table<'a>,
-    records: Rc<Vec<Map<String, Value>>>,
+    records: Rc<Vec<Cow<'a, Map<String, Value>>>>,
     /// The view's field, by whose labels an explicit sort ranks the rows.
     ranked: &'a str,
     /// The listed labels of an explicit sort.
@@ -205,8 +206,13 @@ impl End<'_> {
         }
         let rows = Rc::make_mut(&mut self.records);
         for (row, other) in rows.iter_mut().zip(other.records.iter()) {
-            for (field, value) in other {
-                row.entry(field.clone()).or_insert_with(|| value.clone());
+            for (field, value) in other.iter() {
+                if row.contains_key(field) {
+                    continue;
+                }
+                row.to_mut()
+                    .entry(field.clone())
+                    .or_insert_with(|| value.clone());
             }
         }
     }
@@ -304,12 +310,14 @@ impl<'a> Source<'a> {
             (None, Some(groups)) => Rc::new(grouped_rows(&records, groups)),
             (None, None) => Rc::clone(&records),
         };
-        let end = |field, table, records: Rc<Vec<Map<String, Value>>>| {
+        let end = |field, table, records: Rc<Vec<Cow<'a, Map<String, Value>>>>| {
             // The constant itself has no measures that a sort could rank it by.
             let constant = is_constant(field).then(|| {
                 let row = records.first().and_then(|row| row.get_key_value(field));
                 let row = row.map(|(name, value)| (name.clone(), value.clone()));
-                Rc::new(Vec::from_iter(row.map(|cell| Map::from_iter([cell]))))
+                Rc::new(Vec::from_iter(
+                    row.map(|cell| Cow::Owned(Map::from_iter([cell]))),
+                ))
             });
             End {
                 field,
@@ -378,23 +386,23 @@ fn sorted_channel(sort: &Value) -> Option<&str> {
 }
 
 /// One row per group of an encoding aggregate, without its measures.
-fn grouped_rows(
-    records: &[Map<String, Value>],
+fn grouped_rows<'a>(
+    records: &[Cow<'a, Map<String, Value>>],
     groups: &BTreeSet<&str>,
-) -> Vec<Map<String, Value>> {
+) -> Vec<Cow<'a, Map<String, Value>>> {
     let mut seen = HashSet::new();
-    let is_new = |record: &&Map<String, Value>| {
+    let is_new = |record: &&Cow<'a, Map<String, Value>>| {
         let key = groups
             .iter()
             .map(|field| field_category(record, Some(field)));
         seen.insert(key.collect::<Vec<_>>())
     };
-    let group = |record: &Map<String, Value>| {
+    let group = |record: &Cow<'a, Map<String, Value>>| {
         let values = groups.iter().filter_map(|field| {
             let value = record.get(*field)?.clone();
             Some(((*field).to_owned(), value))
         });
-        values.collect()
+        Cow::Owned(values.collect())
     };
     records.iter().filter(is_new).map(group).collect()
 }
