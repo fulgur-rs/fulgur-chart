@@ -1518,15 +1518,28 @@ fn shares_do_not_depend_on_the_values_at_other_radii() {
 }
 
 #[test]
-fn a_nearly_full_slice_is_still_drawn() {
-    let spec = parse_both(
-        r#"{"data":{"values":[{"c":"a","v":1},{"c":"b","v":1000000}]},"mark":"arc","encoding":{"theta":{"field":"v","type":"quantitative"},"color":{"field":"c","type":"nominal"}}}"#,
-    );
-    // Its ends are equal once they are rounded, so it takes two arcs.
-    let svg = render_chart(&spec);
-    let arcs: Vec<usize> = slice_paths(&svg)
-        .iter()
-        .map(|path| path.matches('A').count())
-        .collect();
-    assert_eq!(arcs, [1, 2], "{svg}");
+fn a_nearly_full_slice_keeps_its_place() {
+    let render = |values: &str, scale: &str| {
+        render_chart(&parse_both(&format!(
+            r#"{{"data":{{"values":[{{"c":"a","v":1}},{{"c":"b","v":{values}}}]}},"mark":"arc","encoding":{{"theta":{{"field":"v","type":"quantitative"{scale}}},"color":{{"field":"c","type":"nominal"}}}}}}"#
+        )))
+    };
+    let size = |svg: &str| svg[..svg.find('>').unwrap()].to_owned();
+    let expected = size(&render("3", ""));
+    for scale in [
+        "",
+        r#","scale":{"range":[0.7854,7.068585]}"#,
+        r#","scale":{"range":[-0.7854,5.497785]}"#,
+    ] {
+        for value in ["5000", "20000", "100000", "1000000"] {
+            // Its rounded ends are close or equal, so it takes two arcs.
+            let svg = render(value, scale);
+            let arcs: Vec<usize> = slice_paths(&svg)
+                .iter()
+                .map(|path| path.matches('A').count())
+                .collect();
+            assert_eq!(arcs, [1, 2], "{svg}");
+            assert_eq!(size(&svg), expected, "{value} {scale}");
+        }
+    }
 }

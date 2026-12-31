@@ -93,13 +93,16 @@ impl PathBuilder {
         } else if da > PATH_EPSILON {
             let x1 = x + r * a1.cos();
             let y1 = y + r * a1.sin();
-            let large = if da >= PI { 1.0 } else { 0.0 };
-            let same = |a: f64, b: f64| crate::num::fmt_num(a) == crate::num::fmt_num(b);
-            if large == 1.0 && same(cx + x0, cx + x1) && same(cy + y0, cy + y1) {
-                // Nearly a full turn: SVG draws no arc between equal points, which these are
-                // once they are rounded.
-                let end = [cx + x - dx, cy + y - dy];
-                self.push('A', &[r, r, 0.0, 1.0, sweep, end[0], end[1]]);
+            let mut large = if da >= PI { 1.0 } else { 0.0 };
+            if large == 1.0 && (x1 - x0).hypot(y1 - y0) < 0.1 * r {
+                // Nearly a full turn. The ends are written with two digits: so close to each
+                // other they no longer tell the center, and SVG draws nothing between equal
+                // ones. A stop at two thirds of the way does tell it.
+                let way = da * 2.0 / 3.0;
+                let stop = if ccw { a0 - way } else { a0 + way };
+                let (stop_x, stop_y) = (x + r * stop.cos(), y + r * stop.sin());
+                self.push('A', &[r, r, 0.0, 1.0, sweep, cx + stop_x, cy + stop_y]);
+                large = 0.0;
             }
             self.push('A', &[r, r, 0.0, large, sweep, cx + x1, cy + y1]);
             self.last = Some((x1, y1));
