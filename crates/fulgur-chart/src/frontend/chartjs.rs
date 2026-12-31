@@ -6188,9 +6188,11 @@ fn parse_chart(
                 let background_color = ds
                     .background_color
                     .filter(|color| !matches!(color, ScalarOrArray::One(text) if text.is_empty()));
-                let border_color = ds
-                    .border_color
-                    .filter(|color| !matches!(color, ScalarOrArray::One(text) if text.is_empty()));
+                // So does an empty array: an indexable option with no entry falls back.
+                let border_color = ds.border_color.filter(|color| match color {
+                    ScalarOrArray::One(text) => !text.is_empty(),
+                    ScalarOrArray::Many(colors) => !colors.is_empty(),
+                });
                 let has_explicit_bg = background_color.is_some();
                 let has_explicit_border = border_color.is_some();
                 // chart.js v4 の Colors プラグインは chart 内のいずれかのデータセットに

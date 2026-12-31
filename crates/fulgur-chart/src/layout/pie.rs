@@ -497,9 +497,9 @@ pub(crate) fn make_slice(g: &Geom, a0: f64, a1: f64, fill: Color, border: (Color
     slice_prim(slice_path(g, a0, a1), fill, border)
 }
 
-/// A whole turn starting at `a0`: SVG cannot draw an arc whose ends meet, so the fill
-/// takes two half turns, and the border one path traced like Chart.js `pathArc`: round
-/// the outside, in to the inner circle (or the center) at `a0`, round the inside back.
+/// A whole turn starting at `a0`, traced like Chart.js `pathArc` and filled and outlined
+/// as one path: round the outside in two half turns (SVG cannot draw an arc whose ends
+/// meet), in to the inner circle (or the center) at `a0`, round the inside back.
 pub(crate) fn push_full_circle(
     items: &mut Vec<Prim>,
     g: &Geom,
@@ -508,12 +508,6 @@ pub(crate) fn push_full_circle(
     border: (Color, f64),
 ) {
     let midpoint = a0 + PI;
-    items.push(make_slice(g, a0, midpoint, fill, (border.0, 0.0)));
-    items.push(make_slice(g, midpoint, a0 + TAU, fill, (border.0, 0.0)));
-    let (color, width) = border;
-    if !(width.is_finite() && width > 0.0) {
-        return;
-    }
     let at = |radius: f64, angle: f64| {
         format!(
             "{} {}",
@@ -540,12 +534,7 @@ pub(crate) fn push_full_circle(
     } else {
         write!(d, " L {} {} Z", fmt_num(g.cx), fmt_num(g.cy)).unwrap();
     }
-    items.push(Prim::Path {
-        d,
-        fill: None,
-        stroke: Some(color),
-        stroke_width: width,
-    });
+    items.push(slice_prim(d, fill, border));
 }
 
 fn slice_prim(d: String, fill: Color, (color, width): (Color, f64)) -> Prim {
@@ -1355,42 +1344,37 @@ mod tests {
         let paths: Vec<_> = flat_items(&scene.items)
             .into_iter()
             .filter_map(|item| match item {
-                Prim::Path { d, fill, .. } if fill.is_some() => Some(d.as_str()),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(paths.len(), 2);
-        // One border goes round the whole turn and in to the center, like Chart.js.
-        let borders: Vec<_> = flat_items(&scene.items)
-            .into_iter()
-            .filter_map(|item| match item {
                 Prim::Path {
                     d,
-                    fill: None,
-                    stroke: Some(_),
+                    fill: Some(_),
+                    stroke,
                     stroke_width,
-                } => Some((d.as_str(), *stroke_width)),
+                } if d.contains(" A ") => Some((d.as_str(), *stroke, *stroke_width)),
                 _ => None,
             })
-            .filter(|(d, _)| d.contains(" A "))
             .collect();
-        assert_eq!(borders.len(), 1);
-        assert_eq!(borders[0].1, 2.0);
-        assert_eq!(borders[0].0.matches(" A ").count(), 2);
-        assert!(borders[0].0.ends_with(" Z"));
-
-        for path in paths {
-            let tokens: Vec<_> = path.split_whitespace().collect();
-            let start_x: f64 = tokens[4].parse().unwrap();
-            let start_y: f64 = tokens[5].parse().unwrap();
-            let radius: f64 = tokens[7].parse().unwrap();
-            let end_x: f64 = tokens[12].parse().unwrap();
-            let end_y: f64 = tokens[13].parse().unwrap();
-            let arc_chord = ((end_x - start_x).powi(2) + (end_y - start_y).powi(2)).sqrt();
-
-            // A full circle is split into two valid semicircles with opposite endpoints.
-            assert!((arc_chord - 2.0 * radius).abs() < 0.01);
-        }
+        // One path fills and outlines the whole turn: round the circle in two half turns
+        // and in to the center, like Chart.js `pathArc`.
+        assert_eq!(paths.len(), 1);
+        let (path, stroke, width) = paths[0];
+        assert!(stroke.is_some());
+        assert_eq!(width, 2.0);
+        assert!(path.ends_with(" Z"));
+        let tokens: Vec<_> = path.split_whitespace().collect();
+        assert_eq!(tokens[3], "A");
+        assert_eq!(tokens[11], "A");
+        let start = (
+            tokens[1].parse::<f64>().unwrap(),
+            tokens[2].parse::<f64>().unwrap(),
+        );
+        let middle = (
+            tokens[9].parse::<f64>().unwrap(),
+            tokens[10].parse::<f64>().unwrap(),
+        );
+        let radius: f64 = tokens[4].parse().unwrap();
+        let chord = ((middle.0 - start.0).powi(2) + (middle.1 - start.1).powi(2)).sqrt();
+        // Each half turn is a valid semicircle with opposite endpoints.
+        assert!((chord - 2.0 * radius).abs() < 0.01);
     }
 
     #[test]
