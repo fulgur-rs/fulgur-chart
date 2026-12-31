@@ -479,8 +479,7 @@ impl BarLook {
         }
         self.is_hollow = match mark.remove("filled") {
             None => false,
-            // A bar without the default of `filled` has no color of its own in Vega-Lite.
-            Some(Value::Null) if !self.is_bar => false,
+            // Neither side has a default color in Vega-Lite with a null here.
             Some(Value::Bool(filled)) => !filled,
             Some(_) => return Err("mark.filled must be a boolean".into()),
         };
