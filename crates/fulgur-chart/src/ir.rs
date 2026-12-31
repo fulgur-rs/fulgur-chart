@@ -967,9 +967,15 @@ pub struct DataLabelStyle {
     pub padding: [f64; 4],
     pub opacity: f64,
     pub text_align: DataLabelTextAlign,
+    /// `display: 'auto'`: the label hides where it overlaps a label drawn above it.
+    pub display_auto: bool,
     /// Label text per value, as the plugin's default formatter writes the raw datum; `None`
     /// (a null datum) draws no label.
     pub texts: Vec<Option<String>>,
+    /// Further labels of each value (the plugin's named `labels`, from the second in key
+    /// order), each drawn above the ones before it. They read this style's `texts`; their
+    /// own `texts` and `extra` stay empty.
+    pub extra: Vec<DataLabelStyle>,
 }
 
 impl DataLabelStyle {
@@ -1001,7 +1007,9 @@ impl DataLabelStyle {
             padding: [4.0; 4],
             opacity: 1.0,
             text_align: DataLabelTextAlign::default(),
+            display_auto: false,
             texts,
+            extra: Vec::new(),
         }
     }
 }

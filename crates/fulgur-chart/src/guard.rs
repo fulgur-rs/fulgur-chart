@@ -3765,57 +3765,60 @@ fn validate_data_labels(spec: &ChartSpec, limits: &InputLimits) -> Result<(), St
     // Every line of a label becomes its own text primitive.
     let mut lines_total = 0usize;
     for (index, series) in spec.series.iter().enumerate() {
-        let Some(style) = series.data_label.as_deref() else {
+        let Some(main) = series.data_label.as_deref() else {
             continue;
         };
-        let numbers = [
-            style.offset,
-            style.rotation,
-            style.font_size,
-            style.line_height,
-            style.border_width,
-            style.border_radius,
-            style.opacity,
-        ];
-        if numbers
-            .iter()
-            .chain(style.padding.iter())
-            .any(|value| !value.is_finite())
-        {
-            return Err(format!(
-                "series[{index}].datalabels has a non-finite number"
-            ));
-        }
-        let mut per_label = 0usize;
-        for (name, value) in [
-            ("family", style.font_family.as_deref()),
-            ("weight", style.font_weight.as_deref()),
-            ("style", style.font_style.as_deref()),
-        ] {
-            let Some(value) = value else { continue };
-            if value.len() > limits.max_label_bytes {
+        // Named labels each draw every text again, with their own fonts.
+        for style in std::iter::once(main).chain(main.extra.iter()) {
+            let numbers = [
+                style.offset,
+                style.rotation,
+                style.font_size,
+                style.line_height,
+                style.border_width,
+                style.border_radius,
+                style.opacity,
+            ];
+            if numbers
+                .iter()
+                .chain(style.padding.iter())
+                .any(|value| !value.is_finite())
+            {
                 return Err(format!(
-                    "series[{index}].datalabels.font.{name} length {} bytes exceeds limit {}",
-                    value.len(),
-                    limits.max_label_bytes
+                    "series[{index}].datalabels has a non-finite number"
                 ));
             }
-            per_label = per_label.saturating_add(crate::svg::xml_escape_attr_len(value));
-        }
-        for text in style.texts.iter().flatten() {
-            if text.len() > limits.max_label_bytes {
-                return Err(format!(
-                    "series[{index}] data label length {} bytes exceeds limit {}",
-                    text.len(),
-                    limits.max_label_bytes
-                ));
+            let mut per_label = 0usize;
+            for (name, value) in [
+                ("family", style.font_family.as_deref()),
+                ("weight", style.font_weight.as_deref()),
+                ("style", style.font_style.as_deref()),
+            ] {
+                let Some(value) = value else { continue };
+                if value.len() > limits.max_label_bytes {
+                    return Err(format!(
+                        "series[{index}].datalabels.font.{name} length {} bytes exceeds limit {}",
+                        value.len(),
+                        limits.max_label_bytes
+                    ));
+                }
+                per_label = per_label.saturating_add(crate::svg::xml_escape_attr_len(value));
             }
-            // Every line of a label carries its own copy of the font attributes.
-            let lines = text.split('\n').count();
-            lines_total = lines_total.saturating_add(lines);
-            expanded = expanded
-                .saturating_add(text.len())
-                .saturating_add(per_label.saturating_mul(lines));
+            for text in main.texts.iter().flatten() {
+                if text.len() > limits.max_label_bytes {
+                    return Err(format!(
+                        "series[{index}] data label length {} bytes exceeds limit {}",
+                        text.len(),
+                        limits.max_label_bytes
+                    ));
+                }
+                // Every line of a label carries its own copy of the font attributes.
+                let lines = text.split('\n').count();
+                lines_total = lines_total.saturating_add(lines);
+                expanded = expanded
+                    .saturating_add(text.len())
+                    .saturating_add(per_label.saturating_mul(lines));
+            }
         }
     }
     if lines_total > limits.max_categorical_primitives {

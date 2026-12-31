@@ -4897,7 +4897,7 @@ fn parse_chart(
     // datalabels: 既存は「キーが存在し display!=false なら有効」。
     // progress のみ既定 ON（QuickChart 準拠）。明示 display:false は尊重する。
     let data_labels = match (&raw.options.plugins.datalabels, &kind) {
-        // Bar, line, mixed, scatter, bubble and radar charts resolve the plugin per dataset
+        // Bar, line, mixed, scatter, bubble, radar, pie and polarArea charts resolve the plugin per dataset
         // (`Series::data_label`).
         (
             Some(_),
@@ -4906,7 +4906,9 @@ fn parse_chart(
             | ChartKind::Mixed { .. }
             | ChartKind::Scatter
             | ChartKind::Bubble
-            | ChartKind::Radar,
+            | ChartKind::Radar
+            | ChartKind::Pie { .. }
+            | ChartKind::PolarArea,
         ) => false,
         (Some(dl), _) => dl.get("display") != Some(&serde_json::Value::Bool(false)),
         (None, ChartKind::Progress) => true,
@@ -5726,10 +5728,14 @@ fn parse_chart(
         ChartKind::Bar { .. } | ChartKind::Line { .. } | ChartKind::Mixed { .. }
     );
     // Scatter, bubble and radar charts label every dataset's points (the plugin's `point`
-    // positioner), whatever their `type`.
+    // positioner), whatever their `type`; pie, doughnut and polarArea charts their arcs.
     let points_labelled = matches!(
         kind,
-        ChartKind::Scatter | ChartKind::Bubble | ChartKind::Radar
+        ChartKind::Scatter
+            | ChartKind::Bubble
+            | ChartKind::Radar
+            | ChartKind::Pie { vega: None, .. }
+            | ChartKind::PolarArea
     );
     // Object data expand to one value per category, so a few data per dataset can
     // allocate datasets × categories values: bound that before allocating.
@@ -7164,8 +7170,8 @@ fn merge_json(base: &mut serde_json::Value, over: &serde_json::Value) {
 
 /// The datalabels options of one dataset: the chart-level `options.plugins.datalabels`
 /// merged with the dataset's `datalabels`. `None` draws no labels: the plugin is not used,
-/// the dataset sets `false`, or the merged `display` is `false`. Values of the wrong type
-/// fall back to the plugin's defaults (strict mode rejects them earlier).
+/// the dataset sets `false`, or every label's `display` is `false`. The first label is the
+/// returned style and the others its `extra`.
 fn resolve_data_label(
     dataset_index: usize,
     plugin: Option<&serde_json::Value>,
@@ -7173,7 +7179,6 @@ fn resolve_data_label(
     texts: impl FnOnce() -> Vec<Option<String>>,
     theme: &Theme,
 ) -> Option<Box<crate::ir::DataLabelStyle>> {
-    use crate::ir::{DataLabelAlign, DataLabelAnchor, DataLabelStyle, DataLabelTextAlign};
     use serde_json::Value;
     let mut options = match (plugin, dataset) {
         (_, Some(Value::Bool(false))) | (None, None) => return None,
@@ -7183,6 +7188,123 @@ fn resolve_data_label(
     if let Some(dataset @ Value::Object(_)) = dataset {
         merge_json(&mut options, dataset);
     }
+    // Named `labels` each draw a label of every value: the options merged with the
+    // label's own, in `Object.keys` order, skipping falsy entries. Without any key the
+    // options draw the one default label.
+    let labels = options
+        .as_object_mut()
+        .and_then(|options| options.remove("labels"));
+    // Only the options a label reads are copied, so many named labels over large unknown
+    // options cost no more than the input itself.
+    let options = known_data_label_options(&options);
+    let style = |config: &Value| data_label_style(dataset_index, config, theme);
+    let mut styles = Vec::new();
+    match labels {
+        Some(Value::Object(labels)) if !labels.is_empty() => {
+            for key in js_key_order(&labels) {
+                let label = &labels[key];
+                if !json_truthy(label) {
+                    continue;
+                }
+                let mut config = options.clone();
+                if label.is_object() {
+                    merge_json(&mut config, &known_data_label_options(label));
+                }
+                styles.extend(style(&config));
+            }
+        }
+        _ => styles.extend(style(&options)),
+    }
+    let mut styles = styles.into_iter();
+    let mut first = styles.next()?;
+    first.extra = styles.collect();
+    first.texts = texts();
+    Some(Box::new(first))
+}
+
+/// The chartjs-plugin-datalabels options fulgur reads (`labels` aside).
+const DATA_LABEL_OPTION_KEYS: [&str; 16] = [
+    "display",
+    "anchor",
+    "align",
+    "offset",
+    "clamp",
+    "clip",
+    "rotation",
+    "color",
+    "font",
+    "backgroundColor",
+    "borderColor",
+    "borderWidth",
+    "borderRadius",
+    "padding",
+    "opacity",
+    "textAlign",
+];
+
+/// The datalabels `font` keys fulgur reads.
+const DATA_LABEL_FONT_KEYS: [&str; 5] = ["size", "family", "weight", "style", "lineHeight"];
+
+/// `options` reduced to the keys a label reads, with `font` reduced to its known keys.
+fn known_data_label_options(options: &serde_json::Value) -> serde_json::Value {
+    use serde_json::{Map, Value};
+    let Some(options) = options.as_object() else {
+        return Value::Object(Map::new());
+    };
+    let pick = |map: &Map<String, Value>, keys: &[&str]| -> Map<String, Value> {
+        map.iter()
+            .filter(|(key, _)| keys.contains(&key.as_str()))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect()
+    };
+    let mut known = Map::new();
+    for (key, value) in options {
+        if !DATA_LABEL_OPTION_KEYS.contains(&key.as_str()) {
+            continue;
+        }
+        let value = match (key.as_str(), value) {
+            ("font", Value::Object(font)) => Value::Object(pick(font, &DATA_LABEL_FONT_KEYS)),
+            _ => value.clone(),
+        };
+        known.insert(key.clone(), value);
+    }
+    known.into()
+}
+
+/// An object's keys in `Object.keys` order: array-index keys ascending, then the others in
+/// insertion order.
+fn js_key_order(map: &serde_json::Map<String, serde_json::Value>) -> Vec<&str> {
+    let index = |key: &str| {
+        (key == "0" || !key.starts_with('0'))
+            .then(|| key.parse::<u32>().ok())
+            .flatten()
+            .filter(|index| *index < u32::MAX && key.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let mut indices: Vec<(u32, &str)> = map
+        .keys()
+        .filter_map(|key| index(key).map(|i| (i, key.as_str())))
+        .collect();
+    indices.sort_unstable_by_key(|(i, _)| *i);
+    indices
+        .into_iter()
+        .map(|(_, key)| key)
+        .chain(
+            map.keys()
+                .map(String::as_str)
+                .filter(|key| index(key).is_none()),
+        )
+        .collect()
+}
+
+/// One label's style from its merged options; `None` when `display` is `false`. Values of
+/// the wrong type fall back to the plugin's defaults (strict mode rejects them earlier).
+fn data_label_style(
+    dataset_index: usize,
+    options: &serde_json::Value,
+    theme: &Theme,
+) -> Option<crate::ir::DataLabelStyle> {
+    use crate::ir::{DataLabelAlign, DataLabelAnchor, DataLabelStyle, DataLabelTextAlign};
+    use serde_json::Value;
     let get = |key: &str| options.get(key).filter(|value| !value.is_null());
     let number = |key: &str| get(key).and_then(Value::as_f64).filter(|v| v.is_finite());
     let flag = |key: &str| get(key).and_then(Value::as_bool);
@@ -7219,7 +7341,7 @@ fn resolve_data_label(
         Some(Value::String(text)) => parse_color(text),
         _ => None,
     };
-    Some(Box::new(DataLabelStyle {
+    Some(DataLabelStyle {
         dataset_index,
         anchor: match get("anchor").and_then(Value::as_str) {
             Some("start") => DataLabelAnchor::Start,
@@ -7272,8 +7394,10 @@ fn resolve_data_label(
             Some("end" | "right") => DataLabelTextAlign::End,
             _ => DataLabelTextAlign::Start,
         },
-        texts: texts(),
-    }))
+        display_auto: get("display").and_then(Value::as_str) == Some("auto"),
+        texts: Vec::new(),
+        extra: Vec::new(),
+    })
 }
 
 fn font_weight(weight: &Option<serde_json::Value>) -> Option<String> {
@@ -7361,6 +7485,7 @@ fn check_unknown_keys(
     // and line with its own `type`.
     let scatter_root = matches!(chart_type, Some("scatter") | Some("bubble"));
     let pie_root = matches!(chart_type, Some("pie") | Some("doughnut"));
+    let polar_root = chart_type == Some("polarArea");
     let radar_root = chart_type == Some("radar");
 
     let chart_parsing = top
@@ -7502,6 +7627,21 @@ fn check_unknown_keys(
                             "fill",
                             "tension",
                             "pointRadius",
+                            "datalabels",
+                        ]
+                    } else if polar_root {
+                        &[
+                            "label",
+                            "hidden",
+                            "type",
+                            "data",
+                            "backgroundColor",
+                            "borderColor",
+                            "borderWidth",
+                            "fill",
+                            "tension",
+                            "pointRadius",
+                            "datalabels",
                         ]
                     } else {
                         &[
@@ -7669,7 +7809,7 @@ fn check_unknown_keys(
             check_title_plugin_keys(plugins, "options.plugins")?;
             check_legend_plugin_keys(plugins)?;
             if let Some(dl) = plugins.get("datalabels").filter(|dl| !dl.is_null()) {
-                if bar_root || line_root || scatter_root || radar_root {
+                if bar_root || line_root || scatter_root || radar_root || pie_root || polar_root {
                     check_data_labels(dl, "options.plugins.datalabels")?;
                 } else {
                     check_display_only_data_labels(dl, "options.plugins.datalabels")?;
@@ -10168,28 +10308,21 @@ fn check_data_labels(value: &serde_json::Value, path: &str) -> Result<(), String
     let Some(options) = value.as_object() else {
         return Err(format!("{path}: expected an object"));
     };
-    check_object(
-        options,
-        &[
-            "display",
-            "anchor",
-            "align",
-            "offset",
-            "clamp",
-            "clip",
-            "rotation",
-            "color",
-            "font",
-            "backgroundColor",
-            "borderColor",
-            "borderWidth",
-            "borderRadius",
-            "padding",
-            "opacity",
-            "textAlign",
-        ],
-        path,
-    )?;
+    if let Some(labels) = options.get("labels").filter(|labels| !labels.is_null()) {
+        let Some(labels) = labels.as_object() else {
+            return Err(format!("{path}.labels: expected an object"));
+        };
+        for (key, label) in labels {
+            // `null` and `false` leave a label out; `true` draws the plain options. A
+            // label's own `labels` is merged in but never read, as in the plugin.
+            if !matches!(label, Value::Null | Value::Bool(_)) {
+                check_data_labels(label, &format!("{path}.labels.{key}"))?;
+            }
+        }
+    }
+    let mut keys = DATA_LABEL_OPTION_KEYS.to_vec();
+    keys.push("labels");
+    check_object(options, &keys, path)?;
     let finite = |value: &Value| value.as_f64().is_some_and(f64::is_finite);
     for (key, value) in options {
         // A null option is an unset option, as the renderer reads it.
@@ -10197,7 +10330,9 @@ fn check_data_labels(value: &serde_json::Value, path: &str) -> Result<(), String
             continue;
         }
         let ok = match key.as_str() {
-            "display" | "clamp" | "clip" => value.is_boolean(),
+            "labels" => true,
+            "display" => value.is_boolean() || value.as_str() == Some("auto"),
+            "clamp" | "clip" => value.is_boolean(),
             "anchor" => matches!(value.as_str(), Some("start" | "center" | "end")),
             "align" => {
                 finite(value)
@@ -10234,11 +10369,7 @@ fn check_data_labels(value: &serde_json::Value, path: &str) -> Result<(), String
                 let Some(font) = value.as_object() else {
                     return Err(format!("{path}.font: expected an object"));
                 };
-                check_object(
-                    font,
-                    &["size", "family", "weight", "style", "lineHeight"],
-                    &format!("{path}.font"),
-                )?;
+                check_object(font, &DATA_LABEL_FONT_KEYS, &format!("{path}.font"))?;
                 font.iter().all(|(name, value)| {
                     value.is_null()
                         || match name.as_str() {

@@ -2,6 +2,7 @@
 
 use super::common;
 use super::d3_arc::{D3Arc, arc_path};
+use super::datalabels;
 use crate::ir::{
     ArcBorderRadius, ChartKind, ChartSpec, Color, LegendPos, PieCutout, VegaArcGeometry,
     VegaLabelRadius, VegaTextAlign,
@@ -207,7 +208,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     );
 
     // 4. データセットごとの同心円リング。dataset[0] が最外周。
-    let mut labels: Vec<Prim> = Vec::new();
+    let mut label_targets: Vec<datalabels::LabelTarget> = Vec::new();
     {
         for (dataset_index, dataset) in spec.series.iter().enumerate() {
             let Some(ring) = rings.get(dataset_index) else {
@@ -240,6 +241,22 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             let mut a0 = normalized_angle(-PI / 2.0 + normalized_angle(rotation_rad));
             for (i, &value) in dataset.values.iter().enumerate() {
                 if !(value.is_finite() && value > 0.0) {
+                    // Chart.js keeps a zero-width element for a zero value, which the
+                    // datalabels plugin labels at the slice's start angle.
+                    if value == 0.0 && dataset.data_label.is_some() {
+                        label_targets.push(datalabels::LabelTarget {
+                            series: dataset_index,
+                            index: i,
+                            geometry: datalabels::LabelGeometry::Arc {
+                                x: cx,
+                                y: cy,
+                                start: a0,
+                                end: a0,
+                                inner: ring_inner,
+                                outer: ring_outer,
+                            },
+                        });
+                    }
                     continue; // v<=0 は角度を進めずスキップ。
                 }
                 let sweep = (value / total) * circumference_rad.abs();
@@ -290,27 +307,39 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
                     items.push(slice);
                 }
 
-                if spec.data_labels && sweep > 0.0 {
-                    let label_radius = (ring_inner + ring_outer) / 2.0;
-                    labels.push(common::value_label(
-                        cx + offset_x + label_radius * label_angle.cos(),
-                        cy + offset_y
-                            + label_radius * label_angle.sin()
-                            + label_font * common::TEXT_BASELINE_RATIO,
-                        label_font,
-                        Anchor::Middle,
-                        LABEL_COLOR,
-                        value,
-                        false, // pie/doughnut に対数軸の概念はない
-                    ));
+                if dataset.data_label.is_some() {
+                    // The plugin reads the element's own centre and radii: the arc's
+                    // `offset` and `spacing` only move it when drawn.
+                    label_targets.push(datalabels::LabelTarget {
+                        series: dataset_index,
+                        index: i,
+                        geometry: datalabels::LabelGeometry::Arc {
+                            x: cx,
+                            y: cy,
+                            start: a0,
+                            end: a0 + sweep,
+                            inner: ring_inner,
+                            outer: ring_outer,
+                        },
+                    });
                 }
                 a0 = a1;
             }
         }
     }
 
-    // ラベルは全スライスの上に描く（最後に push）。
-    items.extend(labels);
+    // chartjs-plugin-datalabels draws after every dataset (`afterDatasetsDraw`).
+    items.extend(datalabels::draw(
+        spec,
+        &label_targets,
+        datalabels::Area {
+            left: area_left,
+            top: area_top,
+            right: area_right,
+            bottom: area_bottom,
+        },
+        m,
+    ));
 
     Scene {
         width: spec.width,
