@@ -255,6 +255,26 @@ fn an_invisible_stack_keeps_the_alpha_of_its_color() {
         }
         assert_eq!(alpha(mark("blue"), json!({})), None);
     }
+    // Views with a shared scale take the alpha of their own color.
+    let colors = json!(["rgba(255, 0, 0, 0.5)", "#008000"]);
+    let view = |datum: &str| {
+        let color = json!({"datum": datum, "legend": null, "scale": {"range": colors}});
+        let encoding = json!({"color": color, "detail": {"field": "k"}});
+        let mut view = chart(json!({"cornerRadius": 5, "opacity": 0}), encoding);
+        for key in ["padding", "autosize"] {
+            view.as_object_mut().unwrap().remove(key);
+        }
+        view
+    };
+    let looks = looks(&json!({"hconcat": [view("a"), view("b")]}));
+    assert_eq!(looks.last().unwrap()[1], "#008000");
+    let svg = svg(&json!({"hconcat": [view("a"), view("b")]})).unwrap();
+    assert!(
+        !svg.rsplit("<path")
+            .next()
+            .unwrap()
+            .contains("stroke-opacity")
+    );
 }
 
 #[test]

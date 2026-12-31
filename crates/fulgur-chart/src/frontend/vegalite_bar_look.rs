@@ -557,7 +557,7 @@ impl BarLook {
     }
 
     /// Give the parsed bars their look. `parsed_as` has the place of each series in `records`,
-    /// and `scale_alpha` is that of the first color of the scale.
+    /// and `scale_alpha` is that of the first series before any opacity.
     pub(super) fn apply(
         &self,
         spec: &mut ChartSpec,
@@ -784,23 +784,26 @@ impl BarLook {
         if self.color_source == ColorSource::Field {
             return None;
         }
-        let (color, record) = match &spec.kind {
-            ChartKind::VegaRule(data) => (data.segments.first()?.color, records.row(0)),
-            _ => {
-                let record = parsed_as.first().map(|series| records.of_series(*series));
-                let record = record.and_then(|records| records.first()?.as_ref());
-                (spec.series.first()?.fill_at(0), record)
-            }
-        };
+        let whole = |alpha: f32| alpha * self.stroke_opacity as f32;
+        if let ChartKind::VegaRule(data) = &spec.kind {
+            let color = data.segments.first()?.stroke;
+            return Some(Color {
+                a: whole(color.a),
+                ..color
+            });
+        }
+        let color = spec.series.first()?.fill_at(0);
+        let record = parsed_as.first().map(|series| records.of_series(*series));
+        let record = record.and_then(|records| records.first()?.as_ref());
         let opacity = record.and_then(|record| record.number(Number::Opacity));
         let opacity = opacity.unwrap_or(self.opacity) as f32;
-        let whole = if opacity > 0.0 {
+        let alpha = if opacity > 0.0 {
             color.a / opacity
         } else {
             self.color_alpha.unwrap_or(scale_alpha)
         };
         Some(Color {
-            a: whole * self.stroke_opacity as f32,
+            a: whole(alpha),
             ..color
         })
     }
