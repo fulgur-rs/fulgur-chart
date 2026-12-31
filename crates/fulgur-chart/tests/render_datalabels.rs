@@ -174,3 +174,27 @@ fn line_datalabels_skip_missing_values() {
     );
     assert!(svg.contains(">123</text>"));
 }
+
+#[test]
+fn display_auto_and_named_labels_match_the_published_schema() {
+    let ok = r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[1],
+        "datalabels":{"display":"auto","labels":{"b":false,"c":null}}}]},
+      "options":{"plugins":{"datalabels":{"display":true,"labels":{
+        "a":{"anchor":"end","display":"auto"},"b":{},"d":true}}}}}"#;
+    serde_json::from_str::<fulgur_chart::schema::ChartJsSpec>(ok).unwrap();
+    assert!(chartjs::parse(ok, true).is_ok());
+    for bad in [
+        r#"{"display":"yes"}"#,
+        r#"{"labels":{"a":{"anchor":"top"}}}"#,
+    ] {
+        let json = format!(
+            r#"{{"type":"bar","data":{{"labels":["a"],"datasets":[{{"data":[1]}}]}},
+              "options":{{"plugins":{{"datalabels":{bad}}}}}}}"#
+        );
+        assert!(
+            serde_json::from_str::<fulgur_chart::schema::ChartJsSpec>(&json).is_err(),
+            "{bad}"
+        );
+        assert!(chartjs::parse(&json, true).is_err(), "{bad}");
+    }
+}
