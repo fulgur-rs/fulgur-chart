@@ -3364,6 +3364,44 @@
             }
           ]
         },
+        "backgroundShadowColor": {
+          "description": "Shadow of the fill (default transparent).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "borderShadowColor": {
+          "description": "Shadow of the border (default transparent).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "shadowBlur": {
+          "description": "Blur of the shadows (default 0).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "shadowOffsetX": {
+          "description": "Offsets of the shadows (default 0); a shadow shows only with a blur or an offset.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "shadowOffsetY": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "callout": {
           "description": "A label annotation's callout: a line from the box to `xValue` / `yValue`.",
           "anyOf": [
@@ -3575,6 +3613,44 @@
               "type": "null"
             }
           ]
+        },
+        "backgroundShadowColor": {
+          "description": "Shadow of the fill (default transparent).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "borderShadowColor": {
+          "description": "Shadow of the border (default transparent).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "shadowBlur": {
+          "description": "Blur of the shadows (default 0).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "shadowOffsetX": {
+          "description": "Offsets of the shadows (default 0); a shadow shows only with a blur or an offset.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "shadowOffsetY": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
         }
       },
       "additionalProperties": false
@@ -3825,6 +3901,44 @@
               "type": "null"
             }
           ]
+        },
+        "backgroundShadowColor": {
+          "description": "Shadow of the fill (default transparent).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "borderShadowColor": {
+          "description": "Shadow of the border (default transparent).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "shadowBlur": {
+          "description": "Blur of the shadows (default 0).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "shadowOffsetX": {
+          "description": "Offsets of the shadows (default 0); a shadow shows only with a blur or an offset.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "shadowOffsetY": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
         }
       },
       "additionalProperties": false
@@ -3894,6 +4008,44 @@
           }
         },
         "borderDashOffset": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "backgroundShadowColor": {
+          "description": "Shadow of the fill (default transparent).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "borderShadowColor": {
+          "description": "Shadow of the border (default transparent).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "shadowBlur": {
+          "description": "Blur of the shadows (default 0).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "shadowOffsetX": {
+          "description": "Offsets of the shadows (default 0); a shadow shows only with a blur or an offset.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "shadowOffsetY": {
           "type": [
             "number",
             "null"

@@ -1361,6 +1361,14 @@ fn transpose_prim(prim: &mut Prim) {
                 transpose_prim(child);
             }
         }
+        Prim::Shadow(shadow) => {
+            let (left, top, right, bottom) = shadow.bounds;
+            shadow.bounds = (top, left, bottom, right);
+            shadow.offset = (shadow.offset.1, shadow.offset.0);
+            for child in &mut shadow.children {
+                transpose_prim(child);
+            }
+        }
         Prim::Image {
             x,
             y,

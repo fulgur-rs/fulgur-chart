@@ -11,9 +11,9 @@ use serde_json::Value;
 use crate::color::parse_color;
 use crate::ir::{
     AnnotationArrowHead, AnnotationArrows, AnnotationAxis, AnnotationCallout, AnnotationDrawTime,
-    AnnotationFont, AnnotationLabel, AnnotationPosition, AnnotationShape, AnnotationSize,
-    CalloutSide, ChartJsAnnotation, ChartSpec, Color, DatasetPointStyle, LegendTextAlign, LineCap,
-    LineJoin, Theme, TimeOptions,
+    AnnotationFont, AnnotationLabel, AnnotationPosition, AnnotationShadow, AnnotationShape,
+    AnnotationSize, CalloutSide, ChartJsAnnotation, ChartSpec, Color, DatasetPointStyle,
+    LegendTextAlign, LineCap, LineJoin, Theme, TimeOptions,
 };
 use crate::schema::common::ScaleBound;
 
@@ -489,6 +489,7 @@ fn arrow_heads(options: &Value) -> Option<Box<AnnotationArrows>> {
                 .and_then(Value::as_f64)
                 .filter(|offset| offset.is_finite())
                 .map(|offset| offset.clamp(-maximum, maximum)),
+            shadow: shadow(inherited),
         })
     };
     let arrows = AnnotationArrows {
@@ -799,7 +800,41 @@ fn label(
         draw_time: draw_time(options.get("drawTime")).unwrap_or(draw_time_default),
         z: number(options, "z").unwrap_or(z_default),
         callout: None,
+        shadow: own_shadow(options),
     })
+}
+
+/// `setShadowStyle` options read through `get`. A color or blur canvas does not take
+/// leaves the transparent default.
+fn shadow<'a>(get: impl Fn(&str) -> Option<&'a Value>) -> AnnotationShadow {
+    let maximum = crate::guard::DEFAULT_MAX_DIMENSION_PX;
+    let colour = |key: &str| {
+        get(key)
+            .and_then(Value::as_str)
+            .and_then(parse_color)
+            .filter(|color| color.a > 0.0)
+    };
+    let finite = |key: &str| get(key).and_then(Value::as_f64).filter(|v| v.is_finite());
+    AnnotationShadow {
+        background: colour("backgroundShadowColor"),
+        border: colour("borderShadowColor"),
+        blur: finite("shadowBlur")
+            .filter(|blur| *blur >= 0.0)
+            .unwrap_or(0.0)
+            .min(maximum),
+        offset: (
+            finite("shadowOffsetX")
+                .unwrap_or(0.0)
+                .clamp(-maximum, maximum),
+            finite("shadowOffsetY")
+                .unwrap_or(0.0)
+                .clamp(-maximum, maximum),
+        ),
+    }
+}
+
+fn own_shadow(options: &Value) -> AnnotationShadow {
+    shadow(|key| options.get(key).filter(|value| !value.is_null()))
 }
 
 /// A label annotation's `callout`, drawn only with `display: true` and a positive
@@ -1054,6 +1089,14 @@ fn resolve(
             )
             .map(|mut label| {
                 label.background_color = None;
+                // Its shadow options fall back to the box's or ellipse's (`_fallback`); a
+                // `null` of its own stops the lookup.
+                let own = options.get("label");
+                label.shadow = shadow(|key| {
+                    own.and_then(|own| own.get(key))
+                        .or_else(|| options.get(key))
+                        .filter(|value| !value.is_null())
+                });
                 label
             });
             let rotation = shape_number(options, "rotation", 0.0);
@@ -1157,6 +1200,7 @@ fn resolve(
         draw_time,
         z,
         clip,
+        shadow: own_shadow(options),
     }))
 }
 
@@ -1178,6 +1222,11 @@ const COMMON_KEYS: &[&str] = &[
     "borderWidth",
     "borderDash",
     "borderDashOffset",
+    "backgroundShadowColor",
+    "borderShadowColor",
+    "shadowBlur",
+    "shadowOffsetX",
+    "shadowOffsetY",
 ];
 
 const LINE_KEYS: &[&str] = &[
@@ -1200,6 +1249,11 @@ const ARROW_KEYS: &[&str] = &[
     "borderWidth",
     "borderDash",
     "borderDashOffset",
+    "backgroundShadowColor",
+    "borderShadowColor",
+    "shadowBlur",
+    "shadowOffsetX",
+    "shadowOffsetY",
 ];
 const BOX_KEYS: &[&str] = &[
     "backgroundColor",
@@ -1270,6 +1324,11 @@ const CALLOUT_KEYS: &[&str] = &[
 ];
 /// Keys of the `label` of a line or box (the plugin turns their callouts off).
 const SUB_LABEL_KEYS: &[&str] = &[
+    "backgroundShadowColor",
+    "borderShadowColor",
+    "shadowBlur",
+    "shadowOffsetX",
+    "shadowOffsetY",
     "display",
     "drawTime",
     "z",
@@ -1480,7 +1539,9 @@ fn check_values(options: &Value, path: &str) -> Result<(), String> {
             "type" | "id" | "xScaleID" | "yScaleID" | "scaleID" => value.is_string(),
             "display" | "adjustScaleRange" => value.is_boolean(),
             "drawTime" => draw_time(Some(value)).is_some(),
-            "z" | "xAdjust" | "yAdjust" | "borderDashOffset" => finite(value),
+            "z" | "xAdjust" | "yAdjust" | "borderDashOffset" | "shadowOffsetX"
+            | "shadowOffsetY" => finite(value),
+            "shadowBlur" => finite(value) && value.as_f64() >= Some(0.0),
             "rotation" => finite(value) || value.as_str() == Some("auto"),
             "radius" => finite(value),
             "length" | "width" => finite(value),
@@ -1514,7 +1575,11 @@ fn check_values(options: &Value, path: &str) -> Result<(), String> {
             "borderCapStyle" => matches!(value.as_str(), Some("butt" | "round" | "square")),
             "borderJoinStyle" => matches!(value.as_str(), Some("miter" | "round" | "bevel")),
             "borderWidth" | "borderRadius" => finite(value) && value.as_f64() >= Some(0.0),
-            "borderColor" | "backgroundColor" | "textStrokeColor" => value
+            "borderColor"
+            | "backgroundColor"
+            | "textStrokeColor"
+            | "backgroundShadowColor"
+            | "borderShadowColor" => value
                 .as_str()
                 .is_some_and(|text| parse_color(text).is_some()),
             // One color, or one per line.
