@@ -727,3 +727,33 @@ fn point_style_width_stretches_the_dataset_point_style_sideways() {
         .expect("a 40-wide line marker");
     assert!((line[3] - line[1] - 2.0 * 0.5 * r).abs() < 0.01, "{line:?}");
 }
+
+#[test]
+fn a_scale_with_every_part_off_still_shares_the_side_box_width() {
+    // Chart.js counts every scale whose `display` is not false among the left and right
+    // boxes (`visibleVerticalBoxCount`), even one with its ticks, grid and border each off:
+    // the legend then gets 800 / 2 / 2 = 200px and the chart area starts at x = 208.
+    let datasets: Vec<String> = (0..3)
+        .map(|i| {
+            format!(
+                r#"{{"label":"A rather long dataset label number {i} here","data":[{i},{}]}}"#,
+                i + 1
+            )
+        })
+        .collect();
+    let json = format!(
+        r#"{{"width":800,"height":400,"type":"line","data":{{"labels":["a","b"],"datasets":[{}]}},"options":{{"responsive":false,"plugins":{{"legend":{{"position":"left"}}}},"scales":{{"y":{{"ticks":{{"display":false}},"grid":{{"display":false}},"border":{{"display":false}}}}}}}}}}"#,
+        datasets.join(",")
+    );
+    let (_, _, flat) = scene(&json);
+    let first = flat
+        .texts
+        .iter()
+        .find(|t| t.0 == "a")
+        .expect("the first category label");
+    assert!(
+        (first.1 - 208.0).abs() < 0.5,
+        "chart area starts at {}",
+        first.1
+    );
+}

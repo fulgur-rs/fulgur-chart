@@ -775,13 +775,9 @@ pub(crate) fn refit_to_chart_area<T>(
 /// `false`, the legend included. Radial and pie charts have no such scale.
 fn vertical_box_count(spec: &ChartSpec) -> usize {
     use crate::ir::ChartKind;
-    let shown = |axis: &crate::ir::AxisSpec| {
-        // `scales.<id>.display: false` leaves no labels, grid, border or title.
-        !(axis.ticks.hide_labels
-            && !axis.grid.display
-            && !axis.border.display
-            && axis.title.is_none())
-    };
+    // Only `scales.<id>.display: false` hides a scale from the count; one whose labels,
+    // grid, border and title are each off is still a visible box.
+    let shown = |axis: &crate::ir::AxisSpec| !axis.ticks.scale_hidden;
     let scales = match &spec.kind {
         ChartKind::Pie { .. } | ChartKind::Radar | ChartKind::PolarArea => 0,
         ChartKind::Bar { horizontal, .. } | ChartKind::Mixed { horizontal, .. } if *horizontal => {

@@ -3188,6 +3188,7 @@ impl ScaleLevelOptions for AxisSpec {
 
     fn hidden_unless_displayed(mut self, opts: Option<&AxisOptions>) -> Self {
         if opts.and_then(|a| a.display) == Some(false) {
+            self.ticks.scale_hidden = true;
             self.title = None;
             self.grid.display = false;
             self.grid.draw_ticks = false;
@@ -3343,6 +3344,7 @@ fn axis_ticks_from(opts: Option<&ScaleTicksOptions>) -> AxisTickOptions {
     let max_ticks_limit = auto_skip_limit.or_else(|| step_size.is_none().then_some(11));
     let format = ticks.format.as_ref().map(number_format);
     AxisTickOptions {
+        scale_hidden: false,
         step_size,
         max_ticks_limit,
         auto_skip_limit,
