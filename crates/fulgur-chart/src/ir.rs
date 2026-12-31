@@ -3124,6 +3124,24 @@ pub struct VegaColorRamp {
     pub descending: bool,
     /// The classes that have one color each, instead of colors between them.
     pub classes: Option<VegaClasses>,
+    /// Set when the numbers are dates in milliseconds.
+    pub dates: Option<VegaRampDates>,
+}
+
+impl VegaColorRamp {
+    /// Whether its legend is a color bar unless something else asks for symbols.
+    pub fn has_bar(&self) -> bool {
+        self.classes.is_none() && !self.dates.as_ref().is_some_and(|dates| dates.has_symbols)
+    }
+}
+
+/// How the legend of a scale of dates shows them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VegaRampDates {
+    /// The format of their time unit.
+    pub format: Option<String>,
+    /// Whether the legend has symbols and no color bar.
+    pub has_symbols: bool,
 }
 
 /// The classes of numbers of a `quantize`, `quantile` or `threshold` scale.
@@ -3174,6 +3192,8 @@ pub struct VegaLegendGradient {
     pub values: Option<Vec<f64>>,
     /// How the labels are written.
     pub format: Option<crate::d3format::NumberFormat>,
+    /// The same for a scale of dates, which has this instead.
+    pub time_format: Option<crate::d3time::TimeFormat>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

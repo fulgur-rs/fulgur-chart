@@ -17,6 +17,8 @@ use super::shape::{ShapeScale, Shapes};
 use super::timeunit::ColorTimeKeys;
 use crate::color::parse_color;
 use crate::d3format::NumberFormat;
+use crate::d3time::TimeFormat;
+use crate::ir::VegaRampDates;
 use crate::ir::{
     ChartKind, ChartSpec, Color, DatasetPointStyle, LegendPos, VegaClasses, VegaColorRamp,
     VegaLegend, VegaLegendEntry, VegaLegendGradient, VegaLegendOrient, VegaLegendShape,
@@ -71,6 +73,17 @@ pub(super) fn ramp_labels(
 ) -> Vec<(f64, String)> {
     if let Some(classes) = &ramp.classes {
         return options.class_labels(classes, shown);
+    }
+    if let Some(dates) = &ramp.dates {
+        let format = options.dates_format(dates);
+        let count = options.tick_count.unwrap_or(SYMBOL_TICKS);
+        let values = options.numbers();
+        let values =
+            values.unwrap_or_else(|| crate::temporal::vega_dates(ramp.min, ramp.max, count));
+        return values
+            .into_iter()
+            .map(|value| (value, format.format(value as i64).unwrap_or_default()))
+            .collect();
     }
     let mut labeled = options.labeled(ramp.min, ramp.max, SYMBOL_TICKS);
     if ramp.min == ramp.max {
@@ -230,6 +243,9 @@ pub(in crate::frontend) struct EntryOptions {
     pub(super) format: Option<NumberFormat>,
     /// `config.numberFormat`, which is only for scales of numbers.
     pub(super) default_format: Option<NumberFormat>,
+    /// The two formats of dates (vegalite_color_dates.rs).
+    pub(super) time_format: Option<String>,
+    pub(super) default_time_format: Option<String>,
 }
 
 impl VegaLegendGradient {
@@ -254,12 +270,20 @@ impl EntryOptions {
             gradient_opacity: self.gradient_opacity.or(other.gradient_opacity),
             format: self.format.or(other.format),
             default_format: self.default_format.or(other.default_format),
+            time_format: self.time_format.or(other.time_format),
+            default_time_format: self.default_time_format.or(other.default_time_format),
         }
     }
 
     /// The format of the labels on a scale of numbers.
     fn scale_format(&self) -> Option<&NumberFormat> {
         self.format.as_ref().or(self.default_format.as_ref())
+    }
+
+    /// The format of the labels on a scale of dates.
+    fn dates_format(&self, dates: &VegaRampDates) -> TimeFormat {
+        let (own, config) = (&self.time_format, &self.default_time_format);
+        super::color_dates::format(dates, own.as_deref(), config.as_deref())
     }
 
     /// The label of the only value of a scale of numbers.
@@ -1153,7 +1177,10 @@ pub(super) fn apply_legends(
     entries: Vec<(String, Color)>,
     properties: LegendProperties,
 ) {
-    if context.shape_channel.is_some() || context.shares_color_legend() {
+    if context.shape_channel.is_some()
+        || context.shares_color_legend()
+        || context.color_range.has_dates()
+    {
         // The legend of the shapes or sizes may be that of the colors as well.
         let own = context.color_legend.clone().unwrap_or_default();
         let explicit = ExplicitLegend {
@@ -1327,6 +1354,7 @@ pub(super) fn gradient(
         tick_count: options.tick_count.filter(|count| *count > 0.0),
         values: options.numbers(),
         format: options.scale_format().cloned(),
+        time_format: ramp.dates.as_ref().map(|dates| options.dates_format(dates)),
         ramp,
     }
 }
@@ -1384,7 +1412,7 @@ pub(in crate::frontend) fn take_composed_legends(
                         .own_opacity(bar_opacity)
                         .filter(|_| ramp.classes.is_none()),
                     looks: context.own_opacity(bar_opacity).is_some(),
-                    style: if ramp.classes.is_some() {
+                    style: if !ramp.has_bar() {
                         context.style(shape, LegendKind::Color, &encoding)
                     } else {
                         context.style(

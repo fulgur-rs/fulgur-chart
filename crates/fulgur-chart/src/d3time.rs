@@ -45,7 +45,7 @@ enum Part {
 }
 
 /// A d3 time format such as `%b %-d, %Y`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TimeFormat(Vec<Part>);
 
 impl TimeFormat {

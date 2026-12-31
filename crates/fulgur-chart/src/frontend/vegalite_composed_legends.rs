@@ -281,7 +281,7 @@ impl ComposedLegend {
         self.hidden = self.hidden.or(other.hidden);
         for legend in [&mut *self, &mut other] {
             let entries = &legend.entries;
-            if matches!(entries, Entries::Gradient { ramp, .. } if ramp.classes.is_none()) {
+            if matches!(entries, Entries::Gradient { ramp, .. } if ramp.has_bar()) {
                 // Vega-Lite takes none of these from the legend of a bar.
                 legend.symbols = SymbolOverrides::default();
             }
@@ -406,7 +406,7 @@ impl ComposedLegend {
         let runs_like_a_bar = matches!(
             &self.entries,
             Entries::Gradient { style, ramp, .. }
-                if style.fills_and_strokes() && ramp.classes.is_none()
+                if style.fills_and_strokes() && ramp.has_bar()
         );
         if runs_like_a_bar {
             self.symbols = SymbolOverrides::default();
@@ -443,7 +443,9 @@ impl ComposedLegend {
             Entries::Color { style, values } => {
                 color_entries(values.into_values().collect(), &style, &properties.entries)
             }
-            Entries::Gradient { ramp, style, .. } if style.fills_and_strokes() => {
+            Entries::Gradient { ramp, style, .. }
+                if style.fills_and_strokes() || ramp.classes.is_none() && !ramp.has_bar() =>
+            {
                 let entries = ramp_entries(&ramp, &properties.entries, symbols);
                 color_entries(entries, &style, &EntryOptions::default())
             }

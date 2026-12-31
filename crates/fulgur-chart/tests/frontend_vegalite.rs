@@ -3118,9 +3118,7 @@ fn strict_rect_rejects_typo_axis_type() {
 }
 
 #[test]
-fn strict_rect_rejects_temporal_color_type() {
-    // rect の color type は quantitative / nominal / ordinal のみ受理。
-    // temporal は infer に落ちる前に strict Err にする。
+fn a_rect_takes_a_temporal_color() {
     let json = r#"{
         "mark": "rect",
         "data": {"values": [{"x":"A","y":"X","v":1}]},
@@ -3130,12 +3128,9 @@ fn strict_rect_rejects_temporal_color_type() {
             "color": {"field":"v","type":"temporal"}
         }
     }"#;
-    assert!(
-        vegalite::parse(json, true).is_err(),
-        "temporal color type should be rejected in strict"
-    );
-    // 非 strict は infer で扱う(既存挙動)。
-    assert!(vegalite::parse(json, false).is_ok());
+    for strict in [false, true] {
+        vegalite::parse(json, strict).unwrap();
+    }
 }
 
 #[test]

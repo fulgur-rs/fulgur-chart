@@ -3155,6 +3155,8 @@ pub enum VlLegendValue {
     Bool(bool),
     Number(serde_json::Number),
     String(String),
+    /// A `DateTime` object, for a color field of dates.
+    Parts(serde_json::Map<String, serde_json::Value>),
 }
 
 /// `legend.titleAnchor`.
@@ -6441,26 +6443,15 @@ pub enum VlRangedColorChannel {
     Datum(VlDatumColor),
 }
 
-/// Color of a ranged bar: names, constants, or a field of numbers on a continuous scale.
+/// Color of a ranged bar: names, constants, or a field of numbers or dates on a continuous scale.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum VlRangedBarColorChannel {
     Category(VlRangedColorChannel),
-    Number(#[serde(deserialize_with = "deserialize_typed_unit")] VlRectColorQuantitativeChannel),
+    Number(VlRectColorQuantitativeChannel),
 }
 
-/// A time unit without a type makes a color temporal, which a ranged bar cannot draw.
-fn deserialize_typed_unit<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<VlRectColorQuantitativeChannel, D::Error> {
-    let channel = VlRectColorQuantitativeChannel::deserialize(deserializer)?;
-    if channel.time_unit.is_some() && channel.field_type.is_none() {
-        return Err(serde::de::Error::custom("a time unit needs a type"));
-    }
-    Ok(channel)
-}
-
-/// Color of a ranged rect: names, constants, or numbers.
+/// Color of a ranged rect: names, constants, numbers or dates.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum VlRangedRectColorChannel {
@@ -6468,18 +6459,25 @@ pub enum VlRangedRectColorChannel {
     Number(VlRangedColorNumberChannel),
 }
 
-/// A ranged rect color on a continuous scale: a field of numbers, or an aggregate of the
+/// A ranged rect color on a continuous scale: a field of numbers or dates, or an aggregate of the
 /// records in the rect (a 2-D histogram).
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[schemars(extend("anyOf" = [{"required": ["aggregate"]}, {"required": ["field", "type"]}]))]
+#[schemars(extend("anyOf" = [
+    {"required": ["aggregate"]},
+    {"required": ["field", "type"]},
+    {"required": ["field", "timeUnit"]}
+]))]
 pub struct VlRangedColorNumberChannel {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub aggregate: Option<VlAggregate>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
-    pub field_type: Option<VlRectColorQuantitativeType>,
+    pub field_type: Option<VlContinuousColorType>,
     /// `"descending"` turns the color scale around.
     #[serde(
         default,
@@ -6511,7 +6509,7 @@ pub struct VlRangedColorNumberChannel {
 }
 
 /// A ranged bar / rect color on a time unit. The color stays categorical, so `type`
-/// is required: without it a time unit defaults to a temporal (continuous) color.
+/// is required: without it a time unit defaults to a temporal color, on a continuous scale.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlRangedTimeUnitColorFieldChannel {
@@ -7337,6 +7335,9 @@ pub struct VlTemporalLineSpec {
 #[serde(deny_unknown_fields)]
 pub struct VlOrderChannel {
     pub field: String,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlDetailType>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -7565,12 +7566,15 @@ pub struct VlTemporalYChannel {
     pub sort: Option<VlScaleSort>,
 }
 
-/// The type of a color scale: `linear` for numbers and `ordinal` for the other fields, which
-/// is also the default. Numbers can also be sorted into classes of one color each.
+/// The type of a color scale: `linear` for numbers, `time` or `utc` for dates and `ordinal` for
+/// the other fields, which is also the default. Numbers can also be sorted into classes of one
+/// color each.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum VlColorScaleType {
     Linear,
+    Time,
+    Utc,
     Ordinal,
     /// Classes of one length each.
     Quantize,
@@ -7615,10 +7619,12 @@ pub enum VlColorDomainValue {
     Text(String),
     Number(f64),
     Boolean(bool),
+    /// A `DateTime` object, for a field of dates.
+    Parts(serde_json::Map<String, serde_json::Value>),
 }
 
 /// The `scale` of a color field. A field of numbers takes a `domain` of two numbers, or three
-/// with a middle point; the other fields list their values. Values that a listed domain leaves
+/// with a middle point, and a field of dates one of two dates; the other fields list their values. Values that a listed domain leaves
 /// out are not painted. The `domain` of a `threshold` scale lists where its classes begin, and
 /// that of a `quantile` scale the numbers it is made of.
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -7636,9 +7642,9 @@ pub struct VlColorScale {
     #[schemars(length(min = 1, max = 10_000))]
     pub domain: Option<Vec<VlColorDomainValue>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub domain_min: Option<f64>,
+    pub domain_min: Option<VlScaleDate>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub domain_max: Option<f64>,
+    pub domain_max: Option<VlScaleDate>,
     /// The number at the middle of the colors, which are diverging ones by default then.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub domain_mid: Option<f64>,
@@ -8097,7 +8103,7 @@ pub struct VlFreeTrailEncoding {
     pub order: Option<VlPathOrder>,
 }
 
-/// The color of a trail. The records of one color make one trail, also for numbers.
+/// The color of a trail. The records of one color make one trail, also for numbers and dates.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum VlTrailColorChannel<C> {
@@ -8107,10 +8113,14 @@ pub enum VlTrailColorChannel<C> {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("anyOf" = [{"required": ["type"]}, {"required": ["timeUnit"]}]))]
 pub struct VlTrailNumericColorChannel {
     pub field: String,
-    #[serde(rename = "type")]
-    pub field_type: VlQuantitativeType,
+    /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
+    #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
+    pub time_unit: Option<VlTimeUnit>,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlContinuousColorType>,
     /// Which end of the scale takes the largest number.
     #[serde(
         default,
@@ -9678,7 +9688,7 @@ pub struct VlAggregateColor {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
-    pub field_type: Option<VlQuantitativeType>,
+    pub field_type: Option<VlContinuousColorType>,
     #[serde(
         default,
         deserialize_with = "deserialize_sort",
@@ -10898,12 +10908,12 @@ pub struct VlRectAxisChannel {
     pub scale: Option<VlAnyPositionScale>,
 }
 
-/// rect の color チャネルのうち quantitative variant が受理する type。
-/// `Option` と組合わせて `type` 省略も許容する (省略時は infer に委ねる)。
+/// The type of a color on a continuous scale: numbers, or dates.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
-pub enum VlRectColorQuantitativeType {
+pub enum VlContinuousColorType {
     Quantitative,
+    Temporal,
 }
 
 /// rect の color チャネルのうち nominal / ordinal を表現する categorical variant の type。
@@ -10914,23 +10924,16 @@ pub enum VlRectColorCategoricalType {
     Ordinal,
 }
 
-/// rect の color チャネル (quantitative variant)。
-/// `type` は省略可能 (省略時は infer)。
+/// A color field on a continuous scale. Without a `type`, a time unit makes it a date.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-// A non-null `timeUnit` defaults `type` to temporal, which this channel does not take,
-// so the schema asks for an explicit `type` with it.
-#[schemars(extend(
-    "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
-    "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
-))]
 pub struct VlRectColorQuantitativeChannel {
     pub field: String,
     /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
     #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
     pub time_unit: Option<VlTimeUnit>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
-    pub field_type: Option<VlRectColorQuantitativeType>,
+    pub field_type: Option<VlContinuousColorType>,
     /// `"descending"` turns the color scale around.
     #[serde(
         default,
