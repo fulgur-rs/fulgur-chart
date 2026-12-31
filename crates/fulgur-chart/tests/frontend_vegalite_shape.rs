@@ -2,7 +2,8 @@
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::{
-    ChartSpec, Color, DatasetPointStyle, LegendPos, VegaLegendShape, VegaLegendSymbol,
+    ChartSpec, Color, DatasetPointStyle, LegendPos, VegaLegendOrient, VegaLegendShape,
+    VegaLegendSymbol,
 };
 use fulgur_chart::render::render_chart;
 use fulgur_chart::schema::VegaLiteSpec;
@@ -36,14 +37,15 @@ fn parse_both(json: &str) -> ChartSpec {
     strict
 }
 
+/// The symbols of all points, series by series. A point without one is a circle.
 fn symbols(spec: &ChartSpec) -> Vec<Option<DatasetPointStyle>> {
     spec.series
         .iter()
-        .map(|series| {
-            series
-                .line_style
-                .as_ref()
-                .and_then(|style| style.point_style)
+        .flat_map(|series| {
+            (0..series.points.len()).map(|point| {
+                let style = series.marker_style_at(point);
+                style.or(Some(DatasetPointStyle::Circle))
+            })
         })
         .collect()
 }
@@ -77,18 +79,27 @@ fn legend_symbols(spec: &ChartSpec) -> Vec<&VegaLegendSymbol> {
     legend.entries.iter().map(|entry| &entry.symbol).collect()
 }
 
+/// The side and the title of the only legend.
+fn shared_legend(spec: &ChartSpec) -> (VegaLegendOrient, Option<&str>) {
+    let [legend] = spec.legend_options.vega_legends.as_slice() else {
+        panic!("one legend expected");
+    };
+    (legend.orient, legend.title.as_deref())
+}
+
 fn point_shape(symbol: &VegaLegendSymbol) -> Option<DatasetPointStyle> {
     match symbol.shape {
-        VegaLegendShape::Point(style) => Some(style),
+        VegaLegendShape::Point(ref style) => Some(style.clone()),
         VegaLegendShape::Stroke => None,
     }
 }
 
 #[test]
-fn field_splits_points_with_default_symbols_in_one_color() {
+fn field_gives_points_default_symbols_in_one_color() {
     let parsed = parse_both(&spec(r#""point""#, SHAPE));
     assert_eq!(symbols(&parsed), default_symbols());
-    assert_ne!(parsed.legend, LegendPos::None);
+    // One series, which keeps the order of the data.
+    assert_eq!(parsed.series.len(), 1);
     let legend = legend_symbols(&parsed);
     assert_eq!(
         legend
@@ -153,20 +164,19 @@ fn mark_style_and_legend_properties_apply() {
         r#"{"type":"point","color":"red","filled":false}"#,
         extra,
     ));
-    assert_eq!(parsed.legend, LegendPos::Left);
-    assert_eq!(parsed.legend_title.as_deref(), Some("S"));
-    let legend = legend_symbols(&parsed);
-    for (series, symbol) in parsed.series.iter().zip(legend) {
-        assert_eq!(rgb(series.stroke[0]), (255, 0, 0));
+    assert_eq!(shared_legend(&parsed), (VegaLegendOrient::Left, Some("S")));
+    assert_eq!(rgb(parsed.series[0].stroke[0]), (255, 0, 0));
+    for symbol in legend_symbols(&parsed) {
         // Hollow points keep hollow legend symbols.
         assert_eq!(symbol.fill, None);
-        assert_eq!(rgb(symbol.stroke.unwrap()), rgb(series.stroke_at(0)));
+        assert_eq!(rgb(symbol.stroke.unwrap()), (255, 0, 0));
     }
     let hidden = parse_both(&spec(
         r#""point""#,
         r#","shape":{"field":"s","type":"nominal","legend":null}"#,
     ));
     assert_eq!(hidden.legend, LegendPos::None);
+    assert!(hidden.legend_options.vega_legends.is_empty());
     assert_eq!(symbols(&hidden), default_symbols());
 }
 
@@ -205,33 +215,34 @@ fn constant_value_and_mark_property_set_every_symbol() {
 fn unsupported_forms_are_rejected() {
     let cases = [
         (
-            r#","shape":{"field":"s","type":"nominal"},"color":{"field":"x","type":"nominal"}"#,
-            "another field",
-        ),
-        (
             r#","shape":{"field":"s","type":"quantitative"}"#,
             "nominal or ordinal",
         ),
         (
-            r#","shape":{"field":"s","scale":{"range":["circle"]}}"#,
-            "shape.scale",
+            r#","shape":{"field":"s","scale":{"range":["star"]}}"#,
+            "encoding.shape.scale.range[0] star is not a symbol",
         ),
-        (r#","shape":{"value":"wedge"}"#, "not supported yet"),
-        (r#","shape":{"value":"M0,0L1,1"}"#, "not supported yet"),
+        (
+            r#","shape":{"field":"s","scale":{"range":[]}}"#,
+            "must be an array of symbols",
+        ),
+        (
+            r#","shape":{"field":"s","scale":{"domain":[null]}}"#,
+            "must hold strings",
+        ),
+        (
+            r#","shape":{"field":"s","scale":{"reverse":true}}"#,
+            "shape.scale.reverse",
+        ),
+        (r#","shape":{"value":"M0,0L1"}"#, "is not a symbol"),
         (r#","shape":{"value":3}"#, "must be a string"),
-        (r#","shape":{"type":"nominal"}"#, "field or a value"),
-        (
-            r#","shape":{"field":"s"},"color":{"field":"s","scale":{"domain":["a"]}}"#,
-            "color.scale.domain with a shape",
-        ),
-        (
-            r#","shape":{"field":"s","legend":{"title":"A"}},"color":{"field":"s","legend":{"title":"B"}}"#,
-            "same field",
-        ),
+        (r#","shape":{"type":"nominal"}"#, "needs a field"),
+        (r#","shape":{}"#, "field or a value"),
         (
             r#","shape":{"value":"circle","legend":null}"#,
             "needs a field",
         ),
+        (r#","shape":{"field":"s","sort":null}"#, "shape.sort"),
         (
             r#","shape":{"field":"s","timeUnit":"month"}"#,
             "shape.timeUnit",
@@ -276,15 +287,11 @@ fn symbols_follow_sorted_values_whatever_the_color_sort() {
 fn numeric_values_rank_numerically() {
     let rows = r#"[{"x":1,"y":2,"s":10},{"x":2,"y":3,"s":2},{"x":3,"y":1,"s":3}]"#;
     let parsed = parse_both(&spec(r#""point""#, SHAPE).replace(ROWS, rows));
-    let mut pairs: Vec<_> = parsed
-        .series
-        .iter()
-        .map(|s| s.name.parse::<f64>().unwrap())
-        .zip(symbols(&parsed))
-        .collect();
-    pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let sorted: Vec<_> = pairs.into_iter().map(|(_, symbol)| symbol).collect();
-    assert_eq!(sorted, default_symbols()[..3]);
+    let [first, second, third] = &default_symbols()[..3] else {
+        panic!("three symbols expected");
+    };
+    // 10 stands after 2 and 3.
+    assert_eq!(symbols(&parsed), [third, first, second].map(Clone::clone));
 }
 
 #[test]
@@ -292,18 +299,10 @@ fn same_field_shape_legend_styles_the_shared_legend() {
     let extra =
         r#","shape":{"field":"s","legend":{"title":"Both","orient":"left"}},"color":{"field":"s"}"#;
     let parsed = parse_both(&spec(r#""point""#, extra));
-    assert_eq!(parsed.legend, LegendPos::Left);
-    assert_eq!(parsed.legend_title.as_deref(), Some("Both"));
-}
-
-#[test]
-fn composed_views_reject_shape() {
-    let json = format!(
-        r#"{{"data":{{"values":{ROWS}}},"layer":[{{"mark":"point","encoding":{{
-            "x":{{"field":"x","type":"quantitative"}},"y":{{"field":"y","type":"quantitative"}}{SHAPE}}}}}]}}"#
+    assert_eq!(
+        shared_legend(&parsed),
+        (VegaLegendOrient::Left, Some("Both"))
     );
-    let error = vegalite::parse(&json, true).unwrap_err();
-    assert!(error.contains("shape"), "{error}");
 }
 
 #[test]

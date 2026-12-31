@@ -123,21 +123,33 @@ fn entry_size(symbol: &VegaLegendSymbol, font: f64) -> f64 {
     (2.0 * symbol.radius + symbol.stroke_width).ceil().max(font)
 }
 
-/// Half the height of a symbol's bounds. Vega adds twice the stroke width around stroked
-/// symbols, the longest miter tip its default limit allows.
-fn symbol_half_height(symbol: &VegaLegendSymbol) -> f64 {
-    let half = match symbol.shape {
+/// The left, top, right and bottom ends of a symbol around its center. Vega adds twice the
+/// stroke width around stroked symbols, the longest miter tip its default limit allows.
+fn symbol_bounds(symbol: &VegaLegendSymbol) -> [f64; 4] {
+    let half = match &symbol.shape {
         VegaLegendShape::Stroke => 0.0,
         VegaLegendShape::Point(
             DatasetPointStyle::VegaTriangleUp | DatasetPointStyle::VegaTriangleDown,
         ) => symbol.radius * 3.0_f64.sqrt() / 2.0,
         VegaLegendShape::Point(_) => symbol.radius,
     };
-    half + if symbol.outline_room {
+    let [left, top, right, bottom] = match &symbol.shape {
+        VegaLegendShape::Point(DatasetPointStyle::VegaPath(path)) => {
+            path.bounds().map(|end| end * symbol.radius)
+        }
+        _ => [-symbol.radius, -half, symbol.radius, half],
+    };
+    let outline = if symbol.outline_room {
         2.0 * symbol.stroke_width
     } else {
         0.0
-    }
+    };
+    [
+        left - outline,
+        top - outline,
+        right + outline,
+        bottom + outline,
+    ]
 }
 
 /// The height that the symbols of a legend are cut to.
@@ -594,22 +606,20 @@ fn measure_entries<'a>(legend: &'a VegaLegend, m: &TextMeasurer) -> (Vec<EntryBo
         let column = widest.unwrap_or(size);
         // A cut symbol takes the height that it is cut to, whatever its size.
         let center = clip_height(legend).unwrap_or(size) / 2.0;
-        let half = clip_height(legend).map_or_else(|| symbol_half_height(symbol), |h| h / 2.0);
+        let bounds = symbol_bounds(symbol);
         let label = vega_text::truncate_to(&entry.label, label_limit, None, font, m);
         let label_x = column + label_offset;
-        let outline = if symbol.outline_room {
-            2.0 * symbol.stroke_width
-        } else {
-            0.0
-        };
+        let (above, below) = clip_height(legend).map_or((bounds[1], bounds[3]), |height| {
+            (-height / 2.0, height / 2.0)
+        });
         let (mut left, mut right) = (0.0, label_x + f64::from(m.width(&label, font as f32)));
         let label_end = right;
         if clip_height(legend).is_none() {
-            left = column / 2.0 - symbol.radius - outline;
-            right = right.max(column / 2.0 + symbol.radius + outline);
+            left = column / 2.0 + bounds[0];
+            right = right.max(column / 2.0 + bounds[2]);
         }
-        let top = (center - half).min(center + text_top);
-        let bottom = (center + half).max(center + text_top + font);
+        let top = (center + above).min(center + text_top);
+        let bottom = (center + below).max(center + text_top + font);
         let (gap, width) = &mut column_widths[place % columns];
         *gap = gap.max(overhang(left));
         *width = width.max(right.ceil());
@@ -771,7 +781,7 @@ fn draw_symbol(items: &mut Vec<Prim>, symbol: &VegaLegendSymbol, cx: f64, cy: f6
         b: 0,
         a: 0.0,
     };
-    match symbol.shape {
+    match &symbol.shape {
         VegaLegendShape::Stroke => {
             if let Some(stroke) = symbol.stroke {
                 items.push(Prim::Line {
@@ -798,7 +808,7 @@ fn draw_symbol(items: &mut Vec<Prim>, symbol: &VegaLegendSymbol, cx: f64, cy: f6
                     fill,
                     stroke,
                     stroke_width,
-                    Some(style),
+                    Some(style.clone()),
                 );
                 parts
             };

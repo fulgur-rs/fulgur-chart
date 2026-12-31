@@ -9,6 +9,8 @@
 //!   colors of points, bars, texts and heatmap cells. `vegalite_condition.rs` has brought
 //!   them into that form.
 //!
+//! - `shape` on points (`vegalite_shape.rs`).
+//!
 //! The channels are taken out of the encoding once the records are the drawn ones
 //! ([`take_channels`]), and applied with the style of the mark (`vegalite_mark.rs`).
 
@@ -19,8 +21,12 @@ use std::rc::Rc;
 use serde_json::{Map, Value};
 
 use super::condition::MARK_DEFAULT;
+use super::shape::{ShapeDefinition, Shapes};
 use crate::color::parse_color;
-use crate::ir::{ChartKind, ChartSpec, Color, VegaNumberScale, VegaNumberScaleKind};
+use crate::ir::{
+    ChartKind, ChartSpec, Color, DatasetLineStyle, DatasetPointStyle, VegaNumberScale,
+    VegaNumberScaleKind,
+};
 
 /// The largest number a scale of numbers may give: far past any image, and small enough
 /// for the layout to compute with.
@@ -109,6 +115,8 @@ pub(super) struct RecordStyle {
     numbers: [Option<f64>; Number::ALL.len()],
     /// Whether a condition gives the record what the mark has without the channel.
     defaults: [bool; Number::ALL.len()],
+    /// The symbol, where it is not the one of the mark.
+    pub(super) shape: Option<DatasetPointStyle>,
 }
 
 impl RecordStyle {
@@ -143,6 +151,8 @@ pub(in crate::frontend) struct RecordStyles {
     /// then uses its own default instead of the one Vega-Lite gives the mark.
     pub(super) bare_size: bool,
     pub(super) bare_stroke_width: bool,
+    /// The symbol of points without one of their own.
+    shape: Option<DatasetPointStyle>,
     /// `rows` by series, then by point or bar.
     placed: Vec<Vec<Option<RecordStyle>>>,
 }
@@ -175,6 +185,7 @@ enum Source {
 
 #[derive(Debug, Default)]
 struct Definitions {
+    shape: ShapeDefinition,
     paints: Vec<(Paint, Definition)>,
     numbers: Vec<(Number, Definition)>,
 }
@@ -187,7 +198,9 @@ pub(super) fn is_symbol(mark: &str) -> bool {
 pub(super) fn takes_condition(mark: &str, channel: &str) -> bool {
     match mark {
         "point" | "circle" | "square" => {
-            Paint::ALL.iter().any(|paint| paint.name() == channel) || takes_field(mark, channel)
+            Paint::ALL.iter().any(|paint| paint.name() == channel)
+                || takes_field(mark, channel)
+                || (mark == "point" && channel == "shape")
         }
         "bar" => matches!(channel, "color" | "fill" | "opacity" | "fillOpacity"),
         "text" => matches!(channel, "color" | "size" | "opacity"),
@@ -528,11 +541,16 @@ fn fill_hollow_point(object: &mut Map<String, Value>) {
 
 /// Take the channels this module draws out of `encoding`, so that the parsers of the marks
 /// and their strict checks see only what is left.
-fn take_definitions(top: &mut Map<String, Value>, strict: bool) -> Result<Definitions, String> {
+fn take_definitions(
+    top: &mut Map<String, Value>,
+    strict: bool,
+    shapes: &Shapes,
+) -> Result<Definitions, String> {
     let mut taken = Definitions::default();
     let Some(mark) = drawn_mark(top).map(str::to_owned) else {
         return Ok(taken);
     };
+    taken.shape = super::shape::take_shape(top, strict, shapes)?;
     let Some(encoding) = top.get_mut("encoding").and_then(Value::as_object_mut) else {
         return Ok(taken);
     };
@@ -649,7 +667,7 @@ fn take_conditions(
 
 /// The constants of the conditions of a channel, and the field that
 /// [`evaluate_conditions`] wrote for it.
-fn take_outcomes(channel: &mut Map<String, Value>) -> (Vec<Value>, Option<String>) {
+pub(super) fn take_outcomes(channel: &mut Map<String, Value>) -> (Vec<Value>, Option<String>) {
     match channel.remove("condition") {
         Some(Value::Object(mut evaluated)) => {
             let met = evaluated.get("met").and_then(Value::as_str);
@@ -792,13 +810,25 @@ pub(super) fn reject_derived_names(
 /// composed views.
 pub(in crate::frontend) fn strip_channels(value: &mut Value) -> Result<(), String> {
     match value.as_object_mut() {
-        Some(top) => take_definitions(top, true).map(drop),
+        Some(top) => {
+            // The symbols are read once the views share them.
+            if drawn_mark(top) == Some("point") {
+                for part in ["mark", "encoding"] {
+                    if let Some(part) = top.get_mut(part).and_then(Value::as_object_mut) {
+                        part.remove("shape");
+                    }
+                }
+            }
+            take_definitions(top, true, &Shapes::default()).map(drop)
+        }
         None => Ok(()),
     }
 }
 
 /// What the scales of the channels depend on besides the records.
 pub(super) struct ScaleContext {
+    /// The symbols of the values of `encoding.shape`.
+    pub(super) shapes: Rc<Shapes>,
     /// The domains of scales shared with other views.
     pub(super) size_domain: Option<(f64, f64)>,
     pub(super) opacity_domain: Option<(f64, f64)>,
@@ -816,9 +846,13 @@ pub(super) fn take_channels(
     strict: bool,
     context: &ScaleContext,
 ) -> Result<RecordStyles, String> {
-    let definitions = take_definitions(top, strict)?;
+    let definitions = take_definitions(top, strict, &context.shapes)?;
     let mut styles = RecordStyles::default();
-    if definitions.paints.is_empty() && definitions.numbers.is_empty() {
+    styles.shape.clone_from(&definitions.shape.base);
+    if definitions.paints.is_empty()
+        && definitions.numbers.is_empty()
+        && !definitions.shape.varies()
+    {
         return Ok(styles);
     }
     let records: Vec<&Map<String, Value>> =
@@ -940,6 +974,11 @@ pub(super) fn take_channels(
             let met = first_match(row, definition).map(|index| switched[index]);
             style.numbers[*channel as usize] = met.unwrap_or(base);
             style.defaults[*channel as usize] = met == Some(None);
+        }
+    }
+    if definitions.shape.varies() {
+        for (style, record) in styles.rows.iter_mut().zip(&records) {
+            style.shape = definitions.shape.of(record, &context.shapes)?;
         }
     }
     styles.keys = keys(top, &records)?;
@@ -1247,6 +1286,14 @@ impl RecordStyles {
                 _ => &mut spec.legend_options.vega_opacity_scale,
             };
             *slot = Some(scale);
+        }
+        if let Some(shape) = self.shape.take() {
+            for series in &mut spec.series {
+                let look = series
+                    .line_style
+                    .get_or_insert_with(|| Box::new(DatasetLineStyle::markers_only()));
+                look.point_style = Some(shape.clone());
+            }
         }
         if self.rows.is_empty() || self.keys.is_empty() {
             return Ok(());
