@@ -5,6 +5,9 @@
 //! marks has the same result, and the parsers only read marks. Only the `config` of the whole
 //! spec counts.
 
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
+
 use serde_json::{Map, Value};
 
 const MAX_DEPTH: usize = 64;
@@ -12,9 +15,16 @@ const MAX_DEPTH: usize = 64;
 /// The keys that hold the views of a composition.
 const VIEWS: [&str; 5] = ["layer", "hconcat", "vconcat", "concat", "spec"];
 
+/// The member of a mark that holds what its legend takes from the defaults
+/// ([`LegendDefaults`]). No text of a spec reads it.
+const LEGEND_KEY: &str = "\u{0}legend";
+
+/// About the most bytes to copy into marks.
+const MAX_COPIED: usize = 16 * 1024 * 1024;
+
 /// Properties that change nothing on a static image, or that Vega-Lite reads from the marks
 /// alone.
-const IDLE: [&str; 8] = [
+const IDLE: [&str; 12] = [
     "aria",
     "ariaRole",
     "ariaRoleDescription",
@@ -23,6 +33,10 @@ const IDLE: [&str; 8] = [
     "description",
     "href",
     "tooltip",
+    "x2Offset",
+    "xOffset",
+    "y2Offset",
+    "yOffset",
 ];
 
 const BAR: &[&str] = &[
@@ -43,10 +57,6 @@ const BAR: &[&str] = &[
     "stroke",
     "strokeWidth",
     "strokeOpacity",
-    "xOffset",
-    "yOffset",
-    "x2Offset",
-    "y2Offset",
 ];
 const RECT: &[&str] = &[
     "fill",
@@ -63,10 +73,6 @@ const RECT: &[&str] = &[
     "stroke",
     "strokeWidth",
     "strokeOpacity",
-    "xOffset",
-    "yOffset",
-    "x2Offset",
-    "y2Offset",
 ];
 const SYMBOL: &[&str] = &[
     "fill",
@@ -117,10 +123,6 @@ const RULE: &[&str] = &[
     "strokeOpacity",
     "strokeWidth",
     "strokeDash",
-    "xOffset",
-    "yOffset",
-    "x2Offset",
-    "y2Offset",
 ];
 const TEXT: &[&str] = &[
     "text",
@@ -138,8 +140,6 @@ const TEXT: &[&str] = &[
     "lineHeight",
     "limit",
     "ellipsis",
-    "xOffset",
-    "yOffset",
 ];
 const BOXPLOT: &[&str] = &[
     "extent", "size", "box", "median", "outliers", "rule", "ticks",
@@ -211,6 +211,22 @@ fn traits(mark: &str) -> Option<Traits> {
 }
 
 impl Traits {
+    /// Every name [`Self::takes`] knows.
+    fn names(&self) -> impl Iterator<Item = &'static str> {
+        let color = self.paint.map(|_| "color");
+        let paint = self.paint.filter(|paint| !self.keys.contains(paint));
+        let others = [
+            Some("invalid"),
+            color,
+            paint,
+            self.alias.map(|alias| alias.1),
+        ];
+        self.keys
+            .iter()
+            .copied()
+            .chain(others.into_iter().flatten())
+    }
+
     fn takes(&self, key: &str) -> bool {
         key == "invalid"
             || self.keys.contains(&key)
@@ -247,6 +263,60 @@ fn is_guide_style(name: &str) -> bool {
     name == "cell" || name.starts_with("guide-") || name.starts_with("group-")
 }
 
+/// What the legend of a mark takes from its defaults. Vega-Lite reads the look of the symbols
+/// from the configuration alone, and their opacity from the mark alone.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct LegendDefaults {
+    /// The mark has its opacity from the configuration, which the symbols do not follow.
+    pub(super) hides_opacity: bool,
+    /// The fill of a hollow symbol comes from a style, which the symbols do not follow.
+    pub(super) hides_fill: bool,
+    /// So does its shape, from anywhere in the configuration.
+    pub(super) hides_shape: bool,
+    pub(super) stroke_width: Option<f64>,
+    pub(super) stroke_opacity: Option<f64>,
+    pub(super) fill_opacity: Option<f64>,
+    pub(super) dash: Vec<f64>,
+}
+
+impl LegendDefaults {
+    pub(super) fn of(mark: &Value) -> Self {
+        let Some(defaults) = mark.get(LEGEND_KEY) else {
+            return Self::default();
+        };
+        let number = |key: &str| {
+            let number = defaults.get(key).and_then(Value::as_f64);
+            number.filter(|number| (0.0..=1e4).contains(number))
+        };
+        let is_on = |key: &str| defaults.get(key).is_some();
+        Self {
+            hides_opacity: is_on("opacity"),
+            hides_fill: is_on("fill"),
+            hides_shape: is_on("shape"),
+            stroke_width: number("strokeWidth"),
+            stroke_opacity: number("strokeOpacity").map(|opacity| opacity.min(1.0)),
+            fill_opacity: number("fillOpacity").map(|opacity| opacity.min(1.0)),
+            dash: defaults
+                .get("strokeDash")
+                .and_then(Value::as_array)
+                .map(|dash| dash.iter().filter_map(Value::as_f64).collect())
+                .unwrap_or_default(),
+        }
+    }
+}
+
+/// Take away what [`LegendDefaults::of`] reads, before the parsers of marks see it.
+pub(in crate::frontend) fn drop_legend_defaults(unit: &mut Value) {
+    if let Some(mark) = unit.get_mut("mark").and_then(Value::as_object_mut) {
+        mark.shift_remove(LEGEND_KEY);
+    }
+}
+
+/// Whether a key of a mark is ours and not from the spec.
+pub(super) fn is_own_key(key: &str) -> bool {
+    key == LEGEND_KEY
+}
+
 /// Write the defaults of `config` into the marks of all views.
 pub(super) fn write_mark_defaults(spec: &mut Value, strict: bool) -> Result<(), String> {
     let mut defaults = Defaults::take(spec, strict)?;
@@ -260,9 +330,22 @@ struct Defaults {
     types: Map<String, Value>,
     styles: Map<String, Value>,
     strict: bool,
+    /// The styles that strict mode has checked for a type of mark.
+    checked: RefCell<HashSet<(String, String)>>,
+    copied: Cell<usize>,
 }
 
 impl Defaults {
+    /// Count the bytes of a value to copy.
+    fn copy(&self, value: &Value) -> Result<Value, String> {
+        let copied = self.copied.get().saturating_add(size_of_value(value));
+        self.copied.set(copied);
+        if copied > MAX_COPIED {
+            return Err("the defaults of marks in config are too large for so many marks".into());
+        }
+        Ok(value.clone())
+    }
+
     fn take(spec: &mut Value, strict: bool) -> Result<Self, String> {
         let mut defaults = Self::default();
         let Some(top) = spec.as_object_mut() else {
@@ -335,7 +418,8 @@ impl Defaults {
             Some(Value::Object(mark)) => mark.clone(),
             _ => Map::from_iter([("type".to_string(), Value::from(name.as_str()))]),
         };
-        let before = mark.len();
+        // Not from the spec, whatever it says.
+        let mut changed = mark.shift_remove(LEGEND_KEY).is_some();
         // The type is the first style of a mark, and the last style wins.
         let mut names = vec![name.clone()];
         let mut has_style = false;
@@ -357,24 +441,34 @@ impl Defaults {
         }
         if has_style {
             mark.shift_remove("style");
+            changed = true;
         }
         let mut style = Map::new();
-        for name in &names {
-            if let Some(Value::Object(properties)) = self.styles.get(name) {
-                if self.strict
-                    && let Some(key) = properties
-                        .keys()
-                        .find(|key| !traits.takes(key) && !IDLE.contains(&key.as_str()))
+        let mut seen = HashSet::new();
+        for style_name in names.iter().rev() {
+            let Some(Value::Object(properties)) = self.styles.get(style_name) else {
+                continue;
+            };
+            if !seen.insert(style_name) {
+                continue;
+            }
+            if self.strict {
+                self.check_style(&name, style_name, properties, &traits)?;
+            }
+            for key in traits.names() {
+                if let Some(value) = properties.get(key)
+                    && !style.contains_key(key)
                 {
-                    return Err(unknown(&format!("style.{name}"), key));
+                    style.insert(key.into(), self.copy(value)?);
                 }
-                style.extend(properties.clone());
             }
         }
-        if let Some(Value::Object(own)) = self.types.get(&name) {
-            merge_parts(&mut mark, own);
-        }
         let level = |key: &str| self.types.get(key).and_then(Value::as_object);
+        if let Some(own) = level(&name) {
+            changed |= self.merge_parts(&mut mark, own)?;
+        }
+        let legend =
+            self.legend_defaults(&mark, &name, [Some(&style), level(&name), level("mark")]);
         let is_filled = [Some(&mark), Some(&style), level(&name), level("mark")]
             .into_iter()
             .flatten()
@@ -384,6 +478,7 @@ impl Defaults {
             Some(false) => traits.paint.map(|_| "stroke"),
             None => traits.paint,
         };
+        let before = mark.len();
         // Vega-Lite looks for the names it knows in styles, not for those of Vega: a style
         // colors marks by `color`, and its `size` hides any `fontSize`.
         if let Some(paint) = paint {
@@ -396,83 +491,291 @@ impl Defaults {
             }
             style.shift_remove(name).map(|value| (name, value))
         });
-        fill_in(&mut mark, &style, &traits, paint, |_| true);
+        // Only the configuration of a type adds the points and lines over it.
+        let is_overlay = |key: &str| matches!(key, "point" | "line");
+        self.fill_in(&mut mark, &style, &traits, paint, |key| !is_overlay(key))?;
         if let Some(own) = level(&name) {
-            fill_in(&mut mark, own, &traits, paint, |_| true);
+            self.fill_in(&mut mark, own, &traits, paint, |_| true)?;
         }
         if let Some(all) = level("mark") {
-            // Vega-Lite reads the size of all marks for symbols only.
-            let is_symbol = matches!(name.as_str(), "point" | "circle" | "square");
-            fill_in(&mut mark, all, &traits, paint, |key| match key {
-                "size" => is_symbol,
-                "thickness" | "binSpacing" => false,
-                key if key == "color" || Some(key) == paint => !traits.own_color,
-                _ => true,
-            });
+            let is_paint = |key: &str| key == "color" || Some(key) == paint;
+            self.fill_in(&mut mark, all, &traits, paint, |key| {
+                !is_overlay(key)
+                    && !(is_paint(key) && traits.own_color)
+                    && !has_own_default(&name, key)
+            })?;
         }
         // Vega finds the rest in the end.
         if let Some((name, value)) = named {
             let last = Map::from_iter([(name.to_string(), value)]);
-            fill_in(&mut mark, &last, &traits, paint, |_| true);
+            self.fill_in(&mut mark, &last, &traits, paint, |_| true)?;
         }
-        if has_style || mark.len() != before {
+        if self.strict {
+            self.check_drawn(&name, &mark, &traits)?;
+        }
+        if !legend.is_empty() {
+            mark.insert(LEGEND_KEY.into(), Value::Object(legend));
+        }
+        if changed || mark.len() != before {
             view.insert("mark".into(), Value::Object(mark));
+        }
+        Ok(())
+    }
+
+    /// The members of [`LegendDefaults`]. `levels` are the styles of the mark, the
+    /// configuration of its type and that of all marks.
+    fn legend_defaults(
+        &self,
+        mark: &Map<String, Value>,
+        name: &str,
+        levels: [Option<&Map<String, Value>>; 3],
+    ) -> Map<String, Value> {
+        let mut legend = Map::new();
+        let default = |key: &str| levels.iter().flatten().find_map(|level| level.get(key));
+        let is_set = |key: &str| mark.contains_key(key);
+        if !is_set("opacity")
+            && !is_set("fillOpacity")
+            && (default("opacity").is_some() || default("fillOpacity").is_some())
+        {
+            legend.insert("opacity".into(), true.into());
+        }
+        if name == "point" && !is_set("shape") && default("shape").is_some() {
+            legend.insert("shape".into(), true.into());
+        }
+        let style = levels[0];
+        if name == "point"
+            && !is_set("fill")
+            && style.is_some_and(|style| style.contains_key("fill"))
+        {
+            legend.insert("fill".into(), true.into());
+        }
+        for key in ["strokeWidth", "strokeOpacity", "fillOpacity"] {
+            if let Some(value) = default(key).filter(|value| value.is_number()) {
+                legend.insert(key.into(), value.clone());
+            }
+        }
+        // Longer patterns are not worth a copy.
+        if let Some(dash) = default("strokeDash")
+            && dash.as_array().is_some_and(|dash| dash.len() <= 64)
+        {
+            legend.insert("strokeDash".into(), dash.clone());
+        }
+        legend
+    }
+
+    fn check_style(
+        &self,
+        mark: &str,
+        name: &str,
+        properties: &Map<String, Value>,
+        traits: &Traits,
+    ) -> Result<(), String> {
+        if !self
+            .checked
+            .borrow_mut()
+            .insert((mark.to_owned(), name.to_owned()))
+        {
+            return Ok(());
+        }
+        match properties
+            .keys()
+            .find(|key| !traits.takes(key) && !IDLE.contains(&key.as_str()))
+        {
+            Some(key) => Err(unknown(&format!("style.{name}"), key)),
+            None => Ok(()),
+        }
+    }
+
+    /// Reject the defaults that Vega would draw on a mark and we do not.
+    fn check_drawn(
+        &self,
+        name: &str,
+        mark: &Map<String, Value>,
+        traits: &Traits,
+    ) -> Result<(), String> {
+        if let Some(Value::Object(all)) = self.types.get("mark") {
+            for (key, value) in all {
+                let is_drawn = match key.as_str() {
+                    "filled" => {
+                        traits.keys.contains(&"filled")
+                            || value.as_bool() == Some(!matches!(name, "line" | "rule"))
+                    }
+                    "color" | "fill" | "stroke" if traits.own_color => true,
+                    key => {
+                        traits.takes(key)
+                            || IDLE.contains(&key)
+                            || has_own_default(name, key)
+                            || !concerns(name, key)
+                    }
+                };
+                if !is_drawn {
+                    return Err(format!(
+                        "config.mark.{} is not supported on {name} marks yet",
+                        super::bounded_error_fragment(key)
+                    ));
+                }
+            }
+        }
+        let is_on = |key: &str| {
+            mark.get(key)
+                .is_some_and(|part| !matches!(part, Value::Null | Value::Bool(false)))
+        };
+        let parts: Vec<&str> = match name {
+            "boxplot" => vec!["bar", "tick", "rule", "point"],
+            "errorbar" => vec!["rule", "tick"],
+            "errorband" => vec!["area", "rect", "line", "rule"],
+            "line" | "area" => ["line", "point"]
+                .into_iter()
+                .filter(|key| is_on(key))
+                .collect(),
+            _ => Vec::new(),
+        };
+        for part in parts {
+            for (place, defaults) in [("", &self.types), ("style.", &self.styles)] {
+                if let Some(Value::Object(defaults)) = defaults.get(part)
+                    && defaults
+                        .keys()
+                        .any(|key| key != "bandSize" && !IDLE.contains(&key.as_str()))
+                {
+                    return Err(format!(
+                        "config.{place}{part} is not supported for the parts of {name} marks yet"
+                    ));
+                }
+            }
+        }
+        if matches!(name, "boxplot" | "errorbar" | "errorband")
+            && let Some(style) = self.styles.keys().find(|style| {
+                style
+                    .strip_prefix(name)
+                    .is_some_and(|part| part.starts_with('-'))
+            })
+        {
+            return Err(format!(
+                "config.style.{} is not supported yet",
+                super::bounded_error_fragment(style)
+            ));
+        }
+        Ok(())
+    }
+
+    /// The looks of the parts of a composite mark, part by part: `config.boxplot.median`
+    /// keeps what `mark.median` does not say. Returns whether the mark changed.
+    fn merge_parts(
+        &self,
+        mark: &mut Map<String, Value>,
+        defaults: &Map<String, Value>,
+    ) -> Result<bool, String> {
+        let mut changed = false;
+        for part in [
+            "box", "median", "outliers", "rule", "ticks", "band", "borders",
+        ] {
+            if let (Some(Value::Object(own)), Some(default @ Value::Object(_))) =
+                (mark.get_mut(part), defaults.get(part))
+                && let Value::Object(default) = self.copy(default)?
+            {
+                for (key, value) in default {
+                    if !own.contains_key(&key) {
+                        own.insert(key, value);
+                        changed = true;
+                    }
+                }
+            }
+        }
+        Ok(changed)
+    }
+
+    /// Write the properties of one level that the mark does not have yet.
+    fn fill_in(
+        &self,
+        mark: &mut Map<String, Value>,
+        level: &Map<String, Value>,
+        traits: &Traits,
+        paint: Option<&str>,
+        applies: impl Fn(&str) -> bool,
+    ) -> Result<(), String> {
+        let has_paint =
+            paint.is_some_and(|paint| mark.contains_key("color") || mark.contains_key(paint));
+        // The other of `fill` and `stroke` may be the one that `color` paints.
+        let names = traits
+            .names()
+            .chain(["fill", "stroke"].into_iter().filter(|name| {
+                Some(*name) == paint && !traits.keys.contains(name) && traits.paint != paint
+            }));
+        for key in names.filter(|key| applies(key)) {
+            let Some(value) = level.get(key) else {
+                continue;
+            };
+            if key == "color" || Some(key) == paint {
+                let is_hidden =
+                    key == "color" && paint.is_some_and(|paint| level.contains_key(paint));
+                if paint.is_some() && !has_paint && !is_hidden {
+                    mark.insert("color".into(), self.copy(value)?);
+                }
+                continue;
+            }
+            let name = match traits.alias {
+                Some((name, alias)) if key == alias => {
+                    if level.contains_key(name) || !applies(name) {
+                        continue;
+                    }
+                    name
+                }
+                _ => key,
+            };
+            let is_set = mark.contains_key(name)
+                || traits
+                    .alias
+                    .is_some_and(|(main, alias)| main == name && mark.contains_key(alias));
+            if !is_set && (name == "invalid" || traits.keys.contains(&name)) {
+                mark.insert(name.into(), self.copy(value)?);
+            }
         }
         Ok(())
     }
 }
 
-/// The looks of the parts of a composite mark, part by part: `config.boxplot.median` keeps
-/// what `mark.median` does not say.
-fn merge_parts(mark: &mut Map<String, Value>, defaults: &Map<String, Value>) {
-    for part in [
-        "box", "median", "outliers", "rule", "ticks", "band", "borders",
-    ] {
-        if let (Some(Value::Object(own)), Some(Value::Object(default))) =
-            (mark.get_mut(part), defaults.get(part))
-        {
-            for (key, value) in default {
-                own.entry(key.clone()).or_insert_with(|| value.clone());
-            }
-        }
+/// About how many bytes a copy takes.
+fn size_of_value(value: &Value) -> usize {
+    let own = std::mem::size_of::<Value>();
+    own + match value {
+        Value::String(text) => text.len(),
+        Value::Array(items) => items.iter().map(size_of_value).sum(),
+        Value::Object(members) => members
+            .iter()
+            .map(|(key, value)| 2 * own + key.len() + size_of_value(value))
+            .sum(),
+        _ => 0,
     }
 }
 
-/// Write the properties of one level that the mark does not have yet.
-fn fill_in(
-    mark: &mut Map<String, Value>,
-    level: &Map<String, Value>,
-    traits: &Traits,
-    paint: Option<&str>,
-    applies: impl Fn(&str) -> bool,
-) {
-    let has_paint =
-        paint.is_some_and(|paint| mark.contains_key("color") || mark.contains_key(paint));
-    for (key, value) in level.iter().filter(|(key, _)| applies(key)) {
-        let key = key.as_str();
-        if key == "color" || Some(key) == paint {
-            let is_hidden = key == "color" && paint.is_some_and(|paint| level.contains_key(paint));
-            if paint.is_some() && !has_paint && !is_hidden {
-                mark.insert("color".into(), value.clone());
-            }
-            continue;
+/// Whether Vega-Lite or Vega has a default of its own that hides that of `config.mark`.
+fn has_own_default(mark: &str, key: &str) -> bool {
+    match mark {
+        "point" | "circle" | "square" => matches!(key, "size" | "strokeWidth" | "shape"),
+        "text" => matches!(key, "font" | "fontSize" | "size"),
+        // Vega-Lite reads the size of all marks for symbols only.
+        _ => matches!(key, "size" | "thickness" | "binSpacing"),
+    }
+}
+
+/// Whether a property of `config.mark` can change what a mark of this type looks like.
+fn concerns(mark: &str, key: &str) -> bool {
+    match key {
+        "interpolate" | "tension" => matches!(mark, "line" | "area" | "errorband"),
+        "text" | "font" | "fontSize" | "fontWeight" | "fontStyle" | "dx" | "dy" | "lineBreak"
+        | "lineHeight" | "limit" | "ellipsis" => mark == "text",
+        "angle" => matches!(mark, "point" | "circle" | "square" | "text"),
+        "innerRadius" | "outerRadius" | "radius" | "padAngle" => mark == "arc",
+        "shape" | "point" | "line" | "width" | "height" | "orient" => false,
+        key if key.starts_with("cornerRadius") => {
+            matches!(mark, "bar" | "rect" | "arc" | "tick" | "boxplot")
         }
-        let name = match traits.alias {
-            Some((name, alias)) if key == alias => {
-                if level.contains_key(name) || !applies(name) {
-                    continue;
-                }
-                name
-            }
-            _ => key,
-        };
-        let is_set = mark.contains_key(name)
-            || traits
-                .alias
-                .is_some_and(|(main, alias)| main == name && mark.contains_key(alias));
-        if !is_set && (name == "invalid" || traits.keys.contains(&name)) {
-            mark.insert(name.into(), value.clone());
+        // Outlines are there only by `stroke`, which is reported itself.
+        "strokeOpacity" | "strokeWidth" | "strokeDash" => {
+            !matches!(mark, "area" | "arc" | "image" | "text" | "tick" | "trail")
         }
+        "color" | "fill" | "stroke" | "fillOpacity" => mark != "image",
+        _ => true,
     }
 }
 
@@ -510,8 +813,18 @@ mod tests {
         write_mark_defaults(&mut spec, true).unwrap();
         assert!(spec.get("config").is_none(), "{spec}");
         match spec.get("layer").and_then(Value::as_array) {
-            Some(layers) => layers.iter().map(|layer| layer["mark"].clone()).collect(),
-            None => spec["mark"].clone(),
+            Some(layers) => layers
+                .iter()
+                .cloned()
+                .map(|mut layer| {
+                    drop_legend_defaults(&mut layer);
+                    layer["mark"].clone()
+                })
+                .collect(),
+            None => {
+                drop_legend_defaults(&mut spec);
+                spec["mark"].clone()
+            }
         }
     }
 
@@ -572,7 +885,7 @@ mod tests {
                 {"type": "text", "fontSize": 20},
                 {"type": "rule", "size": 1},
                 {"type": "rule", "strokeWidth": 3},
-                {"type": "circle", "size": 7},
+                "circle",
                 "bar",
             ])
         );

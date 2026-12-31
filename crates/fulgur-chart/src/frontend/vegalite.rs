@@ -95,7 +95,7 @@ mod lone_bars;
 #[path = "vegalite_mark.rs"]
 pub(super) mod mark;
 #[path = "vegalite_mark_config.rs"]
-mod mark_config;
+pub(super) mod mark_config;
 #[path = "vegalite_mark_expr.rs"]
 mod mark_expr;
 #[path = "vegalite_missing.rs"]
@@ -268,6 +268,7 @@ fn parse_prepared_value(
     // The rest of config.view is the look of the views (vegalite_view_box.rs).
     let view_config = view_box::ViewConfig::take(&mut value, strict)?;
     let mut legends = guides::LegendContext::capture(&value, &legend_config, facets.titles(), None);
+    mark_config::drop_legend_defaults(&mut value);
     // encoding.<x|y>.bin becomes a pre-binned channel pair (vegalite_bin.rs).
     bin::apply_bins(&mut value, limits)?;
     // The time-unit rewrite would turn the field into display labels, which the dash and
@@ -4861,7 +4862,10 @@ pub(super) fn read_mark_name(top: &Map<String, Value>) -> Option<&str> {
 /// `obj` のキーを `allowed` に照らし、最初の未知キーを `Err(パス)` で返す。
 fn check_object(obj: &Map<String, Value>, allowed: &[&str], path: &str) -> Result<(), String> {
     for key in obj.keys() {
-        if !allowed.contains(&key.as_str()) && key != bin::RANGE_KEY {
+        if !allowed.contains(&key.as_str())
+            && key != bin::RANGE_KEY
+            && !mark_config::is_own_key(key)
+        {
             let full = if path.is_empty() {
                 bounded_error_fragment(key)
             } else {

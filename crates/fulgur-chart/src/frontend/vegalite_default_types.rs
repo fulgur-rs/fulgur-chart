@@ -3,6 +3,8 @@
 //! The parsers of symbols and texts take a position without a type for a number, so those
 //! whose field holds text get their type here.
 
+use std::collections::{HashMap, HashSet};
+
 use serde_json::{Map, Value};
 
 const MAX_DEPTH: usize = 64;
@@ -27,14 +29,55 @@ impl<'a> Around<'a> {
             .filter(|value| !value.is_null())
             .or_else(|| self.outer?.member(channel, key))
     }
+
+    /// Whether the nearest definition of a channel is a constant or none, whatever field the
+    /// ones around it name.
+    fn is_constant(&self, channel: &str) -> bool {
+        match self.encoding.and_then(|encoding| encoding.get(channel)) {
+            Some(Value::Object(own)) => {
+                own.get("field").is_none()
+                    && (own.contains_key("value") || own.contains_key("datum"))
+            }
+            Some(Value::Null) => true,
+            _ => false,
+        }
+    }
 }
 
 /// Write the type of the positions that name categories.
 pub(super) fn write_position_types(spec: &mut Value) {
-    write(spec, None, None, 0);
+    write(spec, None, None, &mut TextColumns::default(), 0);
 }
 
-fn write(view: &mut Value, outer: Option<&Around<'_>>, data: Option<&Value>, depth: usize) {
+/// The columns with text of the data seen so far, by the place of its records in memory.
+#[derive(Default)]
+struct TextColumns(HashMap<*const Value, HashSet<String>>);
+
+impl TextColumns {
+    fn has(&mut self, data: Option<&Value>, field: &str) -> bool {
+        let Some(records) = data.and_then(|data| data.get("values")?.as_array()) else {
+            return false;
+        };
+        let columns = self.0.entry(records.as_ptr()).or_insert_with(|| {
+            let mut columns = HashSet::new();
+            for (name, value) in records.iter().filter_map(Value::as_object).flatten() {
+                if value.is_string() && !columns.contains(name) {
+                    columns.insert(name.clone());
+                }
+            }
+            columns
+        });
+        columns.contains(field)
+    }
+}
+
+fn write(
+    view: &mut Value,
+    outer: Option<&Around<'_>>,
+    data: Option<&Value>,
+    columns: &mut TextColumns,
+    depth: usize,
+) {
     let Some(view) = view.as_object_mut().filter(|_| depth <= MAX_DEPTH) else {
         return;
     };
@@ -50,13 +93,13 @@ fn write(view: &mut Value, outer: Option<&Around<'_>>, data: Option<&Value>, dep
         match view.get_mut(key) {
             Some(Value::Array(children)) => children
                 .iter_mut()
-                .for_each(|child| write(child, Some(&around), data, depth + 1)),
-            Some(child) => write(child, Some(&around), data, depth + 1),
+                .for_each(|child| write(child, Some(&around), data, columns, depth + 1)),
+            Some(child) => write(child, Some(&around), data, columns, depth + 1),
             None => {}
         }
     }
     if is_placed {
-        let nominal = ["x", "y"].map(|channel| names_categories(&around, channel, data));
+        let nominal = ["x", "y"].map(|channel| names_categories(&around, channel, data, columns));
         for (channel, _) in ["x", "y"].into_iter().zip(nominal).filter(|(_, is)| *is) {
             let encoding = encoding.get_or_insert_with(|| Value::Object(Map::new()));
             let definition = encoding.as_object_mut().map(|encoding| {
@@ -76,7 +119,15 @@ fn write(view: &mut Value, outer: Option<&Around<'_>>, data: Option<&Value>, dep
     }
 }
 
-fn names_categories(around: &Around<'_>, channel: &str, data: Option<&Value>) -> bool {
+fn names_categories(
+    around: &Around<'_>,
+    channel: &str,
+    data: Option<&Value>,
+    columns: &mut TextColumns,
+) -> bool {
+    if around.is_constant(channel) {
+        return false;
+    }
     let is_plain = ["type", "aggregate", "bin", "timeUnit"]
         .iter()
         .all(|key| around.member(channel, key).is_none());
@@ -87,13 +138,5 @@ fn names_categories(around: &Around<'_>, channel: &str, data: Option<&Value>) ->
     let Some(field) = around.member(channel, "field").and_then(Value::as_str) else {
         return false;
     };
-    is_plain
-        && !has_scale_type
-        && data
-            .and_then(|data| data.get("values")?.as_array())
-            .is_some_and(|records| {
-                records
-                    .iter()
-                    .any(|record| record.get(field).is_some_and(Value::is_string))
-            })
+    is_plain && !has_scale_type && columns.has(data, field)
 }

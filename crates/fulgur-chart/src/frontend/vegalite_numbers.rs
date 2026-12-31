@@ -5,11 +5,14 @@
 //! reads as well, such as a category axis or an expression, keeps its text, and so does one
 //! with any text that is no number: the marks report it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::{Map, Value};
 
 const MAX_DEPTH: usize = 64;
+
+/// The most bytes of expressions to search for all names together.
+const MAX_SEARCH: usize = 64 * 1024 * 1024;
 
 /// The keys that hold the views of a composition.
 const VIEWS: [&str; 5] = ["layer", "hconcat", "vconcat", "concat", "spec"];
@@ -163,7 +166,11 @@ fn read_view(view: &mut Value, outer: Option<&Around<'_>>, depth: usize) -> Uses
         let mut outer = outer;
         while let Some(around) = outer {
             for (channel, definition) in around.encoding.into_iter().flatten() {
-                read.add_channel(channel, definition, around.kind(channel));
+                let main = channel.strip_suffix('2');
+                let kind = around
+                    .kind(channel)
+                    .or_else(|| main.and_then(|main| around.kind(main)));
+                read.add_channel(channel, definition, kind);
             }
             outer = around.outer;
         }
@@ -176,35 +183,47 @@ fn read_view(view: &mut Value, outer: Option<&Around<'_>>, depth: usize) -> Uses
 }
 
 fn convert(records: &mut [Value], uses: &Uses) {
-    let is_read_as_text = |field: &str| {
-        uses.others.contains(field)
-            || uses
-                .expressions
-                .iter()
-                .any(|expression| names(expression, field))
-    };
-    for field in uses.numbers.iter().filter(|field| !is_read_as_text(field)) {
-        let mut numbers = BTreeMap::new();
-        let all_numbers =
-            records
-                .iter()
-                .enumerate()
-                .all(|(index, record)| match record.get(field.as_str()) {
-                    Some(Value::String(text)) => match number(text) {
-                        Some(number) => {
-                            numbers.insert(index, number);
-                            true
-                        }
-                        None => false,
-                    },
-                    _ => true,
-                });
-        if !all_numbers {
-            continue;
+    if uses.numbers.is_empty() {
+        return;
+    }
+    // Those with text in the data, and with nothing else that is no number.
+    let mut fields = BTreeSet::new();
+    let mut others = BTreeSet::new();
+    let columns = || records.iter().filter_map(Value::as_object).flatten();
+    for (field, value) in columns() {
+        if let Value::String(text) = value
+            && uses.numbers.contains(field)
+            && !others.contains(field.as_str())
+        {
+            if number(text).is_some() {
+                fields.insert(field.as_str());
+            } else {
+                others.insert(field.as_str());
+            }
         }
-        for (index, number) in numbers {
-            if let Some(record) = records[index].as_object_mut() {
-                record.insert(field.clone(), number);
+    }
+    fields.retain(|field| !others.contains(field) && !uses.others.contains(*field));
+    if fields.is_empty() {
+        return;
+    }
+    let length: usize = uses.expressions.iter().map(String::len).sum();
+    if length.saturating_mul(fields.len()) > MAX_SEARCH
+        // An expression may put the name of a column together.
+        || !uses.expressions.iter().all(|text| super::columns::names_its_columns(text))
+    {
+        return;
+    }
+    let fields: Vec<String> = fields
+        .into_iter()
+        .filter(|field| !uses.expressions.iter().any(|text| names(text, field)))
+        .map(str::to_owned)
+        .collect();
+    for record in records.iter_mut().filter_map(Value::as_object_mut) {
+        for field in &fields {
+            if let Some(value) = record.get_mut(field)
+                && let Some(number) = value.as_str().and_then(number)
+            {
+                *value = number;
             }
         }
     }
@@ -279,5 +298,24 @@ mod tests {
             json!([{"a": 1, "b": "2", "c": "3", "d": "4", "e": 5},
                    {"a": 6, "b": "7", "c": "8", "d": "x", "e": null}])
         );
+    }
+
+    #[test]
+    fn names_put_together_and_inherited_ends_count() {
+        let mut spec = json!({
+            "encoding": {"x": {"field": "a", "type": "quantitative"}, "x2": {"field": "b"}},
+            "layer": [{"mark": "rule", "data": {"values": [{"a": "1", "b": "2"}]}}]
+        });
+        read_numbers(&mut spec);
+        let values = json!([{"a": 1, "b": 2}]);
+        assert_eq!(spec["layer"][0]["data"]["values"], values);
+        let mut spec = json!({
+            "data": {"values": [{"ab": "1"}]},
+            "mark": {"type": "text", "dx": {"expr": "datum['a' + 'b'] + 1"}},
+            "encoding": {"x": {"field": "ab", "type": "quantitative"}}
+        });
+        let before = spec.clone();
+        read_numbers(&mut spec);
+        assert_eq!(spec["data"], before["data"]);
     }
 }

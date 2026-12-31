@@ -4058,6 +4058,7 @@ fn expand_node(
             &color_time_keys.titles,
             Some(color_time_keys),
         );
+        super::vegalite::mark_config::drop_legend_defaults(&mut effective);
         super::vegalite::detail::reject_composed_detail(&effective)?;
         super::vegalite::stroke_dash::reject_composed_line_stroke(&effective)?;
         super::vegalite::shape::reject_composed_shape(&effective)?;

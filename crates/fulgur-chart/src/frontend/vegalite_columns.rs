@@ -94,7 +94,7 @@ fn records_of<'a>(key: &str, value: &'a Value) -> Option<&'a Map<String, Value>>
 
 /// Whether every `datum` in a text, which may be an expression, is followed by the name of a
 /// column, written with no escapes but those of quotes, backslashes, dots and brackets.
-fn names_its_columns(text: &str) -> bool {
+pub(super) fn names_its_columns(text: &str) -> bool {
     let mut rest = text;
     let mut has_datum = false;
     while let Some((_, after)) = rest.split_once("datum") {

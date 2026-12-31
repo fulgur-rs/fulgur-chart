@@ -252,7 +252,8 @@ to chart.js input.
   draw the same as the default. When the data has missing values, the others return an error, as does
   `config.scale.invalid`.
 - Numbers written as text (`"0.14"`, as in data read from a CSV file) are numbers for a field that only
-  quantitative channels read, if all its texts are numbers.
+  quantitative channels read, if all its texts are numbers. A field that an expression, a sort or a
+  nominal channel reads as well stays text, which the marks report.
 
 ### Encoding aggregates
 
@@ -640,9 +641,14 @@ now.
 `config.mark` holds defaults for all marks, `config.bar`, `config.line`, ... for those of a type, and
 `config.style` looks by name, which marks take with `"style": "name"` or a list of names; every mark also has
 the style named as its type. The mark's own properties win, then styles (the last one first), then the type,
-then `config.mark`, whose `color` does not reach texts and rules and whose `size` is for symbols only, as in
-Vega-Lite. A mark ignores defaults it cannot draw, which strict mode rejects. Only the `config` of the whole
-spec counts, not one inside a view. See the [example](examples/specs/vegalite-mark-config.json).
+then `config.mark`. As in Vega-Lite, some of `config.mark` never counts, because the marks have defaults of
+their own: `color` on texts and rules, `size` on all marks, `strokeWidth` and `shape` on points, circles and
+squares, and `font` and `fontSize` on texts. Offsets only count on the mark. The symbols of a legend take
+`strokeWidth`, `strokeDash`, `strokeOpacity` and `fillOpacity` from `config`, but `opacity` from the mark.
+A default that a mark cannot draw is ignored, which strict mode rejects, and so are the defaults of `bar`,
+`rule`, ... for the parts of box plots, error bars and error bands and for the points and lines over lines
+and areas. Only the `config` of the whole spec counts, not one inside a view. See the
+[example](examples/specs/vegalite-mark-config.json).
 
 `point`, `circle`, `square` and `text` marks take `x` and `y` without a `type` for categories if the field
 holds text. Bars with a measure on one axis and nothing on the other share a single band.

@@ -12,6 +12,7 @@ use super::color_range::ColorRange;
 use super::composed_legends::{Channel, ComposedLegend, Entries, ranked};
 use super::field_titles::FieldTitles;
 use super::legend::{ExplicitLegend, LegendProperties, parse_legend};
+use super::mark_config::LegendDefaults;
 use super::timeunit::ColorTimeKeys;
 use crate::color::parse_color;
 use crate::d3format::NumberFormat;
@@ -88,6 +89,11 @@ struct SymbolEncoding {
     /// `Some(None)` leaves the symbols hollow.
     fill: Option<Option<Color>>,
     stroke: Option<Color>,
+    /// The look from the defaults of marks in `config`.
+    stroke_width: Option<f64>,
+    stroke_opacity: Option<f64>,
+    fill_opacity: Option<f64>,
+    dash: Vec<f64>,
 }
 
 impl SymbolEncoding {
@@ -107,8 +113,8 @@ impl SymbolStyle {
     ) -> VegaLegendSymbol {
         let encoding = &self.encoding;
         let opacity = encoding.opacity.or(overrides.opacity).unwrap_or(1.0);
-        let faded = |color: Color| Color {
-            a: color.a * opacity as f32,
+        let faded = |color: Color, own: Option<f64>| Color {
+            a: color.a * (opacity * own.unwrap_or(1.0)) as f32,
             ..color
         };
         let fill = if self.fills {
@@ -134,10 +140,12 @@ impl SymbolStyle {
         VegaLegendSymbol {
             shape: self.shape,
             radius: SYMBOL_RADIUS,
-            fill: fill.map(faded),
-            stroke: stroke.filter(|stroke| *stroke != clear).map(faded),
-            stroke_width: SYMBOL_STROKE_WIDTH,
-            dash: Vec::new(),
+            fill: fill.map(|fill| faded(fill, encoding.fill_opacity)),
+            stroke: stroke
+                .filter(|stroke| *stroke != clear)
+                .map(|stroke| faded(stroke, encoding.stroke_opacity)),
+            stroke_width: encoding.stroke_width.unwrap_or(SYMBOL_STROKE_WIDTH),
+            dash: encoding.dash.clone(),
             // Vega measures transparent outlines, but not those of invisible symbols.
             outline_room: stroke.is_some() && opacity != 0.0,
         }
@@ -364,6 +372,8 @@ fn more_entries(count: usize) -> String {
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::frontend) struct LegendContext {
     mark: String,
+    /// What the symbols take from the defaults of marks in `config`.
+    defaults: LegendDefaults,
     paint: SymbolPaint,
     shape: DatasetPointStyle,
     opacity: f64,
@@ -594,9 +604,18 @@ impl LegendContext {
             .values()
             .any(|channel| channel.get("aggregate").is_some_and(|op| !op.is_null()));
         let overlaid = on("point") || on("line");
-        let own_opacity = mark.get("opacity").and_then(Value::as_f64);
+        let defaults = LegendDefaults::of(mark);
+        let own_opacity = mark
+            .get("opacity")
+            .and_then(Value::as_f64)
+            .filter(|_| !defaults.hides_opacity);
         let default_opacity = match name {
-            "point" | "circle" | "square" | "tick" if !aggregated => 0.7,
+            _ if defaults.hides_opacity => 1.0,
+            "point" | "circle" | "square" | "tick"
+                if !aggregated && mark.get("fillOpacity").is_none() =>
+            {
+                0.7
+            }
             "area" if overlaid && mark.get("fillOpacity").is_none() => 0.7,
             "boxplot" => 0.7,
             "errorbar" if on("ticks") => 0.7,
@@ -665,7 +684,7 @@ impl LegendContext {
         let base_fill = if name == "line" {
             as_color(point.and_then(|point| point.get("fill")))
         } else {
-            as_color(constant("fill"))
+            as_color(constant("fill").filter(|_| !defaults.hides_fill || encoded("fill").is_some()))
         };
         // Lines and composite marks keep their stroke to themselves.
         let base_stroke = as_color(constant("stroke")).filter(|_| paint == SymbolPaint::Fill);
@@ -712,6 +731,7 @@ impl LegendContext {
                 .map(str::to_string)
             }),
             shape_legend: None,
+            defaults,
             config: config.clone(),
         }
     }
@@ -793,6 +813,10 @@ impl LegendContext {
             (!self.color_field).then_some(mark_color)
         };
         SymbolEncoding {
+            stroke_width: self.defaults.stroke_width,
+            stroke_opacity: self.defaults.stroke_opacity,
+            fill_opacity: self.defaults.fill_opacity,
+            dash: self.defaults.dash.clone(),
             opacity: self.own_opacity(overrides.opacity),
             fill,
             stroke: stroke.filter(|_| overrides.stroke_color.is_none()),
@@ -905,7 +929,7 @@ pub(super) fn apply_legends(
             let index = index.and_then(place);
             let shape = index
                 .and_then(|index| plotted_shape(spec, index))
-                .filter(|_| context.mark == "point")
+                .filter(|_| context.mark == "point" && !context.defaults.hides_shape)
                 .unwrap_or(context.shape);
             let style = context.style(shape, LegendKind::Color, &encoding);
             let mut symbol = style.symbol(color, &symbols);
@@ -1062,7 +1086,7 @@ pub(in crate::frontend) fn take_composed_legends(
     let mark_color = mark_color(spec, context);
     if context.color_field {
         let shape = plotted_shape(spec, 0)
-            .filter(|_| context.mark == "point")
+            .filter(|_| context.mark == "point" && !context.defaults.hides_shape)
             .unwrap_or(context.shape);
         let values = if spec.legend == LegendPos::None && !explicit.hidden() {
             Default::default()

@@ -55,7 +55,7 @@ fn defaults_draw_as_properties_of_the_marks() {
         ),
         (
             json!({"text": {"color": "#404040", "fontWeight": "bold", "size": 9},
-                   "mark": {"color": "red"}}),
+                   "mark": {"color": "red", "fontSize": 30, "font": "serif"}}),
             json!("text"),
             json!({"type": "text", "color": "#404040", "fontWeight": "bold", "fontSize": 9}),
         ),
@@ -114,6 +114,137 @@ fn strict_mode_rejects_defaults_no_mark_takes() {
         assert!(serde_json::from_str::<VegaLiteSpec>(&spec).is_err());
         vegalite::parse(&spec, false).unwrap();
     }
+}
+
+/// The drawing in lenient mode.
+fn lenient(spec: &Value) -> String {
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let spec = vegalite::parse(&spec.to_string(), false).unwrap_or_else(|e| panic!("{e}: {spec}"));
+    render_svg(&build_scene(&spec, &measurer), "sans-serif")
+}
+
+#[test]
+fn strict_mode_rejects_defaults_that_a_drawn_mark_ignores() {
+    let part = |mark: Value, config: Value| (mark, config);
+    for (mark, config) in [
+        part(json!("area"), json!({"mark": {"stroke": "red"}})),
+        part(json!("line"), json!({"mark": {"fill": "red"}})),
+        part(json!("bar"), json!({"mark": {"filled": false}})),
+        part(json!("bar"), json!({"mark": {"align": "left"}})),
+        part(json!("boxplot"), json!({"mark": {"color": "red"}})),
+        part(json!("boxplot"), json!({"rule": {"color": "red"}})),
+        part(
+            json!("boxplot"),
+            json!({"style": {"boxplot-box": {"color": "red"}}}),
+        ),
+        part(
+            json!({"type": "line", "point": true}),
+            json!({"point": {"color": "red"}}),
+        ),
+    ] {
+        let spec = unit(mark, config);
+        let error = vegalite::parse(&spec.to_string(), true).expect_err(&spec.to_string());
+        assert!(error.contains("config."), "{error}");
+        lenient(&spec);
+    }
+    // Vega ignores these as well.
+    for (mark, config) in [
+        part(
+            json!("bar"),
+            json!({"mark": {"interpolate": "monotone", "fontSize": 9, "size": 3}}),
+        ),
+        part(
+            json!("line"),
+            json!({"mark": {"filled": false, "point": true, "dx": 3}}),
+        ),
+        part(
+            json!("bar"),
+            json!({"bar": {"xOffset": 9}, "mark": {"tooltip": true}}),
+        ),
+    ] {
+        let plain = unit(mark.clone(), Value::Null);
+        assert_eq!(svg(&unit(mark, config)), svg(&plain));
+    }
+}
+
+#[test]
+fn symbols_keep_their_own_defaults() {
+    let spec = |config: Value| {
+        json!({
+            "data": rows(),
+            "mark": "circle",
+            "encoding": {"x": {"field": "b", "type": "quantitative"}},
+            "config": config
+        })
+    };
+    let plain = lenient(&spec(json!({})));
+    assert_eq!(
+        svg(&spec(json!({"mark": {"size": 200, "strokeWidth": 5}}))),
+        plain
+    );
+    assert_ne!(svg(&spec(json!({"circle": {"size": 200}}))), plain);
+}
+
+#[test]
+fn legends_follow_the_configuration_and_opacity_the_mark() {
+    let spec = |mark: Value, config: Value| {
+        let mut spec = unit(mark, config);
+        spec["encoding"]["color"] = json!({"field": "a", "type": "nominal"});
+        svg(&spec)
+    };
+    let last_line = |drawn: &str| {
+        let start = drawn.rfind("<line ").expect("legend");
+        drawn[start..start + drawn[start..].find("/>").unwrap()].to_string()
+    };
+    let config = json!({"line": {"strokeWidth": 5, "strokeDash": [4, 2], "opacity": 0.5}});
+    let symbol = last_line(&spec(json!("line"), config));
+    assert!(symbol.contains(r#"stroke-width="5""#), "{symbol}");
+    assert!(symbol.contains(r#"stroke-dasharray="4 2""#), "{symbol}");
+    assert!(!symbol.contains("opacity"), "{symbol}");
+    let mark = json!({"type": "line", "strokeWidth": 5, "strokeDash": [4, 2], "opacity": 0.5});
+    let symbol = last_line(&spec(mark, Value::Null));
+    assert!(symbol.contains(r#"stroke-width="1.5""#), "{symbol}");
+    assert!(!symbol.contains("dasharray"), "{symbol}");
+    assert!(symbol.contains(r#"opacity="0.5""#), "{symbol}");
+}
+
+#[test]
+fn parts_of_composite_marks_merge_their_defaults() {
+    let config = json!({"boxplot": {"median": {"strokeWidth": 4, "color": "blue"}}});
+    assert_eq!(
+        svg(&unit(
+            json!({"type": "boxplot", "median": {"color": "red"}}),
+            config
+        )),
+        svg(&unit(
+            json!({"type": "boxplot", "median": {"color": "red", "strokeWidth": 4}}),
+            Value::Null
+        ))
+    );
+}
+
+#[test]
+fn large_defaults_are_not_copied_without_a_bound() {
+    let spec = json!({
+        "data": rows(),
+        "encoding": positions(),
+        "layer": vec![json!({"mark": "line"}); 200],
+        "config": {"line": {"strokeDash": vec![1; 20_000]}}
+    });
+    let error = vegalite::parse(&spec.to_string(), false).unwrap_err();
+    assert!(error.contains("too large"), "{error}");
+}
+
+#[test]
+fn a_constant_position_takes_no_type_from_the_field_around_it() {
+    let spec = |x: Value| {
+        json!({
+            "data": rows(),
+            "encoding": {"x": {"field": "a"}, "y": {"field": "b", "type": "quantitative"}},
+            "layer": [{"mark": "point", "encoding": {"x": x}}]
+        })
+    };
+    lenient(&spec(json!({"value": 20})));
 }
 
 #[test]
