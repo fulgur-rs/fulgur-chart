@@ -200,6 +200,15 @@ pub struct StyledText {
     pub font_family: Option<String>,
     pub font_weight: Option<String>,
     pub font_style: Option<String>,
+    /// An outline drawn under the fill (canvas `strokeText` before `fillText`).
+    pub stroke: Option<Box<TextStroke>>,
+}
+
+/// The outline of a [`StyledText`]: round joins, butt caps.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextStroke {
+    pub color: Color,
+    pub width: f64,
 }
 
 pub use crate::ir::{LineCap, LineJoin};

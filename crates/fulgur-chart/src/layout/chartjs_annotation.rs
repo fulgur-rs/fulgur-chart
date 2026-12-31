@@ -589,6 +589,7 @@ fn label_prims(
             font_family: label.font_family.clone(),
             font_weight: label.font_weight.clone(),
             font_style: label.font_style.clone(),
+            stroke: None,
         })));
     }
     prims

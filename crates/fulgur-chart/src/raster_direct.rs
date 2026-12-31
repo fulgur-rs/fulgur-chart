@@ -1689,13 +1689,14 @@ fn render_prim(
             );
         }
         Prim::StyledText(text) => {
-            render_text(
+            render_stroked_text(
                 pixmap,
                 text.x,
                 text.y,
                 text.size,
                 text.anchor,
                 text.fill,
+                text.stroke.as_deref(),
                 &text.content,
                 text.rotate_deg,
                 text.baseline,
@@ -1859,6 +1860,47 @@ fn render_text(
     clip: Option<&Mask>,
     cache: &mut GlyphCache,
 ) {
+    render_stroked_text(
+        pixmap,
+        x,
+        y,
+        size,
+        anchor,
+        fill,
+        None,
+        content,
+        rotate_deg,
+        baseline,
+        font_weight,
+        font_style,
+        face,
+        transform,
+        clip,
+        cache,
+    );
+}
+
+/// [`render_text`] with an optional outline, stroked under the fill as canvas
+/// `strokeText` then `fillText` draw it. A transparent fill is skipped.
+#[allow(clippy::too_many_arguments)]
+fn render_stroked_text(
+    pixmap: &mut Pixmap,
+    x: f64,
+    y: f64,
+    size: f64,
+    anchor: Anchor,
+    fill: Color,
+    stroke: Option<&crate::scene::TextStroke>,
+    content: &str,
+    rotate_deg: Option<f64>,
+    baseline: crate::ir::TextBaseline,
+    font_weight: Option<&str>,
+    font_style: Option<&str>,
+    face: &crate::text::TextMeasurer<'_>,
+    transform: Transform,
+    clip: Option<&Mask>,
+    cache: &mut GlyphCache,
+) {
     if content.is_empty() {
         return;
     }
@@ -1910,57 +1952,80 @@ fn render_text(
             transform.pre_concat(Transform::from_rotate_at(angle as f32, x as f32, y as f32))
         });
 
-    for run in &shaped.runs {
-        let upem = skrifa::FontRef::from_index(run.font.data.data(), run.font.index)
-            .ok()
-            .map(|f| {
-                f.metrics(
-                    skrifa::instance::Size::unscaled(),
-                    skrifa::instance::LocationRef::default(),
-                )
-                .units_per_em as f32
-            })
-            .unwrap_or(1000.0);
-        let glyph_scale = run.font_size / upem;
-        let coord_bits: Vec<i16> = run.coords.iter().map(|c| c.to_bits()).collect();
-        for &(gid, gx, gy) in &run.glyphs {
-            // カスタムフォントでは字形数・輪郭の複雑さが入力次第になるため、キャッシュの
-            // エントリ数と 1 字形あたりの点数を制限し、巨大な輪郭は描画後に捨てる(FCHART-37)。
-            let key = (run.font.data.id(), run.font.index, gid, coord_bits.clone());
-            let mut uncached = None;
-            if !cache.contains_key(&key) {
-                if cache.len() >= MAX_GLYPH_CACHE_ENTRIES {
-                    cache.clear();
+    let stroke = stroke.filter(|stroke| stroke.width > 0.0 && stroke.width.is_finite());
+    let outline = stroke.map(|stroke| (solid_paint(stroke.color), stroke.width));
+    let filled = fill.a > 0.0;
+    // The outline goes first, under the fill.
+    for outlining in [true, false] {
+        if outlining && outline.is_none() || !outlining && !filled {
+            continue;
+        }
+        for run in &shaped.runs {
+            let upem = skrifa::FontRef::from_index(run.font.data.data(), run.font.index)
+                .ok()
+                .map(|f| {
+                    f.metrics(
+                        skrifa::instance::Size::unscaled(),
+                        skrifa::instance::LocationRef::default(),
+                    )
+                    .units_per_em as f32
+                })
+                .unwrap_or(1000.0);
+            let glyph_scale = run.font_size / upem;
+            let coord_bits: Vec<i16> = run.coords.iter().map(|c| c.to_bits()).collect();
+            for &(gid, gx, gy) in &run.glyphs {
+                // カスタムフォントでは字形数・輪郭の複雑さが入力次第になるため、キャッシュの
+                // エントリ数と 1 字形あたりの点数を制限し、巨大な輪郭は描画後に捨てる(FCHART-37)。
+                let key = (run.font.data.id(), run.font.index, gid, coord_bits.clone());
+                let mut uncached = None;
+                if !cache.contains_key(&key) {
+                    if cache.len() >= MAX_GLYPH_CACHE_ENTRIES {
+                        cache.clear();
+                    }
+                    let built = build_canonical_glyph_path(&run.font, gid, &run.coords);
+                    if built
+                        .as_ref()
+                        .is_some_and(|path| path.points().len() > MAX_CACHED_GLYPH_PATH_POINTS)
+                    {
+                        uncached = built;
+                    } else {
+                        cache.insert(key.clone(), built);
+                    }
                 }
-                let built = build_canonical_glyph_path(&run.font, gid, &run.coords);
-                if built
+                let entry = uncached
                     .as_ref()
-                    .is_some_and(|path| path.points().len() > MAX_CACHED_GLYPH_PATH_POINTS)
-                {
-                    uncached = built;
-                } else {
-                    cache.insert(key.clone(), built);
-                }
-            }
-            let entry = uncached
-                .as_ref()
-                .or_else(|| cache.get(&key).and_then(Option::as_ref));
-            if let Some(path) = entry {
-                let mut glyph_transform = Transform::from_translate(start_x + gx, baseline_y + gy)
-                    .pre_concat(Transform::from_scale(glyph_scale, glyph_scale));
-                if italic {
-                    glyph_transform = glyph_transform.pre_concat(Transform::from_skew(-0.2, 0.0));
-                }
-                let glyph_transform = text_transform.pre_concat(glyph_transform);
-                pixmap.fill_path(path, &paint, FillRule::Winding, glyph_transform, clip);
-                if bold {
-                    pixmap.stroke_path(
-                        path,
-                        &paint,
-                        &make_stroke(upem as f64 * 0.035),
-                        glyph_transform,
-                        clip,
-                    );
+                    .or_else(|| cache.get(&key).and_then(Option::as_ref));
+                if let Some(path) = entry {
+                    let mut glyph_transform =
+                        Transform::from_translate(start_x + gx, baseline_y + gy)
+                            .pre_concat(Transform::from_scale(glyph_scale, glyph_scale));
+                    if italic {
+                        glyph_transform =
+                            glyph_transform.pre_concat(Transform::from_skew(-0.2, 0.0));
+                    }
+                    let glyph_transform = text_transform.pre_concat(glyph_transform);
+                    if outlining {
+                        if let Some((paint, width)) = &outline {
+                            // The width is in pixels; the path is in font units.
+                            let stroke = Stroke {
+                                width: (width / f64::from(glyph_scale)) as f32,
+                                line_join: tiny_skia::LineJoin::Round,
+                                ..Stroke::default()
+                            };
+                            pixmap.stroke_path(path, paint, &stroke, glyph_transform, clip);
+                        }
+                        continue;
+                    }
+                    pixmap.fill_path(path, &paint, FillRule::Winding, glyph_transform, clip);
+                    if bold {
+                        pixmap.stroke_path(
+                            path,
+                            &paint,
+                            &make_stroke(upem as f64 * 0.035),
+                            glyph_transform,
+                            clip,
+                        );
+                    }
                 }
             }
         }
@@ -2329,7 +2394,7 @@ mod tests {
     use crate::font::TEST_FONT as DEFAULT_FONT;
     use crate::frontend::chartjs;
 
-    #[derive(Clone, Copy, Debug)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     struct PixelBounds {
         left: u32,
         top: u32,
@@ -2392,6 +2457,71 @@ mod tests {
             y_sum += (index as u32 / pixmap.width()) as f64 * alpha;
         }
         (x_sum / alpha_sum, y_sum / alpha_sum)
+    }
+
+    #[test]
+    fn a_text_stroke_outlines_the_glyphs_under_the_fill() {
+        let face = crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let black = Color {
+            r: 0,
+            g: 0,
+            b: 0,
+            a: 1.0,
+        };
+        let draw = |fill: Color, stroke: Option<crate::scene::TextStroke>| {
+            let mut pixmap = Pixmap::new(128, 128).unwrap();
+            render_stroked_text(
+                &mut pixmap,
+                64.0,
+                64.0,
+                40.0,
+                Anchor::Middle,
+                fill,
+                stroke.as_ref(),
+                "H",
+                None,
+                crate::ir::TextBaseline::Middle,
+                None,
+                None,
+                &face,
+                Transform::identity(),
+                None,
+                &mut GlyphCache::default(),
+            );
+            pixmap
+        };
+        let red = crate::scene::TextStroke {
+            color: Color {
+                r: 255,
+                g: 0,
+                b: 0,
+                a: 1.0,
+            },
+            width: 8.0,
+        };
+        let plain = non_transparent_bounds(&draw(black, None));
+        let outlined_pixmap = draw(black, Some(red));
+        let outlined = non_transparent_bounds(&outlined_pixmap);
+        // Half the width shows outside the glyph on each side.
+        assert!(
+            (7..=10).contains(&(outlined.width() - plain.width())),
+            "{plain:?} {outlined:?}"
+        );
+        // The fill is drawn over the outline: the glyph's own pixels stay black.
+        let centre_row = (plain.top + plain.bottom) / 2;
+        let at = |pixmap: &Pixmap, x: u32, y: u32| pixmap.pixel(x, y).unwrap();
+        let inside = (plain.left..=plain.right)
+            .find(|&x| {
+                at(&outlined_pixmap, x, centre_row).alpha() == 255
+                    && at(&outlined_pixmap, x, centre_row).red() == 0
+            })
+            .is_some();
+        assert!(inside, "black fill on top of the red outline");
+        // A transparent fill leaves only the outline; a zero width draws nothing extra.
+        let hollow = draw(Color { a: 0.0, ..black }, Some(red));
+        assert_eq!(non_transparent_bounds(&hollow), outlined);
+        let zero = crate::scene::TextStroke { width: 0.0, ..red };
+        assert_eq!(non_transparent_bounds(&draw(black, Some(zero))), plain);
     }
 
     #[test]
@@ -2608,6 +2738,7 @@ mod tests {
                 font_family: None,
                 font_weight: None,
                 font_style: None,
+                stroke: None,
             }))],
         };
         scene_to_pixmap(&scene, 1.0, &face, &PNG_LIMITS).unwrap()
@@ -4313,6 +4444,7 @@ mod tests {
                 font_family: Some("Test Sans".into()),
                 font_weight: Some("bold".into()),
                 font_style: Some("italic".into()),
+                stroke: None,
             })),
         ];
         let flat_children = vec![
@@ -4405,6 +4537,7 @@ mod tests {
                 font_family: Some("Test Sans".into()),
                 font_weight: Some("bold".into()),
                 font_style: Some("italic".into()),
+                stroke: None,
             })),
         ];
         (

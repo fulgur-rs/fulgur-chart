@@ -511,9 +511,22 @@ fn write_prim(
                 .rotate_deg
                 .map(|d| format!(" transform=\"rotate({},{},{})\"", fmt_num(d), xv, yv))
                 .unwrap_or_default();
+            // Canvas strokes the text before filling it: `paint-order` keeps the fill on top.
+            let stroke = text
+                .stroke
+                .as_deref()
+                .map(|stroke| {
+                    format!(
+                        r#" stroke="{}"{} stroke-width="{}" stroke-linejoin="round" paint-order="stroke""#,
+                        color_hex(&stroke.color),
+                        opacity_attr("stroke-opacity", stroke.color.a),
+                        fmt_num(stroke.width)
+                    )
+                })
+                .unwrap_or_default();
             write!(
                 s,
-                r#"<text x="{xv}" y="{yv}"{transform} font-family="{fam}" font-size="{size}"{weight}{style} text-anchor="{anchor}"{dominant_baseline} fill="{hex}"{op}>{escaped}</text>"#
+                r#"<text x="{xv}" y="{yv}"{transform} font-family="{fam}" font-size="{size}"{weight}{style} text-anchor="{anchor}"{dominant_baseline} fill="{hex}"{op}{stroke}>{escaped}</text>"#
             )
             .unwrap();
         }
@@ -1378,6 +1391,7 @@ mod tests {
                         font_family: Some("Test Sans".into()),
                         font_weight: Some("bold".into()),
                         font_style: Some("italic".into()),
+                        stroke: None,
                     })),
                 ],
             }],

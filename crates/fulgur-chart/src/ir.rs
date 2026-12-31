@@ -920,6 +920,11 @@ pub struct DataLabelStyle {
     pub text_align: DataLabelTextAlign,
     /// `display: 'auto'`: the label hides where it overlaps a label drawn above it.
     pub display_auto: bool,
+    /// Text outline color (`textStrokeColor`, the text color by default); `None` draws no
+    /// outline.
+    pub text_stroke_color: Option<Color>,
+    /// Text outline width in pixels (`textStrokeWidth`); 0 draws no outline.
+    pub text_stroke_width: f64,
     /// Label text per value, as the plugin's default formatter writes the raw datum; `None`
     /// (a null datum) draws no label.
     pub texts: Vec<Option<String>>,
@@ -959,6 +964,13 @@ impl DataLabelStyle {
             opacity: 1.0,
             text_align: DataLabelTextAlign::default(),
             display_auto: false,
+            text_stroke_color: Some(Color {
+                r: 0x66,
+                g: 0x66,
+                b: 0x66,
+                a: 1.0,
+            }),
+            text_stroke_width: 0.0,
             texts,
             extra: Vec::new(),
         }

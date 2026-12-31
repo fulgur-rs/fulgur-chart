@@ -11,7 +11,7 @@ use crate::ir::{
     TextBaseline,
 };
 use crate::num::fmt_num;
-use crate::scene::{Anchor, ClipRect, Prim, StyledText};
+use crate::scene::{Anchor, ClipRect, Prim, StyledText, TextStroke};
 use crate::text::TextMeasurer;
 
 /// The element a label belongs to, in pixels.
@@ -600,8 +600,25 @@ pub(crate) fn draw(
                 stroke_width: if stroke.is_some() { border } else { 0.0 },
             });
         }
-        if let Some(color) = style.color {
-            let color = faded(color, style.opacity);
+        // The plugin strokes the text when it has an outline color and width, then fills it
+        // when it has a color.
+        let outline = style
+            .text_stroke_color
+            .filter(|_| style.text_stroke_width > 0.0)
+            .map(|color| TextStroke {
+                color: faded(color, style.opacity),
+                width: style.text_stroke_width,
+            });
+        if style.color.is_some() || outline.is_some() {
+            let color = style.color.map_or(
+                Color {
+                    r: 0,
+                    g: 0,
+                    b: 0,
+                    a: 0.0,
+                },
+                |color| faded(color, style.opacity),
+            );
             let (line_x, anchor) = match style.text_align {
                 DataLabelTextAlign::Start => (-text_w / 2.0, Anchor::Start),
                 DataLabelTextAlign::Center => (0.0, Anchor::Middle),
@@ -622,6 +639,7 @@ pub(crate) fn draw(
                     font_family: style.font_family.clone(),
                     font_weight: style.font_weight.clone(),
                     font_style: style.font_style.clone(),
+                    stroke: outline.map(Box::new),
                 })));
             }
         }
@@ -1426,5 +1444,57 @@ mod tests {
         let style = spec.series[0].data_label.as_deref().unwrap();
         assert_eq!(style.extra.len(), 1_999);
         assert_eq!(style.extra[1_998].offset, 1_999.0);
+    }
+
+    #[test]
+    fn text_strokes_outline_labels_in_the_text_color_by_default() {
+        let spec = parse(&bar_chart(
+            "[10]",
+            r##"{"color":"#123456","textStrokeWidth":3,"labels":{
+                "a":{},"b":{"textStrokeColor":"red"},"c":{"color":null,"textStrokeColor":"blue"},
+                "d":{"color":null},"e":{"textStrokeColor":null}}}"##,
+        ));
+        let scene = scene(&spec);
+        let texts: Vec<&crate::scene::StyledText> = scene
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Prim::StyledText(text) if text.content == "10" => Some(text.as_ref()),
+                _ => None,
+            })
+            .collect();
+        // "d" has neither a fill nor an outline color: the plugin draws no text.
+        assert_eq!(texts.len(), 4);
+        let stroke = |i: usize| texts[i].stroke.as_deref().map(|s| (s.color, s.width));
+        let fill = |i: usize| texts[i].fill;
+        let (a, _) = stroke(0).unwrap();
+        assert_eq!((a.r, a.g, a.b), (0x12, 0x34, 0x56));
+        assert_eq!(stroke(1).unwrap().0.r, 255);
+        assert_eq!(stroke(1).unwrap().1, 3.0);
+        assert_eq!(
+            (stroke(2).unwrap().0.b, fill(2).a),
+            (255, 0.0),
+            "outline only"
+        );
+        assert!(
+            stroke(3).is_none() && fill(3).a == 1.0,
+            "null outline color"
+        );
+        let svg = crate::render::render_chart(&spec);
+        assert!(
+            svg.contains(r##"stroke="#ff0000" stroke-width="3" stroke-linejoin="round" paint-order="stroke""##),
+            "{svg}"
+        );
+    }
+
+    #[test]
+    fn strict_mode_checks_text_stroke_options() {
+        let ok = bar_chart("[1]", r##"{"textStrokeColor":"#fff","textStrokeWidth":2}"##);
+        assert!(chartjs::parse(&ok, true).is_ok());
+        for bad in [r#"{"textStrokeColor":"nope"}"#, r#"{"textStrokeWidth":-1}"#] {
+            let json = bar_chart("[1]", bad);
+            assert!(chartjs::parse(&json, true).is_err(), "{bad}");
+            assert!(chartjs::parse(&json, false).is_ok(), "{bad}");
+        }
     }
 }

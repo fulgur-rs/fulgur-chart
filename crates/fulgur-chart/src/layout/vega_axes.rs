@@ -1289,6 +1289,7 @@ pub(crate) fn axis_body(axis: &ViewAxis<'_>, plot: PlotRect, m: &TextMeasurer) -
                 font_family: title.font_family.clone(),
                 font_weight: title.font_weight.clone(),
                 font_style: title.font_style.clone(),
+                stroke: None,
             })));
         }
         // The lines of a title take the room of one box.
