@@ -8,7 +8,7 @@ use fulgur_chart::layout;
 use fulgur_chart::scene::{Anchor, Prim, Scene};
 use fulgur_chart::text::TextMeasurer;
 
-mod support;
+use crate::support;
 
 /// A text's position and content.
 type Placed = (f64, f64, String);

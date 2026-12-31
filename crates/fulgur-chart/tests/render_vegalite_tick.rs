@@ -1,4 +1,4 @@
-mod support;
+use crate::support;
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;

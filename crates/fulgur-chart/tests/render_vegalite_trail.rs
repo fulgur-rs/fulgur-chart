@@ -1,4 +1,4 @@
-mod support;
+use crate::support;
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::{Decimation, DecimationAlgorithm, XPositions};

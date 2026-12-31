@@ -96,7 +96,7 @@ images (with a small pixel tolerance). Regenerate the goldens only when a render
 change is intended, then **visually verify** the new PNGs before committing:
 
 ```sh
-UPDATE_GOLDEN=1 cargo test -p fulgur-chart --test golden_png
+UPDATE_GOLDEN=1 cargo test -p fulgur-chart --test all golden_png
 ```
 
 ## Commit messages

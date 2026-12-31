@@ -11,6 +11,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 autobenches = false
+autotests = false
 
 [dependencies]
 serde = { workspace = true }
@@ -66,3 +67,29 @@ required-features = ["dhat-heap"]
 [[bench]]
 name = "instrbench"
 harness = false
+
+# All integration tests link into one binary; see tests/all.rs. The others below include
+# sources from benches/, or run on wasm32 by themselves.
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[[test]]
+name = "bench_cases"
+path = "tests/bench_cases.rs"
+
+[[test]]
+name = "instrbench_check"
+path = "tests/instrbench_check.rs"
+
+[[test]]
+name = "membench_check"
+path = "tests/membench_check.rs"
+
+[[test]]
+name = "membench_targets"
+path = "tests/membench_targets.rs"
+
+[[test]]
+name = "wasm_runtime"
+path = "tests/wasm_runtime.rs"
