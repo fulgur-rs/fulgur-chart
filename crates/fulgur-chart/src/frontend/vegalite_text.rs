@@ -260,7 +260,7 @@ pub(super) fn parse_text_spec(
         .filter(|_| color_range.is_continuous())
         .map(|field| {
             let values = numeric_field_values(&records, Some(field), "color")?;
-            let domain = scale_overrides.color_numeric_domain;
+            let domain = scale_overrides.color_extent();
             let scale = domain
                 .or_else(|| numeric_domain(&values))
                 .and_then(|domain| color_range.scale(domain));

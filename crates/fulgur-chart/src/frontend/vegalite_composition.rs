@@ -150,6 +150,13 @@ impl VegaUnitScaleOverrides {
         }
         overrides
     }
+
+    /// The numbers that the shared scale of colors covers, also where they are listed.
+    pub(super) fn color_extent(&self) -> Option<(f64, f64)> {
+        self.color_numeric_domain.or_else(|| {
+            super::vegalite::color_range::numeric_extent(self.color_categories.as_deref()?)
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -336,11 +343,13 @@ fn resolve_raw_container(
         for child in &resolved_children {
             collect_color_ranges(child, &mut ranges);
         }
-        ColorRange::check_shared(&ranges).map_err(|error| prefix_path(&container.path, error))?;
         // Vega-Lite does not share a scale between numbers, dates and categories.
         if ranges.windows(2).any(|pair| !pair[0].is_like(&pair[1])) {
             resolve.color_scale = crate::ir::VegaResolutionMode::Independent;
             resolve.color_legend = crate::ir::VegaResolutionMode::Independent;
+        } else {
+            ColorRange::check_shared(&ranges)
+                .map_err(|error| prefix_path(&container.path, error))?;
         }
     }
     output.node_resolve.insert(container.path.clone(), resolve);
@@ -1877,13 +1886,27 @@ fn share_quantiles<'a>(
         .get("resolve")
         .and_then(|resolve| resolve.get("scale")?.get(channel)?.as_str())
         == Some("independent");
+    let mut groups = Vec::with_capacity(container.children.len());
     for child in &mut container.children {
-        if is_independent {
-            let mut own = Vec::new();
-            share_quantiles(child, channel, time_keys, &mut own);
+        let mut own = Vec::new();
+        share_quantiles(child, channel, time_keys, &mut own);
+        groups.push(own);
+    }
+    // Fields of different kinds do not share a scale either.
+    let mut colors = groups.iter().flatten().filter_map(|unit| {
+        let color = unit.effective_spec.get("encoding")?.get(channel)?;
+        color.get("field")?;
+        Some(unit.legends.color_range())
+    });
+    let is_mixed = channel == "color"
+        && colors
+            .next()
+            .is_some_and(|first| colors.any(|other| !first.is_like(&other)));
+    for mut own in groups {
+        if is_independent || is_mixed {
             set_quantiles(&mut own, channel, time_keys);
         } else {
-            share_quantiles(child, channel, time_keys, views);
+            views.append(&mut own);
         }
     }
 }

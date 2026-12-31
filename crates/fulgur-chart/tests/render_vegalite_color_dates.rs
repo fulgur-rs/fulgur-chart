@@ -314,5 +314,33 @@ fn many_layers_do_not_multiply_the_work_on_dates() {
     let mut spec = chart("point", dates(json!({"title": "t".repeat(1_000_000)})));
     spec.as_object_mut().unwrap().remove("mark");
     spec["layer"] = json!(vec![json!({"mark": "point"}); 2_000]);
-    assert!(error(&spec).contains("more memory than allowed"));
+    assert!(error(&spec).contains("encoding.color is too large"));
+}
+
+#[test]
+fn labels_take_the_colors_of_the_scale_they_share() {
+    let mut spec = chart("bar", json!({"field": "k", "timeUnit": "yearmonth"}));
+    spec.as_object_mut().unwrap().remove("mark");
+    let text = json!({"text": {"field": "c", "type": "nominal"}});
+    spec["layer"] = json!([{"mark": "bar"}, {"mark": "text", "encoding": text}]);
+    let svg = render(&spec);
+    // The start of each month, on a scale that goes to the end of the last one.
+    let labels: Vec<_> = fills(&svg, "text").into_iter().take(4).collect();
+    assert_eq!(labels, ["86bcdc", "79b3d7", "60a1ce", "4690c5"], "{svg}");
+}
+
+#[test]
+fn quantiles_beside_dates_count_their_own_numbers() {
+    let quantile = json!({
+        "field": "v", "type": "quantitative",
+        "scale": {"type": "quantile", "scheme": "reds"}
+    });
+    let alone = fills(&render(&chart("circle", quantile.clone())), "circle");
+    let svg = render(&pair(
+        ("circle", dates(json!({}))),
+        ("circle", quantile.clone()),
+    ));
+    assert_eq!(fills(&svg, "circle")[4..], alone);
+    let svg = render(&pair(("circle", quantile), ("circle", dates(json!({})))));
+    assert_eq!(fills(&svg, "circle")[..4], alone);
 }

@@ -214,7 +214,9 @@ fn share_colors(view: &mut Value, depth: usize, meter: &Meter) -> Result<(), Str
             if let Value::Object(encoding) = encoding
                 && !encoding.contains_key("color")
             {
-                meter.allocate(4 * bytes)?;
+                meter
+                    .allocate(4 * bytes)
+                    .map_err(|_| "encoding.color is too large for so many layers")?;
                 encoding.insert("color".to_owned(), color.clone());
             }
         }
