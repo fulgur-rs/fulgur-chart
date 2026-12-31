@@ -6,7 +6,7 @@
 use crate::temporal::bounded_error_fragment;
 use serde_json::{Map, Value};
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Nested views deeper than this are rejected by the parsers behind this pass.
 const MAX_DEPTH: usize = 64;
@@ -183,8 +183,26 @@ impl PathPlan {
     pub(super) fn of(
         encoding: &Map<String, Value>,
         records: &[Map<String, Value>],
+        strict: bool,
+        limits: &crate::guard::InputLimits,
     ) -> Result<Self, String> {
-        let fields = super::detail::fields(encoding.get("detail"))?;
+        let mut known = HashSet::new();
+        let mut fields = super::detail::fields(encoding.get("detail"), strict)?;
+        fields.retain(|field| known.insert(*field));
+        let values = fields.len().saturating_mul(records.len());
+        if values > limits.max_categorical_primitives {
+            return Err(format!(
+                "encoding.detail has {values} values, which exceeds max_categorical_primitives \
+                 limit {}",
+                limits.max_categorical_primitives
+            ));
+        }
+        // Each field divides the groups of those before it.
+        let mut groups = if fields.is_empty() {
+            Vec::new()
+        } else {
+            vec![0; records.len()]
+        };
         for field in &fields {
             if super::missing::is_unknown_field(records, field) {
                 return Err(format!(
@@ -192,20 +210,13 @@ impl PathPlan {
                     bounded_error_fragment(field)
                 ));
             }
+            let mut parts = HashMap::new();
+            for (group, record) in groups.iter_mut().zip(records) {
+                let next = parts.len();
+                let key = (*group, super::field_category(record, Some(field)));
+                *group = *parts.entry(key).or_insert(next);
+            }
         }
-        let mut known = HashMap::<Vec<String>, usize>::new();
-        let groups = records
-            .iter()
-            .filter(|_| !fields.is_empty())
-            .map(|record| {
-                let key = fields
-                    .iter()
-                    .map(|field| super::field_category(record, Some(field)))
-                    .collect();
-                let next = known.len();
-                *known.entry(key).or_insert(next)
-            })
-            .collect();
         Ok(Self {
             order: PathOrder::of(encoding, records)?,
             groups,

@@ -100,11 +100,12 @@ pub(super) fn forget_detail(top: &mut Map<String, Value>) -> Result<(), String> 
     let Some(encoding) = top.get_mut("encoding").and_then(Value::as_object_mut) else {
         return Ok(());
     };
-    fields(encoding.remove("detail").as_ref()).map(drop)
+    fields(encoding.remove("detail").as_ref(), true).map(drop)
 }
 
-/// Check a `detail` of one definition or several, and return its fields.
-pub(super) fn fields(detail: Option<&Value>) -> Result<Vec<&str>, String> {
+/// Check a `detail` of one definition or several, and return its fields. Without `strict`,
+/// keys that change nothing on a channel that only groups, such as `title`, are let through.
+pub(super) fn fields(detail: Option<&Value>, strict: bool) -> Result<Vec<&str>, String> {
     let details = match detail {
         None | Some(Value::Null) => &[],
         Some(Value::Array(details)) => details.as_slice(),
@@ -116,7 +117,16 @@ pub(super) fn fields(detail: Option<&Value>) -> Result<Vec<&str>, String> {
             let detail = detail
                 .as_object()
                 .ok_or("encoding.detail must be an object or an array of objects")?;
-            super::check_object(detail, &["field", "type"], "encoding.detail")?;
+            if strict {
+                super::check_object(detail, &["field", "type"], "encoding.detail")?;
+            }
+            let changes = ["aggregate", "bin", "timeUnit"].into_iter().find(|key| {
+                let value = detail.get(*key).unwrap_or(&Value::Null);
+                !matches!(value, Value::Null | Value::Bool(false))
+            });
+            if let Some(key) = changes {
+                return Err(format!("encoding.detail.{key} is not supported yet"));
+            }
             check_type(detail)?;
             detail
                 .get("field")

@@ -283,3 +283,45 @@ fn numerically_equal_detail_values_share_a_path() {
     let json = spec(r#""line""#, "nominal", "").replace(ROWS, rows);
     assert_eq!(groups(&json), [(0, 1.0), (0, 3.0), (1, 2.0), (1, 1.0)]);
 }
+
+#[test]
+fn keys_that_do_not_group_are_strict_errors_only() {
+    let json = spec(r#""line""#, "nominal", "");
+    let with = |key: &str| {
+        json.replace(
+            r#""detail":{"field":"s","type":"nominal"}"#,
+            &format!(r#""detail":{{"field":"s","type":"nominal",{key}}}"#),
+        )
+    };
+    for key in [r#""title":"Site""#, r#""sort":null"#] {
+        let error = vegalite::parse(&with(key), true).expect_err(key);
+        assert!(error.contains("encoding.detail"), "{error}");
+        assert_eq!(
+            vegalite::parse(&with(key), false),
+            vegalite::parse(&json, false)
+        );
+    }
+}
+
+#[test]
+fn a_long_list_of_details_is_refused_before_it_is_read() {
+    let limits = fulgur_chart::guard::InputLimits {
+        max_categorical_primitives: 20,
+        ..Default::default()
+    };
+    let list = |fields: &[&str]| {
+        let fields: Vec<_> = fields
+            .iter()
+            .map(|field| format!(r#"{{"field":"{field}"}}"#))
+            .collect();
+        spec(r#""line""#, "nominal", "").replace(
+            r#""detail":{"field":"s","type":"nominal"}"#,
+            &format!(r#""detail":[{}]"#, fields.join(",")),
+        )
+    };
+    let parse = |fields: &[&str]| vegalite::parse_with_limits(&list(fields), false, &limits);
+    let error = parse(&["s", "c", "x", "y"]).expect_err("24 values");
+    assert!(error.contains("encoding.detail has 24 values"), "{error}");
+    // A repeated field divides nothing.
+    parse(&["s", "s", "s", "s", "c"]).expect("12 values");
+}

@@ -1105,7 +1105,9 @@ fn parse_unit_after_aggregate(
     }
 
     let path_plan = match kind {
-        ChartKind::Line { .. } | ChartKind::Trail => path::PathPlan::of(encoding, &records)?,
+        ChartKind::Line { .. } | ChartKind::Trail => {
+            path::PathPlan::of(encoding, &records, strict, limits)?
+        }
         _ => path::PathPlan::default(),
     };
     // A stacked area in one part of a facet drops to zero where only other parts have records,
