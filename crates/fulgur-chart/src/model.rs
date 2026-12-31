@@ -1704,8 +1704,9 @@ mod tests {
             .iter()
             .map(|element| element.ny + element.nh / 2.0)
             .collect::<Vec<_>>();
-        assert!((centers[1] - centers[0] - 0.2).abs() < 0.01);
-        assert!((centers[2] - centers[1] - 0.6).abs() < 0.01);
+        // Chart.js runs a vertical time scale up from its earliest date.
+        assert!((centers[0] - centers[1] - 0.2).abs() < 0.01, "{centers:?}");
+        assert!((centers[1] - centers[2] - 0.6).abs() < 0.01, "{centers:?}");
         assert!(geometry.elements.iter().all(|element| {
             element.nx >= 0.0
                 && element.nx <= 1.0

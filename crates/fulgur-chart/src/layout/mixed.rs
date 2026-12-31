@@ -259,7 +259,7 @@ fn build_horizontal(
 ) -> Result<Scene, String> {
     let (mut scene, layout) = super::bar::build_horizontal_with_geometry(spec, m);
     let stacked_ranges = horizontal_stacked_ranges(spec, &layout);
-    let bands = super::bar::horizontal_category_bands(spec, layout.plot_top, layout.plot_bottom);
+    let bands = super::bar::horizontal_index_bands(spec, &layout);
     // The transposed frame: the index axis runs along x (the real plot's top to bottom)
     // and values along y (the real plot's left to right).
     let frame = common::Frame {
@@ -402,7 +402,7 @@ pub(crate) fn horizontal_line_points(
 ) {
     let layout = super::bar::horizontal_bar_layout(spec, m);
     let stacked_ranges = horizontal_stacked_ranges(spec, &layout);
-    let bands = super::bar::horizontal_category_bands(spec, layout.plot_top, layout.plot_bottom);
+    let bands = super::bar::horizontal_index_bands(spec, &layout);
     let is_log = matches!(layout.value_scale, crate::scale::ValueScale::Log { .. });
     let mut points = Vec::new();
     for (series_index, ser) in spec.series.iter().enumerate() {
@@ -1845,8 +1845,9 @@ mod tests {
         assert!(!fill_ys.is_empty(), "fill path");
         let lo = fill_ys.iter().copied().fold(f64::INFINITY, f64::min);
         let hi = fill_ys.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        assert!((lo - target[0].1).abs() < 0.01, "{lo} vs {:?}", target);
-        assert!((hi - target[2].1).abs() < 0.01, "{hi} vs {:?}", target);
+        // The time axis runs up from the earliest date: the last point is the highest.
+        assert!((lo - target[2].1).abs() < 0.01, "{lo} vs {:?}", target);
+        assert!((hi - target[0].1).abs() < 0.01, "{hi} vs {:?}", target);
     }
 
     #[test]

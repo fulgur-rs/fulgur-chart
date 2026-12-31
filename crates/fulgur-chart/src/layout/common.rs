@@ -1020,21 +1020,7 @@ pub(crate) fn chartjs_x_time(
         return None;
     }
     let font = tick_label_font(spec, axis);
-    // Chart.js `getDataTimestamps`: a label past every dataset's data carries none.
-    let data_count = spec
-        .series
-        .iter()
-        // Series that keep their data elsewhere (violin samples) cover every label.
-        .map(|series| {
-            if series.values.is_empty() {
-                unix_millis.len()
-            } else {
-                series.values.len()
-            }
-        })
-        .max()
-        .unwrap_or(0)
-        .min(unix_millis.len());
+    let data_count = data_timestamp_count(spec, unix_millis);
     let time_axis = super::chartjs_time::build(
         axis,
         unix_millis,
@@ -1063,6 +1049,130 @@ pub(crate) fn chartjs_x_time(
     Some(ChartjsXTime {
         axis: time_axis,
         labels,
+        kept,
+    })
+}
+
+/// Chart.js `getDataTimestamps`: a label past every dataset's data carries none, so only
+/// the first this many labels count as data.
+fn data_timestamp_count(spec: &ChartSpec, unix_millis: &[i64]) -> usize {
+    spec.series
+        .iter()
+        // Series that keep their data elsewhere (violin samples) cover every label.
+        .map(|series| {
+            if series.values.is_empty() {
+                unix_millis.len()
+            } else {
+                series.values.len()
+            }
+        })
+        .max()
+        .unwrap_or(0)
+        .min(unix_millis.len())
+}
+
+/// The Chart.js time y (index) axis of a horizontal bar chart: its ticks and projection,
+/// and the ticks auto-skip keeps.
+pub(crate) struct ChartjsYTime {
+    pub(crate) axis: super::chartjs_time::TimeAxis,
+    pub(crate) kept: Vec<usize>,
+}
+
+impl ChartjsYTime {
+    /// The ticks left after auto-skip, as the frame draws them.
+    pub(crate) fn kept_ticks(&self) -> Vec<TemporalTick> {
+        self.kept
+            .iter()
+            .map(|&index| TemporalTick {
+                unix_millis: self.axis.ticks[index].value,
+                label: self.axis.ticks[index].label.clone(),
+            })
+            .collect()
+    }
+
+    /// The axis' pixel projection over a scale from `plot_top` to `plot_bottom`: a
+    /// vertical Chart.js scale runs up from the bottom (`_reversePixels`).
+    pub(crate) fn scale(&self, kind: ScaleKind, plot_top: f64, plot_bottom: f64) -> TemporalScale {
+        TemporalScale::chartjs(kind, self.axis.map.clone(), plot_bottom, plot_top)
+    }
+}
+
+/// The Chart.js time y axis of a horizontal bar chart laid out over `height`; `None`
+/// when the y axis is not a Chart.js time axis.
+pub(crate) fn chartjs_y_time(
+    spec: &ChartSpec,
+    m: &TextMeasurer,
+    height: f64,
+) -> Option<ChartjsYTime> {
+    let XPositions::Temporal { unix_millis } = &spec.y_positions else {
+        return None;
+    };
+    if !is_temporal_scale(&spec.y_axis)
+        || spec.y_axis.ticks.vega.is_some()
+        || spec.y_axis.ticks.label_layout.is_none()
+        || spec.y_axis.ticks.label_padding.is_none()
+    {
+        return None;
+    }
+    // A horizontal bar chart's index scale is offset whatever the IR's `offset` says.
+    let offset_axis;
+    let axis = if super::bar::horizontal_index_offset(spec) == spec.y_axis.offset {
+        &spec.y_axis
+    } else {
+        offset_axis = AxisSpec {
+            offset: super::bar::horizontal_index_offset(spec),
+            ..spec.y_axis.clone()
+        };
+        &offset_axis
+    };
+    let font = tick_label_font(spec, axis);
+    let data_count = data_timestamp_count(spec, unix_millis);
+    let time_axis = super::chartjs_time::build_oriented(
+        axis,
+        unix_millis,
+        &unix_millis[..data_count],
+        height.max(0.0),
+        m,
+        font as f32,
+        false,
+    );
+    let count = time_axis.ticks.len();
+    let layout = axis.ticks.label_layout.unwrap_or_default();
+    // A time axis whose ticks come from the unit steps is always thinned out.
+    let auto_skip = layout.auto_skip || axis.ticks.time_source == crate::ir::TimeTickSource::Auto;
+    let kept = if auto_skip && count > 0 && !axis.ticks.hide_labels {
+        // `determineMaxTicks` over `_tickSize`: a vertical scale keeps its labels at
+        // `minRotation` (`calculateLabelRotation`).
+        let widest = widest_label_width(
+            m,
+            time_axis.ticks.iter().map(|tick| tick.label.as_str()),
+            font,
+        ) + layout.auto_skip_padding;
+        let tall = font * CHARTJS_LINE_HEIGHT + layout.auto_skip_padding;
+        let (sin, cos) = layout.min_rotation.to_radians().sin_cos();
+        let (sin, cos) = (sin.abs(), cos.abs());
+        let tick_size = if tall * sin < widest * cos {
+            tall / cos
+        } else {
+            widest / sin
+        };
+        let max_ticks = if tick_size > 0.0 && tick_size.is_finite() {
+            let by_scale = height / tick_size + if axis.offset { 0.0 } else { 1.0 };
+            by_scale.min(spec.height / tick_size).floor()
+        } else {
+            count as f64
+        };
+        let max_ticks = axis
+            .ticks
+            .auto_skip_limit
+            .map_or(max_ticks, |limit| max_ticks.min(limit as f64));
+        let majors: Vec<bool> = time_axis.ticks.iter().map(|tick| tick.major).collect();
+        chartjs_auto_skip(count, Some(&majors), max_ticks)
+    } else {
+        (0..count).collect()
+    };
+    Some(ChartjsYTime {
+        axis: time_axis,
         kept,
     })
 }

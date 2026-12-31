@@ -35,6 +35,20 @@ pub(crate) fn build(
     m: &TextMeasurer,
     font: f32,
 ) -> TimeAxis {
+    build_oriented(axis, labels, data, width, m, font, true)
+}
+
+/// [`build`] for an axis that runs across (`horizontal`) or up the chart: a vertical
+/// axis counts its label capacity by the labels' height (`_getLabelSize`).
+pub(crate) fn build_oriented(
+    axis: &AxisSpec,
+    labels: &[i64],
+    data: &[i64],
+    width: f64,
+    m: &TextMeasurer,
+    font: f32,
+    horizontal: bool,
+) -> TimeAxis {
     let sorted = |values: &[i64]| {
         let mut values = values.to_vec();
         values.sort_unstable();
@@ -50,7 +64,7 @@ pub(crate) fn build(
     let default_time = crate::ir::TimeOptions::default();
     let time = axis.time.as_ref().unwrap_or(&default_time);
     let min_unit = time.min_unit.unwrap_or(TimeUnit::Millisecond);
-    let capacity = || label_capacity(axis, min, width, m, font);
+    let capacity = || label_capacity(axis, min, width, m, font, horizontal);
     let series = axis.scale_kind == ScaleKind::Timeseries;
 
     // buildTicks: the candidate timestamps.
@@ -231,21 +245,35 @@ fn generate(min: i64, max: i64, unit: TimeUnit, step: i64, snap: Option<&[i64]>)
 
 /// `_getLabelCapacity(min)`: how many example labels (the `millisecond` format, or the
 /// configured unit's), turned to `maxRotation`, fit along the axis, less one.
-fn label_capacity(axis: &AxisSpec, example: i64, width: f64, m: &TextMeasurer, font: f32) -> f64 {
+fn label_capacity(
+    axis: &AxisSpec,
+    example: i64,
+    width: f64,
+    m: &TextMeasurer,
+    font: f32,
+    horizontal: bool,
+) -> f64 {
     let unit = axis
         .time
         .as_ref()
         .and_then(|time| time.unit)
         .unwrap_or(TimeUnit::Millisecond);
     let text = label(axis, example, unit);
-    let rotation = axis
-        .ticks
-        .label_layout
-        .unwrap_or_default()
-        .max_rotation
-        .to_radians();
+    // `_getLabelSize`: a horizontal axis measures at `maxRotation`, a vertical one at
+    // `minRotation` and by the labels' height.
+    let layout = axis.ticks.label_layout.unwrap_or_default();
+    let rotation = if horizontal {
+        layout.max_rotation
+    } else {
+        layout.min_rotation
+    }
+    .to_radians();
     let label_width = f64::from(m.width(&text, font));
-    let size = label_width * rotation.cos() + f64::from(font) * rotation.sin();
+    let size = if horizontal {
+        label_width * rotation.cos() + f64::from(font) * rotation.sin()
+    } else {
+        label_width * rotation.sin() + f64::from(font) * rotation.cos()
+    };
     let capacity = if size > 0.0 {
         (width / size).floor() - 1.0
     } else {

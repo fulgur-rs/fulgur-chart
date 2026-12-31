@@ -1470,10 +1470,13 @@ pub struct AxisOptions {
     /// When true, category points/bands are centered (band center) instead of edge-to-edge.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub offset: Option<bool>,
+    /// Suggested lower bound: the data may extend past it. Read like `min`: a time scale
+    /// takes epoch milliseconds or a date string, other scales read a string as a number.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub suggested_min: Option<f64>,
+    pub suggested_min: Option<ScaleBound>,
+    /// Suggested upper bound, read like `max`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub suggested_max: Option<f64>,
+    pub suggested_max: Option<ScaleBound>,
 }
 
 #[cfg(test)]

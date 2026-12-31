@@ -6763,8 +6763,20 @@ fn parse_chart(
             && !is_boxplot
             && (!vertical_mixed || extra_axis_bar_defaults(0, y_opts.is_some())),
     );
-    let suggested_min_y = y_opts.and_then(|a| a.suggested_min);
-    let suggested_max_y = y_opts.and_then(|a| a.suggested_max);
+    // Chart.js parses `suggestedMin` / `suggestedMax` like `min` / `max`: a time scale
+    // takes a date string.
+    let suggested_min_y = scale_bound(
+        y_opts.and_then(|a| a.suggested_min.as_ref()),
+        y_time.as_ref(),
+        &format!("options.scales.{y_scale_id}.suggestedMin"),
+        strict,
+    )?;
+    let suggested_max_y = scale_bound(
+        y_opts.and_then(|a| a.suggested_max.as_ref()),
+        y_time.as_ref(),
+        &format!("options.scales.{y_scale_id}.suggestedMax"),
+        strict,
+    )?;
     // Chart.js `mergeScaleConfig` gives an extra value scale the `bar` defaults
     // (`beginAtZero`) from a `bar` base type when the scale is configured, or from a bar
     // dataset drawn against it. Scales used only by line, scatter or bubble datasets do
@@ -6808,8 +6820,12 @@ fn parse_chart(
                     max: opts
                         .and_then(|a| a.max.as_ref())
                         .and_then(ScaleBound::number),
-                    suggested_min: opts.and_then(|a| a.suggested_min),
-                    suggested_max: opts.and_then(|a| a.suggested_max),
+                    suggested_min: opts
+                        .and_then(|a| a.suggested_min.as_ref())
+                        .and_then(ScaleBound::number),
+                    suggested_max: opts
+                        .and_then(|a| a.suggested_max.as_ref())
+                        .and_then(ScaleBound::number),
                     begin_at_zero: opts
                         .and_then(|a| a.begin_at_zero)
                         .unwrap_or_else(|| extra_axis_bar_defaults(index, opts.is_some())),
@@ -6859,8 +6875,12 @@ fn parse_chart(
                     max: opts
                         .and_then(|a| a.max.as_ref())
                         .and_then(ScaleBound::number),
-                    suggested_min: opts.and_then(|a| a.suggested_min),
-                    suggested_max: opts.and_then(|a| a.suggested_max),
+                    suggested_min: opts
+                        .and_then(|a| a.suggested_min.as_ref())
+                        .and_then(ScaleBound::number),
+                    suggested_max: opts
+                        .and_then(|a| a.suggested_max.as_ref())
+                        .and_then(ScaleBound::number),
                     // Chart.js `mergeScaleConfig` gives every value scale of a bar chart
                     // the bar defaults.
                     begin_at_zero: opts.and_then(|a| a.begin_at_zero).unwrap_or(true),
@@ -6886,8 +6906,18 @@ fn parse_chart(
     } else {
         None
     };
-    let suggested_min_x = x_opts.and_then(|a| a.suggested_min);
-    let suggested_max_x = x_opts.and_then(|a| a.suggested_max);
+    let suggested_min_x = scale_bound(
+        x_opts.and_then(|a| a.suggested_min.as_ref()),
+        x_time.as_ref(),
+        &format!("options.scales.{}.suggestedMin", index_scales.primary),
+        strict,
+    )?;
+    let suggested_max_x = scale_bound(
+        x_opts.and_then(|a| a.suggested_max.as_ref()),
+        x_time.as_ref(),
+        &format!("options.scales.{}.suggestedMax", index_scales.primary),
+        strict,
+    )?;
     // category スケールの offset。縦棒の index 軸は Chart.js 既定が true、line は false。
     // temporal 軸と横棒の x 軸は index 軸ではないため、既定 false を保つ。
     // A vertical mixed chart's index scale is offset by its bar datasets, or by a `bar` base
