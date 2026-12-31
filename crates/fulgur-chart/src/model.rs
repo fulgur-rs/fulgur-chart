@@ -502,13 +502,12 @@ fn chart_type_name(kind: &ChartKind) -> &'static str {
 
 /// 軸抜き(meta/series/counts のみ)のコアモデル。Task 3 で軸を載せる。
 pub fn build_model_core(spec: &ChartSpec) -> ChartModel {
-    // pie/doughnut のスライス境界は renderer が白(pie::SLICE_STROKE)で固定描画し、
-    // 解析済み borderColor を使わない。モデルも実描画に合わせて白を主張する
-    // (spec が borderColor を指定しても fulgur はそれを無視して白を描く点を、
-    // chart.js との diff で正しく顕在化させるため)。
+    // Vega-Lite arcs and outlabeled pies outline their slices in white
+    // (pie::SLICE_STROKE) whatever the spec says; Chart.js arcs draw their `borderColor`,
+    // which the series stroke holds.
     let is_pie = matches!(
         spec.kind,
-        ChartKind::Pie { .. } | ChartKind::PolarArea | ChartKind::OutlabeledPie { .. }
+        ChartKind::Pie { vega: Some(_), .. } | ChartKind::OutlabeledPie { .. }
     );
     let mut series: Vec<SeriesModel> = spec
         .series
@@ -1772,16 +1771,13 @@ mod tests {
     }
 
     #[test]
-    fn pie_stroke_claims_rendered_white() {
-        // renderer は borderColor を無視し白でスライス境界を描くので、モデルも白を主張する。
+    fn pie_stroke_claims_the_rendered_border_color() {
+        // Chart.js arcs draw their `borderColor`, and so does the renderer.
         let json = r##"{"type":"pie","data":{"labels":["a","b"],
           "datasets":[{"data":[1,2],"borderColor":"#ff0000"}]}}"##;
         let spec = chartjs::parse(json, false).unwrap();
         let model = build_model_core(&spec);
-        assert_eq!(
-            model.series[0].stroke,
-            vec!["rgba(255,255,255,1)".to_string()]
-        );
+        assert_eq!(model.series[0].stroke, vec!["rgba(255,0,0,1)".to_string()]);
     }
 
     #[test]

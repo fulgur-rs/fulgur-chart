@@ -209,6 +209,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
 
     // 4. データセットごとの同心円リング。dataset[0] が最外周。
     let mut label_targets: Vec<datalabels::LabelTarget> = Vec::new();
+    let first_slice = items.len();
     {
         for (dataset_index, dataset) in spec.series.iter().enumerate() {
             let Some(ring) = rings.get(dataset_index) else {
@@ -262,6 +263,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
                 let sweep = (value / total) * circumference_rad.abs();
                 let a1 = normalized_angle(a0 + normalized_angle(sweep));
                 let fill = dataset.fill_at(i);
+                let border = (dataset.stroke_at(i), dataset.arc_border_width_at(i));
                 let offset = geometry_options
                     .map(|options| options.offset_at(i))
                     .filter(|offset| offset.is_finite())
@@ -291,15 +293,14 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
                 // each data slice, splitting full circles into two semicircles. Keep a0 advancing
                 // by the full sweep below so later slices retain their angular positions.
                 if sweep >= TAU {
-                    let midpoint = a0 + PI;
-                    items.push(make_slice(&geom, a0, midpoint, fill));
-                    items.push(make_slice(&geom, midpoint, a0 + TAU, fill));
+                    push_full_circle(&mut items, &geom, a0, fill, border);
                 } else if sweep > 0.0
                     && let Some(slice) = make_configured_slice(
                         &geom,
                         a0,
                         a0 + sweep,
                         fill,
+                        border,
                         arc_spacing,
                         border_radius,
                     )
@@ -327,6 +328,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             }
         }
     }
+    bevel_arc_borders(&mut items, first_slice);
 
     // chartjs-plugin-datalabels draws after every dataset (`afterDatasetsDraw`).
     items.extend(datalabels::draw(
@@ -486,14 +488,77 @@ pub(crate) struct Geom {
     pub(crate) r_inner: f64,
 }
 
-/// 1 スライス分の Path プリミティブを生成する。
-pub(crate) fn make_slice(g: &Geom, a0: f64, a1: f64, fill: Color) -> Prim {
-    Prim::Path {
-        d: slice_path(g, a0, a1),
-        fill: Some(fill),
-        stroke: Some(SLICE_STROKE),
-        stroke_width: 1.0,
+/// The white 1 px outline of the slices that take no Chart.js arc border.
+pub(crate) const PLAIN_SLICE_BORDER: (Color, f64) = (SLICE_STROKE, 1.0);
+
+/// 1 スライス分の Path プリミティブを生成する。`border` is the outline's color and width;
+/// a width of 0 draws none.
+pub(crate) fn make_slice(g: &Geom, a0: f64, a1: f64, fill: Color, border: (Color, f64)) -> Prim {
+    slice_prim(slice_path(g, a0, a1), fill, border)
+}
+
+/// A whole turn starting at `a0`, traced like Chart.js `pathArc` and filled and outlined
+/// as one path: round the outside in two half turns (SVG cannot draw an arc whose ends
+/// meet), in to the inner circle (or the center) at `a0`, round the inside back.
+pub(crate) fn push_full_circle(
+    items: &mut Vec<Prim>,
+    g: &Geom,
+    a0: f64,
+    fill: Color,
+    border: (Color, f64),
+) {
+    let midpoint = a0 + PI;
+    let at = |radius: f64, angle: f64| {
+        format!(
+            "{} {}",
+            fmt_num(g.cx + radius * angle.cos()),
+            fmt_num(g.cy + radius * angle.sin())
+        )
+    };
+    let (r, ri) = (fmt_num(g.r_outer), fmt_num(g.r_inner));
+    let mut d = format!(
+        "M {} A {r} {r} 0 0 1 {} A {r} {r} 0 0 1 {}",
+        at(g.r_outer, a0),
+        at(g.r_outer, midpoint),
+        at(g.r_outer, a0)
+    );
+    if g.r_inner > 0.0 {
+        write!(
+            d,
+            " L {} A {ri} {ri} 0 0 0 {} A {ri} {ri} 0 0 0 {} Z",
+            at(g.r_inner, a0),
+            at(g.r_inner, midpoint),
+            at(g.r_inner, a0)
+        )
+        .unwrap();
+    } else {
+        write!(d, " L {} {} Z", fmt_num(g.cx), fmt_num(g.cy)).unwrap();
     }
+    items.push(slice_prim(d, fill, border));
+}
+
+fn slice_prim(d: String, fill: Color, (color, width): (Color, f64)) -> Prim {
+    let stroked = width.is_finite() && width > 0.0;
+    Prim::Path {
+        d,
+        fill: Some(fill),
+        stroke: stroked.then_some(color),
+        stroke_width: if stroked { width } else { 0.0 },
+    }
+}
+
+/// Wraps the slices pushed since `start` in Chart.js's arc line join: `borderJoinStyle`
+/// is unset, so `drawBorder` bevels the corners of a center-aligned border.
+pub(crate) fn bevel_arc_borders(items: &mut Vec<Prim>, start: usize) {
+    if items.len() <= start {
+        return;
+    }
+    let children = items.drain(start..).collect();
+    items.push(Prim::StrokeStyle {
+        cap: crate::scene::LineCap::Butt,
+        join: crate::scene::LineJoin::Bevel,
+        children,
+    });
 }
 
 fn make_configured_slice(
@@ -501,6 +566,7 @@ fn make_configured_slice(
     a0: f64,
     a1: f64,
     fill: Color,
+    border: (Color, f64),
     spacing: f64,
     border_radius: ArcBorderRadius,
 ) -> Option<Prim> {
@@ -509,7 +575,7 @@ fn make_configured_slice(
         return None;
     }
     if spacing == 0.0 && border_radius_is_zero(border_radius) {
-        return Some(make_slice(g, a0, a1, fill));
+        return Some(make_slice(g, a0, a1, fill, border));
     }
 
     let average_radius = (g.r_outer + g.r_inner) / 2.0;
@@ -528,12 +594,11 @@ fn make_configured_slice(
         return None;
     }
 
-    Some(Prim::Path {
-        d: rounded_sector_path(g, start, end, border_radius),
-        fill: Some(fill),
-        stroke: Some(SLICE_STROKE),
-        stroke_width: 1.0,
-    })
+    Some(slice_prim(
+        rounded_sector_path(g, start, end, border_radius),
+        fill,
+        border,
+    ))
 }
 
 fn border_radius_is_zero(radius: ArcBorderRadius) -> bool {
@@ -897,13 +962,12 @@ fn chartjs_rings(
     width: f64,
     height: f64,
 ) -> Vec<ChartJsRing> {
-    // `getMaxBorderWidth()` reads the first visible dataset (arc default `borderWidth` 2).
-    let border_width = finite_non_negative(
-        dataset_options
-            .first()
-            .and_then(|options| options.border_width)
-            .unwrap_or(2.0),
-    );
+    // `getMaxBorderWidth()` reads every arc of the first visible dataset.
+    let border_width = spec.series.first().map_or(0.0, |dataset| {
+        (0..dataset.values.len())
+            .map(|i| dataset.arc_border_width_at(i))
+            .fold(0.0, f64::max)
+    });
     let count = spec.series.len().max(1) as f64;
     // `_getRotation()` is `rotation - 90°`; `_getRotationExtents()` starts its min at TAU
     // and its max at -TAU, so a start past one turn or an end before minus one turn is cut
@@ -1087,6 +1151,17 @@ fn legend_swatch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The scene's primitives, with the arcs' line-join wrapper opened.
+    fn flat_items(items: &[Prim]) -> Vec<&Prim> {
+        items
+            .iter()
+            .flat_map(|item| match item {
+                Prim::StrokeStyle { children, .. } => children.iter().collect(),
+                other => vec![other],
+            })
+            .collect()
+    }
     use crate::font::TEST_FONT as DEFAULT_FONT;
     use crate::frontend::chartjs;
 
@@ -1192,9 +1267,8 @@ mod tests {
         )
         .unwrap();
         let scene = build(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap());
-        let paths: Vec<_> = scene
-            .items
-            .iter()
+        let paths: Vec<_> = flat_items(&scene.items)
+            .into_iter()
             .filter_map(|item| match item {
                 // Unfilled paths are the outlines of the legend boxes.
                 Prim::Path { d, fill, .. } if fill.is_some() => Some(d.as_str()),
@@ -1267,28 +1341,40 @@ mod tests {
         )
         .unwrap();
         let scene = build(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap());
-        let paths: Vec<_> = scene
-            .items
-            .iter()
+        let paths: Vec<_> = flat_items(&scene.items)
+            .into_iter()
             .filter_map(|item| match item {
-                Prim::Path { d, .. } => Some(d.as_str()),
+                Prim::Path {
+                    d,
+                    fill: Some(_),
+                    stroke,
+                    stroke_width,
+                } if d.contains(" A ") => Some((d.as_str(), *stroke, *stroke_width)),
                 _ => None,
             })
             .collect();
-        assert_eq!(paths.len(), 2);
-
-        for path in paths {
-            let tokens: Vec<_> = path.split_whitespace().collect();
-            let start_x: f64 = tokens[4].parse().unwrap();
-            let start_y: f64 = tokens[5].parse().unwrap();
-            let radius: f64 = tokens[7].parse().unwrap();
-            let end_x: f64 = tokens[12].parse().unwrap();
-            let end_y: f64 = tokens[13].parse().unwrap();
-            let arc_chord = ((end_x - start_x).powi(2) + (end_y - start_y).powi(2)).sqrt();
-
-            // A full circle is split into two valid semicircles with opposite endpoints.
-            assert!((arc_chord - 2.0 * radius).abs() < 0.01);
-        }
+        // One path fills and outlines the whole turn: round the circle in two half turns
+        // and in to the center, like Chart.js `pathArc`.
+        assert_eq!(paths.len(), 1);
+        let (path, stroke, width) = paths[0];
+        assert!(stroke.is_some());
+        assert_eq!(width, 2.0);
+        assert!(path.ends_with(" Z"));
+        let tokens: Vec<_> = path.split_whitespace().collect();
+        assert_eq!(tokens[3], "A");
+        assert_eq!(tokens[11], "A");
+        let start = (
+            tokens[1].parse::<f64>().unwrap(),
+            tokens[2].parse::<f64>().unwrap(),
+        );
+        let middle = (
+            tokens[9].parse::<f64>().unwrap(),
+            tokens[10].parse::<f64>().unwrap(),
+        );
+        let radius: f64 = tokens[4].parse().unwrap();
+        let chord = ((middle.0 - start.0).powi(2) + (middle.1 - start.1).powi(2)).sqrt();
+        // Each half turn is a valid semicircle with opposite endpoints.
+        assert!((chord - 2.0 * radius).abs() < 0.01);
     }
 
     #[test]
@@ -1299,9 +1385,8 @@ mod tests {
         )
         .unwrap();
         let scene = build(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap());
-        let paths: Vec<_> = scene
-            .items
-            .iter()
+        let paths: Vec<_> = flat_items(&scene.items)
+            .into_iter()
             .filter_map(|item| match item {
                 Prim::Path { d, .. } => Some(d),
                 _ => None,
@@ -1328,9 +1413,8 @@ mod tests {
 
         let scene = build(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap());
         assert!(
-            scene
-                .items
-                .iter()
+            flat_items(&scene.items)
+                .into_iter()
                 .any(|item| matches!(item, Prim::Path { .. }))
         );
     }
@@ -1355,6 +1439,7 @@ mod tests {
                 0.0,
                 f64::INFINITY,
                 fill,
+                PLAIN_SLICE_BORDER,
                 1.0,
                 ArcBorderRadius::Uniform(2.0),
             )
@@ -1377,8 +1462,16 @@ mod tests {
             r_inner: 0.0,
         };
         assert!(
-            make_configured_slice(&geom, 0.0, 4.0, fill, 100.0, ArcBorderRadius::Uniform(0.0),)
-                .is_none()
+            make_configured_slice(
+                &geom,
+                0.0,
+                4.0,
+                fill,
+                PLAIN_SLICE_BORDER,
+                100.0,
+                ArcBorderRadius::Uniform(0.0),
+            )
+            .is_none()
         );
     }
 
@@ -1402,6 +1495,7 @@ mod tests {
                 1.0e16,
                 1.0e16 + 4.0,
                 fill,
+                PLAIN_SLICE_BORDER,
                 75.0,
                 ArcBorderRadius::Uniform(0.0),
             )

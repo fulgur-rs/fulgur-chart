@@ -837,9 +837,6 @@ pub struct VegaRadiusRange {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PieGeometryOptions {
     pub spacing: f64,
-    /// Chart.js `borderWidth` of the dataset's arcs (default 2), which the doughnut layout
-    /// keeps room for around the circle.
-    pub border_width: Option<f64>,
     /// Scalar values are stored as a one-item vector; empty means the default zero offset.
     pub offsets: Vec<f64>,
     /// Scalar values are stored as a one-item vector; empty means square corners.
@@ -947,6 +944,9 @@ pub struct Series {
     /// datum drawn there, from its neighbours in data order. `None` (or a `None` entry):
     /// halfway to the neighbouring categories, as for data on every category.
     pub flex_spans: Option<Box<Vec<Option<FlexSpan>>>>,
+    /// Chart.js arc `borderWidth` per data index, when the dataset gives an array; a
+    /// scalar width stays in `stroke_width`. Read it through [`Series::arc_border_width_at`].
+    pub arc_border_widths: Option<Box<Vec<f64>>>,
     /// chartjs-plugin-datalabels options resolved for this dataset; `None` draws no labels.
     /// Boxed so the rarely used options do not enlarge every series.
     pub data_label: Option<Box<DataLabelStyle>>,
@@ -1190,6 +1190,20 @@ impl Series {
     pub fn fill_at(&self, i: usize) -> Color {
         color_at(&self.fill, i)
     }
+    /// The Chart.js arc `borderWidth` of data `index` (an array cycles, as indexable
+    /// options do), 0 when it is not a positive finite width.
+    pub fn arc_border_width_at(&self, index: usize) -> f64 {
+        let width = match self.arc_border_widths.as_deref() {
+            Some(widths) if !widths.is_empty() => widths[index % widths.len()],
+            _ => self.stroke_width,
+        };
+        if width.is_finite() && width > 0.0 {
+            width
+        } else {
+            0.0
+        }
+    }
+
     pub fn stroke_at(&self, i: usize) -> Color {
         color_at(&self.stroke, i)
     }
@@ -4649,6 +4663,7 @@ mod tests {
             color_index_offset: 0,
             past_label_values: Vec::new(),
             flex_spans: None,
+            arc_border_widths: None,
             data_label: None,
             bar_starts: None,
             financial: None,
@@ -4688,6 +4703,7 @@ mod tests {
             color_index_offset: 0,
             past_label_values: Vec::new(),
             flex_spans: None,
+            arc_border_widths: None,
             data_label: None,
             bar_starts: None,
             financial: None,
@@ -4742,6 +4758,7 @@ mod tests {
             color_index_offset: 0,
             past_label_values: Vec::new(),
             flex_spans: None,
+            arc_border_widths: None,
             data_label: None,
             bar_starts: None,
             financial: None,
