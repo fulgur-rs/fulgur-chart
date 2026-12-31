@@ -765,6 +765,11 @@ impl LegendContext {
         }
     }
 
+    /// Whether the symbols have the shape of the points.
+    fn shows_shape(&self) -> bool {
+        self.shape_field || !self.defaults.hides_shape
+    }
+
     pub(super) fn hides_color(&self) -> bool {
         self.color_hidden
     }
@@ -929,7 +934,7 @@ pub(super) fn apply_legends(
             let index = index.and_then(place);
             let shape = index
                 .and_then(|index| plotted_shape(spec, index))
-                .filter(|_| context.mark == "point" && !context.defaults.hides_shape)
+                .filter(|_| context.mark == "point" && context.shows_shape())
                 .unwrap_or(context.shape);
             let style = context.style(shape, LegendKind::Color, &encoding);
             let mut symbol = style.symbol(color, &symbols);
@@ -939,7 +944,7 @@ pub(super) fn apply_legends(
                 symbol.shape = VegaLegendShape::Stroke;
                 // Only `symbolFillColor` fills the symbols of lines.
                 symbol.fill = symbol.fill.filter(|_| context.paint == SymbolPaint::Line);
-                symbol.stroke_width = stroke.width;
+                symbol.stroke_width = context.defaults.stroke_width.unwrap_or(stroke.width);
                 symbol.dash.clone_from(&stroke.dash);
             }
             symbols.apply(&mut symbol);
@@ -1086,7 +1091,7 @@ pub(in crate::frontend) fn take_composed_legends(
     let mark_color = mark_color(spec, context);
     if context.color_field {
         let shape = plotted_shape(spec, 0)
-            .filter(|_| context.mark == "point" && !context.defaults.hides_shape)
+            .filter(|_| context.mark == "point" && context.shows_shape())
             .unwrap_or(context.shape);
         let values = if spec.legend == LegendPos::None && !explicit.hidden() {
             Default::default()

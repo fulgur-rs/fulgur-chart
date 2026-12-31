@@ -643,7 +643,7 @@ now.
 the style named as its type. The mark's own properties win, then styles (the last one first), then the type,
 then `config.mark`. As in Vega-Lite, some of `config.mark` never counts, because the marks have defaults of
 their own: `color` on texts and rules, `size` on all marks, `strokeWidth` and `shape` on points, circles and
-squares, and `font` and `fontSize` on texts. Offsets only count on the mark. The symbols of a legend take
+squares, and `font` on texts. Offsets only count on the mark. The symbols of a legend take
 `strokeWidth`, `strokeDash`, `strokeOpacity` and `fillOpacity` from `config`, but `opacity` from the mark.
 A default that a mark cannot draw is ignored, which strict mode rejects, and so are the defaults of `bar`,
 `rule`, ... for the parts of box plots, error bars and error bands and for the points and lines over lines

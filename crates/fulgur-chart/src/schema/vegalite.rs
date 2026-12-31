@@ -7959,6 +7959,20 @@ pub struct VlMarkDefaults {
         skip_serializing_if = "Option::is_none"
     )]
     pub aria_role_description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aspect: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dir: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub smooth: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub theta: Option<serde_json::Value>,
+    #[serde(rename = "startAngle", skip_serializing_if = "Option::is_none")]
+    pub start_angle: Option<serde_json::Value>,
+    #[serde(rename = "endAngle", skip_serializing_if = "Option::is_none")]
+    pub end_angle: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<serde_json::Value>,
 }
 
 /// The names of `config.style` a mark takes; the last one wins.

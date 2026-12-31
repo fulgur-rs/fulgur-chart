@@ -371,19 +371,17 @@ impl Defaults {
                 _ => {}
             }
         }
-        if let Some(Value::Object(styles)) = config.get_mut("style") {
-            let names: Vec<String> = styles
-                .iter()
-                .filter(|(name, style)| style.is_object() && !is_guide_style(name))
-                .map(|(name, _)| name.clone())
-                .collect();
-            for name in names {
-                if let Some(style) = styles.shift_remove(&name) {
-                    defaults.styles.insert(name, style);
-                }
-            }
-            if styles.is_empty() {
+        if let Some(styles @ Value::Object(_)) = config.get_mut("style")
+            && let Value::Object(styles) = styles.take()
+        {
+            let (guides, styles): (Map<_, _>, Map<_, _>) = styles
+                .into_iter()
+                .partition(|(name, style)| is_guide_style(name) || !style.is_object());
+            defaults.styles = styles;
+            if guides.is_empty() {
                 config.shift_remove("style");
+            } else {
+                config["style"] = Value::Object(guides);
             }
         }
         // Strict mode rejects a `config` that nothing else reads, even an empty one.
@@ -533,9 +531,7 @@ impl Defaults {
         let mut legend = Map::new();
         let default = |key: &str| levels.iter().flatten().find_map(|level| level.get(key));
         let is_set = |key: &str| mark.contains_key(key);
-        if !is_set("opacity")
-            && !is_set("fillOpacity")
-            && (default("opacity").is_some() || default("fillOpacity").is_some())
+        if !is_set("opacity") && (default("opacity").is_some() || default("fillOpacity").is_some())
         {
             legend.insert("opacity".into(), true.into());
         }
@@ -622,14 +618,38 @@ impl Defaults {
         };
         let parts: Vec<&str> = match name {
             "boxplot" => vec!["bar", "tick", "rule", "point"],
-            "errorbar" => vec!["rule", "tick"],
-            "errorband" => vec!["area", "rect", "line", "rule"],
+            "errorbar" if is_on("ticks") => vec!["rule", "tick"],
+            "errorbar" => vec!["rule"],
+            "errorband" if is_on("borders") => vec!["area", "rect", "line", "rule"],
+            "errorband" => vec!["area", "rect"],
             "line" | "area" => ["line", "point"]
                 .into_iter()
                 .filter(|key| is_on(key))
                 .collect(),
             _ => Vec::new(),
         };
+        // The points and lines over a line or an area have the color of all marks as well.
+        if matches!(name, "line" | "area")
+            && !parts.is_empty()
+            && let Some(Value::Object(all)) = self.types.get("mark")
+            && let Some(key) = all.keys().find(|key| {
+                matches!(
+                    key.as_str(),
+                    "color"
+                        | "fill"
+                        | "stroke"
+                        | "strokeWidth"
+                        | "strokeOpacity"
+                        | "strokeDash"
+                        | "opacity"
+                        | "fillOpacity"
+                )
+            })
+        {
+            return Err(format!(
+                "config.mark.{key} is not supported for the parts of {name} marks yet"
+            ));
+        }
         for part in parts {
             for (place, defaults) in [("", &self.types), ("style.", &self.styles)] {
                 if let Some(Value::Object(defaults)) = defaults.get(part)
@@ -752,21 +772,36 @@ fn size_of_value(value: &Value) -> usize {
 fn has_own_default(mark: &str, key: &str) -> bool {
     match mark {
         "point" | "circle" | "square" => matches!(key, "size" | "strokeWidth" | "shape"),
-        "text" => matches!(key, "font" | "fontSize" | "size"),
+        "text" => matches!(key, "font" | "size"),
         // Vega-Lite reads the size of all marks for symbols only.
         _ => matches!(key, "size" | "thickness" | "binSpacing"),
     }
 }
 
+/// Properties of `config.mark` that no mark here takes, and that change few or none.
+const VEGA_KEYS: [&str; 7] = [
+    "aspect",
+    "dir",
+    "endAngle",
+    "smooth",
+    "startAngle",
+    "theta",
+    "url",
+];
+
 /// Whether a property of `config.mark` can change what a mark of this type looks like.
 fn concerns(mark: &str, key: &str) -> bool {
     match key {
         "interpolate" | "tension" => matches!(mark, "line" | "area" | "errorband"),
-        "text" | "font" | "fontSize" | "fontWeight" | "fontStyle" | "dx" | "dy" | "lineBreak"
+        "font" | "fontSize" | "fontWeight" | "fontStyle" | "dx" | "dy" | "lineBreak"
         | "lineHeight" | "limit" | "ellipsis" => mark == "text",
         "angle" => matches!(mark, "point" | "circle" | "square" | "text"),
         "innerRadius" | "outerRadius" | "radius" | "padAngle" => mark == "arc",
+        "align" => matches!(mark, "bar" | "rect" | "tick" | "image" | "text"),
+        "baseline" => mark == "text",
+        "text" | "aspect" | "dir" | "smooth" | "theta" | "startAngle" | "endAngle" | "url" => false,
         "shape" | "point" | "line" | "width" | "height" | "orient" => false,
+        "cornerRadiusEnd" => mark == "bar",
         key if key.starts_with("cornerRadius") => {
             matches!(mark, "bar" | "rect" | "arc" | "tick" | "boxplot")
         }
@@ -781,6 +816,7 @@ fn concerns(mark: &str, key: &str) -> bool {
 
 fn check(name: &str, properties: &Map<String, Value>) -> Result<(), String> {
     let is_known = |key: &str| match name {
+        "mark" if VEGA_KEYS.contains(&key) => true,
         "mark" => TYPES
             .into_iter()
             .filter_map(traits)

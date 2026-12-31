@@ -7472,7 +7472,14 @@
             "string",
             "null"
           ]
-        }
+        },
+        "aspect": true,
+        "dir": true,
+        "smooth": true,
+        "theta": true,
+        "startAngle": true,
+        "endAngle": true,
+        "url": true
       },
       "additionalProperties": false
     },

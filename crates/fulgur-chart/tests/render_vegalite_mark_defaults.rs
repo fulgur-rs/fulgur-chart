@@ -141,6 +141,10 @@ fn strict_mode_rejects_defaults_that_a_drawn_mark_ignores() {
             json!({"type": "line", "point": true}),
             json!({"point": {"color": "red"}}),
         ),
+        part(
+            json!({"type": "area", "line": true}),
+            json!({"mark": {"color": "red"}}),
+        ),
     ] {
         let spec = unit(mark, config);
         let error = vegalite::parse(&spec.to_string(), true).expect_err(&spec.to_string());
@@ -155,7 +159,7 @@ fn strict_mode_rejects_defaults_that_a_drawn_mark_ignores() {
         ),
         part(
             json!("line"),
-            json!({"mark": {"filled": false, "point": true, "dx": 3}}),
+            json!({"mark": {"filled": false, "point": true, "align": "left", "baseline": "top", "smooth": true}}),
         ),
         part(
             json!("bar"),
@@ -165,6 +169,33 @@ fn strict_mode_rejects_defaults_that_a_drawn_mark_ignores() {
         let plain = unit(mark.clone(), Value::Null);
         assert_eq!(svg(&unit(mark, config)), svg(&plain));
     }
+}
+
+#[test]
+fn a_shape_legend_keeps_its_shapes() {
+    let spec = |config: Value| {
+        json!({
+            "data": rows(),
+            "mark": "point",
+            "encoding": {
+                "x": {"field": "b", "type": "quantitative"},
+                "shape": {"field": "a", "type": "nominal"}
+            },
+            "config": config
+        })
+    };
+    let square = json!({"point": {"shape": "square"}});
+    assert_eq!(svg(&spec(square)), lenient(&spec(json!({}))));
+}
+
+#[test]
+fn texts_take_the_font_size_of_all_marks() {
+    let config = json!({"mark": {"fontSize": 18, "font": "serif", "size": 40}});
+    let mark = json!({"type": "text", "fontSize": 18});
+    assert_eq!(
+        lenient(&unit(json!("text"), config)),
+        lenient(&unit(mark, json!({})))
+    );
 }
 
 #[test]
