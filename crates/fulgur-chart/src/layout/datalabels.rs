@@ -332,8 +332,148 @@ pub(crate) fn frame_path(
     )
 }
 
+/// One label ready to draw: its style, text lines, frame size and centre.
+struct Placed<'a> {
+    style: &'a DataLabelStyle,
+    lines: Vec<&'a str>,
+    text_w: f64,
+    text_h: f64,
+    frame_w: f64,
+    frame_h: f64,
+    c: (f64, f64),
+}
+
+impl Placed<'_> {
+    /// The frame's corners, rotated about the frame's own centre as the plugin's
+    /// `HitBox._points` does (off the label's centre when the paddings differ).
+    fn corners(&self) -> [(f64, f64); 4] {
+        let [pad_top, _, _, pad_left] = self.style.padding;
+        let border = self.style.border_width;
+        let x = -self.text_w / 2.0 - pad_left - border;
+        let y = -self.text_h / 2.0 - pad_top - border;
+        let (w, h) = (self.frame_w, self.frame_h);
+        let mid = (x + w / 2.0, y + h / 2.0);
+        let rotation = self.style.rotation.to_radians().sin_cos();
+        let center = (self.c.0 + mid.0, self.c.1 + mid.1);
+        [(x, y), (x + w, y), (x + w, y + h), (x, y + h)]
+            .map(|(px, py)| place(center, rotation, px - mid.0, py - mid.1))
+    }
+}
+
+/// A label's hit box for the overlap test.
+struct HitBox {
+    corners: [(f64, f64); 4],
+    rotation: f64,
+    /// Axis-aligned bounds of the corners: left, top, right, bottom.
+    bounds: [f64; 4],
+    hidable: bool,
+    visible: bool,
+}
+
+impl HitBox {
+    fn new(label: &Placed) -> Self {
+        let corners = label.corners();
+        let bounds = corners.iter().fold(
+            [f64::MAX, f64::MAX, f64::MIN, f64::MIN],
+            |[l, t, r, b], p| [l.min(p.0), t.min(p.1), r.max(p.0), b.max(p.1)],
+        );
+        Self {
+            corners,
+            rotation: label.style.rotation,
+            bounds,
+            hidable: label.style.display_auto,
+            visible: true,
+        }
+    }
+
+    /// The plugin's separating-axis test between two frames.
+    fn intersects(&self, other: &HitBox) -> bool {
+        let finite = |b: &[f64; 4]| b.iter().all(|v| v.is_finite());
+        // Frames whose bounds are apart never meet: the shortcut skips the full test.
+        if finite(&self.bounds)
+            && finite(&other.bounds)
+            && (self.bounds[2] < other.bounds[0]
+                || other.bounds[2] < self.bounds[0]
+                || self.bounds[3] < other.bounds[1]
+                || other.bounds[3] < self.bounds[1])
+        {
+            return false;
+        }
+        let (r0, r1) = (&self.corners, &other.corners);
+        let axis = |p0: (f64, f64), p1: (f64, f64)| {
+            let (vx, vy) = (p1.0 - p0.0, p1.1 - p0.1);
+            let ln = vx.hypot(vy);
+            (vx / ln, vy / ln, p0)
+        };
+        let mut axes = vec![axis(r0[0], r0[1]), axis(r0[0], r0[3])];
+        if self.rotation != other.rotation {
+            axes.push(axis(r1[0], r1[1]));
+            axes.push(axis(r1[0], r1[3]));
+        }
+        let projected = |points: &[(f64, f64); 4], (vx, vy, origin): (f64, f64, (f64, f64))| {
+            // `Math.min` / `Math.max` keep a NaN, unlike `f64::min` / `f64::max`.
+            let js = |a: f64, b: f64, pick: fn(f64, f64) -> f64| {
+                if a.is_nan() || b.is_nan() {
+                    f64::NAN
+                } else {
+                    pick(a, b)
+                }
+            };
+            points.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| {
+                let dp = vx * (p.0 - origin.0) + vy * (p.1 - origin.1);
+                (js(lo, dp, f64::min), js(hi, dp, f64::max))
+            })
+        };
+        axes.into_iter().all(|axis| {
+            let (min0, max0) = projected(r0, axis);
+            let (min1, max1) = projected(r1, axis);
+            // A degenerate axis (NaN, from a zero-size frame) separates nothing, as in
+            // the plugin.
+            !(max0 < min1 || max1 < min0)
+        })
+    }
+}
+
+/// Most label pairs the overlap test compares; past it the remaining labels stay visible,
+/// so hostile input with very many labels cannot make the quadratic pass hang.
+const MAX_COLLIDE_PAIRS: u64 = 1 << 25;
+
+/// Hides overlapping `display: 'auto'` labels as the plugin's `collide` does: walking from
+/// the last label (drawn on top, highest priority) down, a label hides the visible ones
+/// before it that it overlaps when they are hidable, or else itself when it is.
+/// Returns each label's visibility.
+fn collide(placed: &[Placed]) -> Vec<bool> {
+    let mut boxes: Vec<HitBox> = placed.iter().map(HitBox::new).collect();
+    let mut pairs = 0u64;
+    'outer: for i in (0..boxes.len()).rev() {
+        for j in (0..i).rev() {
+            if !boxes[i].visible {
+                break;
+            }
+            pairs += 1;
+            if pairs > MAX_COLLIDE_PAIRS {
+                break 'outer;
+            }
+            // Two fixed labels change nothing.
+            if !(boxes[i].hidable || boxes[j].hidable) || !boxes[j].visible {
+                continue;
+            }
+            if boxes[i].intersects(&boxes[j]) {
+                if boxes[j].hidable {
+                    boxes[j].visible = false;
+                } else {
+                    boxes[i].visible = false;
+                }
+            }
+        }
+    }
+    boxes.into_iter().map(|hit| hit.visible).collect()
+}
+
 /// Draws the labels of `targets`, in the plugin's order: the last value index first and,
-/// for one index, the last dataset first, so the first labels end up on top.
+/// for one index, the last dataset first, so the first labels end up on top. A value's
+/// named labels are drawn in key order. `display: 'auto'` labels that overlap a label
+/// above them are left out.
 pub(crate) fn draw(
     spec: &ChartSpec,
     targets: &[LabelTarget],
@@ -354,35 +494,72 @@ pub(crate) fn draw(
             .then(dataset(b).cmp(&dataset(a)))
             .then(b.series.cmp(&a.series))
     });
-    let mut items = Vec::new();
+    let mut placed = Vec::new();
     for target in order {
         let Some(series) = spec.series.get(target.series) else {
             continue;
         };
-        let Some(style) = series.data_label.as_deref() else {
+        let Some(main) = series.data_label.as_deref() else {
             continue;
         };
-        let Some(Some(text)) = style.texts.get(target.index) else {
+        let Some(Some(text)) = main.texts.get(target.index) else {
             continue;
         };
-        if style.opacity <= 0.0 {
-            continue;
+        for style in std::iter::once(main).chain(main.extra.iter()) {
+            // An invisible label (opacity 0) takes no part in the overlap test either.
+            if style.opacity <= 0.0 {
+                continue;
+            }
+            let lines: Vec<&str> = text.split('\n').collect();
+            let size = style.font_size;
+            let text_w = lines
+                .iter()
+                .map(|line| f64::from(m.width(line, size as f32)))
+                .fold(0.0, f64::max);
+            let text_h = style.line_height * lines.len() as f64;
+            let [pad_top, pad_right, pad_bottom, pad_left] = style.padding;
+            let border = style.border_width;
+            let frame_w = text_w + pad_left + pad_right + 2.0 * border;
+            let frame_h = text_h + pad_top + pad_bottom + 2.0 * border;
+            let c = center(target.geometry, style, &area, frame_w, frame_h);
+            if !(c.0.is_finite() && c.1.is_finite()) {
+                continue;
+            }
+            placed.push(Placed {
+                style,
+                lines,
+                text_w,
+                text_h,
+                frame_w,
+                frame_h,
+                c,
+            });
         }
-        let lines: Vec<&str> = text.split('\n').collect();
+    }
+    let visible = if placed.iter().any(|label| label.style.display_auto) {
+        collide(&placed)
+    } else {
+        vec![true; placed.len()]
+    };
+    let mut items = Vec::new();
+    for (label, _) in placed
+        .into_iter()
+        .zip(visible)
+        .filter(|(_, visible)| *visible)
+    {
+        let Placed {
+            style,
+            lines,
+            text_w,
+            text_h,
+            frame_w,
+            frame_h,
+            c,
+            ..
+        } = label;
         let size = style.font_size;
-        let text_w = lines
-            .iter()
-            .map(|line| f64::from(m.width(line, size as f32)))
-            .fold(0.0, f64::max);
-        let text_h = style.line_height * lines.len() as f64;
-        let [pad_top, pad_right, pad_bottom, pad_left] = style.padding;
+        let [pad_top, _, _, pad_left] = style.padding;
         let border = style.border_width;
-        let frame_w = text_w + pad_left + pad_right + 2.0 * border;
-        let frame_h = text_h + pad_top + pad_bottom + 2.0 * border;
-        let c = center(target.geometry, style, &area, frame_w, frame_h);
-        if !(c.0.is_finite() && c.1.is_finite()) {
-            continue;
-        }
         let rotation = style.rotation.to_radians().sin_cos();
         let mut label = Vec::with_capacity(lines.len() + 1);
         let fill = style
@@ -1019,5 +1196,180 @@ mod tests {
                 "{chart_type}"
             );
         }
+    }
+
+    /// The texts of the data labels in `items`, in draw order.
+    fn label_texts(items: &[Prim]) -> Vec<String> {
+        items
+            .iter()
+            .flat_map(|item| match item {
+                Prim::StyledText(text) => vec![text.content.clone()],
+                Prim::Group { children, .. } => label_texts(children),
+                _ => Vec::new(),
+            })
+            .collect()
+    }
+
+    fn two_lines(first: &str, second: &str) -> String {
+        format!(
+            r#"{{"type":"line","data":{{"labels":["a","b","c","d","e","f"],"datasets":[
+                {{"data":[10,20,30,40,50,60],"datalabels":{{"display":{first}}}}},
+                {{"data":[11,21,29,70,51,9],"datalabels":{{"display":{second}}}}}]}},
+              "options":{{"scales":{{"x":{{"display":false}},"y":{{"display":false}}}},
+                "plugins":{{"legend":{{"display":false}},"datalabels":{{"font":{{"size":14}}}}}}}}}}"#
+        )
+    }
+
+    #[test]
+    fn auto_labels_hide_where_a_label_drawn_above_them_overlaps() {
+        // Checked against chartjs-plugin-datalabels 2.2.0: the first dataset's labels are
+        // drawn above the second's, so the second's overlapping labels give way.
+        let both = scene(&parse(&two_lines(r#""auto""#, r#""auto""#)));
+        let texts = label_texts(&both.items);
+        for shown in ["10", "20", "30", "40", "50", "60", "70", "9"] {
+            assert!(texts.iter().any(|t| t == shown), "{shown} shown: {texts:?}");
+        }
+        for hidden in ["11", "21", "29", "51"] {
+            assert!(!texts.iter().any(|t| t == hidden), "{hidden} hidden");
+        }
+    }
+
+    #[test]
+    fn an_auto_label_gives_way_to_a_fixed_label_drawn_below_it() {
+        let texts = label_texts(&scene(&parse(&two_lines(r#""auto""#, "true"))).items);
+        for shown in ["40", "60", "11", "21", "29", "70", "51", "9"] {
+            assert!(texts.iter().any(|t| t == shown), "{shown} shown: {texts:?}");
+        }
+        for hidden in ["10", "20", "30", "50"] {
+            assert!(!texts.iter().any(|t| t == hidden), "{hidden} hidden");
+        }
+        // Without `auto` every label stays, overlapping or not.
+        let fixed = label_texts(&scene(&parse(&two_lines("true", "true"))).items);
+        assert_eq!(fixed.len(), 12);
+    }
+
+    #[test]
+    fn named_labels_each_draw_every_value_in_key_order() {
+        // `Object.keys` order puts the array-index key "1" first; `false` leaves a label
+        // out. Checked against chartjs-plugin-datalabels 2.2.0.
+        let spec = parse(&bar_chart(
+            "[10,20]",
+            r##"{"color":"#000","labels":{"top":{"anchor":"end","align":"end","color":"red"},
+                "off":false,"1":{"anchor":"start","align":"end"},"mid":{}}}"##,
+        ));
+        let style = spec.series[0].data_label.as_deref().unwrap();
+        assert_eq!(style.extra.len(), 2);
+        assert_eq!(style.anchor, crate::ir::DataLabelAnchor::Start);
+        assert_eq!(style.extra[0].anchor, crate::ir::DataLabelAnchor::End);
+        assert_eq!(style.extra[0].color.unwrap().r, 255);
+        assert_eq!(style.extra[1].anchor, crate::ir::DataLabelAnchor::Center);
+        let scene = scene(&spec);
+        let ys: Vec<f64> = scene
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Prim::StyledText(text) if text.content == "20" => Some(text.y),
+                _ => None,
+            })
+            .collect();
+        let (_, top, _, h) = bars(&scene)[1];
+        assert_eq!(ys.len(), 3, "one label per name");
+        // "1" just above the base, "top" above the bar, "mid" in its middle, drawn in that
+        // order.
+        assert!(
+            (ys[0] - (top + h - 4.0 - FRAME_H / 2.0)).abs() < 1.0,
+            "{ys:?}"
+        );
+        assert!((ys[1] - (top - 4.0 - FRAME_H / 2.0)).abs() < 1.0, "{ys:?}");
+        assert!((ys[2] - (top + h / 2.0)).abs() < 1.0, "{ys:?}");
+    }
+
+    #[test]
+    fn named_labels_merge_chart_and_dataset_options() {
+        let spec = parse(
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[1],
+                "datalabels":{"labels":{"a":{"offset":7},"b":false}}}]},
+              "options":{"plugins":{"datalabels":{"offset":2,
+                "labels":{"a":{"clamp":true},"b":{},"c":{"display":false}}}}}}"#,
+        );
+        let style = spec.series[0].data_label.as_deref().unwrap();
+        assert!(style.extra.is_empty(), "b is switched off, c hidden");
+        assert!(style.clamp && style.offset == 7.0);
+        // Every named label hidden: no labels at all.
+        let none = parse(&bar_chart(
+            "[1]",
+            r#"{"labels":{"a":{"display":false},"b":null}}"#,
+        ));
+        assert!(none.series[0].data_label.is_none());
+        // An empty `labels` keeps the one default label.
+        let empty = parse(&bar_chart("[1]", r#"{"labels":{}}"#));
+        assert!(empty.series[0].data_label.is_some());
+    }
+
+    #[test]
+    fn strict_mode_checks_display_auto_and_named_labels() {
+        for ok in [
+            r#"{"display":"auto"}"#,
+            r#"{"labels":{"a":{"display":"auto","anchor":"end"},"b":false,"c":null}}"#,
+            r#"{"labels":null}"#,
+        ] {
+            assert!(chartjs::parse(&bar_chart("[1]", ok), true).is_ok(), "{ok}");
+        }
+        for bad in [
+            r#"{"display":"yes"}"#,
+            r#"{"labels":[]}"#,
+            r#"{"labels":{"a":true}}"#,
+            r#"{"labels":{"a":{"anchor":"top"}}}"#,
+            r#"{"labels":{"a":{"labels":{}}}}"#,
+        ] {
+            let json = bar_chart("[1]", bad);
+            assert!(chartjs::parse(&json, true).is_err(), "{bad}");
+            assert!(chartjs::parse(&json, false).is_ok(), "{bad}");
+        }
+    }
+
+    /// A label of a `side` × `side` frame (no padding) rotated by `rotation` at `c`.
+    fn square(style: &crate::ir::DataLabelStyle, c: (f64, f64), side: f64) -> super::Placed<'_> {
+        super::Placed {
+            style,
+            lines: Vec::new(),
+            text_w: side,
+            text_h: side,
+            frame_w: side,
+            frame_h: side,
+            c,
+        }
+    }
+
+    #[test]
+    fn rotated_frames_collide_by_their_shape_not_their_bounds() {
+        let mut style = crate::ir::DataLabelStyle::with_texts(Vec::new());
+        style.padding = [0.0; 4];
+        style.rotation = 45.0;
+        // Diamonds 10px from centre to corner: their bounds overlap at both distances, the
+        // shapes only at the closer one.
+        let side = 10.0 * 2f64.sqrt();
+        let hit = |label: &super::Placed| super::HitBox::new(label);
+        let a = hit(&square(&style, (0.0, 0.0), side));
+        assert!(!a.intersects(&hit(&square(&style, (11.0, 11.0), side))));
+        assert!(a.intersects(&hit(&square(&style, (7.0, 7.0), side))));
+        // One unrotated square against a diamond tests the other's axes too.
+        let mut flat = style.clone();
+        flat.rotation = 0.0;
+        let b = hit(&square(&flat, (16.0, 0.0), 10.0));
+        assert!(!a.intersects(&b) && !b.intersects(&a));
+        let c = hit(&square(&flat, (14.0, 0.0), 10.0));
+        assert!(a.intersects(&c) && c.intersects(&a));
+    }
+
+    #[test]
+    fn guard_counts_named_labels() {
+        let spec = parse(&bar_chart("[1,2]", r#"{"labels":{"a":{},"b":{},"c":{}}}"#));
+        let limits = crate::guard::InputLimits {
+            max_categorical_primitives: 5,
+            ..crate::guard::InputLimits::default()
+        };
+        let err = crate::guard::validate_spec(&spec, &limits).unwrap_err();
+        assert!(err.contains("data label lines 6"), "{err}");
     }
 }
