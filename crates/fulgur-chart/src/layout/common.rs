@@ -6962,6 +6962,74 @@ pub(crate) fn set_absent_categories(series: &mut crate::ir::Series, absent: Vec<
     }
 }
 
+/// Fill what `prim` fills with the gradient of `series`, if it has one.
+pub(crate) fn with_gradient(prim: Prim, series: &crate::ir::Series) -> Prim {
+    let gradient = series.line_style.as_ref();
+    match gradient.and_then(|style| style.gradient.as_ref()) {
+        Some(gradient) => gradient_filled(prim, gradient),
+        None => prim,
+    }
+}
+
+fn gradient_filled(prim: Prim, gradient: &std::sync::Arc<crate::ir::VegaGradient>) -> Prim {
+    let shape = |d: String, opacity: f32| {
+        Prim::GradientShape(Box::new(crate::scene::GradientShape {
+            d,
+            gradient: gradient.clone(),
+            opacity,
+        }))
+    };
+    match prim {
+        Prim::Rect { x, y, w, h, fill } => {
+            let [left, top, right, bottom] = [x, y, x + w, y + h].map(fmt_num);
+            let d =
+                format!("M {left} {top} L {right} {top} L {right} {bottom} L {left} {bottom} Z");
+            shape(d, fill.a)
+        }
+        Prim::Path {
+            d,
+            fill: Some(fill),
+            stroke: None,
+            ..
+        } => shape(d, fill.a),
+        // The outline is a piece of its own over the gradient.
+        Prim::Path {
+            d,
+            fill: Some(fill),
+            stroke,
+            stroke_width,
+        } => Prim::Group {
+            translate_x: 0.0,
+            translate_y: 0.0,
+            clip: None,
+            children: vec![
+                shape(d.clone(), fill.a),
+                Prim::Path {
+                    d,
+                    fill: None,
+                    stroke,
+                    stroke_width,
+                },
+            ],
+        },
+        Prim::Group {
+            translate_x,
+            translate_y,
+            clip,
+            children,
+        } => Prim::Group {
+            translate_x,
+            translate_y,
+            clip,
+            children: children
+                .into_iter()
+                .map(|child| gradient_filled(child, gradient))
+                .collect(),
+        },
+        other => other,
+    }
+}
+
 /// The series' line style, created with the look of a series without one.
 pub(crate) fn line_style(series: &mut crate::ir::Series) -> &mut crate::ir::DatasetLineStyle {
     series.line_style.get_or_insert_with(|| {
@@ -6984,6 +7052,7 @@ pub(crate) fn line_style(series: &mut crate::ir::Series) -> &mut crate::ir::Data
             window_context: None,
             fill: None,
             offset: (0.0, 0.0),
+            gradient: None,
         })
     })
 }

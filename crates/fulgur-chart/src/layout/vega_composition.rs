@@ -447,6 +447,10 @@ fn transform_primitive(
             *x0 = x(*x0);
             *x1 = x(*x1);
         }
+        Prim::GradientShape(shape) => {
+            shape.d =
+                transform_path_data(&shape.d, scale_x, scale_y, offset_x, offset_y, apply_offset)?;
+        }
         Prim::GradientRect(rect) => {
             rect.x = x(rect.x);
             rect.y = y(rect.y);

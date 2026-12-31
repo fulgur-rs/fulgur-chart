@@ -4,8 +4,9 @@
 //! take the categorical palette, ordinal values evenly spaced samples of `blues`, and
 //! numbers a continuous ramp, `yellowgreenblue` on heatmaps and maps and `blues` elsewhere.
 
+use super::classes::ClassRule;
 use super::color_schemes::{CONTINUOUS, DISCRETE};
-use crate::ir::{ChartKind, ChartSpec, Color, VegaColorRamp};
+use crate::ir::{ChartKind, ChartSpec, Color, VegaClasses, VegaColorRamp};
 use crate::palette::VEGALITE_PALETTE;
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
@@ -63,6 +64,8 @@ pub(in crate::frontend) struct ColorRange {
     domain: Domain,
     /// Whether the field is nominal, whose listed values also order stacks.
     is_nominal: bool,
+    /// The classes of a scale that gives each of them one color.
+    classes: Option<ClassRule>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -445,7 +448,8 @@ impl ColorRange {
                 .map(Some)
                 .ok_or_else(|| format!("{PATH}.{key} must be a number")),
         };
-        if let Some(kind) = given("type") {
+        range.classes = ClassRule::parse(scale, PATH)?.filter(|_| numbers);
+        if let Some(kind) = given("type").filter(|_| range.classes.is_none()) {
             let own = if numbers { "linear" } else { "ordinal" };
             if kind != own {
                 return Err(format!(
@@ -471,7 +475,12 @@ impl ColorRange {
                 ));
             }
         };
-        let scheme = given("scheme").map(parse_scheme).transpose()?;
+        let mut scheme = given("scheme").map(parse_scheme).transpose()?;
+        if let (Some(classes), Some(scheme)) = (&range.classes, &mut scheme)
+            && !scheme.is_ramp
+        {
+            scheme.colors.truncate(classes.color_count(scheme.count));
+        }
         // The range wins.
         let named = match (given("range"), scheme) {
             (Some(Value::Array(colors)), _) => {
@@ -516,6 +525,8 @@ impl ColorRange {
             zero: flag("zero")?.unwrap_or(false),
         };
         match given("domain") {
+            // The rule of the classes holds it.
+            Some(_) if range.classes.as_ref().is_some_and(ClassRule::lists_domain) => {}
             None => {}
             Some(Value::Array(values)) if numbers => {
                 let ends: Option<Vec<f64>> = values
@@ -566,6 +577,7 @@ impl ColorRange {
         Ok(range)
     }
 
+    /// Whether the field is one of numbers.
     pub(in crate::frontend) fn is_continuous(&self) -> bool {
         self.scheme.is_continuous()
     }
@@ -587,6 +599,8 @@ impl ColorRange {
 
     /// Whether views with `ranges` give the scale that they share one middle at most.
     pub(in crate::frontend) fn check_shared(ranges: &[Self]) -> Result<(), String> {
+        let numbers = ranges.iter().filter(|range| range.is_continuous());
+        ClassRule::check_shared(numbers.map(|range| range.classes.as_ref()))?;
         // Different domains are joined without their middle.
         let domain = Self::shared(ranges).map(|range| range.domain);
         if domain.is_some_and(|domain| domain.mid.is_some() && domain.between.is_some()) {
@@ -656,6 +670,7 @@ impl ColorRange {
                 zero: ranges.iter().any(|range| range.domain.zero),
             },
             is_nominal: ranges.iter().all(|range| range.is_nominal),
+            classes: ranges.iter().find_map(|range| range.classes.clone()),
         })
     }
 
@@ -674,8 +689,63 @@ impl ColorRange {
         })
     }
 
+    /// Whether the classes of the scale depend on all numbers of the field.
+    pub(in crate::frontend) fn needs_numbers(&self) -> bool {
+        self.classes.as_ref().is_some_and(ClassRule::needs_numbers)
+    }
+
+    /// Give a scale of quantiles the numbers of the field, in ascending order.
+    pub(in crate::frontend) fn set_numbers(&mut self, numbers: Rc<Vec<f64>>) {
+        if self.needs_numbers() {
+            self.classes = Some(ClassRule::Quantile(Some(numbers)));
+        }
+    }
+
+    /// The colors of the classes of `rule`.
+    fn class_colors(&self, rule: &ClassRule) -> Vec<Color> {
+        let (colors, count, extent) = match &self.scheme {
+            Scheme::Continuous(named) if !named.is_ramp => (named.colors.clone(), None, None),
+            Scheme::Continuous(named) => {
+                (named.colors.clone(), Some(named.count), Some(named.extent))
+            }
+            Scheme::Heatmap => (YELLOW_GREEN_BLUE.to_vec(), Some(None), Some((0.0, 1.0))),
+            Scheme::Diverging => {
+                let named = parse_scheme(&"blueorange".into());
+                let colors = named.map(|named| named.colors).unwrap_or_default();
+                (colors, Some(None), Some((1.0, 0.0)))
+            }
+            _ => (BLUES.to_vec(), Some(None), Some((0.0, 1.0))),
+        };
+        let mut colors = match (count, extent) {
+            (Some(count), Some(extent)) => steps(&colors, rule.color_count(count), extent),
+            _ => colors,
+        };
+        if self.reverse.unwrap_or(self.descending) {
+            colors.reverse();
+        }
+        colors
+    }
+
     /// The continuous scale over `domain`, for a field of numbers.
     pub(super) fn scale(&self, domain: (f64, f64)) -> Option<ColorScale> {
+        if let Some(rule) = self.classes.as_ref().filter(|_| self.is_continuous()) {
+            let colors = self.class_colors(rule);
+            let (first, last) = self.domain.ends.unwrap_or(domain);
+            // Such a scale only has two ends.
+            let last = self.domain.between.unwrap_or(last);
+            let domain = if self.domain.zero {
+                (first.min(0.0), last.max(0.0))
+            } else {
+                (first, last)
+            };
+            let classes = rule.classes(colors.len(), domain);
+            return Some(ColorScale {
+                points: vec![classes.span.0, classes.span.1],
+                colors: Colors::Classes(classes, colors),
+                extent: (0.0, 1.0),
+                clamp: false,
+            });
+        }
         let ramp = |colors: &[Color]| Colors::Even(colors.to_vec());
         let (mut colors, mut extent) = match &self.scheme {
             Scheme::Category | Scheme::Ordinal | Scheme::Discrete(_) | Scheme::Values => {
@@ -698,6 +768,7 @@ impl ColorRange {
                 Colors::Even(_) => extent = (extent.1, extent.0),
                 // Which of two colors gives what a grey between them lacks changes too.
                 Colors::Listed(colors, _) => colors.reverse(),
+                Colors::Classes(_, colors) => colors.reverse(),
             }
         }
         Some(ColorScale {
@@ -746,12 +817,6 @@ impl ColorRange {
     /// The colors of a discrete scale of `count` values, which are used in turn. Only
     /// `reverse` turns them around.
     fn discrete(&self, count: usize) -> Vec<Color> {
-        let steps = |colors: &[Color], count: usize, (from, to): (f64, f64)| -> Vec<Color> {
-            let spaces = count as f64 + 1.0;
-            (1..=count.max(1))
-                .map(|index| sample(colors, from + (to - from) * index as f64 / spaces))
-                .collect()
-        };
         let mut colors = match &self.scheme {
             Scheme::Discrete(named) if !named.is_ramp => named.colors.clone(),
             Scheme::Discrete(named) => {
@@ -846,6 +911,14 @@ impl ColorRange {
     }
 }
 
+/// `count` colors at even distances in the part of a ramp from one place to the other.
+fn steps(colors: &[Color], count: usize, (from, to): (f64, f64)) -> Vec<Color> {
+    let spaces = count as f64 + 1.0;
+    (1..=count.max(1))
+        .map(|index| sample(colors, from + (to - from) * index as f64 / spaces))
+        .collect()
+}
+
 pub(super) fn numeric_extent(values: &[String]) -> Option<(f64, f64)> {
     values
         .iter()
@@ -871,12 +944,24 @@ enum Colors {
     /// The colors of a list as parts of a color space, with their alpha at the end. A part
     /// that a color lacks is `NaN`.
     Listed(Vec<[f64; 4]>, Space),
+    /// One color for each class of numbers.
+    Classes(VegaClasses, Vec<Color>),
+}
+
+/// The color of the class of `value`.
+fn class_color(classes: &VegaClasses, colors: &[Color], value: f64) -> Color {
+    let last = colors.len().saturating_sub(1);
+    let color = colors.get(classes.index(value).min(last));
+    color.copied().unwrap_or(INVISIBLE)
 }
 
 impl ColorScale {
     /// The color of `value`. Beyond the domain, the last colors go on changing as they did
     /// unless the scale is clamped.
     pub(super) fn color(&self, value: f64) -> Color {
+        if let Colors::Classes(classes, colors) = &self.colors {
+            return class_color(classes, colors, value);
+        }
         // The share of the way from `from` to `to`; halved, so that it cannot overflow.
         let share = |from: f64, to: f64| {
             let length = to / 2.0 - from / 2.0;
@@ -908,7 +993,7 @@ impl ColorScale {
     fn at(&self, place: f64) -> Color {
         let place = self.extent.0 + (self.extent.1 - self.extent.0) * place;
         match &self.colors {
-            Colors::Even(colors) => sample(colors, place),
+            Colors::Even(colors) | Colors::Classes(_, colors) => sample(colors, place),
             Colors::Listed(colors, space) => {
                 let last = colors.len() - 1;
                 let place = place * last as f64;
@@ -938,6 +1023,15 @@ impl ColorScale {
 
     /// The scale with evenly spaced colors from its smallest to its largest number.
     pub(super) fn ramp(&self) -> VegaColorRamp {
+        if let Colors::Classes(classes, colors) = &self.colors {
+            return VegaColorRamp {
+                min: classes.span.0,
+                max: classes.span.1,
+                colors: colors.clone(),
+                descending: false,
+                classes: Some(classes.clone()),
+            };
+        }
         let min = self.points.iter().copied().fold(f64::INFINITY, f64::min);
         let max = self.points.iter().copied();
         let max = max.fold(f64::NEG_INFINITY, f64::max);
@@ -967,6 +1061,7 @@ impl ColorScale {
             max,
             colors,
             descending: self.points[0] > self.points[self.points.len() - 1],
+            classes: None,
         }
     }
 }
@@ -1047,6 +1142,9 @@ fn parse_scheme(scheme: &Value) -> Result<Named, String> {
 
 /// The color of `value`; the middle of the ramp when its domain is a single value.
 pub(super) fn color_at(ramp: &VegaColorRamp, value: f64) -> Color {
+    if let Some(classes) = &ramp.classes {
+        return class_color(classes, &ramp.colors, value);
+    }
     let range = ramp.max - ramp.min;
     let position = if range == 0.0 {
         0.5

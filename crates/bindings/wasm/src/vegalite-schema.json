@@ -317,7 +317,7 @@
         "ticks": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlErrorBarPart"
+              "$ref": "#/$defs/VlErrorBarTicks"
             },
             {
               "type": "null"
@@ -409,6 +409,84 @@
           "maximum": 1.0
         },
         "size": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "strokeDash": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double",
+            "minimum": 0.0
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "VlErrorBarTicks": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/VlErrorBarTicksStyle"
+        }
+      ]
+    },
+    "VlErrorBarTicksStyle": {
+      "type": "object",
+      "properties": {
+        "color": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fill": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stroke": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "strokeWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "opacity": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "size": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "thickness": {
           "type": [
             "number",
             "null"
@@ -4662,7 +4740,7 @@
       ]
     },
     "VlColorScale": {
-      "description": "The `scale` of a color field. A field of numbers takes a `domain` of two numbers, or three\nwith a middle point; the other fields list their values. Values that a listed domain leaves\nout are not painted.",
+      "description": "The `scale` of a color field. A field of numbers takes a `domain` of two numbers, or three\nwith a middle point; the other fields list their values. Values that a listed domain leaves\nout are not painted. The `domain` of a `threshold` scale lists where its classes begin, and\nthat of a `quantile` scale the numbers it is made of.",
       "type": "object",
       "properties": {
         "type": {
@@ -4762,11 +4840,30 @@
       "additionalProperties": false
     },
     "VlColorScaleType": {
-      "description": "The type of a color scale: `linear` for numbers and `ordinal` for the other fields, which\nis also the default.",
-      "type": "string",
-      "enum": [
-        "linear",
-        "ordinal"
+      "description": "The type of a color scale: `linear` for numbers and `ordinal` for the other fields, which\nis also the default. Numbers can also be sorted into classes of one color each.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "linear",
+            "ordinal"
+          ]
+        },
+        {
+          "description": "Classes of one length each.",
+          "type": "string",
+          "const": "quantize"
+        },
+        {
+          "description": "Classes with as many records each.",
+          "type": "string",
+          "const": "quantile"
+        },
+        {
+          "description": "Classes that begin at the numbers in `domain`.",
+          "type": "string",
+          "const": "threshold"
+        }
       ]
     },
     "VlColorScheme": {
@@ -5870,7 +5967,7 @@
         "rect": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -5880,7 +5977,7 @@
         "point": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -5890,7 +5987,7 @@
         "circle": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -5900,7 +5997,7 @@
         "square": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -5910,7 +6007,7 @@
         "line": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -5940,7 +6037,7 @@
         "rule": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -5950,7 +6047,7 @@
         "tick": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -5960,7 +6057,7 @@
         "text": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -5970,7 +6067,7 @@
         "arc": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -5980,7 +6077,7 @@
         "image": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -5990,7 +6087,7 @@
         "geoshape": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -6000,7 +6097,7 @@
         "boxplot": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -6010,7 +6107,7 @@
         "errorbar": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -6020,7 +6117,7 @@
         "errorband": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -7163,6 +7260,640 @@
       "type": "object",
       "properties": {
         "color": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPaint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPaint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stroke": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "opacity": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "fillOpacity": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "strokeOpacity": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "strokeWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "strokeDash": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double",
+            "minimum": 0.0
+          }
+        },
+        "filled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "orient": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBarOrient"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "size": {
+          "description": "The size of `config.mark` only counts for points, circles and squares.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "width": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBarExtent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "height": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBarExtent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "thickness": {
+          "description": "Of ticks (default 1).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "bandSize": {
+          "description": "Accepted and not used: Vega-Lite does not apply it to the drawn ticks either.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "binSpacing": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "cornerRadius": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "cornerRadiusTopLeft": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "cornerRadiusTopRight": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "cornerRadiusBottomRight": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "cornerRadiusBottomLeft": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "cornerRadiusEnd": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "innerRadius": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "outerRadius": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "radius": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "padAngle": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "xOffset": true,
+        "yOffset": true,
+        "x2Offset": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "y2Offset": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "shape": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "angle": {
+          "description": "A number, or `{\"expr\": ...}` for texts."
+        },
+        "point": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPointOverlay"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "line": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLineOverlay"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "interpolate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLineInterpolation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tension": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTextLiteral"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "font": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fontSize": true,
+        "fontWeight": true,
+        "fontStyle": true,
+        "align": true,
+        "baseline": true,
+        "dx": true,
+        "dy": true,
+        "lineBreak": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lineHeight": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "limit": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "ellipsis": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "extent": {
+          "description": "Of box plots, error bars and error bands."
+        },
+        "box": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBoxPlotPart"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "median": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBoxPlotPart"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "outliers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBoxPlotPart"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rule": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBoxPlotPart"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ticks": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlErrorBarTicks"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "band": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlErrorBandPart"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "borders": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlErrorBandPart"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "invalid": {
+          "description": "What becomes of records without a value.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "clip": {
+          "description": "This and the next ones change nothing here: Vega-Lite reads them from the marks alone, or\nthey are for interactive charts.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "tooltip": true,
+        "cursor": true,
+        "href": true,
+        "description": true,
+        "aria": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "ariaRole": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ariaRoleDescription": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "aspect": true,
+        "dir": true,
+        "smooth": true,
+        "theta": true,
+        "startAngle": true,
+        "endAngle": true,
+        "url": true
+      },
+      "additionalProperties": false
+    },
+    "VlPaint": {
+      "description": "A CSS color or a gradient.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/VlLinearGradient"
+        }
+      ]
+    },
+    "VlLinearGradient": {
+      "description": "A gradient that spans each shape: its ends go from 0 to 1 over the bounding box.",
+      "type": "object",
+      "properties": {
+        "gradient": {
+          "$ref": "#/$defs/VlLinearGradientName"
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "x1": {
+          "description": "0 by default.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": -1000.0,
+          "maximum": 1000.0
+        },
+        "y1": {
+          "description": "0 by default.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": -1000.0,
+          "maximum": 1000.0
+        },
+        "x2": {
+          "description": "1 by default.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": -1000.0,
+          "maximum": 1000.0
+        },
+        "y2": {
+          "description": "0 by default.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": -1000.0,
+          "maximum": 1000.0
+        },
+        "stops": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VlGradientStop"
+          },
+          "minItems": 1,
+          "maxItems": 256
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "gradient",
+        "stops"
+      ]
+    },
+    "VlLinearGradientName": {
+      "type": "string",
+      "enum": [
+        "linear"
+      ]
+    },
+    "VlGradientStop": {
+      "type": "object",
+      "properties": {
+        "offset": {
+          "type": "number",
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "color": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "offset",
+        "color"
+      ]
+    },
+    "VlBarOrient": {
+      "type": "string",
+      "enum": [
+        "horizontal",
+        "vertical"
+      ]
+    },
+    "VlBarExtent": {
+      "description": "A thickness: pixels, or `{\"band\": <share>}` of the band.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlPositivePixels"
+        },
+        {
+          "$ref": "#/$defs/VlBarBand"
+        }
+      ]
+    },
+    "VlPositivePixels": {
+      "description": "More than 0 and at most 32768 pixels.",
+      "type": "number",
+      "format": "double",
+      "maximum": 32768.0,
+      "exclusiveMinimum": 0
+    },
+    "VlBarBand": {
+      "type": "object",
+      "properties": {
+        "band": {
+          "type": "number",
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 100.0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "band"
+      ]
+    },
+    "VlPointOverlay": {
+      "description": "Points over a line or an area.",
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/VlTransparent"
+        },
+        {
+          "description": "The properties of the `point` mark over the path.",
+          "$ref": "#/$defs/VlMarkDefaults2"
+        }
+      ]
+    },
+    "VlTransparent": {
+      "type": "string",
+      "enum": [
+        "transparent"
+      ]
+    },
+    "VlMarkDefaults2": {
+      "description": "Defaults of marks in `config`. A mark takes those it can draw; strict mode rejects others.",
+      "type": "object",
+      "properties": {
+        "color": {
           "type": [
             "string",
             "null"
@@ -7415,15 +8146,23 @@
           "description": "A number, or `{\"expr\": ...}` for texts."
         },
         "point": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPointOverlay"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "line": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLineOverlay"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "interpolate": {
@@ -7538,7 +8277,7 @@
         "ticks": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlBoxPlotPart"
+              "$ref": "#/$defs/VlErrorBarTicks"
             },
             {
               "type": "null"
@@ -7611,44 +8350,16 @@
       },
       "additionalProperties": false
     },
-    "VlBarOrient": {
-      "type": "string",
-      "enum": [
-        "horizontal",
-        "vertical"
-      ]
-    },
-    "VlBarExtent": {
-      "description": "A thickness: pixels, or `{\"band\": <share>}` of the band.",
+    "VlLineOverlay": {
+      "description": "A line along the upper edge of an area.",
       "anyOf": [
         {
-          "$ref": "#/$defs/VlPositivePixels"
+          "type": "boolean"
         },
         {
-          "$ref": "#/$defs/VlBarBand"
+          "description": "The properties of the `line` mark over the area.",
+          "$ref": "#/$defs/VlMarkDefaults2"
         }
-      ]
-    },
-    "VlPositivePixels": {
-      "description": "More than 0 and at most 32768 pixels.",
-      "type": "number",
-      "format": "double",
-      "maximum": 32768.0,
-      "exclusiveMinimum": 0
-    },
-    "VlBarBand": {
-      "type": "object",
-      "properties": {
-        "band": {
-          "type": "number",
-          "format": "double",
-          "minimum": 0.0,
-          "maximum": 100.0
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "band"
       ]
     },
     "VlLineInterpolation": {
@@ -9756,7 +10467,7 @@
           "exclusiveMinimum": 0
         },
         "domain": {
-          "description": "Two or more sorted numbers. The extent of the data (from zero for `size`) by default.",
+          "description": "Two or more sorted numbers. The extent of the data (from zero for `size`) by default.\nA `threshold` scale lists where its classes begin, and a `quantile` scale the numbers it\nis made of; one is enough for them.",
           "type": [
             "array",
             "null"
@@ -9765,7 +10476,7 @@
             "type": "number",
             "format": "double"
           },
-          "minItems": 2
+          "minItems": 1
         },
         "domainMin": {
           "type": [
@@ -9782,7 +10493,7 @@
           "format": "double"
         },
         "range": {
-          "description": "Two or more numbers.",
+          "description": "Two or more numbers, or one for each class of a `quantize`, `quantile` or `threshold`\nscale.",
           "type": [
             "array",
             "null"
@@ -9791,7 +10502,7 @@
             "type": "number",
             "format": "double"
           },
-          "minItems": 2
+          "minItems": 1
         },
         "rangeMin": {
           "type": [
@@ -9846,11 +10557,30 @@
       "additionalProperties": false
     },
     "VlNumberScaleType": {
-      "type": "string",
-      "enum": [
-        "linear",
-        "sqrt",
-        "pow"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "linear",
+            "sqrt",
+            "pow"
+          ]
+        },
+        {
+          "description": "Classes of one length each.",
+          "type": "string",
+          "const": "quantize"
+        },
+        {
+          "description": "Classes with as many records each.",
+          "type": "string",
+          "const": "quantile"
+        },
+        {
+          "description": "Classes that begin at the numbers in `domain`.",
+          "type": "string",
+          "const": "threshold"
+        }
       ]
     },
     "VlPixelsValueDef": {
@@ -10996,16 +11726,24 @@
         },
         "color": {
           "description": "Mark color (fill for filled marks, stroke for lines).",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPaint"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "fill": {
           "description": "Fill color. `null` falls back to the default color instead of the mark `color`.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPaint"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "opacity": {
@@ -12197,7 +12935,7 @@
         "rect": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -12207,7 +12945,7 @@
         "point": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -12217,7 +12955,7 @@
         "circle": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -12227,7 +12965,7 @@
         "square": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -12237,7 +12975,7 @@
         "line": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -12267,7 +13005,7 @@
         "rule": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -12277,7 +13015,7 @@
         "tick": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -12287,7 +13025,7 @@
         "text": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -12297,7 +13035,7 @@
         "arc": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -12307,7 +13045,7 @@
         "image": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -12317,7 +13055,7 @@
         "geoshape": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -12327,7 +13065,7 @@
         "boxplot": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -12337,7 +13075,7 @@
         "errorbar": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -12347,7 +13085,7 @@
         "errorband": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -12531,16 +13269,24 @@
         },
         "color": {
           "description": "Mark color (fill for filled marks, stroke for lines).",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPaint"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "fill": {
           "description": "Fill color. `null` falls back to the default color instead of the mark `color`.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPaint"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "opacity": {
@@ -14049,9 +14795,13 @@
           ]
         },
         "point": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPointOverlay"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "interpolate": {
@@ -14585,9 +15335,13 @@
         },
         "point": {
           "description": "Overlay a point on every datum.",
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPointOverlay"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "interpolate": {
@@ -15516,16 +16270,24 @@
         },
         "point": {
           "description": "Overlay points on the area's upper edge.",
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPointOverlay"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "line": {
           "description": "Overlay a line along the area's upper edge.",
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLineOverlay"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "interpolate": {
@@ -15548,16 +16310,24 @@
         },
         "color": {
           "description": "Mark color (fill for filled marks, stroke for lines).",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPaint"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "fill": {
           "description": "Fill color. `null` falls back to the default color instead of the mark `color`.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPaint"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "opacity": {
@@ -25734,7 +26504,7 @@
         "rect": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -25744,7 +26514,7 @@
         "point": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -25754,7 +26524,7 @@
         "circle": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -25764,7 +26534,7 @@
         "square": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -25774,7 +26544,7 @@
         "line": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -25804,7 +26574,7 @@
         "rule": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -25814,7 +26584,7 @@
         "tick": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -25824,7 +26594,7 @@
         "text": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -25834,7 +26604,7 @@
         "arc": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -25844,7 +26614,7 @@
         "image": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -25854,7 +26624,7 @@
         "geoshape": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -25864,7 +26634,7 @@
         "boxplot": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -25874,7 +26644,7 @@
         "errorbar": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -25884,7 +26654,7 @@
         "errorband": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -27630,7 +28400,7 @@
         "rect": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -27640,7 +28410,7 @@
         "point": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -27650,7 +28420,7 @@
         "circle": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -27660,7 +28430,7 @@
         "square": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -27670,7 +28440,7 @@
         "line": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -27700,7 +28470,7 @@
         "rule": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -27710,7 +28480,7 @@
         "tick": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -27720,7 +28490,7 @@
         "text": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -27730,7 +28500,7 @@
         "arc": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -27740,7 +28510,7 @@
         "image": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -27750,7 +28520,7 @@
         "geoshape": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -27760,7 +28530,7 @@
         "boxplot": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -27770,7 +28540,7 @@
         "errorbar": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"
@@ -27780,7 +28550,7 @@
         "errorband": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlMarkDefaults"
+              "$ref": "#/$defs/VlMarkDefaults2"
             },
             {
               "type": "null"

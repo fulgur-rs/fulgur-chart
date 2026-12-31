@@ -23,8 +23,10 @@ use super::channels::{Number, Paint, RecordColor, RecordStyle, RecordStyles};
 use crate::color::parse_color;
 use crate::ir::{
     ChartKind, ChartSpec, Color, DatasetLineStyle, DatasetPointStyle, PointMarkerOptions,
+    VegaGradient,
 };
 use serde_json::{Map, Value};
+use std::sync::Arc;
 
 /// Vega-Lite's default opacity of `point`, `circle`, `square` and `tick` marks.
 pub(in crate::frontend) const DEFAULT_SYMBOL_OPACITY: f64 = 0.7;
@@ -79,6 +81,10 @@ pub(in crate::frontend) fn write_aggregate_opacity(top: &mut Map<String, Value>)
         mark.insert("opacity".into(), Value::from(1));
     }
 }
+
+/// Limits of gradients: how many stops, and how far the ends lie from the shape.
+const MAX_GRADIENT_STOPS: usize = 256;
+const MAX_GRADIENT_END: f64 = 1000.0;
 
 /// Style keys each mark takes.
 fn supported_keys(mark: &str) -> Option<&'static [&'static str]> {
@@ -149,6 +155,9 @@ pub(in crate::frontend) struct MarkStyle {
     encoding_opacity: Option<f64>,
     /// `encoding.fillOpacity.value`: the overlay points are filled, so it reaches them too.
     encoding_fill_opacity: Option<f64>,
+    /// The gradients of `mark.color` and `mark.fill`, whose first colors stand in for them.
+    color_gradient: Option<Arc<VegaGradient>>,
+    fill_gradient: Option<Arc<VegaGradient>>,
     /// `encoding.color.value`. Unlike `mark.color`, the overlay layers share it.
     encoding_color: Option<Color>,
     /// `mark.clip`, on the marks that do not read it themselves.
@@ -368,8 +377,16 @@ pub(in crate::frontend) fn take_mark_style(value: &mut Value) -> Result<MarkStyl
     };
     style.fill_null = taken.get("fill").is_some_and(Value::is_null);
     style.stroke_null = taken.get("stroke").is_some_and(Value::is_null);
-    style.color = color(&taken, "mark", "color")?;
-    style.fill = color(&taken, "mark", "fill")?;
+    (style.color, style.color_gradient) = paint(&taken, "color")?;
+    (style.fill, style.fill_gradient) = paint(&taken, "fill")?;
+    if (style.color_gradient.is_some() || style.fill_gradient.is_some())
+        && !matches!(style.mark, "bar" | "area" | "trail")
+    {
+        return Err(format!(
+            "a gradient is not supported on {} marks yet",
+            style.mark
+        ));
+    }
     style.stroke = color(&taken, "mark", "stroke")?;
     style.opacity = unit_interval(&taken, "mark", "opacity")?;
     style.fill_opacity = unit_interval(&taken, "mark", "fillOpacity")?;
@@ -443,10 +460,12 @@ fn take_encoding_values(
     if let Some(color) = color(&values, "encoding", "color")? {
         style.color = Some(color);
         style.encoding_color = Some(color);
+        style.color_gradient = None;
     }
     if let Some(fill) = color(&values, "encoding", "fill")? {
         style.fill = Some(fill);
         style.fill_encoded = true;
+        style.fill_gradient = None;
     }
     if let Some(stroke) = color(&values, "encoding", "stroke")? {
         style.stroke = Some(stroke);
@@ -523,7 +542,7 @@ pub(in crate::frontend) fn apply_mark_style(
         })
         .collect();
     let places = parsed_as.clone();
-    apply_paint(spec, &style, records, parsed_as);
+    apply_paint(spec, &style, records, parsed_as)?;
     match &style.bar {
         Some(bar) => bar.apply(spec, records, &places),
         None => Ok(()),
@@ -535,9 +554,9 @@ fn apply_paint(
     style: &MarkStyle,
     records: &RecordStyles,
     parsed_as: Vec<usize>,
-) {
+) -> Result<(), String> {
     if style.mark.is_empty() {
-        return;
+        return Ok(());
     }
     let line = style.mark == "line";
     let symbol = matches!(style.mark, "point" | "circle" | "square");
@@ -553,6 +572,11 @@ fn apply_paint(
         None
     } else {
         style.fill
+    };
+    let gradient = if style.fill.is_some() {
+        style.fill_gradient.as_ref()
+    } else {
+        color.and(style.color_gradient.as_ref())
     };
     let stroke = if filled {
         // Not drawn unless `stroke` is given (see the stroke width below).
@@ -622,6 +646,9 @@ fn apply_paint(
                 series.stroke = vec![fill];
             }
         }
+        if let Some(gradient) = gradient {
+            crate::layout::common::line_style(series).gradient = Some(gradient.clone());
+        }
         if line && (style.fill.is_some() || style.offset != (0.0, 0.0)) {
             let look = crate::layout::common::line_style(series);
             look.fill = style.fill.map(|fill| fill.faded(fill_alpha));
@@ -684,6 +711,9 @@ fn apply_paint(
             angle: style.angle.unwrap_or(0.0),
         };
         if looks.apply(series, records.of_series(parsed_as)) {
+            if gradient.is_some() {
+                return Err("a gradient beside looks from the data is not supported yet".into());
+            }
             continue;
         }
         scale_alpha(
@@ -699,6 +729,7 @@ fn apply_paint(
             },
         );
     }
+    Ok(())
 }
 
 /// The look of a mark that its records change.
@@ -844,6 +875,66 @@ fn path(scope: &str, key: &str) -> String {
     } else {
         format!("{scope}.{key}")
     }
+}
+
+/// A color of the mark, or a gradient and its first color.
+fn paint(
+    taken: &Map<String, Value>,
+    key: &str,
+) -> Result<(Option<Color>, Option<Arc<VegaGradient>>), String> {
+    match taken.get(key) {
+        Some(Value::Object(object)) => {
+            let gradient = gradient(object).map_err(|error| format!("mark.{key}{error}"))?;
+            let (_, first) = gradient.stops[0];
+            Ok((Some(Color { a: 1.0, ..first }), Some(Arc::new(gradient))))
+        }
+        _ => Ok((color(taken, "mark", key)?, None)),
+    }
+}
+
+fn gradient(object: &Map<String, Value>) -> Result<VegaGradient, String> {
+    match object.get("gradient").and_then(Value::as_str) {
+        Some("linear") => {}
+        Some("radial") => return Err(".gradient \"radial\" is not supported yet".into()),
+        _ => return Err(" must be a valid color or a gradient".into()),
+    }
+    let known = ["gradient", "id", "x1", "y1", "x2", "y2", "stops"];
+    if let Some(key) = object.keys().find(|key| !known.contains(&key.as_str())) {
+        return Err(format!(
+            ".{} is not supported",
+            crate::temporal::bounded_error_fragment(key)
+        ));
+    }
+    let end = |key: &str, default: f64| match object.get(key) {
+        None | Some(Value::Null) => Ok(default),
+        Some(value) => value
+            .as_f64()
+            .filter(|value| (-MAX_GRADIENT_END..=MAX_GRADIENT_END).contains(value))
+            .ok_or_else(|| {
+                format!(".{key} must be a number from -{MAX_GRADIENT_END} to {MAX_GRADIENT_END}")
+            }),
+    };
+    let stops = object.get("stops").and_then(Value::as_array);
+    let stops = stops
+        .filter(|stops| (1..=MAX_GRADIENT_STOPS).contains(&stops.len()))
+        .ok_or_else(|| format!(".stops must be a list of 1 to {MAX_GRADIENT_STOPS} stops"))?;
+    let stops = stops
+        .iter()
+        .enumerate()
+        .map(|(index, stop)| {
+            let offset = stop.get("offset").and_then(Value::as_f64);
+            let offset = offset.filter(|offset| (0.0..=1.0).contains(offset));
+            let color = stop.get("color").and_then(Value::as_str);
+            offset.zip(color.and_then(parse_color)).ok_or_else(|| {
+                format!(".stops[{index}] must have an offset from 0 to 1 and a color")
+            })
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(VegaGradient {
+        from: (end("x1", 0.0)?, end("y1", 0.0)?),
+        to: (end("x2", 1.0)?, end("y2", 0.0)?),
+        stops,
+    })
 }
 
 fn color(taken: &Map<String, Value>, scope: &str, key: &str) -> Result<Option<Color>, String> {

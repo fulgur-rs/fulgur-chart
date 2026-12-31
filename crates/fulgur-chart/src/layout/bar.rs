@@ -277,6 +277,27 @@ pub(crate) fn series_bar_primitive(
     stack: Option<StackPosition>,
     vega_stack: Option<StackShape>,
 ) -> Prim {
+    let bar = plain_bar_primitive(
+        bounds,
+        ser,
+        index,
+        base_side,
+        uniform_enabled,
+        stack,
+        vega_stack,
+    );
+    super::common::with_gradient(bar, ser)
+}
+
+fn plain_bar_primitive(
+    bounds: BarBounds,
+    ser: &crate::ir::Series,
+    index: usize,
+    base_side: BarSide,
+    uniform_enabled: bool,
+    stack: Option<StackPosition>,
+    vega_stack: Option<StackShape>,
+) -> Prim {
     let geometry = ser.bar_geometry.unwrap_or_default();
     if let Some(look) = &geometry.vega {
         let moved = super::vega_bar::moved_along(bounds, base_side, look);

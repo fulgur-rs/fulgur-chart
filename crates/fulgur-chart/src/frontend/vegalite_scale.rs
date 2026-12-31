@@ -536,7 +536,7 @@ fn is_horizontal_bar(top: &Map<String, Value>, encoding: &Map<String, Value>) ->
 
 /// The channel that a bar or area stacks along, as in Vega-Lite's `stack`: by default even
 /// marks without a series, unless they are aggregated.
-fn stacked_from_zero(top: &Map<String, Value>) -> Option<&'static str> {
+pub(super) fn stacked_from_zero(top: &Map<String, Value>) -> Option<&'static str> {
     let mark = super::read_mark_name(top)?;
     let encoding = top.get("encoding")?.as_object()?;
     let set = |channel: &str, key: &str| {

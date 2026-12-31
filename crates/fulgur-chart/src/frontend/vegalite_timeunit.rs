@@ -468,6 +468,8 @@ pub(in crate::frontend) struct ColorTimeKeys {
     pub(in crate::frontend) scales: super::scale_config::ScaleConfig,
     /// The look of the views, likewise.
     pub(in crate::frontend) view_config: super::view_box::ViewConfig,
+    /// What tells the records of the views apart for scales of quantiles, likewise.
+    pub(super) quantile_sources: super::quantile_sources::QuantileSources,
     /// How the default titles name the fields, likewise.
     pub(in crate::frontend) titles: super::field_titles::FieldTitles,
     /// The field each derived one comes from, and what Vega-Lite calls the derived one.
@@ -524,6 +526,12 @@ impl ColorTimeKeys {
             .get(&(self.facets.undivided(leaf).into_owned(), channel.to_owned()))?;
         let labels = self.chronologies.get(&dated.unit)?;
         Some((labels, dated.direction))
+    }
+
+    /// What is done to the records of the view at `leaf` before quantiles count them.
+    pub(in crate::frontend) fn quantile_source(&self, leaf: &str) -> Option<&Value> {
+        self.quantile_sources
+            .get(self.facets.undivided(leaf).as_ref())
     }
 
     /// The date behind a label of the derived color `field`.

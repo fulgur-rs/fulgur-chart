@@ -248,7 +248,18 @@ pub(super) fn check_unknown_keys(top: &Map<String, Value>) -> Result<(), String>
         super::check_object(mark, allowed, "mark")?;
         for name in ["rule", "ticks", "band", "borders"] {
             if let Some(style) = mark.get(name).and_then(Value::as_object) {
-                let allowed: &[&str] = if matches!(name, "rule" | "ticks") {
+                let allowed: &[&str] = if name == "ticks" {
+                    &[
+                        "color",
+                        "fill",
+                        "stroke",
+                        "strokeWidth",
+                        "opacity",
+                        "size",
+                        "thickness",
+                        "strokeDash",
+                    ]
+                } else if name == "rule" {
                     &[
                         "color",
                         "fill",
@@ -620,9 +631,15 @@ fn parse_error_mark(
         }
     }
 
-    let mark_opacity = parse_mark_opacity(mark)?;
-    let opacity = parse_encoding_opacity(encoding)?.unwrap_or(mark_opacity);
-    let style = parse_style(kind, mark, opacity)?;
+    let looks = ViewLooks {
+        // The color channel wins over the color of a part.
+        encodes_color: color_field.is_some() || color_value.is_some(),
+        has_mark_color: mark_value(mark, "color").is_some(),
+        encoded_opacity: parse_encoding_opacity(encoding)?,
+        mark_opacity: parse_mark_opacity(mark)?,
+        is_lone: independent_kind.is_none(),
+    };
+    let style = parse_style(kind, mark, &looks)?;
     let mut theme = vegalite_theme();
     if let Some(background) = top.get("background").filter(|value| !value.is_null()) {
         theme.background = Some(
@@ -641,14 +658,19 @@ fn parse_error_mark(
         color: configured_grid.color.or(Some(theme.grid_color)),
         ..AxisGrid::default()
     };
-    let x_axis = make_axis(
+    let mut x_axis = make_axis(
         channel_kind_optional(&records, encoding, MeasureAxis::X, x_field.as_deref())?,
         grid.clone(),
     );
-    let y_axis = make_axis(
+    let mut y_axis = make_axis(
         channel_kind_optional(&records, encoding, MeasureAxis::Y, y_field.as_deref())?,
         grid,
     );
+    if style.ticks.visible {
+        // The caps are tick marks, which are as long as a band of the axis they run along.
+        x_axis.band_padding = crate::ir::BandPadding::TICK;
+        y_axis.band_padding = crate::ir::BandPadding::TICK;
+    }
     let width = top
         .get("width")
         .and_then(Value::as_f64)
@@ -1046,7 +1068,7 @@ fn parse_encoding_opacity(encoding: &Map<String, Value>) -> Result<Option<f64>, 
 
 fn parse_mark_color(mark: Option<&Map<String, Value>>) -> Result<Color, String> {
     match mark_value(mark, "color") {
-        None => parse_color("#4682b4").ok_or_else(|| "invalid default error mark color".into()),
+        None => Ok(palette_pick(VEGALITE_PALETTE, 0)),
         Some(Value::String(value)) => {
             parse_color(value).ok_or_else(|| "mark.color must be a valid color".into())
         }
@@ -1054,20 +1076,55 @@ fn parse_mark_color(mark: Option<&Map<String, Value>>) -> Result<Color, String> 
     }
 }
 
-fn parse_mark_opacity(mark: Option<&Map<String, Value>>) -> Result<f64, String> {
+fn parse_mark_opacity(mark: Option<&Map<String, Value>>) -> Result<Option<f64>, String> {
     let Some(value) = mark_value(mark, "opacity") else {
-        return Ok(1.0);
+        return Ok(None);
     };
     value
         .as_f64()
         .filter(|value| value.is_finite() && (0.0..=1.0).contains(value))
+        .map(Some)
         .ok_or_else(|| "mark.opacity must be between 0 and 1".into())
+}
+
+/// What the parts of a composite mark take from the view around them.
+struct ViewLooks {
+    encodes_color: bool,
+    has_mark_color: bool,
+    encoded_opacity: Option<f64>,
+    mark_opacity: Option<f64>,
+    /// Whether the mark has no position besides the measured one.
+    is_lone: bool,
+}
+
+/// A part of a composite mark, which Vega-Lite draws as a mark of its own.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Rule,
+    Ticks,
+    Band,
+    Borders,
+}
+
+impl Part {
+    /// Whether the color paints the inside of the part.
+    fn is_filled(self) -> bool {
+        matches!(self, Self::Ticks | Self::Band)
+    }
+
+    fn default_opacity(self) -> f64 {
+        match self {
+            Self::Rule | Self::Borders => 1.0,
+            Self::Ticks => 0.7,
+            Self::Band => 0.3,
+        }
+    }
 }
 
 fn parse_style(
     kind: ErrorMarkKind,
     mark: Option<&Map<String, Value>>,
-    opacity: f64,
+    looks: &ViewLooks,
 ) -> Result<ErrorMarkStyle, String> {
     let clip = mark_value(mark, "clip")
         .and_then(Value::as_bool)
@@ -1079,20 +1136,21 @@ fn parse_style(
         stroke_width: None,
         opacity: None,
         size: None,
+        thickness: None,
         stroke_dash: Vec::new(),
     };
     let (rule, ticks, band, borders) = match kind {
         ErrorMarkKind::ErrorBar => (
-            parse_part(mark_value(mark, "rule"), true, None, true)?,
-            parse_part(mark_value(mark, "ticks"), false, None, true)?,
+            parse_part(mark_value(mark, "rule"), true, Part::Rule, looks)?,
+            parse_part(mark_value(mark, "ticks"), false, Part::Ticks, looks)?,
             hidden(),
             hidden(),
         ),
         ErrorMarkKind::ErrorBand => (
             hidden(),
             hidden(),
-            parse_part(mark_value(mark, "band"), true, Some(0.3), false)?,
-            parse_part(mark_value(mark, "borders"), false, None, false)?,
+            parse_part(mark_value(mark, "band"), true, Part::Band, looks)?,
+            parse_part(mark_value(mark, "borders"), false, Part::Borders, looks)?,
         ),
     };
     let interpolation = match mark_value(mark, "interpolate")
@@ -1123,7 +1181,7 @@ fn parse_style(
         return Err("errorband tension must be between 0 and 1".into());
     }
     Ok(ErrorMarkStyle {
-        opacity,
+        opacity: 1.0,
         clip,
         rule,
         ticks,
@@ -1137,16 +1195,27 @@ fn parse_style(
 fn parse_part(
     value: Option<&Value>,
     default_visible: bool,
-    default_opacity: Option<f64>,
-    allow_size: bool,
+    part: Part,
+    looks: &ViewLooks,
 ) -> Result<ErrorPartStyle, String> {
+    // Vega-Lite draws rules black, and the borders of a band without a second position are rules.
+    let is_rule = part == Part::Rule || (part == Part::Borders && looks.is_lone);
+    let default_color =
+        (is_rule && !looks.encodes_color && !looks.has_mark_color).then_some(Color {
+            r: 0,
+            g: 0,
+            b: 0,
+            a: 1.0,
+        });
+    let inherited_opacity = looks.mark_opacity.unwrap_or(part.default_opacity());
     let empty = || ErrorPartStyle {
         visible: default_visible,
         fill: None,
-        stroke: None,
+        stroke: default_color,
         stroke_width: None,
-        opacity: default_opacity,
+        opacity: Some(looks.encoded_opacity.unwrap_or(inherited_opacity)),
         size: None,
+        thickness: None,
         stroke_dash: Vec::new(),
     };
     let Some(value) = value else {
@@ -1169,13 +1238,30 @@ fn parse_part(
             })
             .transpose()
     };
-    let color_value = color("color")?;
-    let fill = color("fill")?.or(color_value);
-    let stroke = color("stroke")?.or(color_value);
-    let stroke_width = optional_nonnegative(style, "strokeWidth")?;
-    let opacity = optional_bounded(style, "opacity", 0.0, 1.0)?.or(default_opacity);
-    let size = if allow_size {
+    let color_value = color("color")?.filter(|_| !looks.encodes_color);
+    let (mut fill, mut stroke) = (color("fill")?, color("stroke")?);
+    if part.is_filled() {
+        fill = fill.or(color_value);
+    } else {
+        stroke = stroke.or(color_value).or(default_color);
+    }
+    let mut stroke_width = optional_nonnegative(style, "strokeWidth")?;
+    let own_opacity = optional_bounded(style, "opacity", 0.0, 1.0)?;
+    let opacity = looks
+        .encoded_opacity
+        .or(own_opacity)
+        .or(Some(inherited_opacity));
+    let mut size = if matches!(part, Part::Rule | Part::Ticks) {
         optional_nonnegative(style, "size")?
+    } else {
+        None
+    };
+    // The size of a rule is how wide it is.
+    if part == Part::Rule {
+        stroke_width = stroke_width.or(size.take());
+    }
+    let thickness = if part == Part::Ticks {
+        optional_nonnegative(style, "thickness")?
     } else {
         None
     };
@@ -1201,6 +1287,7 @@ fn parse_part(
         stroke_width,
         opacity,
         size,
+        thickness,
         stroke_dash,
     })
 }

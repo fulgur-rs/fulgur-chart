@@ -20,8 +20,8 @@
 
 use super::color_range::color_at;
 use super::guides::{
-    EntryOptions, SYMBOL_TICKS, SizeScale, SymbolOverrides, SymbolStyle, color_legend, gradient,
-    shape_entries,
+    ColorPart, EntryOptions, SizeScale, SymbolOverrides, SymbolStyle, color_legend, gradient,
+    ramp_labels, shape_entries,
 };
 use super::legend::LegendProperties;
 use super::shape::ShapeScale;
@@ -79,6 +79,8 @@ pub(super) enum Entries {
         ramp: VegaColorRamp,
         /// `None` when the view leaves the bar opaque.
         opacity: Option<f64>,
+        /// Whether the marks set the look of the bar.
+        looks: bool,
         /// The symbols that replace the bar when marks are both filled and outlined.
         style: SymbolStyle,
     },
@@ -170,17 +172,12 @@ fn merge_titles(a: &mut (Option<String>, bool), b: (Option<String>, bool)) {
 }
 
 /// Symbols at the ticks of a continuous color scale.
-fn ramp_entries(ramp: &VegaColorRamp, options: &EntryOptions) -> Vec<(String, Color)> {
-    let mut labeled = options.labeled(ramp.min, ramp.max, SYMBOL_TICKS);
-    if ramp.min == ramp.max {
-        if options.values.is_none() {
-            labeled = vec![(ramp.min, String::new())];
-        }
-        for (value, label) in &mut labeled {
-            *label = options.single_label(*value);
-        }
-    }
-    labeled
+fn ramp_entries(
+    ramp: &VegaColorRamp,
+    options: &EntryOptions,
+    symbols: &SymbolOverrides,
+) -> Vec<(String, Color)> {
+    ramp_labels(ramp, options, |count| symbols.shown(count))
         .into_iter()
         .map(|(value, label)| (label, color_at(ramp, value)))
         .collect()
@@ -211,6 +208,19 @@ impl ComposedLegend {
     fn joined_entries(&self, other: &Self) -> Option<Entries> {
         if self.field.is_none() || self.field != other.field || self.conflicts(other) {
             return None;
+        }
+        let sized = match (&self.entries, &other.entries) {
+            (Entries::Size(scale), Entries::Size(later)) => Some(scale.with(later)),
+            (Entries::Gradient { .. }, Entries::Size(scale)) => {
+                self.color_part(true).map(|color| scale.colored(&color))
+            }
+            (Entries::Size(scale), Entries::Gradient { .. }) => {
+                other.color_part(false).map(|color| scale.colored(&color))
+            }
+            _ => None,
+        };
+        if let Some(scale) = sized {
+            return Some(Entries::Size(Box::new(scale)));
         }
         let (style, later, values, scale) = match (&self.entries, &other.entries) {
             (
@@ -250,9 +260,32 @@ impl ComposedLegend {
         })
     }
 
+    /// What this legend of a color scale brings to one of sizes.
+    fn color_part(&self, is_first: bool) -> Option<ColorPart<'_>> {
+        match &self.entries {
+            Entries::Gradient {
+                ramp, looks, style, ..
+            } => Some(ColorPart {
+                ramp,
+                style,
+                looks: *looks,
+                orient: self.orient,
+                is_first,
+            }),
+            _ => None,
+        }
+    }
+
     /// Become one legend with `other`, whose `entries` they share.
     fn join(&mut self, mut other: Self, entries: Entries) {
         self.hidden = self.hidden.or(other.hidden);
+        for legend in [&mut *self, &mut other] {
+            let entries = &legend.entries;
+            if matches!(entries, Entries::Gradient { ramp, .. } if ramp.classes.is_none()) {
+                // Vega-Lite takes none of these from the legend of a bar.
+                legend.symbols = SymbolOverrides::default();
+            }
+        }
         // A view without a legend sets no options.
         if self.disabled {
             std::mem::swap(self, &mut other);
@@ -338,13 +371,20 @@ impl ComposedLegend {
                 style.merge(other);
             }
             (
-                Entries::Gradient { opacity, style, .. },
+                Entries::Gradient {
+                    opacity,
+                    looks,
+                    style,
+                    ..
+                },
                 Entries::Gradient {
                     opacity: other_opacity,
+                    looks: other_looks,
                     style: other_style,
                     ..
                 },
             ) => {
+                *looks |= other_looks;
                 *opacity = opacity.or(other_opacity);
                 style.merge(other_style);
             }
@@ -365,7 +405,8 @@ impl ComposedLegend {
         // symbol options from the legend, and run like the bar would.
         let runs_like_a_bar = matches!(
             &self.entries,
-            Entries::Gradient { style, .. } if style.fills_and_strokes()
+            Entries::Gradient { style, ramp, .. }
+                if style.fills_and_strokes() && ramp.classes.is_none()
         );
         if runs_like_a_bar {
             self.symbols = SymbolOverrides::default();
@@ -378,7 +419,11 @@ impl ComposedLegend {
             ..LegendProperties::default()
         }
         .or_config(config);
-        if runs_like_a_bar && properties.orient.unwrap_or_default().is_corner() {
+        let is_corner = properties.orient.unwrap_or_default().is_corner();
+        let runs_like_its_colors = matches!(
+            &self.entries, Entries::Size(scale) if scale.runs_like_a_bar(config.orient)
+        );
+        if (runs_like_a_bar && is_corner) || runs_like_its_colors {
             properties.style.horizontal.get_or_insert(true);
         }
         let symbols = &properties.symbols;
@@ -399,12 +444,13 @@ impl ComposedLegend {
                 color_entries(values.into_values().collect(), &style, &properties.entries)
             }
             Entries::Gradient { ramp, style, .. } if style.fills_and_strokes() => {
-                let entries = ramp_entries(&ramp, &properties.entries);
+                let entries = ramp_entries(&ramp, &properties.entries, symbols);
                 color_entries(entries, &style, &EntryOptions::default())
             }
             Entries::Gradient { ramp, opacity, .. } => {
                 style = properties.bar_style();
-                bar = Some(gradient(ramp, opacity, &properties.entries));
+                bar = Some(gradient(ramp, opacity, &properties.entries))
+                    .filter(|bar| !bar.is_empty());
                 Vec::new()
             }
             Entries::Size(scale) => scale.entries(&properties),

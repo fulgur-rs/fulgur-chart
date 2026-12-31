@@ -1078,6 +1078,7 @@ fn parse_dataset_line_style(
         window_context: None,
         fill: None,
         offset: (0.0, 0.0),
+        gradient: None,
     })
 }
 
@@ -5310,6 +5311,7 @@ fn parse_chart(
                             window_context: None,
                             fill: None,
                             offset: (0.0, 0.0),
+                            gradient: None,
                         })
                     }),
                 )

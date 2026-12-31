@@ -107,6 +107,8 @@ pub enum Prim {
     /// Rectangle filled with evenly spaced gradient stops, for the bar of a continuous
     /// color legend. Boxed so this rare primitive does not increase the size of every Prim.
     GradientRect(Box<GradientRect>),
+    /// A shape filled with a gradient that spans its bounding box.
+    GradientShape(Box<GradientShape>),
     Circle {
         cx: f64,
         cy: f64,
@@ -165,6 +167,16 @@ pub struct GradientRect {
     pub vertical: bool,
     /// At least two colors.
     pub stops: Vec<Color>,
+}
+
+/// See [`Prim::GradientShape`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct GradientShape {
+    /// Path data made of `fmt_num` tokens, like that of [`Prim::Path`].
+    pub d: String,
+    pub gradient: std::sync::Arc<crate::ir::VegaGradient>,
+    /// Fades the whole gradient, from 0 to 1.
+    pub opacity: f32,
 }
 
 impl GradientRect {

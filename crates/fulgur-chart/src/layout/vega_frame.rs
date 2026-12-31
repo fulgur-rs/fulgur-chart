@@ -800,6 +800,7 @@ fn prim_bounds(prim: &Prim, strokes: Strokes, m: &TextMeasurer) -> Option<Bounds
             d, stroke_width, ..
         } => path(d, *stroke_width)?,
         Prim::GradientPath { d, .. } => path_bounds(d)?,
+        Prim::GradientShape(shape) => path(&shape.d, 0.0)?,
         Prim::ClippedPath {
             d,
             stroke,

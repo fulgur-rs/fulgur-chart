@@ -1586,6 +1586,14 @@ pub(super) fn parse_composition_value(
         share_number_scale(&mut expanded, channel, color_time_keys, &mut views)?;
         super::vegalite::channels::share_scale_options(&mut views, channel, color_time_keys)?;
     }
+    for channel in super::vegalite::channels::NUMBER_CHANNELS
+        .into_iter()
+        .chain(["color"])
+    {
+        let mut views = Vec::new();
+        share_quantiles(&mut expanded, channel, color_time_keys, &mut views);
+        set_quantiles(&mut views, channel, color_time_keys);
+    }
     let sizings = match &expanded {
         ExpandedCompositionNode::Layer(layer) => {
             child_sizings(&layer.children, view_defaults, strict)?
@@ -1821,6 +1829,100 @@ fn share_number_scale<'a>(
         }
     }
     Ok(())
+}
+
+/// Give the views below `node` that resolve a scale of quantiles on their own the numbers it
+/// is made of, and collect in `views` those that share it with others above.
+fn share_quantiles<'a>(
+    node: &'a mut ExpandedCompositionNode,
+    channel: &str,
+    time_keys: &super::vegalite::timeunit::ColorTimeKeys,
+    views: &mut Vec<&'a mut ExpandedUnitSpec>,
+) {
+    let container = match node {
+        ExpandedCompositionNode::Unit(unit) => {
+            views.push(unit);
+            return;
+        }
+        ExpandedCompositionNode::Layer(container) | ExpandedCompositionNode::Concat(container) => {
+            container
+        }
+    };
+    let is_independent = container
+        .raw_spec
+        .get("resolve")
+        .and_then(|resolve| resolve.get("scale")?.get(channel)?.as_str())
+        == Some("independent");
+    for child in &mut container.children {
+        if is_independent {
+            let mut own = Vec::new();
+            share_quantiles(child, channel, time_keys, &mut own);
+            set_quantiles(&mut own, channel, time_keys);
+        } else {
+            share_quantiles(child, channel, time_keys, views);
+        }
+    }
+}
+
+/// Set the numbers of the scale of quantiles that `views` share, if it is one.
+fn set_quantiles(
+    views: &mut [&mut ExpandedUnitSpec],
+    channel: &str,
+    time_keys: &super::vegalite::timeunit::ColorTimeKeys,
+) {
+    use super::vegalite::classes::{has_open_quantiles, numbers_in, write_quantiles};
+    let is_color = channel == "color";
+    let is_open = |unit: &&mut ExpandedUnitSpec| {
+        if is_color {
+            return unit.legends.color_range().needs_numbers();
+        }
+        let encoding = unit.effective_spec.get("encoding");
+        encoding
+            .and_then(Value::as_object)
+            .is_some_and(|encoding| has_open_quantiles(encoding, channel))
+    };
+    if !views.iter().any(is_open) {
+        return;
+    }
+    // The parts of a facet are one view of the whole data.
+    let mut wholes = std::collections::BTreeMap::<_, (Option<&Value>, Vec<f64>)>::new();
+    for unit in views.iter() {
+        let spec = &unit.effective_spec;
+        let field = spec
+            .get("encoding")
+            .and_then(|encoding| encoding.get(channel)?.get("field"));
+        if field.is_some() {
+            let path = time_keys.facets.undivided(&unit.path);
+            let whole = wholes.entry(path).or_default();
+            whole.0 = field;
+            whole.1.extend(numbers_in(spec, channel));
+        }
+    }
+    // Views that read one field of one source count its numbers once, as in Vega.
+    let mut sources = Vec::new();
+    let mut numbers = Vec::new();
+    for (path, (field, mut own)) in wholes {
+        own.sort_by(f64::total_cmp);
+        // Aggregates over other groups are other numbers.
+        let source = (time_keys.quantile_source(&path), field, own.clone());
+        if !sources.contains(&source) {
+            sources.push(source);
+            numbers.extend(own);
+        }
+    }
+    numbers.sort_by(f64::total_cmp);
+    if is_color {
+        let numbers = Rc::new(numbers);
+        for unit in views {
+            unit.legends.set_numbers(Rc::clone(&numbers));
+        }
+        return;
+    }
+    let mut encodings: Vec<_> = views
+        .iter_mut()
+        .filter_map(|unit| unit.effective_spec.get_mut("encoding")?.as_object_mut())
+        .collect();
+    write_quantiles(&mut encodings, channel, &numbers);
 }
 
 /// The members of a top-level spec that decide its autosize.
@@ -4450,7 +4552,7 @@ fn inherited_at_node(
     })
 }
 
-fn merge_encoding(
+pub(super) fn merge_encoding(
     inherited: Option<&Value>,
     own: Option<&Value>,
     path: &str,

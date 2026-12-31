@@ -425,3 +425,34 @@ fn distributions_treat_missing_arguments_as_vega_does() {
         );
     }
 }
+
+#[test]
+fn a_tooltip_with_a_grouping_position_splits_nothing() {
+    let rows = json!([
+        {"k": 1, "v": 1}, {"k": 1, "v": 3}, {"k": 2, "v": 2}, {"k": 2, "v": 5}
+    ]);
+    let bars = |orient: &str, position: Value, tooltip: &str| {
+        let (across, along) = if orient == "vertical" {
+            ("x", "y")
+        } else {
+            ("y", "x")
+        };
+        let mut spec = json!({
+            "data": {"values": rows},
+            "mark": {"type": "errorbar", "orient": orient},
+            "encoding": {"tooltip": {"field": tooltip}}
+        });
+        spec["encoding"][across] = position;
+        spec["encoding"][along] = quantitative("v");
+        render(&spec, false)
+    };
+    for orient in ["vertical", "horizontal"] {
+        for position in [json!({"field": "k"}), quantitative("k")] {
+            assert!(
+                bars(orient, position.clone(), "k").is_ok(),
+                "{orient} {position}"
+            );
+            assert!(bars(orient, position, "v").is_err());
+        }
+    }
+}
