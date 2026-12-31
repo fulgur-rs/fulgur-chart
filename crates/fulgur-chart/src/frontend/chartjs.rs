@@ -583,10 +583,7 @@ fn parse_pie_angle(value: &serde_json::Value, path: &str) -> Result<f64, String>
 fn parse_pie_dataset_options(datasets: &[RawDataset]) -> Result<Vec<PieGeometryOptions>, String> {
     // オプション未指定は layout 側でも既定値になるため、配列を確保しない。
     if datasets.iter().all(|dataset| {
-        dataset.spacing.is_none()
-            && dataset.offset.is_none()
-            && dataset.border_radius.is_none()
-            && dataset.border_width.is_none()
+        dataset.spacing.is_none() && dataset.offset.is_none() && dataset.border_radius.is_none()
     }) {
         return Ok(Vec::new());
     }
@@ -639,7 +636,6 @@ fn parse_pie_dataset_options(datasets: &[RawDataset]) -> Result<Vec<PieGeometryO
 
             Ok(PieGeometryOptions {
                 spacing,
-                border_width: dataset.border_width.filter(|width| width.is_finite()),
                 offsets,
                 border_radii,
             })
@@ -734,8 +730,10 @@ struct RawDataset {
     background_color: Option<ScalarOrArray<String>>,
     #[serde(rename = "borderColor")]
     border_color: Option<ScalarOrArray<String>>,
+    /// Indexable on arcs only (pie, doughnut, polarArea); read the scalar through
+    /// [`scalar_border_width`].
     #[serde(rename = "borderWidth")]
-    border_width: Option<f64>,
+    border_width: Option<ScalarOrArray<f64>>,
     #[serde(default)]
     fill: RawFillSpec,
     #[serde(default)]
@@ -1002,7 +1000,7 @@ fn parse_dataset_line_style(
     if points.border_width.is_empty() {
         // Chart.js outlines points with `elements.point.borderWidth` (1) unless the dataset
         // sets `borderWidth`, which then outlines the points as well as drawing the line.
-        points.border_width = vec![ds.border_width.unwrap_or(1.0)];
+        points.border_width = vec![scalar_border_width(&ds.border_width).unwrap_or(1.0)];
     }
     let (point_style, styles) = parse_dataset_point_style(ds, dataset_index)?;
     points.style = styles;
@@ -5049,6 +5047,12 @@ fn parse_chart(
         kind,
         ChartKind::Pie { .. } | ChartKind::PolarArea | ChartKind::OutlabeledPie { .. }
     );
+    // Chart.js arcs (not the outlabels plugin's) draw each data's `borderColor` and
+    // `borderWidth`.
+    let arc_borders = matches!(
+        kind,
+        ChartKind::Pie { vega: None, .. } | ChartKind::PolarArea
+    );
     // progress も pie 同様に前景をソリッド(alpha=1.0)で塗る。
     let is_progress = matches!(kind, ChartKind::Progress);
     // scatter/bubble はどちらも点データ(Series.points)を使う線形×線形チャート。
@@ -5263,7 +5267,7 @@ fn parse_chart(
                     dataset,
                     index,
                     point_chart_line,
-                    Some(dataset.border_width.unwrap_or(3.0)),
+                    Some(scalar_border_width(&dataset.border_width).unwrap_or(3.0)),
                     strict,
                 )
                 .map(|style| Some(Box::new(style)))
@@ -6261,7 +6265,7 @@ fn parse_chart(
                         || ds.border_skipped.is_some()
                         || ds.grouped == Some(false)
                         || ds.skip_null == Some(true)
-                        || ds.border_width.is_some_and(|width| width > 0.0))
+                        || scalar_border_width(&ds.border_width).is_some_and(|width| width > 0.0))
                 {
                     Some(BarGeometryOptions {
                         category_percentage: ds.category_percentage,
@@ -6288,8 +6292,7 @@ fn parse_chart(
                         declared_first: i == 0,
                         ungrouped: ds.grouped == Some(false),
                         skip_null: ds.skip_null == Some(true),
-                        border_width: ds
-                            .border_width
+                        border_width: scalar_border_width(&ds.border_width)
                             .filter(|width| width.is_finite() && *width > 0.0)
                             .unwrap_or(0.0),
                         vega: None,
@@ -6303,21 +6306,45 @@ fn parse_chart(
                 } else {
                     None
                 };
-                let legend_border_width = ds.border_width;
+                let border_width = scalar_border_width(&ds.border_width);
+                let legend_border_width = border_width;
+                // Arcs read `borderWidth` per data index (indexable); other elements take
+                // one width for the dataset.
+                let arc_border_widths = match &ds.border_width {
+                    Some(ScalarOrArray::Many(widths)) if arc_borders => {
+                        Some(Box::new(widths.clone()))
+                    }
+                    Some(ScalarOrArray::Many(_)) => {
+                        return Err(format!(
+                            "data.datasets[{i}].borderWidth arrays are only supported on pie, doughnut and polarArea charts"
+                        ));
+                    }
+                    _ => None,
+                };
+                // An arc's border is `#fff` 2 px unless the dataset sets it: the colors
+                // plugin only fills arcs.
+                let arc_border_width_at = |index: usize| match arc_border_widths.as_deref() {
+                    Some(widths) if !widths.is_empty() => widths[index % widths.len()],
+                    _ => border_width.unwrap_or(2.0),
+                };
                 if is_pie && i == 0 {
-                    // The pie legend lists dataset 0's arcs: `#fff` 2 px outlines by default.
-                    let width = ds.border_width.unwrap_or(2.0);
+                    // The pie legend lists dataset 0's arcs with their own outlines.
                     category_legend_strokes = (0..n)
                         .map(|index| {
                             let color = if has_explicit_border {
                                 crate::ir::color_at(&stroke, index)
                             } else {
-                                Color { r: 255, g: 255, b: 255, a: 1.0 }
+                                ARC_BORDER_COLOR
                             };
-                            legend_box_stroke(color, width)
+                            legend_box_stroke(color, arc_border_width_at(index))
                         })
                         .collect();
                 }
+                let stroke = if arc_borders && !has_explicit_border {
+                    vec![ARC_BORDER_COLOR]
+                } else {
+                    stroke
+                };
                 let mut series = Series {
                     legend_stroke: None,
                     name: ds.label,
@@ -6327,7 +6354,9 @@ fn parse_chart(
                     stroke,
                     // Point charts outline their points (1px) whatever the dataset type; a line
                     // dataset's own width lives in its line style.
-                    stroke_width: ds.border_width.unwrap_or(if is_point_base {
+                    stroke_width: border_width.unwrap_or(if arc_borders {
+                        2.0
+                    } else if is_point_base {
                         1.0
                     } else {
                         default_border_width(series_type)
@@ -6365,6 +6394,7 @@ fn parse_chart(
                     color_index_offset,
                     past_label_values,
                     flex_spans,
+                    arc_border_widths,
                     data_label,
                     bar_starts: bar_starts
                         .filter(|starts| starts.iter().any(|start| !start.is_nan()))
@@ -7167,6 +7197,22 @@ const MAX_LEGEND_OUTLINE_WIDTH: f64 = 1_000.0;
 /// 系列の既定線幅。line 系列は太く(3.0)、bar 系列は細い(1.0)。
 /// chart 基本型でなく系列種別で決めることで、混合チャートの line 系列も正しく太くなる。
 /// 単一種別では従来挙動(全 Line→3.0 / 非 Line→1.0)と byte 一致する。
+/// The Chart.js arc default `borderColor`.
+const ARC_BORDER_COLOR: Color = Color {
+    r: 255,
+    g: 255,
+    b: 255,
+    a: 1.0,
+};
+
+/// A dataset's scalar `borderWidth`; an array (arcs only) gives none.
+fn scalar_border_width(width: &Option<ScalarOrArray<f64>>) -> Option<f64> {
+    match width {
+        Some(ScalarOrArray::One(width)) => Some(*width),
+        _ => None,
+    }
+}
+
 fn default_border_width(series_type: SeriesType) -> f64 {
     match series_type {
         SeriesType::Line => 3.0,
@@ -8927,6 +8973,7 @@ fn parse_treemap(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         color_index_offset: 0,
         past_label_values: Vec::new(),
         flex_spans: None,
+        arc_border_widths: None,
         data_label: None,
         bar_starts: None,
         financial: None,
@@ -9433,6 +9480,7 @@ fn parse_matrix(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
             color_index_offset: 0,
             past_label_values: Vec::new(),
             flex_spans: None,
+            arc_border_widths: None,
             data_label: None,
             bar_starts: None,
             financial: None,
@@ -9841,6 +9889,7 @@ fn parse_sankey(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         color_index_offset: 0,
         past_label_values: Vec::new(),
         flex_spans: None,
+        arc_border_widths: None,
         data_label: None,
         bar_starts: None,
         financial: None,
@@ -10110,6 +10159,7 @@ fn parse_gauge(input: ChartJsInput<'_>, radial: bool) -> Result<ChartSpec, Strin
         color_index_offset: 0,
         past_label_values: Vec::new(),
         flex_spans: None,
+        arc_border_widths: None,
         data_label: None,
         bar_starts: None,
         financial: None,
@@ -10404,6 +10454,7 @@ fn parse_wordcloud(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
             color_index_offset: 0,
             past_label_values: Vec::new(),
             flex_spans: None,
+            arc_border_widths: None,
             data_label: None,
             bar_starts: None,
             financial: None,

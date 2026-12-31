@@ -1226,8 +1226,9 @@ pub struct PieDataset {
     pub background_color: Option<ScalarOrArray<ColorString>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub border_color: Option<ScalarOrArray<ColorString>>,
+    /// Outline width of each arc (default 2); an array gives one per data index.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub border_width: Option<f64>,
+    pub border_width: Option<ScalarOrArray<f64>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -1251,8 +1252,9 @@ pub struct PieArcDataset {
     pub background_color: Option<ScalarOrArray<ColorString>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub border_color: Option<ScalarOrArray<ColorString>>,
+    /// Outline width of each arc (default 2); an array gives one per data index.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub border_width: Option<f64>,
+    pub border_width: Option<ScalarOrArray<f64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spacing: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]

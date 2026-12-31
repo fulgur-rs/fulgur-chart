@@ -1602,6 +1602,7 @@ mod tests {
                 color_index_offset: 0,
                 past_label_values: Vec::new(),
                 flex_spans: None,
+                arc_border_widths: None,
                 data_label: None,
                 bar_starts: None,
                 financial: None,

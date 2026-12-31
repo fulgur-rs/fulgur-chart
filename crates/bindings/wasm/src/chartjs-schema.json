@@ -5604,11 +5604,15 @@
           ]
         },
         "borderWidth": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
+          "description": "Outline width of each arc (default 2); an array gives one per data index.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScalarOrArray2"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "spacing": {
           "type": [
@@ -8739,11 +8743,15 @@
           ]
         },
         "borderWidth": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
+          "description": "Outline width of each arc (default 2); an array gives one per data index.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScalarOrArray2"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
