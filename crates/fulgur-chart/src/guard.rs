@@ -4006,12 +4006,29 @@ fn validate_annotations(spec: &ChartSpec, limits: &InputLimits) -> Result<(), St
             ));
         }
         let Some(label) = label else { continue };
+        if label.fonts.is_empty() || label.colors.is_empty() {
+            return Err(format!(
+                "annotation {index}: label needs at least one font and one color"
+            ));
+        }
+        if label.fonts.len() > limits.max_categorical_primitives
+            || label.colors.len() > limits.max_categorical_primitives
+        {
+            return Err(format!(
+                "annotation {index}: label font / color arrays exceed max_categorical_primitives limit {}",
+                limits.max_categorical_primitives
+            ));
+        }
+        // A line's text attributes are those of its own font (the last one past the end);
+        // the sum over all fonts bounds every line.
         let mut per_line = 0usize;
-        for (name, value) in [
-            ("family", label.font_family.as_deref()),
-            ("weight", label.font_weight.as_deref()),
-            ("style", label.font_style.as_deref()),
-        ] {
+        for (name, value) in label.fonts.iter().flat_map(|font| {
+            [
+                ("family", font.family.as_deref()),
+                ("weight", font.weight.as_deref()),
+                ("style", font.style.as_deref()),
+            ]
+        }) {
             let Some(value) = value else { continue };
             if value.len() > limits.max_label_bytes {
                 return Err(format!(

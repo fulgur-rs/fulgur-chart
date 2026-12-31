@@ -569,6 +569,23 @@ pub enum AnnotationRotationAuto {
     Auto,
 }
 
+/// A label's text color: one for every line, or one per line (lines past the end take the
+/// last).
+#[derive(Serialize, Deserialize, JsonSchema, Clone, PartialEq)]
+#[serde(untagged)]
+pub enum AnnotationColors {
+    One(ColorString),
+    PerLine(Vec<ColorString>),
+}
+
+/// A label's font: one for every line, or one per line (lines past the end take the last).
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum AnnotationFonts {
+    One(FontSpec),
+    PerLine(Vec<FontSpec>),
+}
+
 /// Options of the label of a line or box annotation.
 #[derive(Serialize, Deserialize, JsonSchema, Default)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -583,7 +600,7 @@ pub struct AnnotationLabelOptions {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content: Option<AnnotationContent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub color: Option<ColorString>,
+    pub color: Option<AnnotationColors>,
     /// Background of a line's label (a box's label has none).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background_color: Option<ColorString>,
@@ -598,9 +615,15 @@ pub struct AnnotationLabelOptions {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub border_dash: Option<Vec<f64>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub font: Option<FontSpec>,
+    pub font: Option<AnnotationFonts>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub padding: Option<AnnotationPadding>,
+    /// An outline drawn under the text (`textStrokeWidth` > 0; default color black).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_stroke_color: Option<ColorString>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub text_stroke_width: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<AnnotationPositionOption>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -678,11 +701,17 @@ pub struct AnnotationOptions {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content: Option<AnnotationContent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub color: Option<ColorString>,
+    pub color: Option<AnnotationColors>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub font: Option<FontSpec>,
+    pub font: Option<AnnotationFonts>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub padding: Option<AnnotationPadding>,
+    /// An outline drawn under the text (`textStrokeWidth` > 0; default color black).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_stroke_color: Option<ColorString>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub text_stroke_width: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<AnnotationPositionOption>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

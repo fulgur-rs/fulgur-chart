@@ -10,9 +10,9 @@ use serde_json::Value;
 
 use crate::color::parse_color;
 use crate::ir::{
-    AnnotationArrowHead, AnnotationArrows, AnnotationAxis, AnnotationDrawTime, AnnotationLabel,
-    AnnotationPosition, AnnotationShape, AnnotationSize, ChartJsAnnotation, ChartSpec, Color,
-    DatasetPointStyle, LegendTextAlign, LineCap, LineJoin, Theme, TimeOptions,
+    AnnotationArrowHead, AnnotationArrows, AnnotationAxis, AnnotationDrawTime, AnnotationFont,
+    AnnotationLabel, AnnotationPosition, AnnotationShape, AnnotationSize, ChartJsAnnotation,
+    ChartSpec, Color, DatasetPointStyle, LegendTextAlign, LineCap, LineJoin, Theme, TimeOptions,
 };
 use crate::schema::common::ScaleBound;
 
@@ -713,25 +713,57 @@ fn label(
 ) -> Option<AnnotationLabel> {
     let lines = content(options.get("content"))?;
     let maximum = crate::guard::DEFAULT_MAX_DIMENSION_PX;
-    let font = options.get("font").filter(|font| font.is_object());
-    let font_field = |key: &str| font.and_then(|font| font.get(key)).filter(|v| !v.is_null());
-    let font_size = font_field("size")
-        .and_then(Value::as_f64)
-        .filter(|size| size.is_finite() && *size > 0.0)
-        .unwrap_or(theme.font_size)
-        .min(maximum);
-    let font_weight = match font_field("weight") {
-        Some(Value::String(weight)) => Some(weight.clone()),
-        Some(Value::Number(weight)) => Some(weight.to_string()),
-        _ => defaults.bold.then(|| "bold".to_owned()),
+    // `toFonts`: an array gives one font per line; each entry still falls back to the
+    // label's font defaults.
+    let one_font = |font: Option<&Value>| {
+        let font = font.filter(|font| font.is_object());
+        let field = |key: &str| font.and_then(|font| font.get(key)).filter(|v| !v.is_null());
+        let size = field("size")
+            .and_then(Value::as_f64)
+            .filter(|size| size.is_finite() && *size > 0.0)
+            .unwrap_or(theme.font_size)
+            .min(maximum);
+        AnnotationFont {
+            size,
+            family: field("family").and_then(Value::as_str).map(str::to_owned),
+            weight: match field("weight") {
+                Some(Value::String(weight)) => Some(weight.clone()),
+                Some(Value::Number(weight)) => Some(weight.to_string()),
+                _ => defaults.bold.then(|| "bold".to_owned()),
+            },
+            style: field("style").and_then(Value::as_str).map(str::to_owned),
+            line_height: resolve_title_line_height(field("lineHeight"), size),
+        }
     };
+    let fonts = match options.get("font") {
+        Some(Value::Array(items)) if !items.is_empty() => {
+            items.iter().map(|item| one_font(Some(item))).collect()
+        }
+        other => vec![one_font(other)],
+    };
+    let one_color = |value: &Value| match value {
+        Value::String(text) => parse_color(text).unwrap_or(defaults.color),
+        _ => defaults.color,
+    };
+    let colors = match options.get("color") {
+        Some(Value::Array(items)) if !items.is_empty() => items.iter().map(one_color).collect(),
+        Some(Value::Null) | None => vec![defaults.color],
+        Some(other) => vec![one_color(other)],
+    };
+    let text_stroke = number(options, "textStrokeWidth")
+        .filter(|width| *width > 0.0)
+        .map(|width| {
+            // An unset `textStrokeColor` leaves the canvas stroke style: Chart.js's black.
+            let color = match color(options, "textStrokeColor") {
+                Some(Some(color)) => color,
+                _ => BLACK,
+            };
+            (color, width.min(maximum))
+        });
     let clamp = |value: f64| value.clamp(-maximum, maximum);
     Some(AnnotationLabel {
         content: lines,
-        color: match color(options, "color") {
-            Some(color) => color.unwrap_or(defaults.color),
-            None => defaults.color,
-        },
+        colors,
         background_color: match color(options, "backgroundColor") {
             Some(color) => color,
             None => defaults.background_color,
@@ -747,15 +779,8 @@ fn label(
             .unwrap_or(defaults.border_radius)
             .clamp(0.0, maximum),
         border_dash: dash(options),
-        font_size,
-        font_family: font_field("family")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
-        font_weight,
-        font_style: font_field("style")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
-        line_height: resolve_title_line_height(font_field("lineHeight"), font_size),
+        fonts,
+        text_stroke,
         padding: padding(options.get("padding"), 6.0).map(clamp),
         position: position(options.get("position")),
         text_align: match options.get("textAlign").and_then(Value::as_str) {
@@ -1148,6 +1173,8 @@ const LABEL_KEYS: &[&str] = &[
     "xAdjust",
     "yAdjust",
     "rotation",
+    "textStrokeColor",
+    "textStrokeWidth",
 ];
 /// Keys of the `label` of a line or box.
 const SUB_LABEL_KEYS: &[&str] = &[
@@ -1168,6 +1195,8 @@ const SUB_LABEL_KEYS: &[&str] = &[
     "xAdjust",
     "yAdjust",
     "rotation",
+    "textStrokeColor",
+    "textStrokeWidth",
 ];
 
 /// Strict mode: rejects what `parse` would not draw as the plugin does.
@@ -1346,9 +1375,18 @@ fn check_values(options: &Value, path: &str) -> Result<(), String> {
             "borderCapStyle" => matches!(value.as_str(), Some("butt" | "round" | "square")),
             "borderJoinStyle" => matches!(value.as_str(), Some("miter" | "round" | "bevel")),
             "borderWidth" | "borderRadius" => finite(value) && value.as_f64() >= Some(0.0),
-            "borderColor" | "backgroundColor" | "color" => value
+            "borderColor" | "backgroundColor" | "textStrokeColor" => value
                 .as_str()
                 .is_some_and(|text| parse_color(text).is_some()),
+            // One color, or one per line.
+            "color" => {
+                let one = |value: &Value| value.as_str().is_some_and(|t| parse_color(t).is_some());
+                match value {
+                    Value::Array(items) => !items.is_empty() && items.iter().all(one),
+                    other => one(other),
+                }
+            }
+            "textStrokeWidth" => finite(value) && value.as_f64() >= Some(0.0),
             "borderDash" => value.as_array().is_some_and(|items| {
                 items.len() <= crate::guard::MAX_BORDER_DASH_ELEMENTS
                     && items
@@ -1395,18 +1433,34 @@ fn check_values(options: &Value, path: &str) -> Result<(), String> {
                 }
                 other => finite(other),
             },
+            // One font, or one per line.
             "font" => {
-                let Some(font) = value.as_object() else {
-                    return Err(format!("{path}.font: expected an object"));
+                let fonts = match value {
+                    Value::Array(items) if !items.is_empty() => items.iter().collect(),
+                    Value::Array(_) => return Err(format!("{path}.font: expected fonts")),
+                    other => vec![other],
                 };
-                check_object(
-                    font,
-                    &["size", "family", "weight", "style", "lineHeight"],
-                    &format!("{path}.font"),
-                )?;
-                font.get("size")
-                    .filter(|size| !size.is_null())
-                    .is_none_or(|size| size.as_f64().is_some_and(|s| s.is_finite() && s > 0.0))
+                let mut ok = true;
+                for (i, font) in fonts.into_iter().enumerate() {
+                    let font_path = if value.is_array() {
+                        format!("{path}.font[{i}]")
+                    } else {
+                        format!("{path}.font")
+                    };
+                    let Some(font) = font.as_object() else {
+                        return Err(format!("{font_path}: expected an object"));
+                    };
+                    check_object(
+                        font,
+                        &["size", "family", "weight", "style", "lineHeight"],
+                        &font_path,
+                    )?;
+                    ok &= font
+                        .get("size")
+                        .filter(|size| !size.is_null())
+                        .is_none_or(|size| size.as_f64().is_some_and(|s| s.is_finite() && s > 0.0));
+                }
+                ok
             }
             // Coordinates are checked against their scale by `parse`.
             _ => true,

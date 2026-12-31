@@ -1283,3 +1283,62 @@ fn a_box_turns_clockwise_and_its_label_can_keep_its_own_angle() {
     let strict = bar_with(r#"{"annotations":[{"type":"box","rotation":"auto"}]}"#, "");
     assert!(chartjs::parse(&strict, true).is_err());
 }
+
+#[test]
+fn label_lines_take_their_own_font_and_color_and_an_outline() {
+    // `font` / `color` arrays give one per line (later lines take the last); the text block
+    // grows by `textStrokeWidth` and starts half of it down; an unset stroke color is black.
+    let json = bar_with(
+        r#"{"annotations":[{"type":"label","xValue":1,"yValue":2,"padding":0,"content":["A","B","C"],
+"font":[{"size":20,"lineHeight":1},{"size":10,"lineHeight":1,"style":"italic"}],"color":["red","blue"],"textStrokeWidth":2}]}"#,
+        "",
+    );
+    let scene = render(&json);
+    let layer = &layers(&scene)[0];
+    let (a, b, c) = (text(layer, "A"), text(layer, "B"), text(layer, "C"));
+    assert_eq!((a.size, b.size, c.size), (20.0, 10.0, 10.0));
+    assert_eq!(b.font_style.as_deref(), Some("italic"));
+    assert_eq!(c.font_style.as_deref(), Some("italic"));
+    let red = fulgur_chart::color::parse_color("red").unwrap();
+    let blue = fulgur_chart::color::parse_color("blue").unwrap();
+    assert_eq!((a.fill, b.fill, c.fill), (red, blue, blue));
+    let black = fulgur_chart::color::parse_color("black").unwrap();
+    for line in [a, b, c] {
+        let stroke = line.stroke.as_deref().expect("an outline");
+        assert_eq!((stroke.color, stroke.width), (black, 2.0));
+    }
+    assert_close(b.y - a.y, 15.0, 1e-9);
+    assert_close(c.y - b.y, 10.0, 1e-9);
+    // The block (2 + 20 + 10 + 10 = 42 high) is centred on the point; line A is centred
+    // 1 + 10 below its top.
+    let top = a.y - 11.0;
+    assert_close(top + 21.0, layer.area.y(0.5), 0.6);
+
+    // Strict mode takes the arrays and the outline, but not empty or wrong entries.
+    assert!(chartjs::parse(&json, true).is_ok());
+    for bad in [
+        r#""font":[]"#,
+        r#""font":[{"size":-1}]"#,
+        r#""color":["red",1]"#,
+        r#""color":[]"#,
+        r#""textStrokeWidth":-1"#,
+    ] {
+        let spec = bar_with(
+            &format!(
+                r#"{{"annotations":[{{"type":"label","xValue":1,"yValue":2,"content":"x",{bad}}}]}}"#
+            ),
+            "",
+        );
+        assert!(chartjs::parse(&spec, true).is_err(), "{bad}");
+    }
+    let sub = bar_with(
+        r#"{"annotations":[{"type":"line","scaleID":"y","value":2,"label":{"display":true,"content":"x","textStrokeColor":"white","textStrokeWidth":3,"font":[{"size":9}],"color":["red"]}}]}"#,
+        "",
+    );
+    assert!(chartjs::parse(&sub, true).is_ok());
+    let scene = render(&sub);
+    let layer = &layers(&scene)[0];
+    let x = text(layer, "x");
+    assert_eq!(x.size, 9.0);
+    assert_eq!(x.stroke.as_deref().map(|s| s.width), Some(3.0));
+}

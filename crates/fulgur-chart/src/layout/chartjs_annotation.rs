@@ -5,12 +5,12 @@
 //! scriptable options are out of scope.
 
 use crate::ir::{
-    AnnotationArrowHead, AnnotationArrows, AnnotationAxis, AnnotationDrawTime, AnnotationLabel,
-    AnnotationPosition, AnnotationShape, AnnotationSize, ChartJsAnnotation, ChartSpec, Color,
-    DatasetPointStyle, LegendTextAlign, TextBaseline,
+    AnnotationArrowHead, AnnotationArrows, AnnotationAxis, AnnotationDrawTime, AnnotationFont,
+    AnnotationLabel, AnnotationPosition, AnnotationShape, AnnotationSize, ChartJsAnnotation,
+    ChartSpec, Color, DatasetPointStyle, LegendTextAlign, TextBaseline,
 };
 use crate::num::fmt_num;
-use crate::scene::{Anchor, ClipRect, Prim, StyledText};
+use crate::scene::{Anchor, ClipRect, Prim, StyledText, TextStroke};
 use crate::text::TextMeasurer;
 
 use super::datalabels::{frame_path, place};
@@ -1101,15 +1101,23 @@ fn box_prims(annotation: &ChartJsAnnotation, rect: Rect, rotation: f64) -> Vec<P
     prims
 }
 
-/// `measureLabelSize`: the text block, as wide as its widest line and as high as its line
-/// heights together.
+/// `measureLabelSize` (`calculateLabelSize`): the text block, as wide as its widest line and
+/// as high as its line heights together, each line in its own font, plus the text outline.
 fn text_size(label: &AnnotationLabel, m: &TextMeasurer) -> (f64, f64) {
-    let width = label
-        .content
-        .iter()
-        .map(|line| f64::from(m.width(line, label.font_size as f32)))
-        .fold(0.0, f64::max);
-    (width, label.line_height * label.content.len() as f64)
+    let stroke = label.text_stroke.map_or(0.0, |(_, width)| width);
+    let mut width: f64 = 0.0;
+    let mut height = stroke;
+    for (i, line) in label.content.iter().enumerate() {
+        let font = line_font(label, i);
+        width = width.max(f64::from(m.width(line, font.size as f32)) + stroke);
+        height += font.line_height;
+    }
+    (width, height)
+}
+
+/// The font of line `i`: past the end of the list, the last one.
+fn line_font(label: &AnnotationLabel, i: usize) -> &AnnotationFont {
+    &label.fonts[i.min(label.fonts.len() - 1)]
 }
 
 /// `getRelativePosition`: where `position` puts something along `size`.
@@ -1150,23 +1158,29 @@ fn label_prims(
         LegendTextAlign::Center => (left + inner_width / 2.0, Anchor::Middle),
         LegendTextAlign::Right => (left + inner_width, Anchor::End),
     };
-    let color = label.color;
+    // `drawLabel`: the text starts half the outline down; each line is centred in its
+    // own line height.
+    let stroke = label
+        .text_stroke
+        .map(|(color, width)| Box::new(TextStroke { color, width }));
+    let mut y = top + stroke.as_ref().map_or(0.0, |stroke| stroke.width / 2.0);
     for (i, line) in label.content.iter().enumerate() {
-        let y = top + label.line_height * (i as f64 + 0.5);
-        let (px, py) = place(c, rotation, x, y);
+        let font = line_font(label, i);
+        let (px, py) = place(c, rotation, x, y + font.line_height / 2.0);
+        y += font.line_height;
         prims.push(Prim::StyledText(Box::new(StyledText {
             x: px,
             y: py,
-            size: label.font_size,
+            size: font.size,
             anchor,
-            fill: color,
+            fill: label.colors[i.min(label.colors.len() - 1)],
             content: line.clone(),
             rotate_deg: (degrees != 0.0).then_some(degrees),
             baseline: TextBaseline::Middle,
-            font_family: label.font_family.clone(),
-            font_weight: label.font_weight.clone(),
-            font_style: label.font_style.clone(),
-            stroke: None,
+            font_family: font.family.clone(),
+            font_weight: font.weight.clone(),
+            font_style: font.style.clone(),
+            stroke: stroke.clone(),
             shadow: None,
         })));
     }

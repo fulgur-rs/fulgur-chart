@@ -3196,15 +3196,19 @@
           ]
         },
         "color": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationColors"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "font": {
           "anyOf": [
             {
-              "$ref": "#/$defs/FontSpec"
+              "$ref": "#/$defs/AnnotationFonts"
             },
             {
               "type": "null"
@@ -3220,6 +3224,21 @@
               "type": "null"
             }
           ]
+        },
+        "textStrokeColor": {
+          "description": "An outline drawn under the text (`textStrokeWidth` > 0; default color black).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "textStrokeWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
         },
         "position": {
           "anyOf": [
@@ -3419,9 +3438,13 @@
           ]
         },
         "color": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationColors"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "backgroundColor": {
@@ -3466,7 +3489,7 @@
         "font": {
           "anyOf": [
             {
-              "$ref": "#/$defs/FontSpec"
+              "$ref": "#/$defs/AnnotationFonts"
             },
             {
               "type": "null"
@@ -3482,6 +3505,21 @@
               "type": "null"
             }
           ]
+        },
+        "textStrokeColor": {
+          "description": "An outline drawn under the text (`textStrokeWidth` > 0; default color black).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "textStrokeWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
         },
         "position": {
           "anyOf": [
@@ -3540,6 +3578,34 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/AnnotationValue"
+          }
+        }
+      ]
+    },
+    "AnnotationColors": {
+      "description": "A label's text color: one for every line, or one per line (lines past the end take the\nlast).",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "AnnotationFonts": {
+      "description": "A label's font: one for every line, or one per line (lines past the end take the last).",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/FontSpec"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FontSpec"
           }
         }
       ]

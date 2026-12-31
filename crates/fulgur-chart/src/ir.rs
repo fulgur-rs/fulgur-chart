@@ -4493,18 +4493,18 @@ impl AnnotationPosition {
 #[derive(Clone, Debug, PartialEq)]
 pub struct AnnotationLabel {
     pub content: Vec<String>,
-    pub color: Color,
+    /// One color per line; lines past the end take the last (`color` given as an array).
+    pub colors: Vec<Color>,
     pub background_color: Option<Color>,
     pub border_color: Option<Color>,
     pub border_width: f64,
     pub border_radius: f64,
     pub border_dash: Vec<f64>,
-    pub font_size: f64,
-    pub font_family: Option<String>,
-    pub font_weight: Option<String>,
-    pub font_style: Option<String>,
-    /// Line height in pixels.
-    pub line_height: f64,
+    /// One font per line, never empty; lines past the end take the last (`font` given as
+    /// an array).
+    pub fonts: Vec<AnnotationFont>,
+    /// `textStrokeColor` and `textStrokeWidth` (> 0): an outline under each line.
+    pub text_stroke: Option<(Color, f64)>,
     /// Padding: top, right, bottom, left.
     pub padding: [f64; 4],
     /// `position` along x and y.
@@ -4516,6 +4516,17 @@ pub struct AnnotationLabel {
     pub rotation: Option<f64>,
     pub draw_time: AnnotationDrawTime,
     pub z: f64,
+}
+
+/// One font of an annotation label.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AnnotationFont {
+    pub size: f64,
+    pub family: Option<String>,
+    pub weight: Option<String>,
+    pub style: Option<String>,
+    /// Line height in pixels.
+    pub line_height: f64,
 }
 
 /// A line annotation's arrow heads (`arrowHeads.start` / `end`), each `None` when not
