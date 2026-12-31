@@ -278,7 +278,7 @@ fn parse_prepared_value(
     // Positions with text name categories (vegalite_default_types.rs).
     default_types::write_position_types(&mut value)?;
     // Text that spells numbers is read as such (vegalite_numbers.rs).
-    numbers::read_numbers(&mut value);
+    numbers::read_numbers(&mut value)?;
     if strict {
         // strict mode names the other ones among the unknown keys.
         ignored::reject_undrawn_paths(&value)?;

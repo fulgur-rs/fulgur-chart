@@ -31,6 +31,8 @@ struct Uses {
     sorts: BTreeSet<String>,
     /// The colors of paths, and those of areas among them.
     paths: BTreeSet<String>,
+    /// Those of trails, which merge the texts of one number, have no others.
+    lines: BTreeSet<String>,
     areas: BTreeSet<String>,
     /// What must be numbers for more than the colors of paths.
     values: BTreeSet<String>,
@@ -45,6 +47,7 @@ impl Uses {
         self.fields.append(&mut other.fields);
         self.sorts.append(&mut other.sorts);
         self.paths.append(&mut other.paths);
+        self.lines.append(&mut other.lines);
         self.areas.append(&mut other.areas);
         self.values.append(&mut other.values);
         self.expressions.append(&mut other.expressions);
@@ -155,15 +158,15 @@ impl Around<'_> {
 }
 
 /// Turn the text of quantitative fields into the numbers it spells.
-pub(super) fn read_numbers(spec: &mut Value) {
-    read_view(spec, None, 0);
+pub(super) fn read_numbers(spec: &mut Value) -> Result<(), String> {
+    read_view(spec, None, 0).map(|_| ())
 }
 
 /// Returns how the view reads the data around it.
-fn read_view(view: &mut Value, outer: Option<&Around<'_>>, depth: usize) -> Uses {
+fn read_view(view: &mut Value, outer: Option<&Around<'_>>, depth: usize) -> Result<Uses, String> {
     let mut uses = Uses::default();
     let Some(view) = view.as_object_mut().filter(|_| depth <= MAX_DEPTH) else {
-        return uses;
+        return Ok(uses);
     };
     let encoding = view.shift_remove("encoding");
     let around = Around {
@@ -185,6 +188,9 @@ fn read_view(view: &mut Value, outer: Option<&Around<'_>>, depth: usize) -> Uses
                 _ => &mut uses.paths,
             };
             read.insert(field.to_owned());
+            if matches!(mark, "line" | "area") {
+                uses.lines.insert(field.to_owned());
+            }
             if mark == "area" {
                 uses.areas.insert(field.to_owned());
             }
@@ -220,11 +226,11 @@ fn read_view(view: &mut Value, outer: Option<&Around<'_>>, depth: usize) -> Uses
         match view.get_mut(key) {
             Some(Value::Array(children)) => {
                 for child in children {
-                    uses.append(&mut read_view(child, Some(&around), depth + 1));
+                    uses.append(&mut read_view(child, Some(&around), depth + 1)?);
                 }
             }
             Some(child @ Value::Object(_)) => {
-                uses.append(&mut read_view(child, Some(&around), depth + 1));
+                uses.append(&mut read_view(child, Some(&around), depth + 1)?);
             }
             _ => {}
         }
@@ -257,12 +263,12 @@ fn read_view(view: &mut Value, outer: Option<&Around<'_>>, depth: usize) -> Uses
             replaced.extend(channels_with_fields(around.encoding));
             outer = around.outer;
         }
-        convert(records, &read);
+        convert(records, &read)?;
     }
     if let Some(encoding) = encoding {
         view.insert("encoding".into(), encoding);
     }
-    uses
+    Ok(uses)
 }
 
 fn channels_with_fields(encoding: Option<&Map<String, Value>>) -> impl Iterator<Item = &str> {
@@ -273,9 +279,9 @@ fn channels_with_fields(encoding: Option<&Map<String, Value>>) -> impl Iterator<
         .map(|(channel, _)| channel.as_str())
 }
 
-fn convert(records: &mut [Value], uses: &Uses) {
+fn convert(records: &mut [Value], uses: &Uses) -> Result<(), String> {
     if uses.numbers.is_empty() {
-        return;
+        return Ok(());
     }
     // Those with text in the data, and with nothing else that is no number.
     let mut fields = BTreeSet::new();
@@ -304,20 +310,28 @@ fn convert(records: &mut [Value], uses: &Uses) {
     fields
         .retain(|field| !others.contains(field) && !uses.others.contains(*field) && !sorts(field));
     if fields.is_empty() {
-        return;
+        return Ok(());
     }
     let length: usize = uses.expressions.iter().map(String::len).sum();
     if length.saturating_mul(fields.len()) > MAX_SEARCH
         // An expression may put the name of a column together.
         || !uses.expressions.iter().all(|text| super::columns::names_its_columns(text))
     {
-        return;
+        return Ok(());
     }
     let fields: Vec<String> = fields
         .into_iter()
         .filter(|field| !uses.expressions.iter().any(|text| names(text, field)))
         .map(str::to_owned)
         .collect();
+    let merges = |field: &&String| uses.lines.contains(*field) && shows_text(records, field, uses);
+    if let Some(field) = fields.iter().find(merges) {
+        return Err(format!(
+            "encoding.color.field: {} holds numbers as text whose spelling tells the paths apart, \
+             and other channels read it as numbers too: write the data as numbers",
+            crate::temporal::bounded_error_fragment(field)
+        ));
+    }
     for record in records.iter_mut().filter_map(Value::as_object_mut) {
         for field in &fields {
             if let Some(value) = record.get_mut(field)
@@ -327,6 +341,7 @@ fn convert(records: &mut [Value], uses: &Uses) {
             }
         }
     }
+    Ok(())
 }
 
 /// Whether paths in the colors of `field` differ from those of the numbers its texts spell.
@@ -417,7 +432,7 @@ mod tests {
                 {"mark": "point", "encoding": {"x": {"field": "d"}, "x2": {"field": "e"}}}
             ]
         });
-        read_numbers(&mut spec);
+        read_numbers(&mut spec).unwrap();
         assert_eq!(
             spec["data"]["values"],
             json!([{"a": 1, "b": "2", "c": "3", "d": "4", "e": 5},
@@ -450,7 +465,7 @@ mod tests {
             (json!({"field": "b"}), json!([{"a": 1, "b": "2"}])),
         ] {
             let mut spec = spec(sort);
-            read_numbers(&mut spec);
+            read_numbers(&mut spec).unwrap();
             assert_eq!(spec["layer"][0]["data"]["values"], values);
         }
     }
@@ -479,7 +494,7 @@ mod tests {
                 "mark": "bar",
                 "encoding": encoding
             });
-            read_numbers(&mut spec);
+            read_numbers(&mut spec).unwrap();
             assert_eq!(spec["data"]["values"][0]["b"], value, "{spec}");
         }
     }
@@ -490,7 +505,7 @@ mod tests {
             "encoding": {"x": {"field": "a", "type": "quantitative"}, "x2": {"field": "b"}},
             "layer": [{"mark": "rule", "data": {"values": [{"a": "1", "b": "2"}]}}]
         });
-        read_numbers(&mut spec);
+        read_numbers(&mut spec).unwrap();
         let values = json!([{"a": 1, "b": 2}]);
         assert_eq!(spec["layer"][0]["data"]["values"], values);
         let mut spec = json!({
@@ -499,7 +514,7 @@ mod tests {
             "encoding": {"x": {"field": "ab", "type": "quantitative"}}
         });
         let before = spec.clone();
-        read_numbers(&mut spec);
+        read_numbers(&mut spec).unwrap();
         assert_eq!(spec["data"], before["data"]);
     }
 }

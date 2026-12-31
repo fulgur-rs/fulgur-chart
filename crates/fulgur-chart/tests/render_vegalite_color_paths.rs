@@ -371,14 +371,20 @@ fn text_colors_are_numbers_for_other_channels() {
         spec["encoding"][channel] = number();
         render(&spec);
     }
-    let mean = json!({"aggregate": "mean", "field": "n", "type": "quantitative"});
-    for encoding in [
-        json!({ "y": mean }),
-        json!({"y": number(), "color": number()}),
-    ] {
-        let mut line = spec.clone();
-        let data = line.as_object_mut().unwrap().remove("data").unwrap();
-        line["mark"] = json!("line");
-        render(&json!({"data": data, "layer": [line, {"mark": "rule", "encoding": encoding}]}));
+    // Lines and areas keep the texts apart, which the numbers cannot.
+    for mark in ["line", "area"] {
+        let mut spec = spec.clone();
+        spec["mark"] = json!(mark);
+        render(&spec);
+        let data = spec.as_object_mut().unwrap().remove("data").unwrap();
+        let mean = json!({"aggregate": "mean", "field": "n", "type": "quantitative"});
+        for encoding in [
+            json!({ "y": mean }),
+            json!({"y": number(), "color": number()}),
+        ] {
+            let layers = json!([spec, {"mark": "rule", "encoding": encoding}]);
+            let error = error(&json!({"data": data, "layer": layers}));
+            assert!(error.contains("write the data as numbers"), "{error}");
+        }
     }
 }
