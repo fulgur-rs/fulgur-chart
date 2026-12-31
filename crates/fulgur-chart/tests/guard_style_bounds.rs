@@ -286,6 +286,8 @@ fn square_hidden_point_style_still_counts_as_markers() {
             join: Default::default(),
             clip: None,
             window_context: None,
+            fill: None,
+            offset: (0.0, 0.0),
         }));
     }
     let err = validate_spec(&spec, &InputLimits::default()).unwrap_err();

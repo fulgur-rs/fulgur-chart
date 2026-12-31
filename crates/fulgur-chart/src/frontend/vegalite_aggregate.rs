@@ -128,7 +128,8 @@ fn aggregate_channels(
 ) -> Option<&'static [&'static str]> {
     match mark {
         "bar" if is_horizontal_aggregate(encoding) => Some(&["x"]),
-        "bar" | "line" | "area" | "trail" => Some(&["y"]),
+        "area" => Some(&["y", "y2"]),
+        "bar" | "line" | "trail" => Some(&["y"]),
         "point" | "circle" | "square" => Some(&[
             "x",
             "y",

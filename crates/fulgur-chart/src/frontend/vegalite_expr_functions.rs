@@ -5,6 +5,7 @@ use super::expr::{
     string_to_number, to_uint32,
 };
 use super::expr_date as date;
+use super::expr_statistics::{Distribution, distribution};
 use crate::d3format::NumberFormat;
 use crate::d3time::TimeFormat;
 use crate::temporal::bounded_error_fragment;
@@ -16,7 +17,13 @@ const CALL_WORK: usize = 6;
 /// Work to read a format and to put a number or a date into it.
 const FORMAT_WORK: usize = 40;
 
-type Implementation = fn(&Arguments<'_>) -> Result<V, String>;
+type Function = fn(&Arguments<'_>) -> Result<V, String>;
+
+#[derive(Clone, Copy, Debug)]
+enum Implementation {
+    Function(Function),
+    Distribution(Distribution),
+}
 
 /// A function and its name, for errors.
 #[derive(Clone, Copy, Debug)]
@@ -28,7 +35,27 @@ pub(super) struct Builtin {
 impl Builtin {
     pub(super) fn call(&self, values: &[V], meter: &Meter) -> Result<V, String> {
         meter.charge(CALL_WORK)?;
-        (self.implementation)(&Arguments { values, meter })
+        let arguments = Arguments { values, meter };
+        let result = match self.implementation {
+            Implementation::Function(function) => function(&arguments),
+            Implementation::Distribution(distribution) => {
+                let given = |index| match arguments.get(index) {
+                    V::Undefined | V::Null => Ok(None),
+                    value => value.to_number(meter).map(Some),
+                };
+                (|| {
+                    let value = arguments.number(0)?;
+                    let (mut first, second) = (given(1)?, given(2)?);
+                    // `undefined` before a given end is no number, unlike `null`. A mean that
+                    // is no number is zero anyway.
+                    if second.is_some() && matches!(arguments.get(1), V::Undefined) {
+                        first = Some(f64::NAN);
+                    }
+                    Ok(V::Num(distribution(value, first, second)))
+                })()
+            }
+        };
+        result
             .and_then(|value| {
                 meter.allocate(value.shallow_bytes())?;
                 Ok(value)
@@ -186,7 +213,7 @@ macro_rules! date_field {
 
 /// The implementation of `name` for a call with `count` arguments.
 pub(super) fn find(name: &str, count: usize) -> Result<Builtin, String> {
-    let (name, implementation): (&'static str, Implementation) = match name {
+    let (name, implementation): (&'static str, Function) = match name {
         "isNaN" => ("isNaN", |a| {
             Ok(V::Bool(matches!(a.get(0), V::Num(n) if n.is_nan())))
         }),
@@ -414,6 +441,12 @@ pub(super) fn find(name: &str, count: usize) -> Result<Builtin, String> {
             return Err(not_deterministic(&format!("{name}()")));
         }
         _ => {
+            if let Some((name, distribution)) = distribution(name) {
+                return Ok(Builtin {
+                    name,
+                    implementation: Implementation::Distribution(distribution),
+                });
+            }
             return Err(format!(
                 "the function {}() is not supported",
                 bounded_error_fragment(name)
@@ -422,7 +455,7 @@ pub(super) fn find(name: &str, count: usize) -> Result<Builtin, String> {
     };
     Ok(Builtin {
         name,
-        implementation,
+        implementation: Implementation::Function(implementation),
     })
 }
 

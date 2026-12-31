@@ -3,7 +3,7 @@
 //!
 //! - `title` is a string, an array of lines, or a title object with `text`, `subtitle`,
 //!   `anchor`, `orient`, `color`, `fontSize`, `fontWeight`, `subtitleColor`,
-//!   `subtitleFontSize`, `subtitleFontWeight`, `offset` and `subtitlePadding`. It is drawn
+//!   `font`, `fontStyle`, `subtitleFont`, `subtitleFontSize`, `subtitleFontStyle`, `subtitleFontWeight`, `offset` and `subtitlePadding`. It is drawn
 //!   with Vega's defaults: a 13px bold black title, a 12px black subtitle, anchored in the
 //!   middle of the view, `offset` 4 and `subtitlePadding` 3. Other title properties are
 //!   rejected rather than silently ignored.
@@ -49,10 +49,14 @@ const TITLE_KEYS: &[&str] = &[
     "orient",
     "frame",
     "color",
+    "font",
     "fontSize",
+    "fontStyle",
     "fontWeight",
     "subtitleColor",
+    "subtitleFont",
     "subtitleFontSize",
+    "subtitleFontStyle",
     "subtitleFontWeight",
     "offset",
     "subtitlePadding",
@@ -259,6 +263,13 @@ pub(in crate::frontend) fn resolve_title(
         font_weight(object.get("fontWeight"), "title.fontWeight")?.unwrap_or("bold".to_string());
     let subtitle_weight =
         font_weight(object.get("subtitleFontWeight"), "title.subtitleFontWeight")?;
+    let name = |key: &str| match object.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(name)) => Ok(Some(name.clone())),
+        Some(_) => Err(format!("title.{key} must be a string")),
+    };
+    let title_face = (name("font")?, name("fontStyle")?);
+    let subtitle_face = (name("subtitleFont")?, name("subtitleFontStyle")?);
 
     // Vega leaves out an empty text, and the subtitle with it, but not an array of empty lines.
     let is_blank = |value: Option<&Value>| value.and_then(Value::as_str) == Some("");
@@ -272,6 +283,7 @@ pub(in crate::frontend) fn resolve_title(
                 font_size: f64,
                 color: Color,
                 weight: Option<String>,
+                (font_family, font_style): (Option<String>, Option<String>),
                 padding: ChartJsTitlePadding| ChartJsTitle {
         display: true,
         text,
@@ -279,9 +291,9 @@ pub(in crate::frontend) fn resolve_title(
         position,
         color,
         font_size,
-        font_family: None,
+        font_family,
         font_weight: weight,
-        font_style: None,
+        font_style,
         // Vega draws multi-line text `fontSize + 2` apart.
         line_height: font_size + 2.0,
         padding,
@@ -324,6 +336,7 @@ pub(in crate::frontend) fn resolve_title(
         title_font_size,
         title_color,
         Some(title_weight),
+        title_face,
         title_padding,
     );
     let subtitle = subtitle.zip(subtitle_padding).map(|(text, padding)| {
@@ -332,6 +345,7 @@ pub(in crate::frontend) fn resolve_title(
             subtitle_font_size,
             subtitle_color,
             subtitle_weight,
+            subtitle_face,
             padding,
         )
     });

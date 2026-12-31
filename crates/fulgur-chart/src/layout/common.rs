@@ -6965,6 +6965,8 @@ pub(crate) fn line_style(series: &mut crate::ir::Series) -> &mut crate::ir::Data
             join: Default::default(),
             clip: None,
             window_context: None,
+            fill: None,
+            offset: (0.0, 0.0),
         })
     })
 }

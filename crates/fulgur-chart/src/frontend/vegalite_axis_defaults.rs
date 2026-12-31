@@ -6,7 +6,7 @@
 
 use crate::ir::{
     AxisSpec, AxisTickFormat, AxisTitle, AxisTitleAlign, BandPadding, ChartKind, ChartSpec, Color,
-    ErrorMarkOrient, ErrorPosition, ScaleKind, VegaBoxPlotOrient, VegaRulePosition,
+    ErrorMarkKind, ErrorMarkOrient, ErrorPosition, ScaleKind, VegaBoxPlotOrient, VegaRulePosition,
     VegaTickPosition, VegaTicks, XPositions,
 };
 use serde_json::Value;
@@ -43,6 +43,15 @@ pub(super) fn apply_axis_defaults(spec: &mut ChartSpec) {
     if matches!(spec.x_positions, XPositions::Linear { .. }) {
         // Vega-Lite leaves zero out along the x of a vertical path.
         spec.x_axis.begin_at_zero = false;
+    }
+    if let ChartKind::ErrorMark(data) = &spec.kind
+        && data.kind == ErrorMarkKind::ErrorBand
+    {
+        // A band is a path along the axis it does not measure.
+        match data.orient {
+            ErrorMarkOrient::Vertical => spec.x_axis.begin_at_zero = false,
+            ErrorMarkOrient::Horizontal => spec.y_axis.begin_at_zero = false,
+        }
     }
     let positions = [
         (&mut spec.x_axis, &spec.x_positions),
