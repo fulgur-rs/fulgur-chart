@@ -325,3 +325,19 @@ fn a_long_list_of_details_is_refused_before_it_is_read() {
     // A repeated field divides nothing.
     parse(&["s", "s", "s", "s", "c"]).expect("12 values");
 }
+
+#[test]
+fn aggregates_join_the_records_that_share_a_path() {
+    for x in ["ordinal", "quantitative", "temporal"] {
+        let json = format!(
+            r#"{{"data":{{"values":[{{"x":1,"y":1,"d":1}},{{"x":1,"y":2,"d":"1"}},
+            {{"x":2,"y":3,"d":1}},{{"x":2,"y":5,"d":"1"}}]}},"mark":"line","encoding":{{
+            "x":{{"field":"x","type":"{x}"}},
+            "y":{{"field":"y","type":"quantitative","aggregate":"sum"}},
+            "detail":{{"field":"d","type":"nominal"}}}}}}"#
+        );
+        let chart = vegalite::parse(&json, true).expect(x);
+        assert_eq!(chart.series.len(), 1, "{x}");
+        assert_eq!(chart.series[0].values, [3.0, 8.0], "{x}");
+    }
+}
