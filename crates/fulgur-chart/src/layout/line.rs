@@ -349,6 +349,23 @@ pub(super) fn segments_for_valid_points(
     segments
 }
 
+/// Cut `segments` where the next path of a series of several paths starts
+/// ([`crate::ir::DatasetLineStyle::path_groups`]).
+fn split_paths(segments: LineSegments, series: &crate::ir::Series) -> LineSegments {
+    let groups = series
+        .line_style
+        .as_deref()
+        .map_or(&[][..], |style| style.path_groups.as_slice());
+    if groups.is_empty() {
+        return segments;
+    }
+    segments
+        .iter()
+        .flat_map(|segment| segment.chunk_by(|a, b| groups.get(a.2) == groups.get(b.2)))
+        .map(<[_]>::to_vec)
+        .collect()
+}
+
 /// Whether the series has no datum for this category. A Vega-Lite stacked area still passes
 /// through the zero imputed there, but draws no point.
 fn is_absent(series: &crate::ir::Series, category: usize) -> bool {
@@ -2170,8 +2187,10 @@ pub(crate) fn build_checked_with_limits(
         // chart.js の spanGaps=false デフォルトと同じ「欠損で線が途切れる」挙動。
         // 間引きは cat を保持したまま各セグメントへ適用するため、cat を含めて分割する
         // （間引き後に cat で再分割すると全点が gap 扱いになり線が消えるため、再分割しない）。
-        let segments =
-            segments_for_valid_points(&valid, ser.span_gaps, common::absent_categories(ser));
+        let segments = split_paths(
+            segments_for_valid_points(&valid, ser.span_gaps, common::absent_categories(ser)),
+            ser,
+        );
 
         // デシメーション判定は系列全体の点数で（gap 分割の前後で一貫）。
         // 各セグメントを個別に間引き、line はその結果から直接描く（再分割しない）。

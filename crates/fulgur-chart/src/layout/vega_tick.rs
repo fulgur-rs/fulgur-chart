@@ -28,7 +28,7 @@ fn tick_data(spec: &ChartSpec) -> &VegaTickData {
 
 fn error_position(position: VegaTickPosition) -> ErrorPosition {
     match position {
-        VegaTickPosition::Center => ErrorPosition::FullAxis,
+        VegaTickPosition::Center | VegaTickPosition::Fixed(_) => ErrorPosition::FullAxis,
         VegaTickPosition::Category(index) => ErrorPosition::Category(index),
         VegaTickPosition::Quantitative(value) => ErrorPosition::Quantitative(value),
         VegaTickPosition::Temporal(value) => ErrorPosition::Temporal(value),
@@ -65,7 +65,8 @@ pub(crate) fn plot_rect(spec: &ChartSpec, measurer: &TextMeasurer<'_>) -> (f64, 
 }
 
 /// Length of a tick without a size: 3/4 of the band step on a discrete axis, 3/4 of the
-/// view without a channel on that axis, and 5px on a continuous axis.
+/// view without a channel on that axis, 5px on a continuous axis, and 2px less than a step
+/// of 20px at a constant place without a scale.
 fn default_length(
     spec: &ChartSpec,
     data: &VegaTickData,
@@ -76,8 +77,18 @@ fn default_length(
         VegaTickOrient::Horizontal => (mark.x, ErrorAxis::X, frame.plot_right - frame.plot_left),
         VegaTickOrient::Vertical => (mark.y, ErrorAxis::Y, frame.plot_bottom - frame.plot_top),
     };
+    let axis_spec = match axis {
+        ErrorAxis::X => &spec.x_axis,
+        ErrorAxis::Y => &spec.y_axis,
+    };
     match position {
-        VegaTickPosition::Center => data.view_share * span,
+        VegaTickPosition::Center | VegaTickPosition::Fixed(_) => match frame.band_width(axis) {
+            // Another layer may have a scale on this axis.
+            Some(band) => band.max(MIN_BAND_LENGTH),
+            None if axis_spec.min.is_some() => CONTINUOUS_LENGTH,
+            None if position == VegaTickPosition::Center => data.view_share * span,
+            None => DEFAULT_DISCRETE_STEP - 2.0,
+        },
         VegaTickPosition::Category(_) => band_tick_length(spec, axis, frame),
         VegaTickPosition::Quantitative(_) | VegaTickPosition::Temporal(_) => CONTINUOUS_LENGTH,
     }
@@ -116,14 +127,28 @@ fn build_with_frame(
     let mut scene = error_mark::build_frame_scene(spec, measurer, frame);
     let mut marks = Vec::with_capacity(data.marks.len());
     for (index, mark) in data.marks.iter().enumerate() {
-        let x = frame
-            .map_position(ErrorAxis::X, error_position(mark.x))
-            .map_err(|error| format!("tick mark {index} x: {error}"))?;
-        let y = frame
-            .map_position(ErrorAxis::Y, error_position(mark.y))
-            .map_err(|error| format!("tick mark {index} y: {error}"))?;
+        let place = |axis, position| match position {
+            VegaTickPosition::Fixed(place) => {
+                let (start, end) = match axis {
+                    ErrorAxis::X => (frame.plot_left, frame.plot_right),
+                    ErrorAxis::Y => (frame.plot_top, frame.plot_bottom),
+                };
+                Ok(place.between(start, end))
+            }
+            position => frame.map_position(axis, error_position(position)),
+        };
+        let x =
+            place(ErrorAxis::X, mark.x).map_err(|error| format!("tick mark {index} x: {error}"))?;
+        let mut y =
+            place(ErrorAxis::Y, mark.y).map_err(|error| format!("tick mark {index} y: {error}"))?;
         let length = if data.spans_view {
-            frame.plot_bottom - frame.plot_top
+            // From a constant place to the bottom, else over the whole height.
+            let top = match mark.y {
+                VegaTickPosition::Fixed(_) => y,
+                _ => frame.plot_top,
+            };
+            y = top / 2.0 + frame.plot_bottom / 2.0;
+            (frame.plot_bottom - top).abs()
         } else {
             tick_length(mark.size, default_length(spec, data, mark, frame))
         };

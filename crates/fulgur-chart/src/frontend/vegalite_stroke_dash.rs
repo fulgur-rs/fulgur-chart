@@ -16,7 +16,7 @@
 //!
 //! Channels on different fields (several legends), a quantitative `strokeWidth`,
 //! `scale` / `sort` on the channels, a null `color.scale` or two legends with a same-field
-//! channel, `detail` with a field channel, and these channels in layered or concatenated
+//! channel, and these channels in layered or concatenated
 //! views are rejected for now.
 
 use crate::ir::{ChartSpec, LegendStroke};
@@ -140,7 +140,7 @@ fn field_channel(
 /// becomes the color legend of a synthesized split, or styles the shared legend of a
 /// same-field color.
 ///
-/// Run before `detail` (whose synthesized color it would mistake for a color field), after
+/// Run before `detail` (whose synthesized color of an area it would mistake for a color field), after
 /// the color legend and mark style are taken out, so neither sees the synthesized `color`
 /// field.
 pub(in crate::frontend) fn take_line_stroke(
@@ -233,12 +233,6 @@ pub(in crate::frontend) fn take_line_stroke(
         .get_mut("encoding")
         .and_then(Value::as_object_mut)
         .ok_or("encoding must be an object")?;
-    if encoding
-        .get("detail")
-        .is_some_and(|detail| !detail.is_null())
-    {
-        return Err(format!("{names} with encoding.detail is not supported yet"));
-    }
     let recolor = match super::channel_field(encoding, "color") {
         Some(color_field) if color_field == field => {
             // The shared legend takes the channel legend (see `merge_field_legend`).

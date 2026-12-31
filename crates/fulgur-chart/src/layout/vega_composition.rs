@@ -751,13 +751,18 @@ pub(crate) fn remap_path_rows(series: &mut crate::ir::Series, positions: &[Optio
             Some((category, index))
         })
         .collect();
+    let groups = series
+        .line_style
+        .as_deref()
+        .map(|style| style.path_groups.clone())
+        .unwrap_or_default();
     // An `encoding.order` wins over the order of the domain.
     if series
         .line_style
         .as_deref()
         .is_none_or(|style| !style.ordered)
     {
-        rows.sort_by_key(|&(category, _)| category);
+        rows.sort_by_key(|&(category, index)| (groups.get(index).copied(), category));
     }
     series.values = rows
         .iter()
@@ -775,6 +780,9 @@ pub(crate) fn remap_path_rows(series: &mut crate::ir::Series, positions: &[Optio
                 .iter()
                 .map(|&(_, index)| style.absent_categories.get(index) == Some(&true))
                 .collect();
+        }
+        if !groups.is_empty() {
+            style.path_groups = rows.iter().map(|&(_, index)| groups[index]).collect();
         }
         style.row_categories = rows.into_iter().map(|(category, _)| category).collect();
     }

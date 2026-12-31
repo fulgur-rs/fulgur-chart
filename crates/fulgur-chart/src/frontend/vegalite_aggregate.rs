@@ -144,7 +144,7 @@ fn aggregate_channels(
         "text" => Some(&["x", "y", "text", "color", "size", "opacity", "detail"]),
         "arc" => Some(&["theta"]),
         "rect" => Some(&["color"]),
-        "rule" => Some(&["x", "y", "x2", "y2"]),
+        "rule" => Some(&["x", "y", "x2", "y2", "detail"]),
         _ => None,
     }
 }
@@ -635,6 +635,8 @@ fn key_role(mark: &str, path_scale: Option<super::path::PathScale>, channel: &st
     match (mark, channel) {
         ("bar", "y" | "x2" | "y2" | "xOffset" | "yOffset") => KeyRole::Category,
         ("bar" | "line" | "area" | "trail", "x" | "color") => KeyRole::Category,
+        // The paths of a line are told apart by the same text (`path::PathPlan`).
+        ("line" | "trail", "detail") => KeyRole::Category,
         ("point" | "circle" | "square", "x" | "y") => KeyRole::Number,
         ("point" | "circle" | "square", "color" | "shape") => KeyRole::Category,
         ("text", "x" | "y") => KeyRole::Number,
@@ -653,7 +655,8 @@ fn renderer_group_channels(mark: &str, encoding: &Map<String, Value>) -> &'stati
         "bar" if is_horizontal_aggregate(encoding) => &["y", "y2", "color", "yOffset"],
         "bar" => &["x", "x2", "color", "xOffset"],
         // The end of the bins on x.
-        "line" | "area" | "trail" => &["x", "x2", "color"],
+        "line" | "trail" => &["x", "x2", "color", "detail"],
+        "area" => &["x", "x2", "color"],
         "point" | "circle" | "square" => &[
             "x",
             "y",

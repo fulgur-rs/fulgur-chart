@@ -5121,8 +5121,26 @@ pub struct VlRuleEncoding {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum VlRuleDetail {
-    One(VlRuleDetailField),
-    Many(Vec<VlRuleDetailField>),
+    One(VlRuleDetailItem),
+    Many(Vec<VlRuleDetailItem>),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlRuleDetailItem {
+    Field(VlRuleDetailField),
+    Measure(VlRuleDetailMeasure),
+}
+
+/// Asks for one rule per group, like an aggregate on any other channel.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlRuleDetailMeasure {
+    pub aggregate: VlAggregate,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlErrorAxisType>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -5953,15 +5971,24 @@ pub struct VlTickSpec {
 #[serde(deny_unknown_fields)]
 pub struct VlTickEncoding {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub x: Option<VlFieldOrValue<VlTickPositionChannel, Box<VlDatumPosition>>>,
+    pub x: Option<VlTickPosition<VlHorizontalPlace>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub y: Option<VlFieldOrValue<VlTickPositionChannel, Box<VlDatumPosition>>>,
+    pub y: Option<VlTickPosition<VlVerticalPlace>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<VlFieldOrValue<VlTickColorChannel, VlDatumColor>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<VlTickStyleChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opacity: Option<VlTickStyleChannel>,
+}
+
+/// Where a tick stands: a field, a constant on the scale or a place in the view.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlTickPosition<P> {
+    Field(Box<VlTickPositionChannel>),
+    Datum(Box<VlDatumPosition>),
+    Value(VlPlaceValue<P>),
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -7238,7 +7265,7 @@ pub struct VlTemporalLineEncoding {
     pub size: Option<VlStrokeWidthValueDef>,
     /// Splits the data into one mark per value without a color or legend.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub detail: Option<VlDetailChannel>,
+    pub detail: Option<VlDetails>,
     /// Dash pattern: a field gives each line a dash from the default range, with a
     /// legend; a value dashes every line.
     #[serde(rename = "strokeDash", skip_serializing_if = "Option::is_none")]
@@ -7539,7 +7566,7 @@ pub struct VlCategoricalLineEncoding {
     pub size: Option<VlStrokeWidthValueDef>,
     /// Splits the data into one mark per value without a color or legend.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub detail: Option<VlDetailChannel>,
+    pub detail: Option<VlDetails>,
     /// Dash pattern: a field gives each line a dash from the default range, with a
     /// legend; a value dashes every line.
     #[serde(rename = "strokeDash", skip_serializing_if = "Option::is_none")]
@@ -7610,7 +7637,7 @@ pub struct VlTemporalTrailEncoding {
     pub fill_opacity: Option<VlUnitValueDef>,
     /// Splits the data into one mark per value without a color or legend.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub detail: Option<VlDetailChannel>,
+    pub detail: Option<VlDetails>,
     /// The order in which the records are connected.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub order: Option<VlPathOrder>,
@@ -7675,7 +7702,7 @@ pub struct VlCategoricalTrailEncoding {
     pub fill_opacity: Option<VlUnitValueDef>,
     /// Splits the data into one mark per value without a color or legend.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub detail: Option<VlDetailChannel>,
+    pub detail: Option<VlDetails>,
     /// The order in which the records are connected.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub order: Option<VlPathOrder>,
