@@ -6,7 +6,8 @@
 //!   between bins.
 //! - `cornerRadius`, its four versions for single corners, and `cornerRadiusEnd` for the end
 //!   that shows the value. A stack is rounded as a whole.
-//! - `stroke`, `strokeWidth` and `strokeOpacity` outline the bars.
+//! - `stroke`, `strokeWidth` and `strokeOpacity` outline the bars. With `filled: false` the
+//!   colors go to the outline and leave the inside empty.
 //! - `xOffset`, `yOffset`, `x2Offset` and `y2Offset` move the ends the mark runs between.
 //! - `size` on a rule is its width.
 //!
@@ -18,10 +19,17 @@ use std::collections::HashSet;
 
 use serde_json::{Map, Value};
 
-use super::channels::{Number, Paint, RecordColor, RecordStyles};
+use super::channels::{Number, Paint, RecordColor, RecordStyle, RecordStyles};
 use crate::color::parse_color;
 use crate::ir::{
     ChartKind, ChartSpec, Color, VegaBarLook, VegaBarSize, VegaRulePosition, VegaRuleShape,
+};
+
+const NO_COLOR: Color = Color {
+    r: 0,
+    g: 0,
+    b: 0,
+    a: 0.0,
 };
 
 /// The largest size, radius or offset in pixels.
@@ -48,12 +56,29 @@ enum End {
     Bin,
 }
 
+/// Where the color of hollow bars comes from, which decides the outline of a whole stack.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ColorSource {
+    /// The mark or a constant.
+    #[default]
+    Constant,
+    Field,
+    Condition,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct BarLook {
     is_bar: bool,
     is_rule: bool,
     size: Option<f64>,
     has_encoded_size: bool,
+    /// `filled: false`: `color` paints the outline, and only `fill` the inside.
+    is_hollow: bool,
+    /// What the color channel reads.
+    color_source: ColorSource,
+    /// The alpha of the color that paints the bars, before any opacity. `None` with a
+    /// constant that goes through the scale.
+    color_alpha: Option<f32>,
     width: Option<VegaBarSize>,
     height: Option<VegaBarSize>,
     bin_spacing: Option<f64>,
@@ -224,6 +249,16 @@ pub(super) fn take_bar_look(top: &mut Map<String, Value>) -> Result<Option<BarLo
             "opacity",
             "fillOpacity",
         ]
+    } else if is_hollow(top) {
+        // The parser of bars would paint them as the color.
+        &[
+            "size",
+            "stroke",
+            "strokeWidth",
+            "strokeOpacity",
+            "fill",
+            "fillOpacity",
+        ]
     } else {
         &["size", "stroke", "strokeWidth", "strokeOpacity"]
     };
@@ -242,6 +277,29 @@ pub(super) fn take_bar_look(top: &mut Map<String, Value>) -> Result<Option<BarLo
         .get("encoding")
         .and_then(|encoding| encoding.get("color"))
         .is_some_and(|color| !color.is_null());
+    let color = top
+        .get("encoding")
+        .and_then(|encoding| encoding.get("color"));
+    let of_color = |key: &str| {
+        let value = color.and_then(|color| color.get(key));
+        value.filter(|value| !value.is_null())
+    };
+    look.color_source = if of_color("condition").is_some() {
+        ColorSource::Condition
+    } else if of_color("aggregate").is_some()
+        || of_color("field")
+            .and_then(Value::as_str)
+            .is_some_and(|field| !super::fields::is_constant(field))
+    {
+        ColorSource::Field
+    } else {
+        ColorSource::Constant
+    };
+    if of_color("field").is_none() {
+        let own = of_color("value").or_else(|| top.get("mark")?.get("color"));
+        let own = own.and_then(Value::as_str).and_then(parse_color);
+        look.color_alpha = Some(own.map_or(1.0, |color| color.a));
+    }
     let mut mark = match top.get_mut("mark") {
         Some(Value::Object(mark)) => std::mem::take(mark),
         Some(Value::String(name)) if own_colors || !encoded.is_empty() => {
@@ -338,6 +396,11 @@ fn reject_added_records(top: &Map<String, Value>) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether the mark has `filled: false`.
+pub(super) fn is_hollow(top: &Map<String, Value>) -> bool {
+    top.get("mark").and_then(|mark| mark.get("filled")) == Some(&Value::Bool(false))
+}
+
 fn end_of(top: &Map<String, Value>, channel: &str) -> End {
     let definition = |name: &str| {
         let definition = top.get("encoding")?.get(name)?;
@@ -422,11 +485,27 @@ impl BarLook {
             self.bin_spacing = number(mark, "binSpacing", 0.0)?;
             self.end_radius = number(mark, "cornerRadiusEnd", 0.0)?;
         }
-        let stroke = color(mark, "stroke", "mark.stroke")?;
+        self.is_hollow = match mark.remove("filled") {
+            None => false,
+            // With a null here, Vega-Lite leaves bars without their default color.
+            Some(Value::Bool(filled)) => !filled,
+            Some(_) => return Err("mark.filled must be a boolean".into()),
+        };
+        let without_stroke = self.is_hollow && mark.get("stroke").is_some_and(Value::is_null);
+        let stroke = color(mark, "stroke", "mark.stroke")?.or(without_stroke.then_some(NO_COLOR));
         self.stroke = color(encoded, "stroke", "encoding.stroke.value")?.or(stroke);
         let width = number(mark, "strokeWidth", 0.0)?;
         self.stroke_width = encoded_number(encoded, "strokeWidth")?.or(width);
-        if own_colors {
+        if self.is_hollow {
+            let fill = color(mark, "fill", "mark.fill")?;
+            self.fill = color(encoded, "fill", "encoding.fill.value")?.or(fill);
+            let part = share(mark, "fillOpacity", "mark.fillOpacity")?;
+            let part = share(encoded, "fillOpacity", "encoding.fillOpacity.value")?.or(part);
+            self.part = part.unwrap_or(1.0);
+            if own_colors {
+                mark.insert("opacity".into(), Value::from(self.opacity));
+            }
+        } else if own_colors {
             let fill = mark.remove("fill").map(none_if_null);
             if let Some(fill) = encoded.remove("fill") {
                 encoded.insert("color".into(), fill);
@@ -477,57 +556,78 @@ impl BarLook {
         Ok(())
     }
 
-    /// Give the parsed bars their look. `parsed_as` has the place of each series in `records`.
+    /// Give the parsed bars their look. `parsed_as` has the place of each series in `records`,
+    /// and `scale_alpha` is that of the first series before any opacity.
     pub(super) fn apply(
         &self,
         spec: &mut ChartSpec,
         records: &RecordStyles,
         parsed_as: &[usize],
+        scale_alpha: f32,
     ) -> Result<(), String> {
         // Set where Vega-Lite stacks the bars of a position.
         let stacks = [&spec.x_axis, &spec.y_axis]
             .map(|axis| axis.ticks.vega.as_ref().is_some_and(|vega| vega.from_zero));
-        let stroke = self.stroke.filter(|_| self.stroke_width != Some(0.0));
+        let has_outline = match self.stroke {
+            Some(stroke) => !self.is_hollow || stroke != NO_COLOR,
+            None => self.is_hollow,
+        } && self.stroke_width != Some(0.0);
         let mut look = VegaBarLook {
             end_radius: self.end_radius,
-            stroke_width: stroke.map(|_| self.stroke_width.unwrap_or(1.0)),
+            stroke_width: has_outline.then(|| self.stroke_width.unwrap_or(1.0)),
             ..Default::default()
         };
         for (slot, corner) in look.radii.iter_mut().zip(self.corners) {
             *slot = corner.or(self.radius).unwrap_or(0.0);
         }
         let stroke = |opacity: f64| {
-            let mut stroke = self.stroke.unwrap_or(Color {
-                r: 0,
-                g: 0,
-                b: 0,
-                a: 0.0,
-            });
+            let mut stroke = self.stroke.unwrap_or(NO_COLOR);
             stroke.a *= (opacity * self.stroke_opacity) as f32;
             stroke
         };
         look.outline = look.stroke_width.map(|_| stroke(1.0));
+        if self.is_hollow && self.stroke.is_none() {
+            look.outline = look
+                .stroke_width
+                .and_then(|_| self.common_color(spec, records, parsed_as, scale_alpha));
+        }
         match &mut spec.kind {
             ChartKind::Bar { horizontal, .. } => {
                 let value = usize::from(!*horizontal);
                 look.thickness = self.thickness(*horizontal)?;
                 look.stacked = stacks[value];
+                self.check_outline(&look)?;
                 look.offset[value] = self.offsets[value].unwrap_or(0.0);
                 look.across = self.offsets[1 - value].unwrap_or(0.0);
-                if look
-                    == (VegaBarLook {
-                        stacked: look.stacked,
-                        ..Default::default()
-                    })
+                if !self.is_hollow
+                    && look
+                        == (VegaBarLook {
+                            stacked: look.stacked,
+                            ..Default::default()
+                        })
                 {
                     return Ok(());
                 }
                 for (series, parsed_as) in spec.series.iter_mut().zip(parsed_as) {
                     series.bar_geometry.get_or_insert_default().vega = Some(look);
+                    if self.is_hollow {
+                        let records = records.of_series(*parsed_as);
+                        let painted = std::mem::take(&mut series.fill);
+                        (series.fill, series.stroke) = painted
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, color)| {
+                                self.hollow(color, records.get(index).and_then(Option::as_ref))
+                            })
+                            .collect::<Result<Vec<_>, _>>()?
+                            .into_iter()
+                            .unzip();
+                        continue;
+                    }
                     if look.stroke_width.is_none() {
                         continue;
                     }
-                    let own = |record: &Option<super::channels::RecordStyle>| {
+                    let own = |record: &Option<RecordStyle>| {
                         let opacity = record.as_ref()?.number(Number::Opacity);
                         Some(stroke(opacity?))
                     };
@@ -592,6 +692,7 @@ impl BarLook {
                         None
                     };
                     look.stacked = look.upright.is_some_and(|y| stacks[usize::from(y)]);
+                    self.check_outline(&look)?;
                     look.thickness = match (look.upright, self.ends) {
                         (Some(upright), _) => self.thickness(!upright)?,
                         (None, [End::Encoded, End::Encoded]) => None,
@@ -624,27 +725,115 @@ impl BarLook {
                 } else {
                     look.radii = [0.0; 4];
                 }
-                let (paint, part) = if self.is_rule {
-                    (Paint::Stroke, Number::StrokeOpacity)
-                } else {
-                    (Paint::Fill, Number::FillOpacity)
-                };
-                for (index, segment) in data.segments.iter_mut().enumerate() {
-                    let record = records.row(index);
-                    let number = |number| record.and_then(|record| record.number(number));
-                    let encoded = record.and_then(|record| record.paint(paint));
-                    let unpainted = matches!(encoded, None | Some(RecordColor::Default));
-                    if let Some(fill) = self.fill.filter(|_| unpainted) {
-                        segment.color = fill;
-                        segment.color.a *= number(Number::Opacity).unwrap_or(self.opacity) as f32;
+                if self.is_hollow {
+                    for (index, segment) in data.segments.iter_mut().enumerate() {
+                        (segment.color, segment.stroke) =
+                            self.hollow(segment.color, records.row(index))?;
                     }
-                    segment.color.a *= number(part).unwrap_or(self.part) as f32;
+                } else {
+                    let (paint, part) = if self.is_rule {
+                        (Paint::Stroke, Number::StrokeOpacity)
+                    } else {
+                        (Paint::Fill, Number::FillOpacity)
+                    };
+                    for (index, segment) in data.segments.iter_mut().enumerate() {
+                        let record = records.row(index);
+                        let number = |number| record.and_then(|record| record.number(number));
+                        let encoded = record.and_then(|record| record.paint(paint));
+                        let unpainted = matches!(encoded, None | Some(RecordColor::Default));
+                        if let Some(fill) = self.fill.filter(|_| unpainted) {
+                            segment.color = fill;
+                            segment.color.a *=
+                                number(Number::Opacity).unwrap_or(self.opacity) as f32;
+                        }
+                        segment.color.a *= number(part).unwrap_or(self.part) as f32;
+                    }
                 }
                 data.look = look;
             }
             _ => {}
         }
         Ok(())
+    }
+
+    /// Vega tests a condition once more for the whole of a rounded stack, without a record.
+    fn check_outline(&self, look: &VegaBarLook) -> Result<(), String> {
+        if self.is_hollow
+            && self.stroke.is_none()
+            && self.color_source == ColorSource::Condition
+            && look.stroke_width.is_some()
+            && look.rounds_stacks()
+        {
+            return Err(
+                "encoding.color.condition is not supported on rounded stacks with filled false yet"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
+    /// The color that a hollow bar takes from its mark, for the outline around a whole stack.
+    /// The opacity of the bars leaves that alone, and a field gives it no color.
+    fn common_color(
+        &self,
+        spec: &ChartSpec,
+        records: &RecordStyles,
+        parsed_as: &[usize],
+        scale_alpha: f32,
+    ) -> Option<Color> {
+        if self.color_source == ColorSource::Field {
+            return None;
+        }
+        let whole = |alpha: f32| alpha * self.stroke_opacity as f32;
+        if let ChartKind::VegaRule(data) = &spec.kind {
+            let color = data.segments.first()?.stroke;
+            return Some(Color {
+                a: whole(color.a),
+                ..color
+            });
+        }
+        let color = spec.series.first()?.fill_at(0);
+        let record = parsed_as.first().map(|series| records.of_series(*series));
+        let record = record.and_then(|records| records.first()?.as_ref());
+        let opacity = record.and_then(|record| record.number(Number::Opacity));
+        let opacity = opacity.unwrap_or(self.opacity) as f32;
+        let alpha = if opacity > 0.0 {
+            color.a / opacity
+        } else {
+            self.color_alpha.unwrap_or(scale_alpha)
+        };
+        Some(Color {
+            a: whole(alpha),
+            ..color
+        })
+    }
+
+    /// The inside and the outline of a hollow bar that would be painted in `color`, which has
+    /// its opacity already.
+    fn hollow(&self, color: Color, record: Option<&RecordStyle>) -> Result<(Color, Color), String> {
+        if record.is_some_and(|record| record.paint(Paint::Fill).is_some()) {
+            return Err("encoding.fill from data is not supported with filled false yet".into());
+        }
+        if record.is_some_and(|record| record.number(Number::FillOpacity).is_some()) {
+            return Err(
+                "encoding.fillOpacity from data is not supported with filled false yet".into(),
+            );
+        }
+        let opacity = record.and_then(|record| record.number(Number::Opacity));
+        let opacity = opacity.unwrap_or(self.opacity);
+        let faded = |color: Color, opacity: f64| Color {
+            a: color.a * opacity as f32,
+            ..color
+        };
+        let fill = self.fill.map_or(Color { a: 0.0, ..color }, |fill| {
+            faded(fill, opacity * self.part)
+        });
+        let stroke = self
+            .stroke
+            .map_or(faded(color, self.stroke_opacity), |stroke| {
+                faded(stroke, opacity * self.stroke_opacity)
+            });
+        Ok((fill, stroke))
     }
 
     fn across(&self, own: Option<VegaBarSize>, is_bin: bool) -> Option<VegaBarSize> {

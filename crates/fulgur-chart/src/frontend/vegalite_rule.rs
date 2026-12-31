@@ -507,6 +507,8 @@ pub(super) fn parse_rule_spec(
                 None => {}
             }
         }
+        // The outline around a whole stack is not faded (vegalite_bar_look.rs).
+        let stroke = color;
         let opacity = look
             .and_then(|look| look.number(Number::Opacity))
             .unwrap_or(opacity);
@@ -517,7 +519,7 @@ pub(super) fn parse_rule_spec(
             x2,
             y2,
             color,
-            stroke: color,
+            stroke,
         });
     }
 

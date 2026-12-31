@@ -12197,6 +12197,10 @@
           "minimum": 0.0,
           "maximum": 32768.0
         },
+        "filled": {
+          "description": "`false` paints the outline by the color and leaves the inside empty.",
+          "type": "boolean"
+        },
         "cornerRadius": {
           "description": "Radius of all corners in pixels.",
           "type": [
@@ -12428,10 +12432,10 @@
           ]
         },
         "stroke": {
-          "description": "Color of the outline.",
+          "description": "Color of the outline. With `filled: false` it can read a field.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlColorValueDef"
+              "$ref": "#/$defs/VlFieldOrValue3"
             },
             {
               "type": "null"
@@ -23080,10 +23084,10 @@
           ]
         },
         "stroke": {
-          "description": "Color of the outline.",
+          "description": "Color of the outline. With `filled: false` it can read a field.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlColorValueDef"
+              "$ref": "#/$defs/VlFieldOrValue3"
             },
             {
               "type": "null"
@@ -23638,10 +23642,10 @@
           ]
         },
         "stroke": {
-          "description": "Color of the outline.",
+          "description": "Color of the outline. With `filled: false` it can read a field.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlColorValueDef"
+              "$ref": "#/$defs/VlFieldOrValue3"
             },
             {
               "type": "null"
@@ -23756,10 +23760,10 @@
           ]
         },
         "stroke": {
-          "description": "Color of the outline.",
+          "description": "Color of the outline. With `filled: false` it can read a field.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlColorValueDef"
+              "$ref": "#/$defs/VlFieldOrValue3"
             },
             {
               "type": "null"
@@ -23944,10 +23948,10 @@
           ]
         },
         "stroke": {
-          "description": "Color of the outline.",
+          "description": "Color of the outline. With `filled: false` it can read a field.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlColorValueDef"
+              "$ref": "#/$defs/VlFieldOrValue3"
             },
             {
               "type": "null"
@@ -24213,6 +24217,10 @@
             }
           ]
         },
+        "filled": {
+          "description": "`false` paints the outline by the color and leaves the inside empty.",
+          "type": "boolean"
+        },
         "cornerRadius": {
           "description": "Radius of all corners in pixels.",
           "type": [
@@ -24437,10 +24445,10 @@
           ]
         },
         "stroke": {
-          "description": "Color of the outline.",
+          "description": "Color of the outline. With `filled: false` it can read a field.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlColorValueDef"
+              "$ref": "#/$defs/VlFieldOrValue3"
             },
             {
               "type": "null"
@@ -24659,10 +24667,10 @@
           ]
         },
         "stroke": {
-          "description": "Color of the outline.",
+          "description": "Color of the outline. With `filled: false` it can read a field.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlColorValueDef"
+              "$ref": "#/$defs/VlFieldOrValue3"
             },
             {
               "type": "null"
@@ -24777,10 +24785,10 @@
           ]
         },
         "stroke": {
-          "description": "Color of the outline.",
+          "description": "Color of the outline. With `filled: false` it can read a field.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlColorValueDef"
+              "$ref": "#/$defs/VlFieldOrValue3"
             },
             {
               "type": "null"
@@ -24894,10 +24902,10 @@
           ]
         },
         "stroke": {
-          "description": "Color of the outline.",
+          "description": "Color of the outline. With `filled: false` it can read a field.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlColorValueDef"
+              "$ref": "#/$defs/VlFieldOrValue3"
             },
             {
               "type": "null"

@@ -976,6 +976,16 @@ fn prim_bounds(prim: &Prim, strokes: Strokes, m: &TextMeasurer) -> Option<Bounds
             bounds.add_prims(children, strokes, (0.0, 0.0), m);
             bounds
         }
+        // A shadow reaches past its shape by its offset and three standard deviations.
+        Prim::Shadow(shadow) => {
+            let (left, top, right, bottom) = shadow.bounds;
+            let reach = 1.5 * shadow.blur.max(0.0);
+            let (dx, dy) = shadow.offset;
+            Bounds::of_points([
+                (left + dx - reach, top + dy - reach),
+                (right + dx + reach, bottom + dy + reach),
+            ])
+        }
     };
     Some(bounds).filter(Bounds::is_drawn)
 }
