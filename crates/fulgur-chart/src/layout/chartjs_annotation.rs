@@ -5,9 +5,10 @@
 //! scriptable options are out of scope.
 
 use crate::ir::{
-    AnnotationArrowHead, AnnotationArrows, AnnotationAxis, AnnotationDrawTime, AnnotationFont,
-    AnnotationLabel, AnnotationPosition, AnnotationShape, AnnotationSize, ChartJsAnnotation,
-    ChartSpec, Color, DatasetPointStyle, LegendTextAlign, TextBaseline,
+    AnnotationArrowHead, AnnotationArrows, AnnotationAxis, AnnotationCallout, AnnotationDrawTime,
+    AnnotationFont, AnnotationLabel, AnnotationPosition, AnnotationShape, AnnotationSize,
+    CalloutSide, ChartJsAnnotation, ChartSpec, Color, DatasetPointStyle, LegendTextAlign,
+    TextBaseline,
 };
 use crate::num::fmt_num;
 use crate::scene::{Anchor, ClipRect, Prim, StyledText, TextStroke};
@@ -1395,14 +1396,165 @@ fn label_annotation_prims(
         border_dash: annotation.border_dash.clone(),
         ..label.clone()
     };
-    label_prims(
+    let rotation = label.rotation.unwrap_or(0.0);
+    let rect = Rect {
+        x,
+        y,
+        x2: x + width,
+        y2: y + height,
+    };
+    // `drawCallout` comes before `drawBox`.
+    let mut prims = label
+        .callout
+        .as_ref()
+        .map(|callout| callout_prims(callout, rect, point, rotation, border))
+        .unwrap_or_default();
+    prims.extend(label_prims(
         &label,
         (x + width / 2.0, y + height / 2.0),
         (width, height),
-        label.rotation.unwrap_or(0.0),
+        rotation,
         annotation.background_color,
         Some(annotation.border_color.unwrap_or(DEFAULT_COLOR)),
-    )
+    ));
+    prims
+}
+
+/// `drawCallout`: a label annotation's callout from the box `rect` (unrotated, turned by
+/// `rotation` degrees about its centre) to `point`. `border` is the label's border width.
+fn callout_prims(
+    callout: &AnnotationCallout,
+    rect: Rect,
+    point: (f64, f64),
+    rotation: f64,
+    border: f64,
+) -> Vec<Prim> {
+    let (width, height) = (rect.x2 - rect.x, rect.y2 - rect.y);
+    let centre = ((rect.x + rect.x2) / 2.0, (rect.y + rect.y2) / 2.0);
+    let (sin, cos) = rotation.to_radians().sin_cos();
+    // `rotated` by `rotation` (`sign` 1) or back (`sign` -1) about the centre.
+    let turn = |(x, y): (f64, f64), sign: f64| {
+        let (dx, dy) = (x - centre.0, y - centre.1);
+        (
+            centre.0 + cos * dx - sign * sin * dy,
+            centre.1 + sign * sin * dx + cos * dy,
+        )
+    };
+    let x_start = callout.start.of(width);
+    let y_start = callout.start.of(height);
+    let side = callout.position.unwrap_or_else(|| {
+        // `resolveCalloutAutoPosition`: the candidate nearest the point (the first on a tie,
+        // as the sort is stable).
+        let candidates = [
+            (CalloutSide::Left, (rect.x, rect.y + y_start)),
+            (CalloutSide::Bottom, (rect.x + x_start, rect.y2)),
+            (CalloutSide::Top, (rect.x + x_start, rect.y)),
+            (CalloutSide::Right, (rect.x2, rect.y2)),
+        ];
+        let mut best = (CalloutSide::Left, f64::INFINITY);
+        for (side, candidate) in candidates {
+            let (cx, cy) = turn(candidate, 1.0);
+            let distance = (cx - point.0).hypot(cy - point.1);
+            if distance < best.1 {
+                best = (side, distance);
+            }
+        }
+        best.0
+    });
+    // `isPointInRange`: the point, `margin` toward the box, inside it (`inLabelRange`).
+    let margin = callout.margin;
+    let shifted = match side {
+        CalloutSide::Left => (point.0 + margin, point.1),
+        CalloutSide::Right => (point.0 - margin, point.1),
+        CalloutSide::Top => (point.0, point.1 + margin),
+        CalloutSide::Bottom => (point.0, point.1 - margin),
+    };
+    let (px, py) = turn(shifted, -1.0);
+    let hit = border / 2.0;
+    const EPSILON: f64 = 0.001;
+    if px >= rect.x - hit - EPSILON
+        && px <= rect.x2 + hit + EPSILON
+        && py >= rect.y - hit - EPSILON
+        && py <= rect.y2 + hit + EPSILON
+    {
+        return Vec::new();
+    }
+    // `getCalloutSeparatorCoord` and `getCalloutSideCoord`.
+    let adjust = margin + border / 2.0;
+    let (separator, side_start, side_end) = match side {
+        CalloutSide::Left | CalloutSide::Right => {
+            let sx = if side == CalloutSide::Right {
+                rect.x + width + adjust
+            } else {
+                rect.x - adjust
+            };
+            let along = if side == CalloutSide::Right {
+                callout.side
+            } else {
+                -callout.side
+            };
+            let start = (sx, rect.y + y_start);
+            (
+                [(sx, rect.y), (sx, rect.y2)],
+                start,
+                (start.0 + along, start.1),
+            )
+        }
+        CalloutSide::Top | CalloutSide::Bottom => {
+            let sy = if side == CalloutSide::Bottom {
+                rect.y + height + adjust
+            } else {
+                rect.y - adjust
+            };
+            let along = if side == CalloutSide::Bottom {
+                callout.side
+            } else {
+                -callout.side
+            };
+            let start = (rect.x + x_start, sy);
+            (
+                [(rect.x, sy), (rect.x2, sy)],
+                start,
+                (start.0, start.1 + along),
+            )
+        }
+    };
+    let mut points = Vec::with_capacity(5);
+    if margin > 0.0 || border == 0.0 {
+        points.push(('M', turn(separator[0], 1.0)));
+        points.push(('L', turn(separator[1], 1.0)));
+    }
+    points.push(('M', turn(side_start, 1.0)));
+    points.push(('L', turn(side_end, 1.0)));
+    // The last line ends at the point itself (`rotated` back, then turned with the box).
+    points.push(('L', point));
+    if !points
+        .iter()
+        .all(|(_, (x, y))| x.is_finite() && y.is_finite())
+    {
+        return Vec::new();
+    }
+    let d = points
+        .iter()
+        .map(|(command, (x, y))| format!("{command} {} {}", fmt_num(*x), fmt_num(*y)))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let path = Prim::StyledPath {
+        d,
+        stroke: callout.border_color,
+        stroke_width: callout.border_width,
+        dash: callout.border_dash.clone(),
+        dash_offset: callout.border_dash_offset,
+    };
+    if (callout.border_cap, callout.border_join) == Default::default() {
+        vec![path]
+    } else {
+        vec![Prim::StrokeStyle {
+            cap: callout.border_cap,
+            join: callout.border_join,
+            children: vec![path],
+        }]
+    }
 }
 
 /// The annotation layers of a vertical bar, line or mixed chart drawn on `frame`.
