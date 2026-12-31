@@ -5,6 +5,7 @@
 
 use super::chartjs_radial::{self, RadialScale};
 use super::common;
+use super::datalabels;
 use crate::ir::{ChartSpec, Color, LegendPos};
 use crate::num::fmt_num;
 use crate::scene::{Anchor, Prim, Scene};
@@ -309,6 +310,49 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
                 ser.marker_rotation_at(index),
             );
         }
+    }
+
+    // chartjs-plugin-datalabels, after the datasets: the `point` positioner, pointing away
+    // from the radial scale's centre. Labels follow the dataset input order whatever the
+    // drawing order above.
+    let mut targets = Vec::new();
+    for (series_index, ser) in spec.series.iter().enumerate() {
+        if ser.data_label.is_none() {
+            continue;
+        }
+        for index in 0..n {
+            let Some(value) = ser.values.get(index).copied().filter(|v| v.is_finite()) else {
+                continue;
+            };
+            let (x, y) = scale.value_position(index, value);
+            // Chart.js keeps the point element of a hidden (radius 0) point; `max` also turns
+            // a NaN radius into 0.
+            let radius = ser.marker_radius_at(index).unwrap_or(MARKER_R).max(0.0);
+            targets.push(datalabels::LabelTarget {
+                series: series_index,
+                index,
+                geometry: datalabels::LabelGeometry::RadialPoint {
+                    x,
+                    y,
+                    radius,
+                    center_x: scale.x_center,
+                    center_y: scale.y_center,
+                },
+            });
+        }
+    }
+    if !targets.is_empty() {
+        items.extend(datalabels::draw(
+            spec,
+            &targets,
+            datalabels::Area {
+                left: area_left,
+                top: area_top,
+                right: area_right,
+                bottom: area_bottom,
+            },
+            m,
+        ));
     }
 
     Scene {
