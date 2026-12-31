@@ -93,36 +93,46 @@ fn records_of<'a>(key: &str, value: &'a Value) -> Option<&'a Map<String, Value>>
 }
 
 /// Whether every `datum` in a text, which may be an expression, is followed by the name of a
-/// column.
+/// column, written with no escapes but those of quotes, backslashes, dots and brackets.
 fn names_its_columns(text: &str) -> bool {
     let mut rest = text;
     let mut has_datum = false;
     while let Some((_, after)) = rest.split_once("datum") {
         has_datum = true;
         rest = after.trim_start();
-        let is_named = if let Some(index) = rest.strip_prefix('[') {
-            let index = index.trim_start();
-            index
-                .chars()
-                .next()
-                .filter(|quote| matches!(quote, '"' | '\''))
-                .and_then(|quote| {
-                    let name = &index[1..];
-                    let end = name.replace("\\\\", "__").replace("\\'", "__");
-                    let end = end.replace("\\\"", "__").find(quote)?;
-                    Some(name.get(end + 1..)?.trim_start().starts_with(']'))
-                })
-                .unwrap_or(false)
-        } else {
-            rest.starts_with('.')
-        };
-        if !is_named {
+        if let Some(index) = rest.strip_prefix('[') {
+            match after_quoted(index.trim_start()) {
+                Some(after) if after.trim_start().starts_with(']') => rest = after,
+                _ => return false,
+            }
+        } else if !rest.starts_with('.') {
             return false;
         }
     }
-    // Escapes such as `\u0061` write a name in another way.
-    let mut escapes = text.split('\\').skip(1);
-    !has_datum || !escapes.any(|after| after.starts_with(|c: char| c.is_ascii_alphanumeric()))
+    // Others write a name in another way, such as `\u0061` or a line that goes on.
+    let is_plain = |c: char| matches!(c, '"' | '\'' | '\\' | '.' | '[' | ']');
+    let mut chars = text.chars();
+    while has_datum && let Some(c) = chars.next() {
+        if c == '\\' && !chars.next().is_some_and(is_plain) {
+            return false;
+        }
+    }
+    true
+}
+
+/// What follows the quoted text at the start of `text`.
+fn after_quoted(text: &str) -> Option<&str> {
+    let mut chars = text.chars();
+    let quote = chars.next().filter(|c| matches!(c, '"' | '\''))?;
+    while let Some(c) = chars.next() {
+        if c == quote {
+            return Some(chars.as_str());
+        }
+        if c == '\\' {
+            chars.next();
+        }
+    }
+    None
 }
 
 fn collect_records<'a>(node: &'a Value, depth: usize, found: &mut Vec<&'a [Value]>) {
@@ -289,6 +299,10 @@ mod tests {
             "datum['un' + 'read']",
             "datum[datum.low]",
             "datum['\\u0075nread']",
+            "datum['unr\\\nead']",
+            "datum['unr\\\r\nead']",
+            "datum['unr\\\u{2028}ead']",
+            "datum['low'] + datum['unread",
         ] {
             let left = columns_left(unit(json!({"field": "low", "test": test})));
             assert_eq!(left.len(), 5, "{test}");
@@ -296,6 +310,14 @@ mod tests {
         let mut shapes = unit(json!({"field": "low"}));
         shapes["mark"] = json!("geoshape");
         assert_eq!(columns_left(shapes).len(), 5);
+    }
+
+    #[test]
+    fn many_names_in_one_text_are_read_once() {
+        let start = std::time::Instant::now();
+        assert!(names_its_columns(&"datum['low']".repeat(200_000)));
+        assert!(!names_its_columns(&"datum['low".repeat(200_000)));
+        assert!(start.elapsed().as_secs() < 20);
     }
 
     #[test]
