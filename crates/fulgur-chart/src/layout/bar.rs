@@ -2242,7 +2242,10 @@ pub(crate) fn horizontal_bar_frame(
     m: &TextMeasurer,
     temporal_values: Option<&[i64]>,
 ) -> HorizontalBarFrame {
-    let layout = lay_out_horizontal(spec, m, temporal_values, false).1;
+    horizontal_frame_of(lay_out_horizontal(spec, m, temporal_values, false).1)
+}
+
+fn horizontal_frame_of(layout: HorizontalBarLayout) -> HorizontalBarFrame {
     HorizontalBarFrame {
         plot_left: layout.plot_left,
         plot_right: layout.plot_right,
@@ -2251,6 +2254,18 @@ pub(crate) fn horizontal_bar_frame(
         value_ticks: layout.value_ticks,
         value_scale: layout.value_scale,
     }
+}
+
+/// [`horizontal_bar_frame`] with each category's `(center, height)` band on the index
+/// (y) scale, as the bars use them.
+pub(crate) fn horizontal_bar_frame_and_bands(
+    spec: &ChartSpec,
+    m: &TextMeasurer,
+    temporal_values: Option<&[i64]>,
+) -> (HorizontalBarFrame, Vec<(f64, f64)>) {
+    let layout = lay_out_horizontal(spec, m, temporal_values, false).1;
+    let bands = horizontal_index_bands(spec, &layout);
+    (horizontal_frame_of(layout), bands)
 }
 
 pub(crate) fn build_horizontal_with_temporal_values(
