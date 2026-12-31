@@ -7964,6 +7964,7 @@ pub enum VlTrailSize {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlTrailSizeValueDef {
+    #[schemars(range(min = 0.0, max = 65536.0))]
     pub value: f64,
 }
 

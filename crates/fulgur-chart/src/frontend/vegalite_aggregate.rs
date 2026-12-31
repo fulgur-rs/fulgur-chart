@@ -521,7 +521,7 @@ fn rank_by_whole_categories(
             .get("aggregate")
             .is_some_and(|value| !value.is_null())
     };
-    let groups: Vec<&Value> = ["x", "y", "color", "detail"]
+    let groups: Vec<&Value> = ["x", "y", "color", "size", "detail"]
         .into_iter()
         .filter_map(|channel| encoding.get(channel))
         .flat_map(definitions)
@@ -810,7 +810,10 @@ fn group_by_keys(
         let position_is_temporal = has_dates
             && !axis.is_empty()
             && super::channel_type(encoding, axis) == Some("temporal");
-        let role = if position_is_temporal {
+        let is_date_on_path = matches!(mark, "line" | "trail")
+            && name == "y"
+            && super::channel_type(encoding, name) == Some("temporal");
+        let role = if position_is_temporal || is_date_on_path {
             KeyRole::Timestamp
         } else if super::point_stack::is_placed_mark(mark)
             && matches!(

@@ -354,3 +354,21 @@ fn a_gradient_fills_trails_on_every_kind_of_y() {
         assert!(drawn(&json)[0].0.starts_with("url(#"));
     }
 }
+
+#[test]
+fn an_aggregate_groups_dates_and_sorts_by_whole_categories() {
+    // One instant, written in two ways.
+    let rows = r#"[{"at":"1970-01-01T00:00:00Z","n":2},{"at":0,"n":6},
+        {"at":"1970-01-02","n":9}]"#;
+    let mean = r#"{"field":"n","type":"quantitative","aggregate":"mean"}"#;
+    let at = r#"{"field":"at","type":"temporal"}"#;
+    assert_eq!(radii(&drawn(&trail_of(rows, mean, at, ""))[0].1).len(), 2);
+
+    // The mean of a is 6 and that of b is 4, whatever the sizes divide.
+    let rows = r#"[{"day":"a","n":9,"s":2},{"day":"a","n":9,"s":2},{"day":"a","n":0,"s":1},
+        {"day":"b","n":4,"s":1},{"day":"b","n":4,"s":1},{"day":"b","n":4,"s":1}]"#;
+    let sorted = r#"{"field":"day","type":"nominal","sort":"y"}"#;
+    let size = r#","size":{"field":"s","type":"quantitative"}"#;
+    let spec = vegalite::parse(&trail_of(rows, sorted, mean, size), true).unwrap();
+    assert_eq!(spec.categories, ["b", "a"]);
+}
