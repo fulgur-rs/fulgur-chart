@@ -572,7 +572,7 @@ pub struct BarPlugins {
     pub decimation: Option<DecimationPlugin>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub colors: Option<ColorsPluginOption>,
-    /// chartjs-plugin-annotation: line, box and label annotations.
+    /// chartjs-plugin-annotation: line, box, label, point, ellipse and polygon annotations.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub annotation: Option<AnnotationPlugin>,
 }

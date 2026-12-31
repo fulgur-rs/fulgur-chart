@@ -1,4 +1,4 @@
-//! chartjs-plugin-annotation 3.1.0: static line, box and label annotations.
+//! chartjs-plugin-annotation 3.1.0: static line, box, label, point, ellipse and polygon annotations.
 //!
 //! The geometry follows the plugin's `resolveElementProperties` and `draw` of each element
 //! type (`LineAnnotation`, `BoxAnnotation`, `LabelAnnotation`); events, animations and
@@ -6,7 +6,7 @@
 
 use crate::ir::{
     AnnotationAxis, AnnotationDrawTime, AnnotationLabel, AnnotationPosition, AnnotationShape,
-    ChartJsAnnotation, ChartSpec, Color, LegendTextAlign, TextBaseline,
+    ChartJsAnnotation, ChartSpec, Color, DatasetPointStyle, LegendTextAlign, TextBaseline,
 };
 use crate::num::fmt_num;
 use crate::scene::{Anchor, ClipRect, Prim, StyledText};
@@ -237,7 +237,282 @@ fn annotation_drawables(
                 label_annotation_prims(annotation, label, scales, m),
             );
         }
+        AnnotationShape::Point {
+            style,
+            radius,
+            rotation,
+            adjust,
+        } => {
+            let Some((center, r)) = point_circle(annotation, scales, *radius, *adjust) else {
+                return;
+            };
+            push(
+                out,
+                annotation.z,
+                annotation.draw_time,
+                point_prims(annotation, center, r, style.clone(), *rotation),
+            );
+        }
+        AnnotationShape::Ellipse { rotation, label } => {
+            let Some(rect) = box_rect(annotation, scales) else {
+                return;
+            };
+            push(
+                out,
+                annotation.z,
+                annotation.draw_time,
+                ellipse_prims(annotation, rect, *rotation),
+            );
+            if let Some(label) = label {
+                push(
+                    out,
+                    label.z,
+                    label.draw_time,
+                    box_label_prims(annotation, rect, label, m),
+                );
+            }
+        }
+        AnnotationShape::Polygon {
+            sides,
+            radius,
+            rotation,
+            adjust,
+            cap,
+            join,
+        } => {
+            let Some((center, r)) = point_circle(annotation, scales, *radius, *adjust) else {
+                return;
+            };
+            push(
+                out,
+                annotation.z,
+                annotation.draw_time,
+                polygon_prims(annotation, center, r, *sides, *rotation, (*cap, *join)),
+            );
+        }
     }
+}
+
+/// `getChartPoint`: the pixels of `xValue` / `yValue`, each falling back to the middle of
+/// its scale; without a scale the plugin takes half the chart area's size.
+fn chart_point(annotation: &ChartJsAnnotation, scales: &Scales<'_>) -> (f64, f64) {
+    let area = scales.area;
+    let x = match scales.get(annotation.x_scale) {
+        Some(scale) => scale_value(scale, annotation.x_value, area.left + area.width() / 2.0),
+        None => area.width() / 2.0,
+    };
+    let y = match scales.get(annotation.y_scale) {
+        Some(scale) => scale_value(scale, annotation.y_value, area.top + area.height() / 2.0),
+        None => area.height() / 2.0,
+    };
+    (x, y)
+}
+
+/// `resolvePointProperties`: the centre and radius of a point or polygon annotation. At a
+/// value point (`xValue` or `yValue` set) it is `radius` around that point; else it is
+/// centred in the box of the min / max values, and a `radius` of 0 takes half the box's
+/// shorter side. Both move by `xAdjust` / `yAdjust`. `None` without any scale.
+fn point_circle(
+    annotation: &ChartJsAnnotation,
+    scales: &Scales<'_>,
+    radius: f64,
+    (x_adjust, y_adjust): (f64, f64),
+) -> Option<((f64, f64), f64)> {
+    let (center, radius) = if annotation.x_value.is_some() || annotation.y_value.is_some() {
+        (chart_point(annotation, scales), radius)
+    } else {
+        let rect = box_rect(annotation, scales)?;
+        let radius = if radius == 0.0 {
+            (rect.x2 - rect.x).min(rect.y2 - rect.y) / 2.0
+        } else {
+            radius
+        };
+        (((rect.x + rect.x2) / 2.0, (rect.y + rect.y2) / 2.0), radius)
+    };
+    Some(((center.0 + x_adjust, center.1 + y_adjust), radius))
+}
+
+/// Fills `d` and outlines it with the annotation's border (`setBorderStyle`: none at
+/// width 0), dashed through a separate stroke.
+fn fill_and_outline(
+    annotation: &ChartJsAnnotation,
+    d: String,
+    fill: Option<Color>,
+    out: &mut Vec<Prim>,
+) {
+    let fill = fill.filter(|color| color.a > 0.0);
+    let width = annotation.border_width;
+    let color = annotation.border_color.unwrap_or(DEFAULT_COLOR);
+    if width > 0.0 && !annotation.border_dash.is_empty() {
+        if fill.is_some() {
+            out.push(Prim::Path {
+                d: d.clone(),
+                fill,
+                stroke: None,
+                stroke_width: 0.0,
+            });
+        }
+        out.push(Prim::StyledPath {
+            d,
+            stroke: color,
+            stroke_width: width,
+            dash: annotation.border_dash.clone(),
+            dash_offset: annotation.border_dash_offset,
+        });
+    } else if width > 0.0 {
+        out.push(Prim::Path {
+            d,
+            fill,
+            stroke: Some(color),
+            stroke_width: width,
+        });
+    } else if fill.is_some() {
+        out.push(Prim::Path {
+            d,
+            fill,
+            stroke: None,
+            stroke_width: 0.0,
+        });
+    }
+}
+
+/// The path of a circle of radius `r` around `(cx, cy)`, in two half turns.
+fn circle_path(cx: f64, cy: f64, r: f64) -> String {
+    format!(
+        "M {} {} A {r} {r} 0 1 0 {} {} A {r} {r} 0 1 0 {} {} Z",
+        fmt_num(cx - r),
+        fmt_num(cy),
+        fmt_num(cx + r),
+        fmt_num(cy),
+        fmt_num(cx - r),
+        fmt_num(cy),
+        r = fmt_num(r),
+    )
+}
+
+/// `PointAnnotation.draw`: nothing below a radius of 0.1, else Chart.js's point style
+/// (`drawPointStyle`), filled with the background and outlined with the border.
+fn point_prims(
+    annotation: &ChartJsAnnotation,
+    (cx, cy): (f64, f64),
+    radius: f64,
+    style: DatasetPointStyle,
+    rotation: f64,
+) -> Vec<Prim> {
+    if radius < 0.1 || !radius.is_finite() || !cx.is_finite() || !cy.is_finite() {
+        return Vec::new();
+    }
+    let mut marker = Vec::new();
+    let border = annotation.border_color.unwrap_or(DEFAULT_COLOR);
+    let fill = annotation.background_color.unwrap_or(DEFAULT_COLOR);
+    super::common::chartjs_point_marker(
+        &mut marker,
+        cx,
+        cy,
+        radius,
+        fill,
+        border,
+        annotation.border_width,
+        Some(style),
+        rotation,
+    );
+    // The marker strokes solid lines: take its shapes and outline them with the border.
+    let mut prims = Vec::with_capacity(marker.len());
+    for prim in marker {
+        match prim {
+            Prim::Circle { cx, cy, r, .. } => {
+                fill_and_outline(annotation, circle_path(cx, cy, r), Some(fill), &mut prims);
+            }
+            Prim::Path { d, fill, .. } => fill_and_outline(annotation, d, fill, &mut prims),
+            other => prims.push(other),
+        }
+    }
+    prims
+}
+
+/// `EllipseAnnotation.draw`: the ellipse inscribed in `rect`, turned by `rotation` degrees
+/// around its centre.
+fn ellipse_prims(annotation: &ChartJsAnnotation, rect: Rect, rotation: f64) -> Vec<Prim> {
+    let (rx, ry) = ((rect.x2 - rect.x) / 2.0, (rect.y2 - rect.y) / 2.0);
+    let (cx, cy) = ((rect.x + rect.x2) / 2.0, (rect.y + rect.y2) / 2.0);
+    if !(rx > 0.0 || ry > 0.0) || !cx.is_finite() || !cy.is_finite() {
+        return Vec::new();
+    }
+    let (sin, cos) = rotation.to_radians().sin_cos();
+    let (x0, y0) = (cx - rx * cos, cy - rx * sin);
+    let (x1, y1) = (cx + rx * cos, cy + rx * sin);
+    let d = format!(
+        "M {} {} A {rx} {ry} {phi} 1 1 {} {} A {rx} {ry} {phi} 1 1 {} {} Z",
+        fmt_num(x0),
+        fmt_num(y0),
+        fmt_num(x1),
+        fmt_num(y1),
+        fmt_num(x0),
+        fmt_num(y0),
+        rx = fmt_num(rx),
+        ry = fmt_num(ry),
+        phi = fmt_num(rotation),
+    );
+    let mut prims = Vec::new();
+    fill_and_outline(
+        annotation,
+        d,
+        Some(annotation.background_color.unwrap_or(DEFAULT_COLOR)),
+        &mut prims,
+    );
+    prims
+}
+
+/// `PolygonAnnotation`: the corners `rotation` degrees clockwise from the top and then
+/// every `360° / sides` (as many as `i < sides` counts), joined, filled and outlined.
+fn polygon_prims(
+    annotation: &ChartJsAnnotation,
+    (cx, cy): (f64, f64),
+    radius: f64,
+    sides: f64,
+    rotation: f64,
+    (cap, join): (crate::ir::LineCap, crate::ir::LineJoin),
+) -> Vec<Prim> {
+    if sides.is_nan()
+        || sides <= 0.0
+        || sides > crate::guard::MAX_ANNOTATION_POLYGON_SIDES
+        || !cx.is_finite()
+        || !cy.is_finite()
+        || !radius.is_finite()
+    {
+        return Vec::new();
+    }
+    let angle = std::f64::consts::TAU / sides;
+    let mut rad = rotation.to_radians();
+    let mut d = String::new();
+    let mut i = 0.0;
+    while i < sides {
+        let (sin, cos) = rad.sin_cos();
+        let command = if d.is_empty() { "M" } else { " L" };
+        d.push_str(&format!(
+            "{command} {} {}",
+            fmt_num(cx + sin * radius),
+            fmt_num(cy - cos * radius)
+        ));
+        i += 1.0;
+        rad += angle;
+    }
+    d.push_str(" Z");
+    let mut prims = Vec::new();
+    fill_and_outline(
+        annotation,
+        d,
+        Some(annotation.background_color.unwrap_or(DEFAULT_COLOR)),
+        &mut prims,
+    );
+    if (cap, join) != Default::default() && !prims.is_empty() {
+        prims = vec![Prim::StrokeStyle {
+            cap,
+            join,
+            children: prims,
+        }];
+    }
+    prims
 }
 
 /// `x`, `y`, `x2`, `y2` of an element.
@@ -755,18 +1030,8 @@ fn label_annotation_prims(
     if label.content.is_empty() {
         return Vec::new();
     }
-    let area = scales.area;
     let point = if annotation.x_value.is_some() || annotation.y_value.is_some() {
-        // `getChartPoint`: without a scale the plugin uses half the chart area's size.
-        let x = match scales.get(annotation.x_scale) {
-            Some(scale) => scale_value(scale, annotation.x_value, area.left + area.width() / 2.0),
-            None => area.width() / 2.0,
-        };
-        let y = match scales.get(annotation.y_scale) {
-            Some(scale) => scale_value(scale, annotation.y_value, area.top + area.height() / 2.0),
-            None => area.height() / 2.0,
-        };
-        (x, y)
+        chart_point(annotation, scales)
     } else {
         match box_rect(annotation, scales) {
             Some(rect) => ((rect.x + rect.x2) / 2.0, (rect.y + rect.y2) / 2.0),

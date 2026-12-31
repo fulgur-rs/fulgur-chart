@@ -2928,7 +2928,7 @@
       "additionalProperties": false
     },
     "AnnotationPlugin": {
-      "description": "chartjs-plugin-annotation options (`options.plugins.annotation`) for bar, line and mixed\ncharts: line, box and label annotations. Events, animations, callouts, arrow heads and\nscriptable options are not supported.",
+      "description": "chartjs-plugin-annotation options (`options.plugins.annotation`) for bar, line and mixed\ncharts: line, box, label, point, ellipse and polygon annotations. Events, animations, callouts, arrow heads and\nscriptable options are not supported.",
       "type": "object",
       "properties": {
         "annotations": {
@@ -2980,7 +2980,7 @@
       ]
     },
     "AnnotationOptions": {
-      "description": "One annotation. `type` picks what it draws (default `line`): a `line` (across the chart at `value` of\n`scaleID`, or between the min / max values), a `box` (the min / max values) or a\n`label` (text at `xValue` / `yValue`, or in the middle of the min / max values).",
+      "description": "One annotation. `type` picks what it draws (default `line`): a `line` (across the chart at `value` of\n`scaleID`, or between the min / max values), a `box` (the min / max values), a\n`label` (text at `xValue` / `yValue`, or in the middle of the min / max values), a\n`point` or `polygon` (`radius` around `xValue` / `yValue`, or in the middle of the min /\nmax values) or an `ellipse` (inscribed in the min / max values).",
       "type": "object",
       "properties": {
         "type": {
@@ -3256,9 +3256,60 @@
           "format": "double"
         },
         "rotation": {
+          "description": "Degrees clockwise: a label's turn (`\"auto\"` along its line), or a point's,\nellipse's or polygon's (a number).",
           "anyOf": [
             {
               "$ref": "#/$defs/AnnotationRotation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pointStyle": {
+          "description": "A point annotation's shape (default `circle`).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationPointStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "radius": {
+          "description": "A point's or polygon's radius (default 10). Away from `xValue` / `yValue`, 0 takes\nhalf the shorter side of the min / max box.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "sides": {
+          "description": "A polygon's corners (default 3).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "maximum": 1000.0
+        },
+        "borderCapStyle": {
+          "description": "How a polygon's outline ends where a dash breaks it.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BorderCapStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "borderJoinStyle": {
+          "description": "How a polygon's sides meet.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BorderJoinStyle"
             },
             {
               "type": "null"
@@ -3273,7 +3324,10 @@
       "enum": [
         "line",
         "box",
-        "label"
+        "label",
+        "point",
+        "ellipse",
+        "polygon"
       ]
     },
     "AnnotationDrawTimeName": {
@@ -3560,6 +3614,17 @@
       "type": "string",
       "enum": [
         "auto"
+      ]
+    },
+    "AnnotationPointStyle": {
+      "description": "A point annotation's `pointStyle`: a Chart.js point style, or `false` for none.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LegendPointStyle"
+        },
+        {
+          "type": "boolean"
+        }
       ]
     },
     "AnnotationCommonOptions": {

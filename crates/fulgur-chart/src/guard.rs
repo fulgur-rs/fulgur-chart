@@ -3973,6 +3973,10 @@ fn validate_data_labels(spec: &ChartSpec, limits: &InputLimits) -> Result<(), St
 /// Most chartjs-plugin-annotation annotations a chart may have.
 pub const MAX_ANNOTATIONS: usize = 1_000;
 
+/// Most corners a polygon annotation may have; one with more draws nothing (strict mode
+/// rejects it).
+pub const MAX_ANNOTATION_POLYGON_SIDES: f64 = 1_000.0;
+
 /// chartjs-plugin-annotation annotations: their count, their dash lists and the text their
 /// labels expand to (every line carries its own font attributes).
 fn validate_annotations(spec: &ChartSpec, limits: &InputLimits) -> Result<(), String> {
@@ -3988,10 +3992,11 @@ fn validate_annotations(spec: &ChartSpec, limits: &InputLimits) -> Result<(), St
     let mut expanded = 0usize;
     for (index, annotation) in annotations.iter().enumerate() {
         let label = match &annotation.shape {
-            AnnotationShape::Line { label, .. } | AnnotationShape::Box { label } => {
-                label.as_deref()
-            }
+            AnnotationShape::Line { label, .. }
+            | AnnotationShape::Box { label }
+            | AnnotationShape::Ellipse { label, .. } => label.as_deref(),
             AnnotationShape::Label(label) => Some(label.as_ref()),
+            AnnotationShape::Point { .. } | AnnotationShape::Polygon { .. } => None,
         };
         let dash_too_long = annotation.border_dash.len() > MAX_BORDER_DASH_ELEMENTS
             || label.is_some_and(|label| label.border_dash.len() > MAX_BORDER_DASH_ELEMENTS);

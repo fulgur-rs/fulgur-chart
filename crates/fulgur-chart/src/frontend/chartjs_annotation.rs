@@ -1,5 +1,5 @@
-//! `options.plugins.annotation` (chartjs-plugin-annotation 3.1.0): line, box and label
-//! annotations on bar, line and mixed charts.
+//! `options.plugins.annotation` (chartjs-plugin-annotation 3.1.0): line, box, label,
+//! point, ellipse and polygon annotations on bar, line and mixed charts.
 //!
 //! Each annotation is resolved against the defaults of its type, then `common` (the plugin's
 //! last option fallback, so it only fills keys the type leaves undefined), and parsed
@@ -11,7 +11,8 @@ use serde_json::Value;
 use crate::color::parse_color;
 use crate::ir::{
     AnnotationAxis, AnnotationDrawTime, AnnotationLabel, AnnotationPosition, AnnotationShape,
-    ChartJsAnnotation, ChartSpec, Color, LegendTextAlign, Theme, TimeOptions,
+    ChartJsAnnotation, ChartSpec, Color, DatasetPointStyle, LegendTextAlign, LineCap, LineJoin,
+    Theme, TimeOptions,
 };
 use crate::schema::common::ScaleBound;
 
@@ -164,9 +165,8 @@ pub(super) struct Parsed {
     pub index_limits: (f64, f64),
 }
 
-/// The annotation type: `resolveType` draws a line for a missing or unknown `type`. The
-/// plugin's other types (`point`, `ellipse`, `polygon`, `doughnutLabel`) keep their name,
-/// and fulgur does not draw them.
+/// The annotation type: `resolveType` draws a line for a missing or unknown `type`.
+/// `doughnutLabel` keeps its name, and fulgur does not draw it.
 fn annotation_type(options: &Value) -> &str {
     match options.get("type").and_then(Value::as_str) {
         Some(kind @ ("box" | "label" | "point" | "ellipse" | "polygon" | "doughnutLabel")) => kind,
@@ -444,6 +444,26 @@ pub(super) fn adjust_scale_ranges(spec: &mut ChartSpec, parsed: &Parsed, horizon
     widen(index_axis, parsed.index_limits);
 }
 
+/// A shape's size or angle: finite, clamped to the pixel limit, `default` when unset.
+fn shape_number(options: &Value, key: &str, default: f64) -> f64 {
+    let maximum = crate::guard::DEFAULT_MAX_DIMENSION_PX;
+    number(options, key)
+        .unwrap_or(default)
+        .clamp(-maximum, maximum)
+}
+
+/// A point annotation's `pointStyle`: one of Chart.js's names, `false` for none, anything
+/// else the default circle (`drawPointStyle`'s default branch).
+fn point_style(value: Option<&Value>) -> DatasetPointStyle {
+    match value {
+        Some(Value::Bool(false)) => DatasetPointStyle::Hidden,
+        Some(Value::String(name)) => super::legend_point_style(name)
+            .map(DatasetPointStyle::from)
+            .unwrap_or(DatasetPointStyle::Circle),
+        _ => DatasetPointStyle::Circle,
+    }
+}
+
 fn number(options: &Value, key: &str) -> Option<f64> {
     options
         .get(key)
@@ -661,14 +681,17 @@ fn resolve(
     }
     if strict
         && let Some(kind) = options.get("type").filter(|kind| !kind.is_null())
-        && !matches!(kind.as_str(), Some("line" | "box" | "label"))
+        && !matches!(
+            kind.as_str(),
+            Some("line" | "box" | "label" | "point" | "ellipse" | "polygon")
+        )
     {
         return Err(format!(
-            "{path}.type: expected \"line\", \"box\" or \"label\""
+            "{path}.type: expected \"line\", \"box\", \"label\", \"point\", \"ellipse\" or \"polygon\""
         ));
     }
     let kind = match annotation_type(options) {
-        kind @ ("line" | "box" | "label") => Some(kind),
+        kind @ ("line" | "box" | "label" | "point" | "ellipse" | "polygon") => Some(kind),
         // A type fulgur does not draw (strict mode rejects it above).
         _ => return Ok(None),
     };
@@ -757,7 +780,45 @@ fn resolve(
                 DEFAULT_COLOR,
             )
         }
-        Some("box") => {
+        Some("point") => (
+            AnnotationShape::Point {
+                style: point_style(options.get("pointStyle")),
+                radius: shape_number(options, "radius", 10.0),
+                rotation: shape_number(options, "rotation", 0.0),
+                adjust: (
+                    shape_number(options, "xAdjust", 0.0),
+                    shape_number(options, "yAdjust", 0.0),
+                ),
+            },
+            1.0,
+            Some(DEFAULT_COLOR),
+            DEFAULT_COLOR,
+        ),
+        Some("polygon") => (
+            AnnotationShape::Polygon {
+                sides: shape_number(options, "sides", 3.0),
+                radius: shape_number(options, "radius", 10.0),
+                rotation: shape_number(options, "rotation", 0.0),
+                adjust: (
+                    shape_number(options, "xAdjust", 0.0),
+                    shape_number(options, "yAdjust", 0.0),
+                ),
+                cap: match options.get("borderCapStyle").and_then(Value::as_str) {
+                    Some("round") => LineCap::Round,
+                    Some("square") => LineCap::Square,
+                    _ => LineCap::Butt,
+                },
+                join: match options.get("borderJoinStyle").and_then(Value::as_str) {
+                    Some("round") => LineJoin::Round,
+                    Some("bevel") => LineJoin::Bevel,
+                    _ => LineJoin::Miter,
+                },
+            },
+            1.0,
+            Some(DEFAULT_COLOR),
+            DEFAULT_COLOR,
+        ),
+        Some(kind @ ("box" | "ellipse")) => {
             let border = match color(options, "borderColor") {
                 Some(color) => color,
                 None => Some(DEFAULT_COLOR),
@@ -782,12 +843,24 @@ fn resolve(
                 label.background_color = None;
                 label
             });
-            (
-                AnnotationShape::Box { label },
-                1.0,
-                Some(DEFAULT_COLOR),
-                DEFAULT_COLOR,
-            )
+            let shape = if kind == "ellipse" {
+                let rotation = shape_number(options, "rotation", 0.0);
+                // The label falls back to the ellipse's options (`_fallback`), so it
+                // turns with the ellipse unless it sets its own `rotation`.
+                let own_rotation = options
+                    .pointer("/label/rotation")
+                    .is_some_and(|value| !value.is_null());
+                let label = label.map(|mut label| {
+                    if !own_rotation {
+                        label.rotation = Some(rotation % 360.0);
+                    }
+                    label
+                });
+                AnnotationShape::Ellipse { rotation, label }
+            } else {
+                AnnotationShape::Box { label }
+            };
+            (shape, 1.0, Some(DEFAULT_COLOR), DEFAULT_COLOR)
         }
         _ => {
             let Some(label) = label(
@@ -869,6 +942,30 @@ const COMMON_KEYS: &[&str] = &[
 
 const LINE_KEYS: &[&str] = &["scaleID", "value", "endValue", "label"];
 const BOX_KEYS: &[&str] = &["backgroundColor", "borderRadius", "label"];
+const POINT_KEYS: &[&str] = &[
+    "backgroundColor",
+    "pointStyle",
+    "radius",
+    "rotation",
+    "xValue",
+    "yValue",
+    "xAdjust",
+    "yAdjust",
+];
+const ELLIPSE_KEYS: &[&str] = &["backgroundColor", "rotation", "label"];
+const POLYGON_KEYS: &[&str] = &[
+    "backgroundColor",
+    "borderCapStyle",
+    "borderJoinStyle",
+    "radius",
+    "rotation",
+    "sides",
+    "xValue",
+    "yValue",
+    "xAdjust",
+    "yAdjust",
+];
+
 /// Keys of a label annotation besides [`COMMON_KEYS`]; they are its text's options too.
 const LABEL_KEYS: &[&str] = &[
     "xValue",
@@ -970,12 +1067,21 @@ pub(super) fn check(plugin: &Value, path: &str) -> Result<(), String> {
             Some("line") => LINE_KEYS,
             Some("box") => BOX_KEYS,
             Some("label") => LABEL_KEYS,
+            Some("point") => POINT_KEYS,
+            Some("ellipse") => ELLIPSE_KEYS,
+            Some("polygon") => POLYGON_KEYS,
             _ => {
                 return Err(format!(
-                    "{item_path}.type: expected \"line\", \"box\" or \"label\" (other annotation types are not supported)"
+                    "{item_path}.type: expected \"line\", \"box\", \"label\", \"point\", \"ellipse\" or \"polygon\" (doughnutLabel is not supported)"
                 ));
             }
         };
+        // Only labels turn along a line (`"auto"`); a shape's angle is a number.
+        if matches!(kind, Some("point" | "ellipse" | "polygon"))
+            && merged.get("rotation").is_some_and(Value::is_string)
+        {
+            return Err(format!("{item_path}.rotation: expected a number"));
+        }
         let allowed: Vec<&str> = COMMON_KEYS.iter().chain(own).copied().collect();
         check_object(map, &allowed, &item_path)?;
         if let Some(merged_map) = merged.as_object() {
@@ -1016,6 +1122,18 @@ fn check_values(options: &Value, path: &str) -> Result<(), String> {
             "drawTime" => draw_time(Some(value)).is_some(),
             "z" | "xAdjust" | "yAdjust" | "borderDashOffset" => finite(value),
             "rotation" => finite(value) || value.as_str() == Some("auto"),
+            "radius" => finite(value),
+            "sides" => {
+                finite(value) && value.as_f64() <= Some(crate::guard::MAX_ANNOTATION_POLYGON_SIDES)
+            }
+            "pointStyle" => {
+                value == &Value::Bool(false)
+                    || value
+                        .as_str()
+                        .is_some_and(|name| super::legend_point_style(name).is_some())
+            }
+            "borderCapStyle" => matches!(value.as_str(), Some("butt" | "round" | "square")),
+            "borderJoinStyle" => matches!(value.as_str(), Some("miter" | "round" | "bevel")),
             "borderWidth" | "borderRadius" => finite(value) && value.as_f64() >= Some(0.0),
             "borderColor" | "backgroundColor" | "color" => value
                 .as_str()

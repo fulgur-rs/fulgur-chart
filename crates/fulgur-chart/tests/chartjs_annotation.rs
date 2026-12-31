@@ -1,4 +1,4 @@
-//! chartjs-plugin-annotation 3.1.0 line, box and label annotations, checked against the
+//! chartjs-plugin-annotation 3.1.0 annotations, checked against the
 //! plugin running on Chart.js 4.6.2. fulgur keeps an 8px margin around the canvas that
 //! Chart.js does not have, so positions are compared relative to the chart area, which
 //! is the clip rectangle of the annotation layer. Label widths follow fulgur's own text
@@ -511,16 +511,16 @@ fn a_missing_type_draws_a_line() {
 }
 
 #[test]
-fn other_plugin_types_are_not_drawn_but_still_widen_the_scale() {
-    // An ellipse is a real plugin type: fulgur skips it (strict mode rejects it), but it
-    // still widens the y scale to 10 like the plugin's adjustScaleRange.
+fn a_doughnut_label_is_not_drawn_and_never_widens_a_scale() {
+    // A doughnut label is a real plugin type: fulgur skips it (strict mode rejects it),
+    // and like the plugin (`isNotDoughnutLabel`) it leaves the scales alone.
     let json = bar_with(
-        r#"{"annotations":[{"type":"ellipse","xMin":0,"xMax":1,"yMin":1,"yMax":10},{"type":"line","scaleID":"y","value":2}]}"#,
+        r#"{"annotations":[{"type":"doughnutLabel","xMin":0,"xMax":1,"yMin":1,"yMax":10},{"type":"line","scaleID":"y","value":2}]}"#,
         "",
     );
     let spec = chartjs::parse(&json, false).unwrap();
     assert_eq!(spec.chartjs_annotations.len(), 1);
-    assert_eq!(spec.y_axis.suggested_max, Some(10.0));
+    assert_eq!(spec.y_axis.suggested_max, Some(2.0));
 }
 
 #[test]
@@ -597,7 +597,23 @@ fn a_higher_z_draws_later() {
 #[test]
 fn strict_mode_rejects_what_is_not_drawn() {
     let cases = [
-        (r#"{"annotations":[{"type":"ellipse"}]}"#, "type"),
+        (r#"{"annotations":[{"type":"doughnutLabel"}]}"#, "type"),
+        (
+            r#"{"annotations":[{"type":"point","borderCapStyle":"round"}]}"#,
+            "borderCapStyle",
+        ),
+        (
+            r#"{"annotations":[{"type":"polygon","rotation":"auto"}]}"#,
+            "rotation",
+        ),
+        (
+            r#"{"annotations":[{"type":"point","pointStyle":"heart"}]}"#,
+            "pointStyle",
+        ),
+        (
+            r#"{"annotations":[{"type":"polygon","sides":100000}]}"#,
+            "sides",
+        ),
         (
             r#"{"annotations":[{"type":"line","arrowHeads":{}}]}"#,
             "arrowHeads",
@@ -716,4 +732,109 @@ fn a_value_below_a_log_scale_minimum_stays_outside_the_area() {
         })
         .unwrap();
     assert_close(y, layer.area.y(2.0), 0.05);
+}
+
+/// The first `M x y` of path data.
+fn start(d: &str) -> (f64, f64) {
+    let values = numbers(d);
+    (values[0], values[1])
+}
+
+#[test]
+fn point_polygon_and_ellipse_annotations_follow_the_plugin() {
+    // Plugin geometry on a 4-category bar chart with a 0..4 y scale (Chart.js 4.6.2 with
+    // chartjs-plugin-annotation 3.1.0, read from its elements).
+    let json = bar_with(
+        r#"{"annotations":[
+{"type":"point","xValue":1,"yValue":3,"radius":12,"xAdjust":5,"yAdjust":-4},
+{"type":"point","xMin":2,"xMax":3,"yMin":1,"yMax":2,"radius":0,"pointStyle":"rect"},
+{"type":"polygon","xValue":0,"yValue":2,"sides":5,"radius":20,"rotation":10,"borderJoinStyle":"round"},
+{"type":"ellipse","xMin":0,"xMax":1,"yMin":2,"yMax":4,"rotation":30,"label":{"display":true,"content":"E"}}
+]}"#,
+        "",
+    );
+    let scene = render(&json);
+    let layer = &layers(&scene)[0];
+    let a = layer.area;
+    let paths: Vec<&str> = layer
+        .children
+        .iter()
+        .flat_map(|prim| match prim {
+            Prim::Path { d, .. } => vec![d.as_str()],
+            Prim::StrokeStyle { children, .. } => children
+                .iter()
+                .filter_map(|child| match child {
+                    Prim::Path { d, .. } => Some(d.as_str()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        })
+        .collect();
+    assert_eq!(paths.len(), 4, "{paths:?}");
+
+    // A point at a value: radius 12 around (b, 3), moved by the adjustments.
+    let (x, y) = start(paths[0]);
+    assert_close(x, a.x(0.375) + 5.0 - 12.0, 0.01);
+    assert_close(y, a.y(0.25) - 4.0, 0.01);
+
+    // A point in a box with radius 0: half the box's shorter side, centred in it. A
+    // `rect` point is the square inscribed in that circle.
+    let (cx, cy) = (a.x(0.75), a.y(0.625));
+    let r = (a.width / 4.0).min(a.height / 4.0) / 2.0 * std::f64::consts::FRAC_1_SQRT_2;
+    let (x0, y0, x1, y1) = path_bounds(paths[1]);
+    assert_close(x0, cx - r, 0.01);
+    assert_close(x1, cx + r, 0.01);
+    assert_close(y0, cy - r, 0.01);
+    assert_close(y1, cy + r, 0.01);
+
+    // A pentagon of radius 20 at (a, 2), the first corner 10 degrees past the top.
+    let (cx, cy) = (a.x(0.125), a.y(0.5));
+    let (sin, cos) = 10f64.to_radians().sin_cos();
+    let (x, y) = start(paths[2]);
+    assert_close(x, cx + sin * 20.0, 0.01);
+    assert_close(y, cy - cos * 20.0, 0.01);
+    assert_eq!(paths[2].matches(" L ").count(), 4);
+    assert!(matches!(
+        &layer.children[2],
+        Prim::StrokeStyle {
+            join: fulgur_chart::ir::LineJoin::Round,
+            ..
+        }
+    ));
+
+    // The ellipse inscribed in a..b × 2..4, turned 30 degrees, starts at the end of its
+    // turned horizontal radius; its label turns with it.
+    let (cx, cy) = (a.x(0.25), a.y(0.25));
+    let rx = a.width / 8.0;
+    let (sin, cos) = 30f64.to_radians().sin_cos();
+    let (x, y) = start(paths[3]);
+    assert_close(x, cx - rx * cos, 0.01);
+    assert_close(y, cy - rx * sin, 0.01);
+    assert!(paths[3].contains(&format!(" {} 1 1 ", 30)), "{}", paths[3]);
+    let label = text(layer, "E");
+    assert_eq!(label.rotate_deg, Some(30.0));
+}
+
+#[test]
+fn a_point_below_a_tenth_of_a_pixel_and_a_polygon_without_sides_draw_nothing() {
+    let json = bar_with(
+        r#"{"annotations":[
+{"type":"point","xValue":1,"yValue":3,"radius":0.05},
+{"type":"polygon","xValue":1,"yValue":3,"sides":0},
+{"type":"point","xValue":1,"yValue":3,"pointStyle":false},
+{"type":"line","scaleID":"y","value":2}
+]}"#,
+        "",
+    );
+    let scene = render(&json);
+    let layer = &layers(&scene)[0];
+    assert!(
+        layer
+            .children
+            .iter()
+            .all(|prim| matches!(prim, Prim::Line { .. })),
+        "{:?}",
+        layer.children
+    );
 }
