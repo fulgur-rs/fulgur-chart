@@ -8697,6 +8697,15 @@ fn check_unknown_keys(
                                 ],
                                 &format!("options.scales.{axis}.time"),
                             )?;
+                            if let Some(day) = time.get("isoWeekday").filter(|day| {
+                                !day.is_null()
+                                    && !day.is_boolean()
+                                    && !day.as_u64().is_some_and(|day| day <= 6)
+                            }) {
+                                return Err(format!(
+                                    "options.scales.{axis}.time.isoWeekday: expected true, false or a whole day from 0 to 6, got {day}"
+                                ));
+                            }
                             if let Some(formats) =
                                 time.get("displayFormats").and_then(|v| v.as_object())
                             {

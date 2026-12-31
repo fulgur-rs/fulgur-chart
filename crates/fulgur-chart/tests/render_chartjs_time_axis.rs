@@ -452,7 +452,11 @@ fn horizontal_time_labels_are_measured_on_the_ticks_the_plot_height_picks() {
 
 /// Weekly ticks of a line chart from 2024-01-03 (a Wednesday) to 2024-02-20.
 fn week_labels(time: &str) -> Vec<String> {
-    x_labels(&scene(&format!(
+    let lenient = |json: String| {
+        let spec = chartjs::parse(&json, false).unwrap();
+        build_scene(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+    };
+    x_labels(&lenient(format!(
         r#"{{"type":"line","width":800,"height":400,
             "data":{{"datasets":[{{"label":"a","data":[
                 {{"x":"2024-01-03","y":1}},{{"x":"2024-02-20","y":3}}]}}]}},
@@ -506,14 +510,28 @@ fn iso_weekday_sets_the_day_weekly_ticks_start_on() {
 
 #[test]
 fn iso_weekday_must_be_a_day_of_the_week() {
-    for day in ["7", "-1", "1.5", "\"1\""] {
-        let json = format!(
+    let json = |day: &str| {
+        format!(
             r#"{{"type":"line","data":{{"datasets":[{{"data":[{{"x":"2024-01-03","y":1}}]}}]}},
                 "options":{{"scales":{{"x":{{"type":"time","time":{{"isoWeekday":{day}}}}}}}}}}}"#
-        );
+        )
+    };
+    // date-fns refuses a day past 0..=6 after truncating it.
+    for day in ["7", "-1", "6.5e1"] {
         for strict in [false, true] {
-            let error = chartjs::parse(&json, strict).err().unwrap_or_default();
+            let error = chartjs::parse(&json(day), strict).err().unwrap_or_default();
             assert!(error.contains("isoWeekday"), "{day}: {error}");
         }
     }
+    // The adapter truncates a fraction, and Chart.js ignores what is not a number; the
+    // schema and strict mode take only whole days and booleans.
+    for day in ["1.5", "-0.5", "\"1\""] {
+        assert!(chartjs::parse(&json(day), false).is_ok(), "{day}");
+        let error = chartjs::parse(&json(day), true).err().unwrap_or_default();
+        assert!(error.contains("isoWeekday"), "{day}: {error}");
+    }
+    let half = week_labels(r#"{"unit":"week","isoWeekday":1.5}"#);
+    assert_eq!(half, week_labels(r#"{"unit":"week","isoWeekday":1}"#));
+    let text = week_labels(r#"{"unit":"week","isoWeekday":"1"}"#);
+    assert_eq!(text, week_labels(r#"{"unit":"week"}"#));
 }

@@ -1387,28 +1387,27 @@ impl IsoWeekday {
     }
 }
 
-/// Reads `isoWeekday`, refusing a day past 0..=6 as date-fns does (`RangeError`).
+/// Reads `isoWeekday` as the adapter does: a number is truncated to a whole day and
+/// refused past 0..=6 (date-fns `RangeError`); any other value is not a number to
+/// Chart.js (`isNumber`) and leaves weeks on Sunday. Strict mode refuses those itself.
 fn deserialize_iso_weekday<'de, D>(deserializer: D) -> Result<Option<IsoWeekday>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
     use serde::de::Error;
-    let value = serde_json::Value::deserialize(deserializer)?;
-    match &value {
-        serde_json::Value::Null => Ok(None),
-        serde_json::Value::Bool(flag) => Ok(Some(IsoWeekday::Flag(*flag))),
+    match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::Bool(flag) => Ok(Some(IsoWeekday::Flag(flag))),
         serde_json::Value::Number(number) => number
-            .as_u64()
-            .filter(|day| *day <= 6)
+            .as_f64()
+            .map(f64::trunc)
+            .filter(|day| (0.0..=6.0).contains(day))
             .map(|day| Some(IsoWeekday::Day(day as u8)))
             .ok_or_else(|| {
                 D::Error::custom(format!(
-                    "time.isoWeekday must be true, false or a whole day from 0 to 6, got {number}"
+                    "time.isoWeekday must be a day from 0 to 6, got {number}"
                 ))
             }),
-        _ => Err(D::Error::custom(
-            "time.isoWeekday must be true, false or a whole day from 0 to 6",
-        )),
+        _ => Ok(None),
     }
 }
 
