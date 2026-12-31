@@ -90,6 +90,10 @@ fn default_length(
             None => DEFAULT_DISCRETE_STEP - 2.0,
         },
         VegaTickPosition::Category(_) => band_tick_length(spec, axis, frame),
+        // Pixels have no scale.
+        VegaTickPosition::Quantitative(_) if axis_spec.holds_pixels() => {
+            DEFAULT_DISCRETE_STEP - 2.0
+        }
         VegaTickPosition::Quantitative(_) | VegaTickPosition::Temporal(_) => CONTINUOUS_LENGTH,
     }
 }

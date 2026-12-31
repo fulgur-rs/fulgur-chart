@@ -2434,7 +2434,7 @@ pub enum VlAnyPositionScale {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum VlContinuousScale {
-    Quantitative(VlPositionScale),
+    Quantitative(Box<VlPositionScale>),
     Temporal(Box<VlTimeScale>),
 }
 

@@ -508,6 +508,14 @@ concatenated ones. What it takes depends on the type of the channel:
   `type` (`band` or `point`), `padding`, `paddingInner`, `paddingOuter`, `align`, `round` and
   `reverse`.
 
+All of them take `range`, the two ends of the scale in pixels from the left or the top of the view
+(`[50, 250]`), or `rangeMin` and `rangeMax`, which each move one end: the start of the axis, which is
+the bottom for numbers and dates on `y`, and its other end. Axis lines, ticks and grid lines follow the range, and the
+image grows around one that leaves the view. As in Vega-Lite, `rangeMin` and `rangeMax` have no
+effect next to a `range`, nor on categories in a view that is sized by steps. `scale: null` on a
+quantitative channel takes its values as pixels from the left or the top and draws no axis. Bars and
+areas need a stack for it on `y`.
+
 Views that share a scale merge these properties one by one: the first view that sets one wins, and
 the scale covers every explicit `domain`.
 
@@ -517,7 +525,7 @@ cuts them at the edges of the view. Interval selections with `bind: "scales"`, w
 pan and zoom, clip the marks of their scales too. Their `value` is the first domain in a single
 view and in its layers; as in Vega-Lite, concatenated and faceted views do not start with it.
 
-Other scale types and properties, `scale: null`, and a `domain` that leaves out categories of the
+Other scale types and properties, `scale: null` on other types, and a `domain` that leaves out categories of the
 data are rejected for now. A field without a `type` takes it from the type of its scale.
 
 Examples: [a fixed domain](examples/specs/vegalite-scale.json),
@@ -525,8 +533,9 @@ Examples: [a fixed domain](examples/specs/vegalite-scale.json),
 [defaults for every axis](examples/specs/vegalite-axis-config.json),
 [labels from expressions and formats](examples/specs/vegalite-axis-labels.json),
 [conditional axes](examples/specs/vegalite-conditional-axis.json),
-[bands](examples/specs/vegalite-scale-band.json) and
-[dates](examples/specs/vegalite-scale-time.json).
+[bands](examples/specs/vegalite-scale-band.json),
+[dates](examples/specs/vegalite-scale-time.json) and
+[two panels by their ranges](examples/specs/vegalite-scale-range.json).
 
 ### Axes
 

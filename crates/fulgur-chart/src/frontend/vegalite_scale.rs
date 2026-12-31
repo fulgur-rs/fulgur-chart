@@ -211,6 +211,14 @@ impl PositionScales {
         scales.config = *config;
         scales.stacked = stacked_from_zero(top);
         let fills = matches!(super::read_mark_name(top), Some("bar" | "area"));
+        let stands_on_zero = fills
+            && scales.stacked != Some("y")
+            && (super::read_mark_name(top) == Some("area")
+                || top
+                    .get("encoding")
+                    .and_then(Value::as_object)
+                    .and_then(|encoding| is_horizontal_bar(top, encoding))
+                    == Some(false));
         // The other marks can stand on dates as on categories, in this order.
         let is_numeric = matches!(
             super::read_mark_name(top),
@@ -261,6 +269,14 @@ impl PositionScales {
                     return Err(format!(
                         "encoding.{name}.scale null is only supported on quantitative channels"
                     ));
+                }
+                if name == "y" && stands_on_zero && !ranged {
+                    // Vega-Lite draws these up to the bottom of the view.
+                    return Err(
+                        "encoding.y.scale null is not supported on bars and areas without a \
+                         stack yet"
+                            .into(),
+                    );
                 }
                 *slot = Some(PositionScale::Numeric(VegaScaleSpec {
                     domain: Some((0.0, 1.0)),
@@ -428,9 +444,23 @@ impl PositionScales {
                     "encoding.{channel}.scale.type is not supported on a binned channel yet"
                 ));
             }
+            let pixels = scale.pixels;
             set_scale(axis, scale, zero, vega.nice && !bounded, channel == "y")
                 .and_then(|()| bins.map_or(Ok(()), |bins| cover_bins(axis, bins)))
                 .map_err(|error| format!("encoding.{channel}.scale {error}"))?;
+            if let ChartKind::VegaRule(rule) = &mut spec.kind
+                && pixels
+                && channel == "y"
+            {
+                // Without a scale, Vega-Lite takes the bottom of the view for zero.
+                for segment in &mut rule.segments {
+                    for end in [&mut segment.y1, &mut segment.y2] {
+                        if *end == crate::ir::VegaRulePosition::Baseline {
+                            *end = crate::ir::VegaRulePosition::FullAxisEnd;
+                        }
+                    }
+                }
+            }
             // Views that share a scale are checked once it is merged.
             if !composed {
                 let domains = super::super::vegalite_composition::parsed_leaf_domains(spec);
@@ -812,6 +842,10 @@ pub(in crate::frontend) fn merge_bands(
     first: &VegaBandOptions,
     second: &VegaBandOptions,
 ) -> VegaBandOptions {
+    let (range, range_min, range_max) = merge_ranges(
+        (first.range, first.range_min, first.range_max),
+        (second.range, second.range_min, second.range_max),
+    );
     VegaBandOptions {
         config: first.config,
         default: match (first.default, second.default) {
@@ -829,15 +863,30 @@ pub(in crate::frontend) fn merge_bands(
         align: first.align.or(second.align),
         round: first.round.or(second.round),
         reverse: first.reverse.or(second.reverse),
-        range: first.range.or(second.range),
-        range_min: first.range_min.or(second.range_min),
-        range_max: first.range_max.or(second.range_max),
+        range,
+        range_min,
+        range_max,
+    }
+}
+
+type RangeProperties = (Option<(f64, f64)>, Option<f64>, Option<f64>);
+
+/// `range`, `rangeMin` and `rangeMax` set one range together: that of the first view wins.
+fn merge_ranges(first: RangeProperties, second: RangeProperties) -> RangeProperties {
+    if first == (None, None, None) {
+        second
+    } else {
+        first
     }
 }
 
 /// Merge what a view and a later one set on the scale they share, as Vega-Lite does: the
 /// first value wins, and a scale covers all explicit domains.
 pub(in crate::frontend) fn merge(first: &VegaScaleSpec, second: &VegaScaleSpec) -> VegaScaleSpec {
+    let (range, range_min, range_max) = merge_ranges(
+        (first.range, first.range_min, first.range_max),
+        (second.range, second.range_min, second.range_max),
+    );
     VegaScaleSpec {
         domain: match (first.domain, second.domain) {
             (Some(a), Some(b)) if a != b => Some((
@@ -870,9 +919,9 @@ pub(in crate::frontend) fn merge(first: &VegaScaleSpec, second: &VegaScaleSpec) 
         exponent: first.exponent.or(second.exponent),
         constant: first.constant.or(second.constant),
         clamp: first.clamp.or(second.clamp),
-        range: first.range.or(second.range),
-        range_min: first.range_min.or(second.range_min),
-        range_max: first.range_max.or(second.range_max),
+        range,
+        range_min,
+        range_max,
         pixels: first.pixels,
         implicit: VegaImplicitScale {
             padding: first.implicit.padding.or(second.implicit.padding),

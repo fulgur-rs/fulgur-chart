@@ -3901,6 +3901,31 @@
             "boolean",
             "null"
           ]
+        },
+        "range": {
+          "description": "Where the domain lies: two numbers of pixels from the left or the top of the view.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionRange"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rangeMin": {
+          "description": "In place of the first number of the range.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "rangeMax": {
+          "description": "In place of the second number of the range.",
+          "type": [
+            "number",
+            "null"
+          ]
         }
       },
       "additionalProperties": false
@@ -3931,6 +3956,30 @@
           "type": "string",
           "const": "log"
         }
+      ]
+    },
+    "VlPositionRange": {
+      "description": "`range` of a continuous position scale.",
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        {
+          "$ref": "#/$defs/VlRangeSide"
+        }
+      ]
+    },
+    "VlRangeSide": {
+      "description": "The whole side of the view.",
+      "type": "string",
+      "enum": [
+        "width",
+        "height"
       ]
     },
     "VlTimeScale": {
@@ -4009,6 +4058,31 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "range": {
+          "description": "Where the domain lies: two numbers of pixels from the left or the top of the view.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionRange"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rangeMin": {
+          "description": "In place of the first number of the range.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "rangeMax": {
+          "description": "In place of the second number of the range.",
+          "type": [
+            "number",
+            "null"
           ]
         }
       },
@@ -4131,6 +4205,31 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "range": {
+          "description": "Where the bands lie: two numbers of pixels from the left or the top of the view.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionRange"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rangeMin": {
+          "description": "In place of the first number of the range.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "rangeMax": {
+          "description": "In place of the second number of the range.",
+          "type": [
+            "number",
+            "null"
           ]
         }
       },

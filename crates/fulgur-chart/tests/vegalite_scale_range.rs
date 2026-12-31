@@ -1,0 +1,344 @@
+//! `range`, `rangeMin`, `rangeMax` and `null` on position scales. Positions were compared with
+//! Vega 6.4 and Vega-Lite 6.5.
+
+use fulgur_chart::font::DEFAULT_FONT;
+use fulgur_chart::frontend::vegalite;
+use fulgur_chart::layout::build_scene;
+use fulgur_chart::scene::{Prim, Scene};
+use fulgur_chart::schema::VegaLiteSpec;
+use fulgur_chart::text::TextMeasurer;
+use serde_json::{Value, json};
+
+/// A rectangle, by its left, top, width and height.
+type Rect = [f64; 4];
+
+#[derive(Default)]
+struct Drawn {
+    bars: Vec<Rect>,
+    points: Vec<(f64, f64)>,
+    lines: Vec<[f64; 4]>,
+    texts: Vec<(String, f64, f64)>,
+}
+
+fn collect(prims: &[Prim], drawn: &mut Drawn) {
+    for prim in prims {
+        match prim {
+            Prim::Group { children, .. } => collect(children, drawn),
+            Prim::Rect {
+                x, y, w, h, fill, ..
+            } if [fill.r, fill.g, fill.b] != [255; 3] => drawn.bars.push([*x, *y, *w, *h]),
+            Prim::Circle { cx, cy, .. } => drawn.points.push((*cx, *cy)),
+            Prim::Line { x1, y1, x2, y2, .. } => drawn.lines.push([*x1, *y1, *x2, *y2]),
+            Prim::Text { x, y, content, .. } => drawn.texts.push((content.clone(), *x, *y)),
+            _ => {}
+        }
+    }
+}
+
+fn scene(spec: &Value) -> Scene {
+    let mut spec = spec.clone();
+    // Without an outline of the view, only bars are rectangles.
+    spec["config"]["view"]["stroke"] = Value::Null;
+    serde_json::from_value::<VegaLiteSpec>(spec.clone())
+        .unwrap_or_else(|error| panic!("typed schema: {error}: {spec}"));
+    // Strict mode must agree with the typed schema.
+    let chart =
+        vegalite::parse(&spec.to_string(), true).unwrap_or_else(|error| panic!("{error}: {spec}"));
+    build_scene(
+        &chart,
+        &TextMeasurer::new(DEFAULT_FONT).expect("bundled font"),
+    )
+}
+
+fn draw(spec: &Value) -> Drawn {
+    let mut drawn = Drawn::default();
+    collect(&scene(spec).items, &mut drawn);
+    drawn
+}
+
+fn error(spec: &Value) -> String {
+    vegalite::parse(&spec.to_string(), false).expect_err("must be rejected")
+}
+
+fn data() -> Value {
+    json!({"values": [
+        {"c": "p", "n": 0, "v": 0, "t": "2024-01-01"},
+        {"c": "q", "n": 5, "v": 50, "t": "2024-01-06"},
+        {"c": "r", "n": 10, "v": 100, "t": "2024-01-11"}
+    ]})
+}
+
+fn spec(mark: &str, x: Value, y: Value) -> Value {
+    json!({"data": data(), "width": 300, "height": 200, "mark": mark,
+           "encoding": {"x": x, "y": y}})
+}
+
+fn numbers(field: &str, scale: Value) -> Value {
+    json!({"field": field, "type": "quantitative", "scale": scale})
+}
+
+fn categories(scale: Value) -> Value {
+    json!({"field": "c", "type": "nominal", "scale": scale})
+}
+
+#[track_caller]
+fn assert_near(actual: &[f64], expected: &[f64]) {
+    let near = |(a, b): (&f64, &f64)| (a - b).abs() < 0.05;
+    assert!(
+        actual.len() == expected.len() && actual.iter().zip(expected).all(near),
+        "{actual:?} != {expected:?}"
+    );
+}
+
+/// Offsets of the points from the first one.
+fn steps(points: &[(f64, f64)]) -> Vec<f64> {
+    let (x, y) = points[0];
+    points
+        .iter()
+        .flat_map(|point| [point.0 - x, point.1 - y])
+        .collect()
+}
+
+#[test]
+fn numbers_and_dates_run_from_the_first_to_the_last_pixel() {
+    let steps_of = |x, y| steps(&draw(&spec("circle", x, y)).points);
+    let v = || numbers("v", json!({}));
+    let cases = [
+        (json!({"range": [50, 250]}), 100.0),
+        (json!({"range": [250, 50]}), -100.0),
+        (json!({"range": [50, 250], "reverse": true}), -100.0),
+        (json!({"rangeMin": 100}), 100.0),
+        (json!({"rangeMax": 100}), 50.0),
+        // Vega-Lite reads these only without a `range`.
+        (
+            json!({"range": [50, 250], "rangeMin": 0, "rangeMax": 9}),
+            100.0,
+        ),
+        (json!({"range": "width"}), 150.0),
+        (json!({"range": null}), 150.0),
+    ];
+    for (scale, step) in cases {
+        let expected = [0.0, 0.0, step, -100.0, 2.0 * step, -200.0];
+        assert_near(&steps_of(numbers("n", scale.clone()), v()), &expected);
+        if scale.get("range") != Some(&json!("width")) {
+            let mut nice = scale.clone();
+            nice["nice"] = json!(false);
+            let dates = json!({"field": "t", "type": "temporal", "scale": nice});
+            assert_near(&steps_of(dates, v()), &expected);
+        }
+    }
+    // The first pixel of a vertical range is counted from the top as well.
+    let down = steps_of(
+        numbers("n", json!({})),
+        numbers("v", json!({"range": [20, 120]})),
+    );
+    assert_near(&down, &[0.0, 0.0, 150.0, 50.0, 300.0, 100.0]);
+    // `rangeMin` takes the place of the bottom.
+    let up = steps_of(
+        numbers("n", json!({})),
+        numbers("v", json!({"rangeMin": 100})),
+    );
+    assert_near(&up, &[0.0, 0.0, 150.0, -50.0, 300.0, -100.0]);
+}
+
+#[test]
+fn categories_take_their_bands_inside_the_range() {
+    let bars = |scale| draw(&spec("bar", categories(scale), numbers("n", json!({})))).bars;
+    let plain = bars(json!({"padding": 0}));
+    assert_near(&[plain[1][2]], &[100.0]);
+    let ranged = bars(json!({"padding": 0, "range": [60, 210]}));
+    assert_near(&[ranged[1][2], ranged[1][0] - plain[1][0]], &[50.0, 10.0]);
+    // A range that runs back turns the order around.
+    let back = bars(json!({"padding": 0, "range": [210, 60]}));
+    assert_near(&[back[1][0] - back[2][0]], &[50.0]);
+    let min = bars(json!({"padding": 0, "rangeMin": 150}));
+    assert_near(&[min[1][2]], &[50.0]);
+    let max = bars(json!({"padding": 0, "rangeMax": 150}));
+    assert_near(&[max[1][2]], &[50.0]);
+}
+
+#[test]
+fn a_view_that_is_sized_by_steps_ignores_the_ends_of_the_range() {
+    let of = |scale| {
+        let mut spec = spec("bar", categories(scale), numbers("n", json!({})));
+        spec.as_object_mut().unwrap().remove("width");
+        draw(&spec).bars
+    };
+    assert_eq!(of(json!({"rangeMin": 30})), of(json!({})));
+    assert_eq!(of(json!({"rangeMax": 30})), of(json!({})));
+}
+
+#[test]
+fn axis_lines_ticks_and_grids_follow_the_range() {
+    let drawn = draw(&spec(
+        "circle",
+        numbers("n", json!({"range": [50, 250]})),
+        numbers("v", json!({"range": [150, 50]})),
+    ));
+    let (left, bottom) = drawn.points[0];
+    let vertical = |line: &&[f64; 4]| line[0] == line[2] && (line[3] - line[1]).abs() > 10.0;
+    let horizontal = |line: &&[f64; 4]| line[1] == line[3] && (line[2] - line[0]).abs() > 10.0;
+    assert!(drawn.lines.iter().filter(vertical).count() > 3);
+    for line in drawn.lines.iter().filter(vertical) {
+        let (top, end) = (line[1].min(line[3]), line[1].max(line[3]));
+        assert!((end - top - 100.0).abs() < 1.1, "{line:?}");
+    }
+    for line in drawn.lines.iter().filter(horizontal) {
+        let (start, end) = (line[0].min(line[2]), line[0].max(line[2]));
+        assert!((start - left).abs() < 1.1 && (end - left - 200.0).abs() < 1.1);
+    }
+    let zero = drawn.texts.iter().find(|text| text.0 == "0").unwrap();
+    assert!((zero.1 - left).abs() < 1.0 || (zero.2 - bottom).abs() < 5.0);
+}
+
+#[test]
+fn a_range_outside_the_view_widens_the_image() {
+    let width = |scale| {
+        let spec = spec("circle", numbers("n", scale), numbers("v", json!({})));
+        scene(&spec).width
+    };
+    let plain = width(json!({}));
+    assert!(width(json!({"range": [0, 400]})) > plain + 90.0);
+    assert!((width(json!({"range": [50, 250]})) - plain).abs() < 12.0);
+}
+
+#[test]
+fn numbers_without_a_scale_are_pixels_from_the_top_left() {
+    let drawn = draw(&spec(
+        "circle",
+        numbers("v", Value::Null),
+        numbers("n", Value::Null),
+    ));
+    assert_near(&steps(&drawn.points), &[0.0, 0.0, 50.0, 5.0, 100.0, 10.0]);
+    assert!(drawn.texts.is_empty() && drawn.lines.is_empty());
+    // Only the other axis is drawn.
+    let drawn = draw(&spec(
+        "circle",
+        numbers("v", Value::Null),
+        numbers("n", json!({})),
+    ));
+    assert!(drawn.texts.iter().any(|text| text.0 == "10"));
+    assert!(drawn.texts.iter().all(|text| text.0 != "v"));
+}
+
+#[test]
+fn pixels_do_not_change_the_scale_of_other_layers() {
+    let layer = |scale: Value| {
+        json!({"mark": "circle", "encoding": {
+            "x": numbers("v", scale), "y": numbers("n", json!({}))}})
+    };
+    let drawn = draw(&json!({"data": data(), "width": 300, "height": 200,
+        "layer": [layer(json!({})), layer(Value::Null)]}));
+    let (scaled, pixels) = drawn.points.split_at(3);
+    assert_near(&steps(scaled), &[0.0, 0.0, 150.0, -100.0, 300.0, -200.0]);
+    assert_near(&steps(pixels), &[0.0, 0.0, 50.0, -100.0, 100.0, -200.0]);
+}
+
+#[test]
+fn the_first_range_of_a_shared_scale_wins_as_a_whole() {
+    let layer = |scale: Value| {
+        json!({"mark": "circle", "encoding": {
+            "x": numbers("n", scale), "y": numbers("v", json!({}))}})
+    };
+    let points = |first: Value, second: Value| {
+        let spec = json!({"data": data(), "width": 300, "height": 200,
+            "layer": [layer(first), layer(second)]});
+        steps(&draw(&spec).points[..3])
+    };
+    let (range, min, max) = (
+        json!({"range": [50, 250]}),
+        json!({"rangeMin": 100}),
+        json!({"rangeMax": 100}),
+    );
+    let of = |step: f64| [0.0, 0.0, step, -100.0, 2.0 * step, -200.0];
+    assert_near(&points(min.clone(), range.clone()), &of(100.0));
+    assert_near(&points(max.clone(), range.clone()), &of(50.0));
+    assert_near(&points(range, max.clone()), &of(100.0));
+    assert_near(&points(min, max.clone()), &of(100.0));
+    assert_near(&points(json!({}), max), &of(50.0));
+}
+
+#[test]
+fn rules_without_a_scale_start_at_the_bottom() {
+    let drawn = draw(&spec(
+        "rule",
+        categories(json!({})),
+        numbers("v", Value::Null),
+    ));
+    let long: Vec<f64> = drawn
+        .lines
+        .iter()
+        .filter(|line| line[0] == line[2] && (line[3] - line[1]).abs() > 10.0)
+        .map(|line| (line[3] - line[1]).abs())
+        .collect();
+    assert_near(&long, &[200.0, 150.0, 100.0]);
+}
+
+#[test]
+fn rules_between_dates_start_where_the_range_does() {
+    let dates = |scale: Value| json!({"field": "t", "type": "temporal", "scale": scale});
+    let drawn = draw(&spec(
+        "rule",
+        dates(json!({"range": [50, 250], "nice": false})),
+        json!({"field": "t", "type": "temporal", "scale": {"rangeMin": 120, "nice": false}}),
+    ));
+    let sloped: Vec<f64> = drawn
+        .lines
+        .iter()
+        .filter(|line| line[0] != line[2] && line[1] != line[3])
+        .flat_map(|line| [line[2] - line[0], line[3] - line[1]])
+        .map(f64::abs)
+        .collect();
+    assert_near(&sloped, &[100.0, 60.0, 200.0, 120.0]);
+}
+
+#[test]
+fn only_reverse_swaps_the_gap_between_bins() {
+    let bars = |scale: Value| {
+        let mut x = numbers("n", scale);
+        x["bin"] = json!({"step": 5});
+        let mut bars = draw(&spec("bar", x, json!({"aggregate": "count"}))).bars;
+        bars.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        bars
+    };
+    let gap = |bars: Vec<Rect>| bars[1][0] - (bars[0][0] + bars[0][2]);
+    assert_near(&[gap(bars(json!({"range": [50, 250]})))], &[1.0]);
+    let reversed = json!({"range": [50, 250], "reverse": true});
+    assert_near(&[gap(bars(reversed))], &[1.0]);
+    // As in Vega, bars overlap when the range runs back.
+    assert_near(&[gap(bars(json!({"range": [250, 50]})))], &[-1.0]);
+}
+
+#[test]
+fn unsupported_ranges_are_errors() {
+    let x = |scale| {
+        error(&spec(
+            "circle",
+            numbers("n", scale),
+            numbers("v", json!({})),
+        ))
+    };
+    for scale in [
+        json!({"range": [1]}),
+        json!({"range": [1, "a"]}),
+        json!({"range": [0, 1e9]}),
+        json!({"range": "height"}),
+        json!({"range": {"step": 20}}),
+        json!({"rangeMin": "a"}),
+        json!({"rangeMax": -1e9}),
+    ] {
+        let message = x(scale.clone());
+        assert!(message.contains("encoding.x.scale.range"), "{message}");
+    }
+    let message = error(&spec(
+        "circle",
+        categories(Value::Null),
+        numbers("v", json!({})),
+    ));
+    assert!(message.contains("only supported on quantitative channels"));
+    // Bars that do not stack would stand on the bottom of the view.
+    let mut y = numbers("v", Value::Null);
+    y["aggregate"] = json!("mean");
+    let message = error(&spec("bar", categories(json!({})), y));
+    assert!(message.contains("without a stack"), "{message}");
+}

@@ -173,6 +173,8 @@ pub(in crate::frontend) struct ViewSize {
     /// The distance between two categories on x and y, which Vega-Lite also uses for the
     /// largest default size of points when nothing is discrete.
     pub(in crate::frontend) steps: (f64, f64),
+    /// Whether the categories on x and y take their places by a step.
+    pub(in crate::frontend) stepped: (bool, bool),
 }
 
 /// Write the quantitative default type of aggregated positions, which their plain field no
@@ -211,6 +213,7 @@ pub(in crate::frontend) fn own_size(width: AxisSizing, height: AxisSizing) -> Vi
         width: width.size(None),
         height: height.size(None),
         steps: (width.step(), height.step()),
+        stepped: (width.is_stepped(), height.is_stepped()),
     }
 }
 
@@ -493,6 +496,7 @@ pub(super) fn polar_view_size(
             &Default::default(),
         ),
         steps: (DISCRETE_STEP, DISCRETE_STEP),
+        stepped: (false, false),
     })
 }
 
@@ -505,6 +509,19 @@ pub(in crate::frontend) fn write_view_size(value: &mut Value, size: ViewSize) {
     for (key, pixels) in [("width", size.width), ("height", size.height)] {
         if !object.get(key).is_some_and(Value::is_number) {
             object.insert(key.into(), Value::from(pixels));
+        }
+    }
+    for (channel, stepped) in [("x", size.stepped.0), ("y", size.stepped.1)] {
+        let scale = object
+            .get_mut("encoding")
+            .and_then(|encoding| encoding.get_mut(channel)?.get_mut("scale")?.as_object_mut());
+        if let Some(scale) = scale.filter(|_| stepped) {
+            // Vega-Lite puts these in place of an end of the view, which steps do not use.
+            for key in ["rangeMin", "rangeMax"] {
+                if scale.get(key).is_some_and(Value::is_number) {
+                    scale.remove(key);
+                }
+            }
         }
     }
 }
@@ -789,6 +806,7 @@ mod tests {
                 width: 80.0,
                 height: 120.0,
                 steps: (20.0, 20.0),
+                stepped: (false, false),
             },
         );
         assert_eq!(value, json!({"width":80.0,"height":120}));
