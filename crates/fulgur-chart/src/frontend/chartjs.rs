@@ -5922,17 +5922,17 @@ fn parse_chart(
         .as_ref()
         .and_then(|legend| legend.labels.as_ref())
         .is_some_and(|labels| labels.use_point_style == Some(true));
-    let (line_data_order_allowed, implicit_line_stacks) = match &kind {
-        ChartKind::Line {
-            stacked,
-            implicit_stacks,
-            ..
-        } => (
-            !*stacked && x_opts.is_none_or(|axis| axis.min.is_none() && axis.max.is_none()),
-            *implicit_stacks,
-        ),
-        _ => (false, false),
-    };
+    // A fill reads its target line by category, so a chart with any fill keeps every line
+    // on one value per category.
+    let any_fill = raw
+        .data
+        .datasets
+        .iter()
+        .enumerate()
+        .any(|(index, dataset)| dataset.fill.to_area_fill(index, dataset_count).is_some());
+    let line_data_order_allowed = matches!(kind, ChartKind::Line { stacked: false, .. })
+        && !any_fill
+        && x_opts.is_none_or(|axis| axis.min.is_none() && axis.max.is_none());
     let series: Vec<Series> = raw
         .data
         .datasets
@@ -5959,13 +5959,11 @@ fn parse_chart(
                     )?),
                     _ => None,
                 };
-                // Chart.js joins a line's points in data order. Unstacked, unfilled lines of
-                // a line chart without an index window draw out-of-order or repeated data so;
-                // the others keep one value per category.
-                let data_order_allowed = series_types[i] == SeriesType::Line
-                    && area_fill.is_none()
-                    && line_data_order_allowed
-                    && !(implicit_line_stacks && ds.stack.is_some());
+                // Chart.js joins a line's points in data order. The lines of an unstacked,
+                // unfilled line chart without an index window draw out-of-order or repeated
+                // data so; the others keep one value per category.
+                let data_order_allowed =
+                    series_types[i] == SeriesType::Line && line_data_order_allowed;
                 if let Some(objects) = objects.as_mut().filter(|_| !data_order_allowed) {
                     objects.path = None;
                 }

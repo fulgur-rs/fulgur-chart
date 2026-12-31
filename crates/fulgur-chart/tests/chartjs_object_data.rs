@@ -629,4 +629,11 @@ fn stacked_filled_or_windowed_lines_keep_one_value_per_category() {
           {"fill":true,"data":[{"x":"Feb","y":2},{"x":"Jan","y":1}]}]}}"#,
     );
     assert_eq!(filled.series[0].row_categories(), None);
+    // A fill target is read by category too.
+    let target = parse(
+        r#"{"type":"line","data":{"labels":["Jan","Feb"],"datasets":[
+          {"data":[{"x":"Feb","y":2},{"x":"Jan","y":1}]},
+          {"fill":"-1","data":[{"x":"Jan","y":3},{"x":"Feb","y":4}]}]}}"#,
+    );
+    assert_eq!(target.series[0].row_categories(), None);
 }
