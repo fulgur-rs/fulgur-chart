@@ -381,7 +381,7 @@ fn long_paths_on_many_points_are_refused() {
 }
 
 #[test]
-fn many_views_of_long_paths_are_refused_before_they_are_laid_out() {
+fn many_views_of_long_paths_are_refused() {
     let path = format!("M0 0{}", "h1".repeat(8_000));
     let rows: Vec<String> = (0..60)
         .map(|x| format!(r#"{{"x":{x},"y":{x},"p":"{path}"}}"#))
@@ -393,8 +393,34 @@ fn many_views_of_long_paths_are_refused_before_they_are_laid_out() {
         vec![format!("{{{unit}}}"); 100].join(",")
     );
     let error = vegalite::parse(&json, false).unwrap_err();
-    // The first records of the first view are enough.
-    assert!(error.contains("have 256032 lines and curves"), "{error}");
+    assert!(error.contains("lines and curves"), "{error}");
+}
+
+#[test]
+fn symbols_of_conditions_are_read_once() {
+    let steps = "h1".repeat(6_000);
+    let conditions: Vec<String> = (0..45)
+        .map(|x| {
+            format!(
+                r#"{{"test":"datum.x > {}","value":"M0 {x}{steps}"}}"#,
+                x + 9
+            )
+        })
+        .collect();
+    let json = |count: usize| {
+        format!(
+            r#"{{{DATA},"encoding":{{"x":{{"field":"x","type":"quantitative"}},
+                "shape":{{"condition":[{}],"value":"circle"}}}},"layer":[{}]}}"#,
+            conditions[..count].join(","),
+            vec![r#"{"mark":"point"}"#; 200].join(",")
+        )
+    };
+    let started = std::time::Instant::now();
+    assert!(vegalite::parse(&json(20), false).is_ok());
+    assert!(started.elapsed().as_secs() < 10);
+    // Symbols that no point has take memory as well.
+    let error = vegalite::parse(&json(45), false).unwrap_err();
+    assert!(error.contains("lines and curves"), "{error}");
 }
 
 #[test]

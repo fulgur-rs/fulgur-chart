@@ -15,6 +15,7 @@
 //! domain and the range, views that share the scale with different options, and values of
 //! different types sharing a label are rejected for now.
 
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -40,16 +41,15 @@ const DEFAULT_SYMBOLS: [DatasetPointStyle; 8] = [
     DatasetPointStyle::VegaTriangleLeft,
 ];
 
-/// How errors name a symbol that the data gives.
-const NAMED_BY_DATA: &str = "the value of encoding.shape.field";
-
 /// What the points of all views have for symbols.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(in crate::frontend) struct Shapes {
     /// `None` when no point has a `shape` field with a scale.
     pub(super) scale: Option<Rc<ShapeScale>>,
-    /// The symbols that the data names (`scale: null`).
-    named: HashMap<String, DatasetPointStyle>,
+    /// The symbols that the views and their data name, each read once.
+    named: RefCell<HashMap<String, DatasetPointStyle>>,
+    /// How many lines and curves those have.
+    commands: Cell<usize>,
 }
 
 /// The symbols of the values of a `shape` field.
@@ -68,10 +68,29 @@ impl Shapes {
         views: impl IntoIterator<Item = &'a Map<String, Value>> + Clone,
     ) -> Result<Self, String> {
         check_fields(views.clone())?;
-        Ok(Self {
-            named: named_by_data(views.clone())?,
-            scale: ShapeScale::shared(views)?.map(Rc::new),
-        })
+        let mut shapes = Self::default();
+        shapes.scale = ShapeScale::shared(views, &shapes)?.map(Rc::new);
+        Ok(shapes)
+    }
+
+    /// The symbol with the name or the SVG path `raw`.
+    fn read(&self, raw: &Value, path: &str) -> Result<DatasetPointStyle, String> {
+        let known = raw
+            .as_str()
+            .map(|name| self.named.borrow().get(name).cloned());
+        if let Some(known) = known.flatten() {
+            return Ok(known);
+        }
+        let read = symbol(raw, path)?;
+        let commands = self.commands.get() + crate::guard::path_commands(&read);
+        crate::guard::check_symbol_path_commands(commands)?;
+        self.commands.set(commands);
+        if let Some(name) = raw.as_str() {
+            self.named
+                .borrow_mut()
+                .insert(name.to_owned(), read.clone());
+        }
+        Ok(read)
     }
 }
 
@@ -104,40 +123,12 @@ fn check_fields<'a>(views: impl IntoIterator<Item = &'a Map<String, Value>>) -> 
     }
 }
 
-/// Read each symbol that the data of a view without a scale names once. Every point is
-/// counted here already, so that no view is laid out for symbols that are too much to draw.
-fn named_by_data<'a>(
-    views: impl IntoIterator<Item = &'a Map<String, Value>>,
-) -> Result<HashMap<String, DatasetPointStyle>, String> {
-    let mut named: HashMap<String, DatasetPointStyle> = HashMap::new();
-    let mut commands = 0_usize;
-    for view in views {
-        let Some((field, channel)) = shape_field(view) else {
-            continue;
-        };
-        if channel.get("scale") != Some(&Value::Null) {
-            continue;
-        }
-        for value in records(view).filter_map(|record| record.get(field)) {
-            let Value::String(name) = value else {
-                // `ShapeDefinition::of` reports it.
-                continue;
-            };
-            if !named.contains_key(name) {
-                named.insert(name.clone(), symbol(value, NAMED_BY_DATA)?);
-            }
-            commands = commands.saturating_add(crate::guard::path_commands(&named[name]));
-            crate::guard::check_symbol_path_commands(commands)?;
-        }
-    }
-    Ok(named)
-}
-
 impl ShapeScale {
     /// The scale that `views` share: units with their data. `None` when no point has a
     /// `shape` field with a scale.
     fn shared<'a>(
         views: impl IntoIterator<Item = &'a Map<String, Value>>,
+        shapes: &Shapes,
     ) -> Result<Option<Self>, String> {
         // Missing values are categories too.
         let undefined = Value::from(super::missing::UNDEFINED_LABEL);
@@ -206,7 +197,7 @@ impl ShapeScale {
                 .iter()
                 .enumerate()
                 .map(|(index, value)| {
-                    symbol(value, &format!("encoding.shape.scale.range[{index}]"))
+                    shapes.read(value, &format!("encoding.shape.scale.range[{index}]"))
                 })
                 .collect::<Result<_, _>>()?,
             Some(_) => {
@@ -356,6 +347,7 @@ enum ShapeSource {
 pub(super) fn take_shape(
     top: &mut Map<String, Value>,
     strict: bool,
+    shapes: &Shapes,
 ) -> Result<ShapeDefinition, String> {
     let mut taken = ShapeDefinition::default();
     if super::read_mark_name(top) != Some("point") {
@@ -364,7 +356,7 @@ pub(super) fn take_shape(
     if let Some(Value::Object(mark)) = top.get_mut("mark") {
         taken.base = match mark.remove("shape") {
             None | Some(Value::Null) => None,
-            Some(raw) => Some(symbol(&raw, "mark.shape")?),
+            Some(raw) => Some(shapes.read(&raw, "mark.shape")?),
         };
     }
     let channel = top
@@ -382,7 +374,9 @@ pub(super) fn take_shape(
         .iter()
         .map(|value| match value {
             Value::String(text) if text == MARK_DEFAULT => Ok(None),
-            value => symbol(value, "encoding.shape.condition.value").map(Some),
+            value => shapes
+                .read(value, "encoding.shape.condition.value")
+                .map(Some),
         })
         .collect::<Result<_, _>>()?;
     let field = match channel.get("field") {
@@ -405,7 +399,7 @@ pub(super) fn take_shape(
             }
             None => {}
             Some(raw) => {
-                let constant = symbol(raw, "encoding.shape.value")?;
+                let constant = shapes.read(raw, "encoding.shape.value")?;
                 // A condition falls back to the mark, not to the constant.
                 let base = taken.base.replace(constant);
                 for outcome in &mut taken.outcomes {
@@ -432,6 +426,7 @@ pub(super) fn take_shape(
 pub(in crate::frontend) fn legend_symbol(
     top: &Map<String, Value>,
     shows_mark: bool,
+    shapes: &Shapes,
 ) -> Result<Option<DatasetPointStyle>, String> {
     let shape = top
         .get("encoding")
@@ -447,7 +442,7 @@ pub(in crate::frontend) fn legend_symbol(
     if !shows_mark && let Some(mark) = alone.get_mut("mark").and_then(Value::as_object_mut) {
         mark.remove("shape");
     }
-    let taken = take_shape(&mut alone, false)?;
+    let taken = take_shape(&mut alone, false, shapes)?;
     let conditional = taken.outcomes.into_iter().next().flatten();
     Ok(conditional.filter(|_| !has_constant).or(taken.base))
 }
@@ -531,13 +526,9 @@ impl ShapeDefinition {
         if *is_unscaled {
             return match record.get(name) {
                 None | Some(Value::Null) => Ok(Some(DatasetPointStyle::Circle)),
-                Some(value) => {
-                    let known = value.as_str().and_then(|name| shapes.named.get(name));
-                    let known = known.cloned().map(Ok);
-                    known
-                        .unwrap_or_else(|| symbol(value, NAMED_BY_DATA))
-                        .map(Some)
-                }
+                Some(value) => shapes
+                    .read(value, "the value of encoding.shape.field")
+                    .map(Some),
             };
         }
         let label = super::field_category(record, Some(name));

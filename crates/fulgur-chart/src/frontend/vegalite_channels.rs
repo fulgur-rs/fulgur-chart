@@ -541,12 +541,16 @@ fn fill_hollow_point(object: &mut Map<String, Value>) {
 
 /// Take the channels this module draws out of `encoding`, so that the parsers of the marks
 /// and their strict checks see only what is left.
-fn take_definitions(top: &mut Map<String, Value>, strict: bool) -> Result<Definitions, String> {
+fn take_definitions(
+    top: &mut Map<String, Value>,
+    strict: bool,
+    shapes: &Shapes,
+) -> Result<Definitions, String> {
     let mut taken = Definitions::default();
     let Some(mark) = drawn_mark(top).map(str::to_owned) else {
         return Ok(taken);
     };
-    taken.shape = super::shape::take_shape(top, strict)?;
+    taken.shape = super::shape::take_shape(top, strict, shapes)?;
     let Some(encoding) = top.get_mut("encoding").and_then(Value::as_object_mut) else {
         return Ok(taken);
     };
@@ -806,7 +810,17 @@ pub(super) fn reject_derived_names(
 /// composed views.
 pub(in crate::frontend) fn strip_channels(value: &mut Value) -> Result<(), String> {
     match value.as_object_mut() {
-        Some(top) => take_definitions(top, true).map(drop),
+        Some(top) => {
+            // The symbols are read once the views share them.
+            if drawn_mark(top) == Some("point") {
+                for part in ["mark", "encoding"] {
+                    if let Some(part) = top.get_mut(part).and_then(Value::as_object_mut) {
+                        part.remove("shape");
+                    }
+                }
+            }
+            take_definitions(top, true, &Shapes::default()).map(drop)
+        }
         None => Ok(()),
     }
 }
@@ -832,7 +846,7 @@ pub(super) fn take_channels(
     strict: bool,
     context: &ScaleContext,
 ) -> Result<RecordStyles, String> {
-    let definitions = take_definitions(top, strict)?;
+    let definitions = take_definitions(top, strict, &context.shapes)?;
     let mut styles = RecordStyles::default();
     styles.shape.clone_from(&definitions.shape.base);
     if definitions.paints.is_empty()

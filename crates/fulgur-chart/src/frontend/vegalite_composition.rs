@@ -1653,7 +1653,7 @@ fn share_shape_scale(root: &mut ExpandedCompositionNode) -> Result<(), String> {
         let spec = unit.effective_spec.as_object();
         let shows_mark = unit.legends.shows_mark_shape();
         let plain = spec
-            .map(|top| super::vegalite::shape::legend_symbol(top, shows_mark))
+            .map(|top| super::vegalite::shape::legend_symbol(top, shows_mark, &shapes))
             .transpose();
         let plain = plain.map_err(|error| format!("{}.{error}", unit.path))?;
         unit.legends.set_shapes(shapes.clone(), plain.flatten());

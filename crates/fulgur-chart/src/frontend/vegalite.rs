@@ -424,7 +424,7 @@ fn parse_preprocessed_unit(
     let shapes = Rc::new(shape::Shapes::shared(value.as_object())?);
     let plain = value
         .as_object()
-        .map(|top| shape::legend_symbol(top, legends.shows_mark_shape()))
+        .map(|top| shape::legend_symbol(top, legends.shows_mark_shape(), &shapes))
         .transpose()?;
     legends.set_shapes(shapes.clone(), plain.flatten());
     // Stack order and encoding.order of stacked bars / areas (vegalite_stack_order.rs).

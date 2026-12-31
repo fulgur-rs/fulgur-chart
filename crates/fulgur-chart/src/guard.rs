@@ -788,7 +788,6 @@ fn validate_titles(
     Ok(())
 }
 
-/// Check the text, fonts and symbols of Vega-Lite legends, and how many entries they draw.
 /// How many lines and curves the symbols of `legends` have.
 fn legend_path_commands(legends: &[crate::ir::VegaLegend]) -> usize {
     legends
@@ -801,6 +800,7 @@ fn legend_path_commands(legends: &[crate::ir::VegaLegend]) -> usize {
         .fold(0, usize::saturating_add)
 }
 
+/// Check the text, fonts and symbols of Vega-Lite legends, and how many entries they draw.
 fn validate_vega_legends(
     legends: &[crate::ir::VegaLegend],
     limits: &InputLimits,
