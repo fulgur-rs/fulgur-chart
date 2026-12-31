@@ -13,6 +13,7 @@ use geo_types::{
     Coord, Geometry, GeometryCollection, LineString, MultiLineString, MultiPoint, MultiPolygon,
     Point, Polygon,
 };
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -430,8 +431,10 @@ fn project_features_with_precision(
         }
     }
     if !bounds[0].is_finite() {
-        let fit = unfitted(&projection, viewport, default_scale);
-        return Ok((projected, 1.0, fit));
+        // Vega computes no numbers for a map without anything to fit.
+        let is_fitted = projection.scale.is_none() && projection.translate.is_none();
+        let scale = if is_fitted { f64::NAN } else { default_scale };
+        return Ok((projected, 1.0, unfitted(&projection, viewport, scale)));
     }
 
     // Vega-Lite fits a projection only if the spec says nothing about its place.
@@ -535,7 +538,12 @@ pub(crate) fn fit_projection(
         projection: projection.clone(),
         style: GeoShapeStyle::default(),
     };
-    project_and_fit(&shape, viewport, max_geo_primitives).map(|(_, fit)| fit)
+    let (_, mut fit) = project_and_fit(&shape, viewport, max_geo_primitives)?;
+    if fit.content == Some([0.0, 0.0]) {
+        // A single place has no scale, and Vega computes no numbers then.
+        fit.scale = f64::NAN;
+    }
+    Ok(fit)
 }
 
 /// Where a fitted map has these longitudes and latitudes. Places that it does not have are not
@@ -1248,13 +1256,31 @@ fn project_albers_usa(
                 let clipped = ClipExtentSet::clip_extent_set(&builder, &[first, last]);
                 let mut leaves = Vec::new();
                 geometry_leaves(geometry, &mut leaves);
-                for leaf in leaves {
-                    let output = project_with_precision_bypass(
-                        &clipped,
-                        ProjectionInput::Geometry(leaf),
-                        budget,
-                        projection.precision == Some(0.0),
-                    )?;
+                let is_exact = projection.precision == Some(0.0);
+                for leaf in leaves.into_iter().flat_map(single_polygons) {
+                    let input = ProjectionInput::Geometry(&leaf);
+                    if matches!(*leaf, GeoGeometry::Polygon(_)) {
+                        // `d3_geo_rs` panics for a polygon with the whole extent inside.
+                        let whole = ProjectionBudget::with_primitive_limit(usize::MAX);
+                        let whole =
+                            project_with_precision_bypass(&builder, input, &whole, is_exact)?;
+                        if !enters(&whole.geometries, first, last) {
+                            if surrounds(&whole.geometries, first) {
+                                budget.add_primitive()?;
+                                geometries.push(RawProjectedGeometry::Path {
+                                    subpaths: vec![vec![
+                                        [first.x, first.y],
+                                        [last.x, first.y],
+                                        [last.x, last.y],
+                                        [first.x, last.y],
+                                    ]],
+                                    fillable: true,
+                                });
+                            }
+                            continue;
+                        }
+                    }
+                    let output = project_with_precision_bypass(&clipped, input, budget, is_exact)?;
                     geometries.extend(output.geometries);
                 }
             }
@@ -1266,6 +1292,71 @@ fn project_albers_usa(
         default_scale: ALBERS_USA_SCALE,
         default_translate: ALBERS_USA_CENTER,
     })
+}
+
+/// The polygons of a geometry one by one, and anything else as it is.
+fn single_polygons(geometry: &GeoGeometry) -> Vec<Cow<'_, GeoGeometry>> {
+    match geometry {
+        GeoGeometry::MultiPolygon(polygons) => polygons
+            .iter()
+            .map(|rings| Cow::Owned(GeoGeometry::Polygon(rings.clone())))
+            .collect(),
+        other => vec![Cow::Borrowed(other)],
+    }
+}
+
+/// The edges of projected polygons, with the ones that close the rings.
+fn edges(geometries: &[RawProjectedGeometry]) -> impl Iterator<Item = [[f64; 2]; 2]> {
+    let rings = geometries.iter().flat_map(|geometry| match geometry {
+        RawProjectedGeometry::Path { subpaths, .. } => subpaths.as_slice(),
+        RawProjectedGeometry::Point(_) => &[],
+    });
+    rings.flat_map(|ring| {
+        let next = ring.iter().cycle().skip(1);
+        ring.iter().zip(next).map(|(from, to)| [*from, *to])
+    })
+}
+
+/// Whether an edge passes through the inside of the rectangle between two corners.
+fn enters(geometries: &[RawProjectedGeometry], first: Coord<f64>, last: Coord<f64>) -> bool {
+    edges(geometries).any(|[from, to]| {
+        let sides = [
+            (from[0], to[0], first.x, last.x),
+            (from[1], to[1], first.y, last.y),
+        ];
+        let mut inside = [0.0_f64, 1.0];
+        for (from, to, low, high) in sides {
+            let length = to - from;
+            if length == 0.0 {
+                if from <= low || from >= high {
+                    return false;
+                }
+                continue;
+            }
+            let (one, other) = ((low - from) / length, (high - from) / length);
+            inside[0] = inside[0].max(one.min(other));
+            inside[1] = inside[1].min(one.max(other));
+        }
+        inside[0] < inside[1]
+    })
+}
+
+/// Whether polygons wind around a point.
+fn surrounds(geometries: &[RawProjectedGeometry], point: Coord<f64>) -> bool {
+    let winding: i32 = edges(geometries)
+        .map(|[from, to]| {
+            let side =
+                (to[0] - from[0]) * (point.y - from[1]) - (point.x - from[0]) * (to[1] - from[1]);
+            if from[1] <= point.y && to[1] > point.y && side > 0.0 {
+                1
+            } else if from[1] > point.y && to[1] <= point.y && side < 0.0 {
+                -1
+            } else {
+                0
+            }
+        })
+        .sum();
+    winding != 0
 }
 
 pub(crate) fn write_path(

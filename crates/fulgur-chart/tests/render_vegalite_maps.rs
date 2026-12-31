@@ -214,6 +214,87 @@ fn places_outside_of_albers_usa_stand_in_the_corner() {
     );
 }
 
+/// Three places, whose pixels in the tests below are Vega's.
+fn worldwide(view: Value) -> Vec<[f64; 2]> {
+    let mut chart = json!({
+        "width": 300, "height": 200, "mark": "circle", "encoding": places(),
+        "data": {"values": [
+            {"lon": -50, "lat": -20}, {"lon": 10, "lat": 35}, {"lon": 40, "lat": 5}
+        ]}
+    });
+    let entries = view.as_object().expect("an object").clone();
+    chart.as_object_mut().expect("an object").extend(entries);
+    if chart.get("layer").is_some() {
+        chart.as_object_mut().expect("an object").remove("mark");
+    }
+    circles(&svg(chart))
+}
+
+#[test]
+fn a_projection_replaces_the_one_around_it() {
+    let layers = |outer: Value, own: Value| {
+        worldwide(json!({"projection": outer, "layer": [{"mark": "circle", "projection": own}]}))
+    };
+    assert_near(
+        &layers(
+            json!({"type": "mercator", "rotate": [60, 20]}),
+            json!({"type": "orthographic"}),
+        ),
+        &[[8.44, 208.0], [196.75, 8.0], [305.56, 114.25]],
+    );
+    assert_near(
+        &layers(
+            json!({"type": "mercator", "scale": 60}),
+            json!({"type": "mercator"}),
+        ),
+        &[[8.0, 201.37], [208.0, 8.63], [308.0, 116.62]],
+    );
+}
+
+#[test]
+fn the_config_cannot_keep_a_map_from_being_fitted() {
+    for config in [
+        json!({}),
+        json!({"scale": 100}),
+        json!({"translate": [500, 5]}),
+    ] {
+        assert_near(
+            &worldwide(json!({"config": {"projection": config}})),
+            &[[32.51, 208.0], [192.21, 8.0], [277.49, 115.56]],
+        );
+    }
+}
+
+#[test]
+fn points_on_a_line_are_a_layer() {
+    let points = worldwide(json!({"mark": {"type": "line", "point": true}}));
+    assert_near(&points, &[[9.0, 202.37], [209.0, 9.63], [309.0, 117.62]]);
+}
+
+#[test]
+fn places_without_a_scale_stand_in_the_corner() {
+    // The clip circle of the first one shows one of them, and that of the second one none.
+    let gnomonic = json!({"type": "gnomonic", "rotate": [96, 0]});
+    assert_near(&worldwide(json!({"projection": gnomonic})), &[[8.0; 2]; 3]);
+    let clipped = json!({"type": "mercator", "clipAngle": 30, "rotate": [150, 0]});
+    assert_near(&worldwide(json!({"projection": clipped})), &[[8.0; 2]; 3]);
+}
+
+#[test]
+fn a_shape_around_an_inset_of_albers_usa_fills_it() {
+    let ring = json!([[-161, 14], [-161, 26], [-149, 26], [-149, 14], [-161, 14]]);
+    let geometry = json!({"type": "Polygon", "coordinates": [ring]});
+    let svg = svg(json!({
+        "width": 300, "height": 200, "mark": "geoshape", "projection": {"type": "albersUsa"},
+        "data": {"values": [{"type": "Feature", "properties": {}, "geometry": geometry}]}
+    }));
+    // 0.099 by 0.068 of the scale.
+    assert!(
+        svg.contains("d=\"M 12.41 8 L 303.59 8 L 303.59 208 L 12.41 208 Z\""),
+        "{svg}"
+    );
+}
+
 #[test]
 fn a_position_counts_before_a_place() {
     let mut encoding = places();
@@ -298,15 +379,15 @@ fn strict_mode_names_what_a_map_does_not_use() {
     for (extra, expected) in [
         (
             json!({"encoding": unknown}),
-            "strict violation: unknown key: encoding.longitude.axis",
+            "unknown key: encoding.longitude.axis",
         ),
         (
             json!({"projection": {"type": "mercator", "zoom": 2}}),
-            "strict violation: unknown key: projection.zoom",
+            "unknown key: projection.zoom",
         ),
         (
             json!({"config": {"projection": {"zoom": 2}}}),
-            "strict violation: unknown key: config.projection.zoom",
+            "unknown key: config.projection.zoom",
         ),
     ] {
         let spec = spec(json!("circle"), extra);

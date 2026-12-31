@@ -1083,13 +1083,15 @@ ends at `longitude2` and `latitude2`. They need the `geo` Cargo feature, like `g
 }
 ```
 
-- **Projection:** a view, the layers around it and `config.projection` can set `projection`. The map fits
-  the view, with all shapes and places of the layers that share it. With a `scale` or a `translate` it
-  is not fitted: it stands in the middle of the view and is cut off at its edges. As in
-  Vega-Lite, the default is `equalEarth`, but `mercator` in layers and other views that share one map.
+- **Projection:** a view or a layer around it can set `projection`, and the inner one replaces the
+  outer one. The map fits the view, with all shapes and places of the layers that share it. With a
+  `scale` or a `translate` it is not fitted: it stands in the middle of the view and is cut off at its
+  edges. `config.projection` has the defaults; its `scale` and `translate` do not count for fitted maps.
+  As in Vega-Lite, the default is `equalEarth`, but `mercator` in layers and other views that share one map.
 - **Marks:** lines join their places in the order of the data unless `order` says otherwise, and
   straight, not along the globe. Places outside of the United States stand in the top left corner with
   `albersUsa`, as in Vega; a `filter` leaves them out.
+  So does a single place on a fitted map, which has no scale: set one.
   An `x` or `y` in the same `encoding` counts instead of the longitude or the latitude.
 - **Shapes:** `"filled": false` draws the outlines of `geoshape` in the color, and `clip` cuts it off at the view.
 - **Not supported:** `bar`, `area`, `rect` and `arc` at places, `aggregate`, `bin` and `timeUnit` on

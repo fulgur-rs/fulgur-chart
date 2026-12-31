@@ -261,7 +261,7 @@ pub(super) fn place_marks(
 fn reject_unknown_keys(value: Option<&Value>, path: &str, known: &[&str]) -> Result<(), String> {
     let mut keys = value.and_then(Value::as_object).into_iter().flatten();
     match keys.find(|(key, _)| !known.contains(&key.as_str())) {
-        Some((key, _)) => Err(format!("strict violation: unknown key: {path}.{key}")),
+        Some((key, _)) => Err(format!("unknown key: {path}.{key}")),
         None => Ok(()),
     }
 }
@@ -345,13 +345,21 @@ impl Inherited {
             if !projection.is_object() {
                 return Err("projection must be an object".into());
             }
-            inherited.projection.extend(members(Some(projection)));
+            // It replaces the one of the layers around it.
+            inherited.projection = members(Some(projection));
         }
-        for (channel, definition) in members(view.get("encoding")) {
-            match (inherited.encoding.get_mut(&channel), definition) {
-                (Some(Value::Object(outer)), Value::Object(own)) => outer.extend(own),
-                (_, own) => {
-                    inherited.encoding.insert(channel, own);
+        let encoding = view.get("encoding").and_then(Value::as_object);
+        for (channel, own) in encoding.into_iter().flatten() {
+            let is_field = own.get("field").or_else(|| own.get("datum")).is_some();
+            match (inherited.encoding.get_mut(channel), own) {
+                (_, Value::Null) => {
+                    inherited.encoding.remove(channel);
+                }
+                (Some(Value::Object(outer)), Value::Object(own)) if is_field => {
+                    outer.extend(own.clone());
+                }
+                _ => {
+                    inherited.encoding.insert(channel.clone(), own.clone());
                 }
             }
         }
@@ -559,6 +567,10 @@ impl Maps {
             .iter()
             .all(|key| !inherited.projection.contains_key(*key));
         let mut properties = self.config.clone();
+        if is_fitted {
+            // Those of the spec alone keep a map from being fitted.
+            properties.retain(|key, _| !matches!(key.as_str(), "scale" | "translate"));
+        }
         properties.extend(inherited.projection);
         Ok(Found {
             projection: Some(Projection {
@@ -567,11 +579,17 @@ impl Maps {
                 size,
                 units: vec![self.units.len() - 1],
                 in_facet: inherited.in_facet,
-                is_merged: false,
+                is_merged: mark == "line" && has_points(view),
             }),
             size: size.map(Some),
         })
     }
+}
+
+/// Whether Vega-Lite makes layers of a line and its points.
+fn has_points(view: &Map<String, Value>) -> bool {
+    let points = view.get("mark").and_then(|mark| mark.get("point"));
+    points.is_some_and(|points| !matches!(points, Value::Null | Value::Bool(false)))
 }
 
 /// What a channel gives for the longitude or the latitude.
