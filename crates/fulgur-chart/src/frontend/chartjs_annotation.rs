@@ -207,25 +207,78 @@ fn element_scope<'a>(elements: Option<&'a Value>, kind: &str) -> Option<&'a Valu
     elements?.get(name).filter(|scope| scope.is_object())
 }
 
-/// The most values (numbers, strings, list items, object entries) an element scope may hold:
-/// it is copied into every annotation of its type.
+/// The most values (numbers, strings, list items, object entries) an element scope may hold.
 const MAX_SCOPE_VALUES: usize = 256;
 
-/// Whether `value` is small enough to copy into every annotation: at most
-/// [`MAX_SCOPE_VALUES`] values in all, and strings no longer than a label.
-fn small_scope_value(value: &Value, budget: &mut usize) -> bool {
-    if *budget == 0 {
-        return false;
+/// The bytes an element scope copies into each annotation (keys and strings, and 8 for
+/// every value), or `None` past [`MAX_SCOPE_VALUES`] values.
+fn scope_bytes(value: &Value, budget: &mut usize) -> Option<usize> {
+    *budget = budget.checked_sub(1)?;
+    Some(match value {
+        Value::String(text) => 8 + text.len(),
+        Value::Array(items) => {
+            let mut total = 8;
+            for item in items {
+                total += scope_bytes(item, budget)?;
+            }
+            total
+        }
+        Value::Object(entries) => {
+            let mut total = 8;
+            for (key, entry) in entries {
+                total += key.len() + scope_bytes(entry, budget)?;
+            }
+            total
+        }
+        _ => 8,
+    })
+}
+
+/// The element scopes that may be copied into the annotations of `list`: a scope is
+/// copied into every annotation of its type, so all its copies together stay within
+/// [`crate::guard::DEFAULT_MAX_TOTAL_TEXT_BYTES`]. Returns the scopes that do and, for
+/// strict mode, the name of the first that does not.
+fn usable_scopes(
+    elements: Option<&Value>,
+    list: &[(String, &Value)],
+) -> (Option<Value>, Option<&'static str>) {
+    let Some(elements) = elements.and_then(Value::as_object) else {
+        return (None, None);
+    };
+    let mut usable = serde_json::Map::new();
+    let mut refused = None;
+    for (name, kind) in super::chartjs_elements::ANNOTATION_SCOPES {
+        let Some(scope) = elements.get(*name).filter(|scope| scope.is_object()) else {
+            continue;
+        };
+        let copies = list
+            .iter()
+            .filter(|(_, raw)| raw.is_object() && annotation_type(raw) == *kind)
+            .count();
+        let fits = scope_bytes(scope, &mut MAX_SCOPE_VALUES.clone()).is_some_and(|bytes| {
+            bytes.saturating_mul(copies) <= crate::guard::DEFAULT_MAX_TOTAL_TEXT_BYTES
+        });
+        if fits {
+            usable.insert((*name).to_owned(), scope.clone());
+        } else if refused.is_none() {
+            refused = Some(*name);
+        }
     }
-    *budget -= 1;
-    match value {
-        Value::String(text) => text.len() <= crate::guard::DEFAULT_MAX_LABEL_BYTES,
-        Value::Array(items) => items.iter().all(|item| small_scope_value(item, budget)),
-        Value::Object(entries) => entries
-            .values()
-            .all(|entry| small_scope_value(entry, budget)),
-        _ => true,
-    }
+    (Some(Value::Object(usable)), refused)
+}
+
+/// Each annotation's options with what it takes from its element scope and `common`, for
+/// checks outside this module.
+pub(super) fn resolved_annotations(plugin: Option<&Value>, elements: Option<&Value>) -> Vec<Value> {
+    let Some(plugin) = plugin.filter(|plugin| plugin.is_object()) else {
+        return Vec::new();
+    };
+    let common = plugin.get("common").filter(|common| common.is_object());
+    let list = annotation_list(plugin);
+    let (scopes, _) = usable_scopes(elements, &list);
+    list.iter()
+        .map(|(_, raw)| with_defaults(raw, scopes.as_ref(), common))
+        .collect()
 }
 
 /// Fills in what `options` leaves unset from `scope`: an own value, `null` included, wins,
@@ -247,16 +300,9 @@ fn fill_from_scope(
 
 /// An annotation's options with what it takes from its element scope
 /// (`options.elements.<type>Annotation`, every key, after its own) and from `common`.
-/// A scope larger than [`small_scope_value`] allows is not copied.
+/// `elements` holds only the scopes [`usable_scopes`] lets through.
 fn with_defaults(raw: &Value, elements: Option<&Value>, common: Option<&Value>) -> Value {
-    let scope = element_scope(elements, annotation_type(raw))
-        .and_then(Value::as_object)
-        .filter(|scope| {
-            let mut budget = MAX_SCOPE_VALUES;
-            scope
-                .values()
-                .all(|value| small_scope_value(value, &mut budget))
-        });
+    let scope = element_scope(elements, annotation_type(raw)).and_then(Value::as_object);
     match (scope, raw.as_object()) {
         (Some(scope), Some(map)) => {
             let mut map = map.clone();
@@ -360,6 +406,7 @@ pub(super) fn parse(
             crate::guard::MAX_ANNOTATIONS
         ));
     }
+    let (scopes, _) = usable_scopes(elements, &list);
     for (path, raw) in list {
         let path = format!("options.plugins.annotation.{path}");
         if !raw.is_object() {
@@ -368,7 +415,7 @@ pub(super) fn parse(
             }
             continue;
         }
-        let options = with_defaults(raw, elements, common);
+        let options = with_defaults(raw, scopes.as_ref(), common);
         // `afterDataLimits` widens the scales for every displayed annotation, whether or
         // not it draws anything.
         // `isNotDoughnutLabel`: doughnut labels never widen a scale.
@@ -1469,12 +1516,19 @@ pub(super) fn check(plugin: &Value, path: &str, elements: Option<&Value>) -> Res
             crate::guard::MAX_ANNOTATIONS
         ));
     }
+    let (scopes, refused) = usable_scopes(elements, &list);
+    if let Some(name) = refused {
+        return Err(format!(
+            "options.elements.{name}: too large to copy into each annotation of its type (at most {} bytes in all)",
+            crate::guard::DEFAULT_MAX_TOTAL_TEXT_BYTES
+        ));
+    }
     for (item_path, raw) in list {
         let item_path = format!("{path}.{item_path}");
         let Some(map) = raw.as_object() else {
             return Err(format!("{item_path}: expected an object"));
         };
-        let merged = with_defaults(raw, elements, common);
+        let merged = with_defaults(raw, scopes.as_ref(), common);
         check_item(map, &merged, &item_path)?;
     }
     Ok(())
@@ -1501,15 +1555,8 @@ pub(super) fn check_element_scopes(elements: Option<&Value>) -> Result<(), Strin
                 "{path}.type: the plugin takes an annotation's type only from the annotation"
             ));
         }
-        let mut budget = MAX_SCOPE_VALUES;
-        if !map
-            .values()
-            .all(|value| small_scope_value(value, &mut budget))
-        {
-            return Err(format!(
-                "{path}: at most {MAX_SCOPE_VALUES} values, and strings no longer than {} bytes",
-                crate::guard::DEFAULT_MAX_LABEL_BYTES
-            ));
+        if scope_bytes(scope, &mut MAX_SCOPE_VALUES.clone()).is_none() {
+            return Err(format!("{path}: more than {MAX_SCOPE_VALUES} values"));
         }
         let mut typed = map.clone();
         typed.insert("type".to_owned(), Value::String((*kind).to_owned()));
@@ -1556,7 +1603,7 @@ fn check_item(
         if let Some(merged_map) = merged.as_object() {
             check_object(merged_map, &allowed, &item_path)?;
         }
-        check_values(&merged, &item_path)?;
+        check_values(merged, &item_path)?;
         // The plugin reads `controlPoint.x` of a `null` control point and fails.
         if merged.get("controlPoint").is_some_and(Value::is_null) {
             return Err(format!(

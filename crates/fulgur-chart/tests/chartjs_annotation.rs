@@ -1901,3 +1901,37 @@ fn element_scopes_give_annotations_their_options() {
         svg(&plain)
     );
 }
+
+#[test]
+fn element_scopes_stay_within_the_limits() {
+    // A scope is copied into every annotation of its type: all copies together stay within
+    // the text budget. Strict mode refuses one past it; lenient mode leaves it out.
+    let text = "x".repeat(4000);
+    let lines = vec![format!("\"{text}\""); 200].join(",");
+    let many = vec![r#"{"type":"line","scaleID":"y","value":1}"#; 100].join(",");
+    let spec = bar_with(
+        &format!(r#"{{"annotations":[{many}]}}"#),
+        &format!(
+            r#""elements":{{"lineAnnotation":{{"label":{{"display":true,"content":[{lines}]}}}}}},"#
+        ),
+    );
+    let error = chartjs::parse(&spec, true).unwrap_err();
+    assert!(error.contains("lineAnnotation"), "{error}");
+    let lenient = render_lenient(&spec);
+    assert!(!fulgur_chart::svg::render_svg(&lenient, "sans-serif").contains(&text[..100]));
+    // One annotation can still take it.
+    let one = bar_with(
+        r#"{"annotations":[{"type":"line","scaleID":"y","value":1}]}"#,
+        r#""elements":{"lineAnnotation":{"borderWidth":4,"label":{"display":true,"content":["a","b"]}}},"#,
+    );
+    assert!(chartjs::parse(&one, true).is_ok());
+}
+
+#[test]
+fn a_scope_scale_id_counts_for_the_horizontal_x_scale_check() {
+    let spec = r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[1]},{"data":[2],"xAxisID":"x2"}]},
+"options":{"indexAxis":"y","scales":{"x":{},"x2":{"position":"top"}},"elements":{"lineAnnotation":{"scaleID":"x2"}},
+"plugins":{"annotation":{"annotations":[{"type":"line","value":1}]}}}}"#;
+    let error = chartjs::parse(spec, true).unwrap_err();
+    assert!(error.contains("besides `x`"), "{error}");
+}

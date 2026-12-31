@@ -75,7 +75,6 @@ static ZERO: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| Value::fro
 /// Option keys that name a color, for the Colors plugin's check.
 const COLOR_KEYS: &[&str] = &["backgroundColor", "borderColor"];
 
-/// The element options keys this frontend reads, by element.
 /// chartjs-plugin-annotation's element scopes, `options.elements.<type>Annotation`, by the
 /// annotation type that reads them.
 pub(super) const ANNOTATION_SCOPES: &[(&str, &str)] = &[
@@ -87,6 +86,7 @@ pub(super) const ANNOTATION_SCOPES: &[(&str, &str)] = &[
     ("polygonAnnotation", "polygon"),
 ];
 
+/// The element options keys this frontend reads, by element.
 pub(super) const ELEMENT_KEYS: &[(&str, &[&str])] = &[
     ("line", LINE_KEYS),
     ("bar", BAR_KEYS),

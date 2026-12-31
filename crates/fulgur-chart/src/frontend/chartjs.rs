@@ -3992,19 +3992,13 @@ impl HorizontalValueScales {
 
 /// Strict: annotations are placed on the scale `x` only, so one that names another x
 /// scale of a horizontal bar chart (`scaleID`, `xScaleID`, `yScaleID`) is refused.
+/// The scale ids count as an annotation's own, from its element scope or from `common`.
 fn refuse_annotations_on_scales(
     annotation: Option<&serde_json::Value>,
+    elements: Option<&serde_json::Value>,
     ids: &[String],
 ) -> Result<(), String> {
-    let Some(items) = annotation.and_then(|options| options.get("annotations")) else {
-        return Ok(());
-    };
-    let items: Vec<&serde_json::Value> = match items {
-        serde_json::Value::Object(map) => map.values().collect(),
-        serde_json::Value::Array(list) => list.iter().collect(),
-        _ => return Ok(()),
-    };
-    for item in items {
+    for item in annotation::resolved_annotations(annotation, elements) {
         for key in ["scaleID", "xScaleID", "yScaleID"] {
             if let Some(id) = item.get(key).and_then(serde_json::Value::as_str)
                 && ids.iter().any(|known| known == id)
@@ -7076,7 +7070,11 @@ fn parse_chart(
             values,
         };
         if strict && let Some(extra) = &horizontal_values {
-            refuse_annotations_on_scales(raw.options.plugins.annotation.as_ref(), &extra.ids[1..])?;
+            refuse_annotations_on_scales(
+                raw.options.plugins.annotation.as_ref(),
+                raw.options.elements.as_ref(),
+                &extra.ids[1..],
+            )?;
         }
         Some(annotation::parse(
             raw.options.plugins.annotation.as_ref(),
