@@ -55,7 +55,7 @@ struct ArcEncoding {
     theta_aggregated: bool,
     /// `encoding.order`: the stack order field.
     order: Option<OrderChannel>,
-    /// The field that orders the slices of one color, for labels (see [`LABEL_CHANNEL`]).
+    /// The field that orders the slices of one color where they stand for labels.
     label_field: Option<String>,
     color_field: Option<String>,
     color_temporal: bool,
@@ -116,10 +116,6 @@ const RADIUS: PolarChannel = PolarChannel {
     range: [0.0, MAX_RADIUS],
 };
 
-/// An internal channel: the field of the texts whose places the slices stand for. Vega-Lite
-/// stacks texts by their color and then by what they write, but arcs by color alone.
-pub(super) const LABEL_CHANNEL: &str = "\u{1}label";
-
 /// Take the geometry properties out of an `arc` unit spec.
 pub(super) fn take_arc_geometry(
     value: &mut Value,
@@ -148,29 +144,63 @@ pub(super) fn take_arc_geometry(
     Ok(Some(geometry))
 }
 
-/// Give the radii of an arc view the domain of all its records, before a facet divides them:
-/// the parts share the scale of `radius`, but not that of `theta`.
-pub(super) fn share_radius(view: &mut Value) {
-    let is_arc = view.as_object().and_then(super::read_mark_name) == Some("arc");
-    let encoding = view.get("encoding").and_then(Value::as_object);
-    let Some(encoding) = encoding.filter(|_| is_arc) else {
+/// Give the radii of a facet's arc views the domain of them all: the views share the scale of
+/// `radius`, but not that of `theta`. Rings (`radius` without `theta`) stack, so theirs ends at
+/// the largest stack.
+pub(super) fn share_radius(views: &mut [Value]) {
+    let mut domain: Option<(f64, f64)> = None;
+    for view in views.iter() {
+        let is_arc = view.as_object().and_then(super::read_mark_name) == Some("arc");
+        let encoding = view.get("encoding").and_then(Value::as_object);
+        let Some(encoding) = encoding.filter(|_| is_arc) else {
+            return;
+        };
+        let Some(radius) = super::channel_field(encoding, "radius") else {
+            return;
+        };
+        let has_theta = encoding.get("theta").is_some_and(|theta| !theta.is_null());
+        // A record that misses one of its values is not drawn.
+        let needed = ["theta", "theta2", "radius2"]
+            .iter()
+            .filter_map(|channel| super::channel_field(encoding, channel))
+            .collect::<Vec<_>>();
+        let rows = view
+            .get("data")
+            .and_then(|data| data.get("values")?.as_array());
+        let radii = rows
+            .into_iter()
+            .flatten()
+            .filter(|row| {
+                let is_set = |field: &String| row.get(field).is_some_and(|value| !value.is_null());
+                needed.iter().all(is_set)
+            })
+            .filter_map(|row| row.get(&radius)?.as_f64());
+        let own = if has_theta {
+            super::extent_of(radii)
+        } else {
+            Some(radii.fold((0.0, 0.0), |(low, high), value| {
+                if value < 0.0 {
+                    (low + value, high)
+                } else {
+                    (low, high + value)
+                }
+            }))
+        };
+        domain = match (domain, own) {
+            (Some(all), Some(own)) => Some((all.0.min(own.0), all.1.max(own.1))),
+            (all, own) => all.or(own),
+        };
+    }
+    let Some((low, high)) = domain.filter(|(low, high)| low.is_finite() && high.is_finite()) else {
         return;
     };
-    // Rings stack, so their scale does not end at the largest radius.
-    let has_theta = encoding.get("theta").is_some_and(|theta| !theta.is_null());
-    let Some(field) = super::channel_field(encoding, "radius").filter(|_| has_theta) else {
-        return;
-    };
-    let rows = view
-        .get("data")
-        .and_then(|data| data.get("values")?.as_array());
-    let radii = rows
-        .into_iter()
-        .flatten()
-        .filter_map(|row| row.get(&field)?.as_f64());
-    let Some((low, high)) = super::extent_of(radii) else {
-        return;
-    };
+    for view in views {
+        write_radius_domain(view, [low, high]);
+    }
+}
+
+/// Set `encoding.radius.scale.domain`, unless the spec does.
+fn write_radius_domain(view: &mut Value, domain: [f64; 2]) {
     let scale = view["encoding"]["radius"]
         .as_object_mut()
         .map(|radius| radius.entry("scale").or_insert(Value::Null));
@@ -190,7 +220,7 @@ pub(super) fn share_radius(view: &mut Value) {
     if !is_set(scale.get("zero")) {
         scale.insert("zero".into(), true.into());
     }
-    scale.insert("domain".into(), serde_json::json!([low, high]));
+    scale.insert("domain".into(), serde_json::json!(domain));
 }
 
 /// Without a field that tells the slices apart, every record is one: number them. An
@@ -342,8 +372,6 @@ fn take_arc_encoding(
         None | Some(Value::Null) => None,
         Some(channel) => Some(order_channel(channel, strict)?),
     };
-    let label_field = super::channel_field(encoding, LABEL_CHANNEL);
-    encoding.remove(LABEL_CHANNEL);
     let has_theta = encoding.get("theta").is_some_and(|theta| !theta.is_null());
     if radius2.is_some() && radius.is_none() {
         return Err("encoding.radius2 needs encoding.radius".into());
@@ -416,7 +444,7 @@ fn take_arc_encoding(
         value_field,
         theta_field,
         order,
-        label_field,
+        label_field: None,
         color_field,
         color_temporal,
         listed: None,
@@ -677,6 +705,7 @@ impl ArcGeometry {
         let Some(encoding) = &mut self.encoding else {
             return;
         };
+        encoding.label_field.clone_from(&keys.arc_labels);
         let Some(field) = &encoding.color_field else {
             return;
         };
@@ -809,6 +838,8 @@ fn finite_number(record: &Map<String, Value>, field: &str, channel: &str) -> Res
 /// everything else as strings.
 #[derive(Clone, Debug, PartialEq, PartialOrd)]
 enum SortKey {
+    /// A missing value, before every other one.
+    Missing,
     Number(f64),
     Text(String),
 }
@@ -823,7 +854,7 @@ fn sort_key(value: Option<&Value>, temporal: bool) -> SortKey {
             ),
         Some(Value::String(text)) => SortKey::Text(text.clone()),
         Some(Value::Bool(flag)) => SortKey::Number(f64::from(u8::from(*flag))),
-        _ => SortKey::Text(String::new()),
+        _ => SortKey::Missing,
     }
 }
 
@@ -847,8 +878,8 @@ fn stack_order(
         } else if let Some(places) = &listed {
             let place = places.get(&spec.categories[part.category]);
             Some(SortKey::Number(place.map_or(-1.0, |place| place.0 as f64)))
-        } else if let Some(field) = &encoding.color_field {
-            Some({
+        } else {
+            encoding.color_field.as_ref().map(|field| {
                 let value = part.record.get(field);
                 let date = encoding
                     .color_dates
@@ -862,8 +893,6 @@ fn stack_order(
                     None => sort_key(value, encoding.color_temporal),
                 }
             })
-        } else {
-            None
         };
         let label = encoding.label_field.as_ref().filter(|_| key_is_free);
         let label = label.map(|field| sort_key(part.record.get(field), false));

@@ -10470,8 +10470,8 @@ where
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum VlArcLayerChild {
-    Arc(VlArcLayerArc),
-    Text(VlArcLayerText),
+    Arc(Box<VlArcLayerArc>),
+    Text(Box<VlArcLayerText>),
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]

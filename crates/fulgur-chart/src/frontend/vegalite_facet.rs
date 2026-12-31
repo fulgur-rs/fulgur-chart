@@ -953,7 +953,6 @@ impl Division<'_> {
         }
         self.wholes = self.wholes.saturating_add(size);
         let whole = view.clone();
-        super::arc::share_radius(&mut view);
         // Take the tables out, so that the copies of the view are small.
         let mut taken = Vec::with_capacity(tables.len());
         for table in &tables {
@@ -1004,6 +1003,7 @@ impl Division<'_> {
                 }
             }
         }
+        super::arc::share_radius(&mut views);
         if !channels.contains_key("facet") {
             object.insert("columns".to_owned(), column_count.into());
         }

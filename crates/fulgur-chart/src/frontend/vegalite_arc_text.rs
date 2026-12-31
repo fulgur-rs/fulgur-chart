@@ -151,6 +151,8 @@ pub(super) fn parse_polar_layer(
         unit.insert("mark".into(), mark.clone());
     }
     unit.insert("encoding".into(), Value::Object(arc_encoding.clone()));
+    // The labels belong to the slices that are drawn, so both leave the same records out.
+    super::missing::normalize_missing_values(&mut unit, limits.max_total_data_points)?;
     // The arc is parsed as a single view: its time-unit color keys move to the root path.
     let arc_path = format!("layer[{arc_index}]");
     let mut unit_time_keys = color_time_keys.clone();
@@ -159,6 +161,7 @@ pub(super) fn parse_polar_layer(
             key.leaves.push(String::new());
         }
     }
+    let records = super::parse_data_values(unit.get("data"))?;
     let unit = Value::Object(unit);
     let labelled = texts.iter().any(|(_, text)| text.contains_key("encoding"))
         || top
@@ -180,7 +183,6 @@ pub(super) fn parse_polar_layer(
         (20.0, 20.0),
     )?;
 
-    let records = super::parse_data_values(data)?;
     let frame = ArcFrame::new(&arc_encoding);
     let mut labels = Vec::new();
     let mut budget = crate::guard::ArcLabelBudget::default();
@@ -196,13 +198,13 @@ pub(super) fn parse_polar_layer(
         if let (Some(field), Some(unit)) = (&field, &relabelled)
             && !places.contains_key(field)
         {
-            let mut unit = unit.clone();
-            unit["encoding"][super::arc::LABEL_CHANNEL] = serde_json::json!({ "field": field });
+            let mut keys = unit_time_keys.clone();
+            keys.arc_labels = Some(field.clone());
             let spec = super::parse_preprocessed_unit(
-                unit,
+                unit.clone(),
                 strict,
                 limits,
-                &unit_time_keys,
+                &keys,
                 &legends,
                 (20.0, 20.0),
             )?;
@@ -715,7 +717,8 @@ fn text_labels(
             Source::Field { field, is_number } => {
                 let record = slice_records[index];
                 match record.get(field) {
-                    None | Some(Value::Null) => String::new(),
+                    None => super::missing::UNDEFINED_LABEL.to_owned(),
+                    Some(Value::Null) => super::missing::NULL_LABEL.to_owned(),
                     // d3's default format, as on other text marks.
                     Some(Value::Number(number)) if *is_number => {
                         default_format.format(number.as_f64().unwrap_or(f64::NAN))

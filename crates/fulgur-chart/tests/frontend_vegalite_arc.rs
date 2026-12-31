@@ -1727,6 +1727,12 @@ fn a_shared_radius_scale_takes_all_facets() {
         views.map(|slice| slice.unwrap().outer).collect()
     };
     assert_eq!(outer(&json("")), [Some(0.25), Some(1.0)]);
+    // Records that are not drawn do not count.
+    let hidden = json("").replace(
+        r#""r":4}"#,
+        r#""r":4},{"g":"y","v":null,"r":8},{"g":"z","v":null,"r":9}"#,
+    );
+    assert_eq!(outer(&hidden), [Some(0.25), Some(1.0)]);
     let own = json(r#","resolve":{"scale":{"radius":"independent"}}"#);
     let error = vegalite::parse(&own, false).expect_err(&own);
     assert!(error.contains("resolve.scale.radius"), "{error}");
@@ -1781,4 +1787,59 @@ fn label_colors_come_from_the_fill_the_encoding_and_the_color() {
     assert_eq!(fill(r#","fill":"blue""#, ""), (0, 0, 255));
     assert_eq!(fill(r#","color":"blue""#, red), (255, 0, 0));
     assert_eq!(fill(r#","color":"blue""#, ""), (76, 120, 168));
+}
+
+#[test]
+fn labels_leave_out_the_records_that_are_not_drawn() {
+    let json = r#"{"data":{"values":[{"c":"a","v":3,"t":"p"},{"c":"a","v":null,"t":"no"},{"c":"b","v":2,"t":"q"}]},
+        "encoding":{"theta":{"field":"v","type":"quantitative","stack":true},"color":{"field":"c","type":"nominal"}},
+        "layer":[{"mark":"arc"},{"mark":{"type":"text","radius":90},"encoding":{"text":{"field":"t","type":"nominal"}}}]}"#;
+    let spec = parse_both(json);
+    assert_eq!(geometry(&spec).slices.len(), 2);
+    let labels = labels(&spec);
+    let texts: Vec<_> = labels.iter().map(|label| label.text.as_str()).collect();
+    assert_eq!(texts, ["p", "q"]);
+}
+
+#[test]
+fn missing_values_come_first_in_a_stack() {
+    let turn = std::f64::consts::TAU;
+    let json = |sort: &str| {
+        format!(
+            r#"{{"data":{{"values":[{{"c":"a","v":1,"o":2}},{{"c":"a","v":2,"o":null}},{{"c":"b","v":3,"o":1}}]}},
+            "mark":"arc","encoding":{{"theta":{{"field":"v","type":"quantitative"}},"color":{{"field":"c","type":"nominal"}},
+            "order":{{"field":"o","type":"quantitative"{sort}}}}}}}"#
+        )
+    };
+    // In sixths of a turn: the order values are 2, null and 1.
+    let sixths = |ends: [(f64, f64); 3]| ends.map(|(a, b)| (a * turn / 6.0, b * turn / 6.0));
+    let up = angles(&parse_both(&json("")));
+    assert_angles(
+        &up,
+        &sixths([(6.0, 5.0), (2.0, 0.0), (5.0, 2.0)]),
+        "ascending",
+    );
+    let down = angles(&parse_both(&json(r#","sort":"descending""#)));
+    assert_angles(
+        &down,
+        &sixths([(1.0, 0.0), (6.0, 4.0), (4.0, 1.0)]),
+        "descending",
+    );
+}
+
+#[test]
+fn rings_of_all_facets_share_the_largest_stack() {
+    let json = r#"{"data":{"values":[{"g":"x","r":2},{"g":"x","r":3},{"g":"y","r":1}]},"mark":"arc",
+        "encoding":{"column":{"field":"g","type":"nominal"},"radius":{"field":"r","type":"quantitative"}}}"#;
+    let ChartKind::VegaComposition(root) = parse_both(json).kind else {
+        panic!("facets");
+    };
+    let VegaCompositionNode::Concat(facets) = *root else {
+        panic!("facets");
+    };
+    let VegaCompositionNode::Unit(last) = &facets.children[1] else {
+        panic!("a view");
+    };
+    let ring = geometry(&last.spec).slices[0].unwrap();
+    assert_eq!((ring.inner, ring.outer), (Some(0.0), Some(0.2)));
 }
