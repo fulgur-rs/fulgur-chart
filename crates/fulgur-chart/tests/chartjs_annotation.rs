@@ -1609,3 +1609,18 @@ fn strict_mode_checks_callouts() {
     );
     assert!(chartjs::parse(&other, true).is_err());
 }
+
+#[test]
+fn a_callout_dash_is_bounded_like_the_label_dash() {
+    use fulgur_chart::guard::{InputLimits, validate_spec};
+    let dash = vec!["1"; 65].join(",");
+    let json = bar_with(
+        &format!(
+            r#"{{"annotations":[{{"type":"label","xValue":1,"yValue":2,"xAdjust":-80,"content":"x","callout":{{"display":true,"borderDash":[{dash}]}}}}]}}"#
+        ),
+        "",
+    );
+    let spec = chartjs::parse(&json, false).unwrap();
+    let error = validate_spec(&spec, &InputLimits::default()).unwrap_err();
+    assert!(error.contains("borderDash"), "{error}");
+}
