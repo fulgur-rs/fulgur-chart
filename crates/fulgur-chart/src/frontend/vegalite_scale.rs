@@ -722,7 +722,8 @@ pub(in crate::frontend) fn set_time_scale(
 /// Vega turns the domain around when the padding takes more than the whole range.
 fn check_padded_range(scale: &VegaScaleSpec) -> Result<(), String> {
     let padding = scale.padding().unwrap_or(0.0);
-    match scale.range {
+    let range = scale.range.or(scale.range_min.zip(scale.range_max));
+    match range {
         Some((first, last)) if padding > 0.0 && (last - first).abs() <= 2.0 * padding => Err(
             format!("range must be longer than the padding of {padding} pixels at both ends"),
         ),

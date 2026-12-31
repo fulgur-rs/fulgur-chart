@@ -287,6 +287,8 @@ pub(crate) struct ViewAxis<'a> {
     pub(crate) grid: bool,
     /// Distance from the view, beyond the `offset` of the axis.
     pub(crate) outwards: f64,
+    /// The `range` of the scale across this axis, which its grid covers.
+    across: Option<crate::ir::VegaRange>,
 }
 
 /// Everything the axes of a view draw, under and over its marks.
@@ -380,6 +382,7 @@ fn view_axes<'a>(spec: &'a ChartSpec, m: &TextMeasurer) -> Option<(Vec<ViewAxis<
                 moved: false,
                 grid: true,
                 outwards: 0.0,
+                across: across(spec, horizontal),
             };
             (!axis.look().absent && !axis.look().disabled).then_some(axis)
         })
@@ -456,6 +459,7 @@ pub(super) fn with_layer_axes(
         })
         .collect();
     let mut axes: Vec<ViewAxis<'_>> = Vec::new();
+    let all_owners = &owners;
     for ((owners, moved), horizontal) in owners.iter().zip(&moved).zip([true, false]) {
         // How far the axes on the default side and on the other one reach.
         let mut reach = [0.0_f64; 2];
@@ -481,6 +485,16 @@ pub(super) fn with_layer_axes(
                 moved: false,
                 grid: true,
                 outwards: 0.0,
+                across: across(spec, horizontal).or_else(|| {
+                    // The layer may not have a scale across: then it is that of another one.
+                    let others = &all_owners[usize::from(horizontal)];
+                    let own = others.iter().any(|other| std::ptr::eq(*other, *owner));
+                    let first = others.first().filter(|_| !own)?;
+                    let (_, spec) = specs
+                        .iter()
+                        .find(|(index, _)| std::ptr::eq(leaves[*index], *first))?;
+                    across(spec, horizontal)
+                }),
             };
             if axis.look().disabled {
                 // The next ones still are not the first, whose grid shows.
@@ -1130,6 +1144,16 @@ fn line(
     }
 }
 
+/// The `range` of the scale across the `horizontal` or the vertical axis of a view.
+fn across(spec: &ChartSpec, horizontal: bool) -> Option<crate::ir::VegaRange> {
+    let axis = if horizontal {
+        &spec.y_axis
+    } else {
+        &spec.x_axis
+    };
+    axis.range().filter(|range| !range.pixels)
+}
+
 /// The grid lines of an axis across the view.
 pub(crate) fn grid_lines(axis: &ViewAxis<'_>, plot: PlotRect) -> Vec<Prim> {
     let parts = axis.parts();
@@ -1149,13 +1173,13 @@ pub(crate) fn grid_lines(axis: &ViewAxis<'_>, plot: PlotRect) -> Vec<Prim> {
         look.grid_offset
     };
     // Vega measures the range of the other scale from the side of the axis.
-    let (across, near, extent) = if axis.horizontal {
-        (&axis.spec.y_axis, plot.top, plot.bottom - plot.top)
+    let (near, extent) = if axis.horizontal {
+        (plot.top, plot.bottom - plot.top)
     } else {
-        (&axis.spec.x_axis, plot.left, plot.right - plot.left)
+        (plot.left, plot.right - plot.left)
     };
-    let (from, to) = match across.range() {
-        Some(range) if !range.pixels => {
+    let (from, to) = match axis.across {
+        Some(range) => {
             let (first, last) = range.ends(extent);
             if axis.horizontal == axis.opposite {
                 (near + first, near + last)
@@ -1163,7 +1187,7 @@ pub(crate) fn grid_lines(axis: &ViewAxis<'_>, plot: PlotRect) -> Vec<Prim> {
                 (near + extent - first, near + extent - last)
             }
         }
-        _ => (near, near + extent),
+        None => (near, near + extent),
     };
     let lines = axis
         .ticks(plot)

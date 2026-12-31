@@ -180,8 +180,33 @@ pub(super) fn check_fitted_ranges(
         let inside = |end: f64| (0.0..=view + 1e-6).contains(&end);
         if range.pixels || ![range.first, range.last].into_iter().flatten().all(inside) {
             return Err(format!(
-                "encoding.{channel}.scale: autosize \"fit\" leaves the view {view:.0} pixels, which \
-                 the range does not fit in; pixels outside of the view are not supported with it yet"
+                "encoding.{channel}.scale: the range does not fit in the view that autosize \"fit\" \
+                 leaves; pixels outside of the view are not supported with it yet"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// A `range` in pixels does not shrink with the view of an image of a given size.
+pub(super) fn check_forced_ranges(
+    spec: &ChartSpec,
+    forced: (bool, bool),
+    view: (f64, f64),
+) -> Result<(), String> {
+    for (channel, axis, forced, view) in [
+        ("x", &spec.x_axis, forced.0, view.0),
+        ("y", &spec.y_axis, forced.1, view.1),
+    ] {
+        let Some(range) = axis.range().filter(|range| forced && !range.pixels) else {
+            continue;
+        };
+        let end = |end: Option<f64>| end.unwrap_or(0.0);
+        let last = end(range.first).max(end(range.last));
+        if last > view + 1e-6 {
+            return Err(format!(
+                "the image size is too small for encoding.{channel}.scale, whose range reaches \
+                 pixel {last:.0} of the view"
             ));
         }
     }
@@ -256,6 +281,17 @@ fn fit_view(
         framed.view.bottom - framed.view.top,
     );
     check_fitted_ranges(spec, (fits(frame.width), fits(frame.height)), size)?;
+    let forced = |side, image: Option<f64>, kept: Option<f64>| {
+        side == ViewSide::Pad && image.is_some() && kept.is_none()
+    };
+    check_forced_ranges(
+        spec,
+        (
+            forced(frame.width, width, kept.0),
+            forced(frame.height, height, kept.1),
+        ),
+        size,
+    )?;
     framed.scene.width = width.unwrap_or(framed.scene.width);
     framed.scene.height = height.unwrap_or(framed.scene.height);
     Ok(framed)

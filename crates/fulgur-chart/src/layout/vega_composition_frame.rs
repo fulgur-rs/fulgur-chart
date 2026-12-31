@@ -254,9 +254,23 @@ pub(super) fn build(
     } else {
         fit_image(root, fit, m, limits)?
     };
-    let fitted = (fits(frame.width), fits(frame.height));
-    if spec.size_mode != SizeMode::Canvas && fitted != (false, false) {
-        check_fitted_ranges(root, fitted, scene.scale)?;
+    if spec.size_mode == SizeMode::Canvas {
+        let kept = spec.legend_options.vega_inner_size;
+        let forced = (kept.0.is_none(), kept.1.is_none());
+        check_ranges(
+            root,
+            forced,
+            scene.scale,
+            super::vega_frame::check_forced_ranges,
+        )?;
+    } else {
+        let fitted = (fits(frame.width), fits(frame.height));
+        check_ranges(
+            root,
+            fitted,
+            scene.scale,
+            super::vega_frame::check_fitted_ranges,
+        )?;
     }
     let scene = scene.framed.scene;
     for (name, value) in [("width", scene.width), ("height", scene.height)] {
@@ -270,15 +284,17 @@ pub(super) fn build(
     Ok(scene)
 }
 
-fn check_fitted_ranges(
+/// Run `check` on every view, with its size once the views are scaled.
+fn check_ranges(
     node: &VegaCompositionNode,
-    fits: (bool, bool),
+    sides: (bool, bool),
     scale: (f64, f64),
+    check: fn(&ChartSpec, (bool, bool), (f64, f64)) -> Result<(), String>,
 ) -> Result<(), String> {
     let children = match node {
         VegaCompositionNode::Unit(leaf) => {
             let view = (leaf.spec.width * scale.0, leaf.spec.height * scale.1);
-            return super::vega_frame::check_fitted_ranges(&leaf.spec, fits, view)
+            return check(&leaf.spec, sides, view)
                 .map_err(|error| format!("{}: {error}", leaf.path));
         }
         VegaCompositionNode::Layer(layer) => &layer.children,
@@ -286,7 +302,7 @@ fn check_fitted_ranges(
     };
     children
         .iter()
-        .try_for_each(|child| check_fitted_ranges(child, fits, scale))
+        .try_for_each(|child| check_ranges(child, sides, scale, check))
 }
 
 /// Lay out a concatenation on an image of a given size. Growing views never cover the

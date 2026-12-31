@@ -3,7 +3,7 @@
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;
-use fulgur_chart::layout::{build_scene, build_scene_checked};
+use fulgur_chart::layout::{build_scene, build_scene_checked, override_output_size_with_font};
 use fulgur_chart::scene::{Prim, Scene};
 use fulgur_chart::schema::VegaLiteSpec;
 use fulgur_chart::text::TextMeasurer;
@@ -401,6 +401,53 @@ fn a_range_must_stay_inside_a_fitted_view() {
 }
 
 #[test]
+fn an_image_that_is_too_small_for_a_range_is_an_error() {
+    let own = spec(
+        "circle",
+        numbers("n", json!({"range": [50, 250]})),
+        numbers("v", json!({"range": [180, 20]})),
+    );
+    let unit = json!({"mark": "circle", "encoding": own["encoding"]});
+    let layers = json!({"data": data(), "width": 300, "height": 200, "layer": [unit, unit]});
+    for spec in [own, layers] {
+        let sized = |width: Option<f64>, height: Option<f64>| {
+            let mut chart = vegalite::parse(&spec.to_string(), true).unwrap();
+            let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+            override_output_size_with_font(&mut chart, width, height, DEFAULT_FONT);
+            build_scene_checked(&chart, &measurer)
+        };
+        assert!(sized(Some(600.0), Some(400.0)).is_ok());
+        assert!(sized(None, None).is_ok());
+        for (width, height) in [
+            (Some(200.0), Some(150.0)),
+            (Some(200.0), None),
+            (None, Some(150.0)),
+        ] {
+            let error = sized(width, height).unwrap_err();
+            assert!(error.contains("image size is too small"), "{error}");
+        }
+    }
+}
+
+#[test]
+fn grids_cover_the_shared_range_if_their_layer_has_no_scale_across() {
+    let drawn = draw(
+        &json!({"data": data(), "width": 300, "height": 200, "layer": [
+        {"mark": "rule", "encoding": {"y": numbers("v", json!({}))}},
+        {"mark": "circle", "encoding": {
+            "x": numbers("n", json!({"range": [20, 200]})), "y": numbers("v", json!({}))}}]}),
+    );
+    let grid: Vec<f64> = drawn
+        .lines
+        .iter()
+        .filter(|line| line[1] == line[3])
+        .map(|line| (line[2] - line[0]).abs())
+        .filter(|length| (*length - 180.0).abs() < 1.1)
+        .collect();
+    assert!(grid.len() > 5, "{grid:?}");
+}
+
+#[test]
 fn unsupported_ranges_are_errors() {
     let x = |scale| {
         error(&spec(
@@ -416,6 +463,7 @@ fn unsupported_ranges_are_errors() {
         json!({"range": "height"}),
         json!({"range": {"step": 20}}),
         json!({"range": [60, 70], "padding": 5}),
+        json!({"rangeMin": 60, "rangeMax": 50, "padding": 20}),
         json!({"rangeMin": "a"}),
         json!({"rangeMax": -1e9}),
     ] {
