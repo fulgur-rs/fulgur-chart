@@ -2535,44 +2535,16 @@ pub(crate) fn build_checked_with_limits(
 
         // A fill reaching a target past a hard value bound (another dataset, or a stacked
         // total) escapes the chart area even when this dataset stays inside it.
-        let fill_may_escape = series_clip(ser).is_some() && line_start > fill_start && {
-            // Whether some value mapped through `axis` lies past its hard bounds.
-            let mut axis_escapes = |axis_index: usize| {
-                let axis = spec.value_axis(axis_index);
-                let hard = axis.min.is_some()
-                    || axis.max.is_some()
-                    || axis.ticks.min_set
-                    || axis.ticks.max_set;
-                hard && *values_escape.entry(axis_index).or_insert_with(|| {
-                    let axis_frame = base_frame.for_value_axis(axis_index);
-                    let (low, high) = (axis_frame.ticks.min, axis_frame.ticks.max);
-                    spec.series
-                        .iter()
-                        .filter(|other| other.value_axis == axis_index)
-                        .flat_map(|other| other.values.iter())
-                        .any(|&v| v.is_finite() && (v < low || v > high))
-                })
-            };
-            let source_axis = spec.value_axis(ser.value_axis);
-            let source_hard = source_axis.min.is_some()
-                || source_axis.max.is_some()
-                || source_axis.ticks.min_set
-                || source_axis.ticks.max_set;
-            let target = ser.area_fill.as_ref().map(|fill| &fill.target);
-            (source_hard && own.is_some())
-                || axis_escapes(ser.value_axis)
-                || match target {
-                    // A target dataset maps through its own value axis.
-                    Some(AreaFillTarget::Dataset(index)) => spec
-                        .series
-                        .get(*index)
-                        .is_some_and(|target| axis_escapes(target.value_axis)),
-                    Some(AreaFillTarget::Value(value)) => {
-                        source_hard && (*value < frame.ticks.min || *value > frame.ticks.max)
-                    }
-                    _ => false,
-                }
-        };
+        let fill_may_escape = series_clip(ser).is_some()
+            && line_start > fill_start
+            && fill_may_escape(
+                spec,
+                &base_frame,
+                &frame,
+                ser,
+                own.is_some(),
+                &mut values_escape,
+            );
         let (line_start, point_start) = apply_dataset_clip(
             &mut items,
             DatasetDrawRange {
@@ -2658,7 +2630,7 @@ const CHARTJS_PIXEL_LIMIT: (f64, f64) = (-32768.0, 32767.0);
 /// The pixel of `value` for `series`: [`plotted_value`] mapped through `ys`. A clipped
 /// Chart.js dataset's pixel is limited to the 16-bit range like `getPixelForDecimal`, which
 /// bends the segment toward a far-out value the way Chart.js draws it.
-fn plotted_pixel(
+pub(super) fn plotted_pixel(
     series: &crate::ir::Series,
     value: f64,
     ticks: &crate::scale::NiceTicks,
@@ -2676,18 +2648,18 @@ fn plotted_pixel(
     }
 }
 
-fn series_clip(series: &crate::ir::Series) -> Option<crate::ir::DatasetClip> {
+pub(super) fn series_clip(series: &crate::ir::Series) -> Option<crate::ir::DatasetClip> {
     series.line_style.as_ref().and_then(|style| style.clip)
 }
 
 /// Where one dataset's primitives start in the item list: its fill, then its line and points.
-struct DatasetDrawRange {
-    fill_start: usize,
-    line_start: usize,
-    point_start: usize,
+pub(super) struct DatasetDrawRange {
+    pub fill_start: usize,
+    pub line_start: usize,
+    pub point_start: usize,
     /// Vega-style layered overlays move lines and points to separate layers afterwards, so
     /// each gets its own clip group.
-    separate_points: bool,
+    pub separate_points: bool,
 }
 
 /// Cuts a clipped Chart.js dataset at its clip rectangle (`getDatasetClipArea`): the line
@@ -2699,7 +2671,7 @@ struct DatasetDrawRange {
 const CANVAS_MITER_LIMIT: f64 = 10.0;
 
 #[allow(clippy::too_many_arguments)]
-fn apply_dataset_clip(
+pub(super) fn apply_dataset_clip(
     items: &mut Vec<Prim>,
     range: DatasetDrawRange,
     series: &crate::ir::Series,
@@ -2875,6 +2847,54 @@ fn apply_dataset_clip(
         }
     }
     (line_start, point_start)
+}
+
+/// Whether a clipped Chart.js dataset's fill can reach past the chart area although its
+/// own points stay inside: its target (another dataset, a stacked total or a value) lies
+/// past a hard value bound. `values_escape` caches, per value axis, whether some value
+/// lies past that axis's bounds.
+pub(super) fn fill_may_escape(
+    spec: &ChartSpec,
+    base_frame: &common::Frame,
+    frame: &common::Frame,
+    ser: &crate::ir::Series,
+    stacked: bool,
+    values_escape: &mut std::collections::HashMap<usize, bool>,
+) -> bool {
+    // Whether some value mapped through `axis` lies past its hard bounds.
+    let mut axis_escapes = |axis_index: usize| {
+        let axis = spec.value_axis(axis_index);
+        let hard =
+            axis.min.is_some() || axis.max.is_some() || axis.ticks.min_set || axis.ticks.max_set;
+        hard && *values_escape.entry(axis_index).or_insert_with(|| {
+            let axis_frame = base_frame.for_value_axis(axis_index);
+            let (low, high) = (axis_frame.ticks.min, axis_frame.ticks.max);
+            spec.series
+                .iter()
+                .filter(|other| other.value_axis == axis_index)
+                .flat_map(|other| other.values.iter())
+                .any(|&v| v.is_finite() && (v < low || v > high))
+        })
+    };
+    let source_axis = spec.value_axis(ser.value_axis);
+    let source_hard = source_axis.min.is_some()
+        || source_axis.max.is_some()
+        || source_axis.ticks.min_set
+        || source_axis.ticks.max_set;
+    let target = ser.area_fill.as_ref().map(|fill| &fill.target);
+    (source_hard && stacked)
+        || axis_escapes(ser.value_axis)
+        || match target {
+            // A target dataset maps through its own value axis.
+            Some(AreaFillTarget::Dataset(index)) => spec
+                .series
+                .get(*index)
+                .is_some_and(|target| axis_escapes(target.value_axis)),
+            Some(AreaFillTarget::Value(value)) => {
+                source_hard && (*value < frame.ticks.min || *value > frame.ticks.max)
+            }
+            _ => false,
+        }
 }
 
 /// Width of a Chart.js dataset's line (`borderWidth`).

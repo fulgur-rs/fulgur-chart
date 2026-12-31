@@ -69,20 +69,23 @@ fn mixed_line_cubic_interpolation_mode_uses_monotone_geometry() {
     )
     .unwrap();
     let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    // A curve is cut at its dataset clip, so it may sit in a clip group.
+    fn find_stroke(items: &[Prim]) -> Option<String> {
+        items.iter().find_map(|item| match item {
+            Prim::Path {
+                d,
+                fill: None,
+                stroke: Some(stroke),
+                ..
+            } if (stroke.r, stroke.g, stroke.b) == (0, 0, 255) => Some(d.clone()),
+            Prim::Group { children, .. } | Prim::StrokeStyle { children, .. } => {
+                find_stroke(children)
+            }
+            _ => None,
+        })
+    }
     let stroke_path = |scene: &fulgur_chart::scene::Scene| {
-        scene
-            .items
-            .iter()
-            .find_map(|item| match item {
-                Prim::Path {
-                    d,
-                    fill: None,
-                    stroke: Some(stroke),
-                    ..
-                } if (stroke.r, stroke.g, stroke.b) == (0, 0, 255) => Some(d.clone()),
-                _ => None,
-            })
-            .expect("mixed line cubic interpolation must create a stroke path")
+        find_stroke(&scene.items).expect("mixed line cubic interpolation must create a stroke path")
     };
     let monotone_path = stroke_path(&build_scene(&monotone_spec, &measurer));
     let catmull_path = stroke_path(&build_scene(&catmull_spec, &measurer));
