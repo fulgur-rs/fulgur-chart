@@ -287,3 +287,39 @@ fn a_single_tick_keeps_the_unrounded_data_range() {
     // 10..40 would give about 0.71.
     assert!((slope - 30f64.to_radians().tan()).abs() < 0.02, "{d}");
 }
+
+/// The text of every `<text>` element.
+fn texts(svg: &str) -> Vec<String> {
+    svg.split("<text")
+        .skip(1)
+        .map(|rest| {
+            let body = &rest[rest.find('>').unwrap() + 1..];
+            body[..body.find("</text>").unwrap()].to_string()
+        })
+        .collect()
+}
+
+// The tick labels use Chart.js `Ticks.formatters.numeric` (checked against Chart.js 4.6.2):
+// en-US grouping, as many decimals as the tick spacing needs, and scientific notation past
+// 1e15.
+#[test]
+fn tick_labels_use_the_chartjs_numeric_formatter() {
+    let render = |kind: &str, data: &str| {
+        texts(&render_chart(
+            &chartjs::parse(
+                &format!(
+                    r#"{{"type":"{kind}","data":{{"labels":["a","b","c"],"datasets":[{{"data":{data}}}]}}}}"#
+                ),
+                false,
+            )
+            .unwrap(),
+        ))
+    };
+    let labels = render("radar", "[12000,35000,28000]");
+    assert!(labels.iter().any(|t| t == "35,000"), "{labels:?}");
+    let labels = render("polarArea", "[1.5,2.25,0.75]");
+    assert!(labels.iter().any(|t| t == "1.0"), "{labels:?}");
+    let labels = render("radar", "[1e300,3e300,2e300]");
+    assert!(labels.iter().any(|t| t == "3E300"), "{labels:?}");
+    assert!(labels.iter().all(|t| t.len() < 20), "{labels:?}");
+}

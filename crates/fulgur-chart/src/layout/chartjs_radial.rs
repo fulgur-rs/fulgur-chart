@@ -222,9 +222,33 @@ impl RadialScale {
         if style.reverse {
             ticks.reverse();
         }
+        // `Ticks.formatters.numeric` over the ticks in drawing order (reversed already):
+        // `calculateDelta` takes ticks[2] - ticks[1] past 3 ticks, and past 1e15 or below
+        // 1e-4 the labels turn scientific. One tick is its own delta, with no notation.
+        let (delta, max_tick) = match ticks.as_slice() {
+            [] => (0.0, 1.0),
+            [only] => (*only, 1.0),
+            values => {
+                let delta = if values.len() > 3 {
+                    values[2] - values[1]
+                } else {
+                    values[1] - values[0]
+                };
+                let last = values[values.len() - 1];
+                (delta, values[0].abs().max(last.abs()))
+            }
+        };
         let tick_labels: Vec<String> = ticks
             .iter()
-            .map(|tick| crate::num::fmt_axis_tick(*tick, style.ticks.format.as_ref()))
+            .map(|tick| {
+                let delta = if ticks.len() == 1 { *tick } else { delta };
+                crate::num::fmt_chartjs_numeric_with_format(
+                    *tick,
+                    delta,
+                    max_tick,
+                    style.ticks.format.as_ref(),
+                )
+            })
             .collect();
         let tick_label_widths = tick_labels
             .iter()
