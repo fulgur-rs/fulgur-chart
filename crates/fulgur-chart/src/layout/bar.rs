@@ -37,6 +37,7 @@ struct StackedHorizontalSegment {
     value: f64,
     base: f64,
     head: f64,
+    label_ends: Option<(f64, f64)>,
     bounds: BarBounds,
 }
 
@@ -711,6 +712,9 @@ pub struct BarBox {
     pub h: f64,
     /// Whether the bar's base is its bottom edge (it grows up from there).
     pub base_at_bottom: bool,
+    /// The bar's unclipped `(base, head)` pixels when the value scale's hard bounds cut it
+    /// (see [`unclipped_bar_ends`]); data labels anchor there.
+    pub label_ends: Option<(f64, f64)>,
 }
 
 /// Finds later visible segments in one reverse pass over category-major bars with strictly
@@ -750,6 +754,9 @@ pub(crate) struct HorizontalBarBox {
     pub y: f64,
     pub w: f64,
     pub h: f64,
+    /// The bar's unclipped `(base, head)` x pixels when the value scale's hard bounds cut
+    /// it (see [`unclipped_bar_ends`]); data labels anchor there.
+    pub label_ends: Option<(f64, f64)>,
 }
 
 #[derive(Clone, Debug)]
@@ -810,12 +817,19 @@ pub(crate) fn horizontal_label_targets(
         .map(|bar| super::datalabels::LabelTarget {
             series: bar.series,
             index: bar.index,
-            geometry: super::datalabels::LabelGeometry::Bar {
-                left: bar.x,
-                top: bar.y,
-                right: bar.x + bar.w,
-                bottom: bar.y + bar.h,
-                horizontal: true,
+            geometry: {
+                let (left, right) = bar
+                    .label_ends
+                    .map_or((bar.x, bar.x + bar.w), |(base, head)| {
+                        (base.min(head), base.max(head))
+                    });
+                super::datalabels::LabelGeometry::Bar {
+                    left,
+                    top: bar.y,
+                    right,
+                    bottom: bar.y + bar.h,
+                    horizontal: true,
+                }
             },
         })
         .collect()
@@ -943,6 +957,47 @@ pub(crate) fn actual_base(ser: &crate::ir::Series) -> f64 {
     ser.bar_geometry
         .and_then(|geometry| geometry.base)
         .unwrap_or(0.0)
+}
+
+/// Chart.js keeps a bar's real pixel ends and only clips the drawing to the chart area, and
+/// the datalabels plugin anchors on those ends. `drawn` are the drawn `(base, head)` pixels of
+/// a bar spanning the values `start..end`: each end that the scale's hard bounds cut goes
+/// back to its unclipped pixel. When `minBarLength` (`minimum`) applies, Chart.js clamps the
+/// base into the axis span (as drawn) and puts the head `minimum` pixels from it, unclamped,
+/// where the drawn bar stops at the area edge. `None` when the drawn ends are the real ones.
+/// Far away pixels are pulled in to stay finite (they stay off the canvas).
+pub(crate) fn unclipped_bar_ends(
+    (base, head): (f64, f64),
+    (start, end): (f64, f64),
+    minimum: Option<f64>,
+    scale: &crate::scale::ValueScale,
+    ticks: &crate::scale::NiceTicks,
+) -> Option<(f64, f64)> {
+    const FAR: f64 = 1e6;
+    let (low, high) = {
+        let (a, b) = (scale.map(ticks.min), scale.map(ticks.max));
+        (a.min(b) - FAR, a.max(b) + FAR)
+    };
+    let real = |value: f64| {
+        let pixel = scale.map_unfloored(value);
+        (!pixel.is_nan()).then(|| pixel.clamp(low, high))
+    };
+    let (real_base, real_head) = (real(start)?, real(end)?);
+    if let Some(minimum) = minimum.filter(|&minimum| (real_head - real_base).abs() < minimum) {
+        let direction = [head - base, real_head - real_base]
+            .into_iter()
+            .find(|delta| *delta != 0.0 && delta.is_finite())?
+            .signum();
+        let ends = (base, (base + direction * minimum).clamp(low, high));
+        return (ends != (base, head)).then_some(ends);
+    }
+    let unclip = |value: f64, pixel: f64| {
+        (super::common::clip_axis_value(value, ticks) != value).then_some(pixel)
+    };
+    match (unclip(start, real_base), unclip(end, real_head)) {
+        (None, None) => None,
+        (new_base, new_head) => Some((new_base.unwrap_or(base), new_head.unwrap_or(head))),
+    }
 }
 
 /// A bar's value span for [`span_bar_pixels`].
@@ -1416,6 +1471,14 @@ pub(crate) fn for_each_vertical_bar_box(
                         h: (head - base).abs(),
 
                         base_at_bottom: base > head,
+                        label_ends: unclipped_bar_ends(
+                            (base, head),
+                            (start_v, end_v),
+                            ser.bar_geometry
+                                .and_then(|geometry| geometry.min_bar_length),
+                            &frame.ys,
+                            &frame.ticks,
+                        ),
                     });
                     continue;
                 }
@@ -1514,6 +1577,14 @@ pub(crate) fn for_each_vertical_bar_box(
                     w: bar_width,
                     h,
                     base_at_bottom: base > head,
+                    label_ends: unclipped_bar_ends(
+                        (base, head),
+                        (based.unwrap_or(base_v), head_v),
+                        ser.bar_geometry
+                            .and_then(|geometry| geometry.min_bar_length),
+                        &frame.ys,
+                        &frame.ticks,
+                    ),
                 });
             }
         }
@@ -1557,6 +1628,14 @@ pub(crate) fn for_each_vertical_bar_box(
                         h: (head - base).abs(),
 
                         base_at_bottom: base > head,
+                        label_ends: unclipped_bar_ends(
+                            (base, head),
+                            (start, v),
+                            ser.bar_geometry
+                                .and_then(|geometry| geometry.min_bar_length),
+                            &frame.ys,
+                            &frame.ticks,
+                        ),
                     });
                     continue;
                 }
@@ -1580,6 +1659,14 @@ pub(crate) fn for_each_vertical_bar_box(
                         h: (head - base).abs(),
 
                         base_at_bottom: base > head,
+                        label_ends: unclipped_bar_ends(
+                            (base, head),
+                            (base_value, v),
+                            ser.bar_geometry
+                                .and_then(|geometry| geometry.min_bar_length),
+                            &frame.ys,
+                            &frame.ticks,
+                        ),
                     });
                     continue;
                 }
@@ -1613,6 +1700,14 @@ pub(crate) fn for_each_vertical_bar_box(
                     w: bar_width,
                     h,
                     base_at_bottom: base > head,
+                    label_ends: unclipped_bar_ends(
+                        (base, head),
+                        (0.0, v),
+                        ser.bar_geometry
+                            .and_then(|geometry| geometry.min_bar_length),
+                        &frame.ys,
+                        &frame.ticks,
+                    ),
                 });
             }
         }
@@ -1895,12 +1990,17 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             label_targets.push(super::datalabels::LabelTarget {
                 series: b.series,
                 index: b.index,
-                geometry: super::datalabels::LabelGeometry::Bar {
-                    left: b.x,
-                    top: b.y,
-                    right: b.x + b.w,
-                    bottom: b.y + b.h,
-                    horizontal: false,
+                geometry: {
+                    let (top, bottom) = b.label_ends.map_or((b.y, b.y + b.h), |(base, head)| {
+                        (base.min(head), base.max(head))
+                    });
+                    super::datalabels::LabelGeometry::Bar {
+                        left: b.x,
+                        top,
+                        right: b.x + b.w,
+                        bottom,
+                        horizontal: false,
+                    }
                 },
             });
         }
@@ -3123,6 +3223,14 @@ fn lay_out_horizontal(
                         value: v,
                         base,
                         head,
+                        label_ends: unclipped_bar_ends(
+                            (base, head),
+                            (start_v, end_v),
+                            ser.bar_geometry
+                                .and_then(|geometry| geometry.min_bar_length),
+                            xs,
+                            ticks,
+                        ),
                         bounds: BarBounds {
                             x: base.min(head),
                             y: by,
@@ -3219,6 +3327,14 @@ fn lay_out_horizontal(
                     value: v,
                     base,
                     head,
+                    label_ends: unclipped_bar_ends(
+                        (base, head),
+                        (based.unwrap_or(base_v), head_v),
+                        ser.bar_geometry
+                            .and_then(|geometry| geometry.min_bar_length),
+                        xs,
+                        ticks,
+                    ),
                     bounds: BarBounds {
                         x,
                         y: by,
@@ -3260,6 +3376,7 @@ fn lay_out_horizontal(
                     y: segment.bounds.y,
                     w: segment.bounds.w,
                     h: segment.bounds.h,
+                    label_ends: segment.label_ends,
                 });
                 sink.push(clip_edge_bar(
                     series_bar_primitive(
@@ -3343,6 +3460,19 @@ fn lay_out_horizontal(
                         plot_right,
                     )
                 };
+                let label_ends = unclipped_bar_ends(
+                    (base, head),
+                    (
+                        ser.bar_start(i)
+                            .or(ser.bar_geometry.and_then(|geometry| geometry.base))
+                            .unwrap_or(0.0),
+                        v,
+                    ),
+                    ser.bar_geometry
+                        .and_then(|geometry| geometry.min_bar_length),
+                    xs,
+                    ticks,
+                );
                 let x = base.min(head);
                 let w = (head - base).abs();
                 let bounds = BarBounds {
@@ -3358,6 +3488,7 @@ fn lay_out_horizontal(
                     y: bounds.y,
                     w: bounds.w,
                     h: bounds.h,
+                    label_ends,
                 });
                 sink.push(clip_edge_bar(
                     series_bar_primitive(
@@ -3443,6 +3574,19 @@ fn lay_out_horizontal(
                         plot_right,
                     )
                 };
+                let label_ends = unclipped_bar_ends(
+                    (base, head),
+                    (
+                        ser.bar_start(i)
+                            .or(ser.bar_geometry.and_then(|geometry| geometry.base))
+                            .unwrap_or(0.0),
+                        v,
+                    ),
+                    ser.bar_geometry
+                        .and_then(|geometry| geometry.min_bar_length),
+                    xs,
+                    ticks,
+                );
                 let x = base.min(head);
                 let w = (head - base).abs();
                 let bounds = BarBounds {
@@ -3458,6 +3602,7 @@ fn lay_out_horizontal(
                     y: bounds.y,
                     w: bounds.w,
                     h: bounds.h,
+                    label_ends,
                 });
                 sink.push(clip_edge_bar(
                     series_bar_primitive(
