@@ -692,9 +692,9 @@ impl<'a> Placed<'a> {
             }
         };
         // A legend that is not full-size spans the chart area, which is only known once the
-        // band is reserved. Chart.js refits it against that area; here the band keeps the
-        // thickness it reserved and the rows or columns are refit to the span, so wrapping
-        // and alignment agree with what is drawn (what no longer fits is clipped).
+        // band is reserved. [`refit_to_chart_area`] reserves the band from a first drawing's
+        // chart area; the rows or columns are refit to the final span with that thickness,
+        // so wrapping and alignment agree with what is drawn (what no longer fits is clipped).
         let refitted;
         let fitted = if self.full_size() {
             &self.fitted
@@ -737,8 +737,9 @@ impl<'a> Placed<'a> {
 }
 
 thread_local! {
-    /// While [`refit_to_chart_area`] draws a chart: the chart area's side that its legend
-    /// spans, as the last drawn legend that is not `fullSize` reported it.
+    /// `None` outside [`refit_to_chart_area`]; while it draws a chart, `Some` of the chart
+    /// area's side that its legend spans (`Some(None)` until a legend that is not
+    /// `fullSize` reports one).
     static CHART_AREA_SIDE: std::cell::Cell<Option<Option<f64>>> =
         const { std::cell::Cell::new(None) };
 }
