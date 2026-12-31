@@ -197,13 +197,18 @@ pub(super) fn take_free_path(
             super::bounded_error_fragment(field)
         ));
     }
-    if gaps[1].is_some() || gaps[0].is_some() && (order == VegaPathOrder::AlongX || is_binned) {
-        let channel = if gaps[1].is_some() { "y" } else { "x" };
+    let is_unplaced = gaps[1].is_some() && !has_measured_y;
+    if is_unplaced || gaps[0].is_some() && (order == VegaPathOrder::AlongX || is_binned) {
+        let channel = if is_unplaced { "y" } else { "x" };
         return Err(format!(
             "encoding.{channel}: missing values along a line are not supported yet"
         ));
     }
     let [gaps, _] = gaps;
+    // A trail also breaks at a missing measure. The parser of points gets one of the others.
+    let measure = (is_trail && has_measured_y)
+        .then(|| super::channel_field(encoding, "y"))
+        .flatten();
     let filled = match &gaps {
         Some((field, gaps)) => Some(fill_gaps(encoding, &records, field, gaps)?),
         None => None,
@@ -230,18 +235,33 @@ pub(super) fn take_free_path(
                 .is_some_and(|field| !has_value(record, field))
     };
     let unsized_width = |record: &Map<String, Value>| {
-        if is_uncolored(record) {
+        let is_measured = measure
+            .as_deref()
+            .is_none_or(|field| has_value(record, field));
+        if is_uncolored(record) || !is_measured {
             return Some(f64::NAN);
         }
         let size = record.get(sizes.as_deref()?);
         let is_missing = size.is_none_or(Value::is_null);
         is_missing.then_some(if is_unscaled { NO_WIDTH } else { f64::NAN })
     };
-    let fillings = [sizes.as_deref(), colored.as_ref().and(color.as_deref())]
+    let fillings = [
+        sizes.as_deref(),
+        measure.as_deref(),
+        colored.as_ref().and(color.as_deref()),
+    ];
+    let fillings: Vec<String> = fillings
         .into_iter()
         .flatten()
+        .filter(|field| records.iter().any(|record| !has_value(record, field)))
         .map(str::to_owned)
-        .collect::<Vec<_>>();
+        .collect();
+    // Categories may be sorted by what is about to be filled in.
+    let sorts = if fillings.is_empty() {
+        Vec::new()
+    } else {
+        resolved_sorts(encoding, &records, &["x", "y", "color"])?
+    };
     let mut places = HashMap::<String, Vec<_>>::new();
     for (index, record) in records.iter().enumerate() {
         let colored = colored.as_ref().filter(|_| is_uncolored(record));
@@ -267,6 +287,13 @@ pub(super) fn take_free_path(
                 encoding.remove(channel);
             }
             set_trail_sizes(top);
+        }
+    }
+    if let Some(Value::Object(encoding)) = top.get_mut("encoding") {
+        for (channel, sort) in sorts {
+            if let Some(Value::Object(channel)) = encoding.get_mut(channel) {
+                channel.insert("sort".into(), sort);
+            }
         }
     }
     for field in fillings {
@@ -341,6 +368,34 @@ fn fill_missing(top: &mut Map<String, Value>, field: &str) {
     }
 }
 
+/// The orders of the categories on `channels` that a sort gives them, as lists.
+fn resolved_sorts<'a>(
+    encoding: &Map<String, Value>,
+    records: &[Map<String, Value>],
+    channels: &[&'a str],
+) -> Result<Vec<(&'a str, Value)>, String> {
+    let is_sorted = |channel: &&&str| {
+        let sort = encoding
+            .get(**channel)
+            .and_then(|channel| channel.get("sort"));
+        matches!(
+            super::channel_type(encoding, channel),
+            Some("nominal" | "ordinal")
+        ) && sort.is_some_and(|sort| sort.is_object() || sort.is_string())
+    };
+    let channels: Vec<&str> = channels.iter().filter(is_sorted).copied().collect();
+    if channels.is_empty() {
+        return Ok(Vec::new());
+    }
+    let orders = super::sort::CategoryOrders::from_encoding(encoding, None)?;
+    let resolve = |channel| {
+        let field = super::channel_field(encoding, channel);
+        let labels = orders.channel_categories(channel, records, field.as_deref());
+        (channel, super::sort::resolved_sort(labels))
+    };
+    Ok(channels.into_iter().map(resolve).collect())
+}
+
 /// x without its gaps, in a column of its own: the parser of points wants a value, which
 /// [`FreePath::apply`] takes back.
 struct Filled {
@@ -365,19 +420,8 @@ fn fill_gaps(
         .map(|index| index.and_then(|index| records[index].get(field).cloned()))
         .map(|value| value.unwrap_or_else(|| 0.into()))
         .collect();
-    let has_sort = encoding
-        .get("y")
-        .and_then(|y| y.get("sort"))
-        .is_some_and(|sort| sort.is_object() || sort.is_string());
-    let y_sort = match super::channel_type(encoding, "y") {
-        Some("nominal" | "ordinal") if has_sort => {
-            let orders = super::sort::CategoryOrders::from_encoding(encoding, None)?;
-            let y = super::channel_field(encoding, "y");
-            let labels = orders.channel_categories("y", records, y.as_deref());
-            Some(super::sort::resolved_sort(labels))
-        }
-        _ => None,
-    };
+    let sorts = resolved_sorts(encoding, records, &["y"])?;
+    let y_sort = sorts.into_iter().next().map(|(_, sort)| sort);
     Ok(Filled {
         column: super::point_scale::synthetic_field(records, "x"),
         values,

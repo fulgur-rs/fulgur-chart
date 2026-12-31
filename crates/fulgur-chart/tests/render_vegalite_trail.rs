@@ -215,6 +215,25 @@ fn a_missing_width_breaks_the_trail() {
 }
 
 #[test]
+fn a_missing_measure_breaks_the_trail() {
+    let rows = r#"[{"day":"d","v":1,"n":1},{"day":"a","v":4,"n":1},{"day":"c","v":null,"n":1},
+        {"day":"b","v":2,"n":1},{"day":"e","v":3,"n":1}]"#;
+    let value = r#"{"field":"v","type":"quantitative"}"#;
+    let line = drawn(&trail_of(rows, DAY, value, &format!(r#","size":{NUMBER}"#)));
+    assert_eq!(line.iter().map(|(_, d)| radii(d).len()).sum::<usize>(), 4);
+    for rest in [
+        r#","size":{"field":"n","type":"quantitative","scale":{}}"#,
+        r#","size":{"value":4}"#,
+        r#","color":{"field":"n","type":"quantitative"}"#,
+    ] {
+        let trails = drawn(&trail_of(rows, DAY, value, rest));
+        assert_eq!(trails.len(), 1);
+        // From a to b, and from d to e, over c.
+        assert_eq!(radii(&trails[0].1).len(), 4, "{rest}");
+    }
+}
+
+#[test]
 fn trails_share_a_view_with_points() {
     let trail =
         format!(r#"{{"mark":"trail","encoding":{{"x":{DAY},"y":{TEAM},"size":{NUMBER}}}}}"#);
