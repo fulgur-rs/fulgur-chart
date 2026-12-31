@@ -40,8 +40,9 @@ fn point_objects_add_labels_in_dataset_order_and_mark_absent_categories() {
     assert_eq!(spec.categories, ["Jan", "Mar", "Feb"]);
     assert_eq!(values(&spec, 0), [Some(10.0), Some(20.0), None]);
     assert_eq!(absent(&spec, 0), [false, false, true]);
-    assert_eq!(values(&spec, 1), [Some(7.0), None, Some(5.0)]);
-    assert_eq!(absent(&spec, 1), [false, true, false]);
+    // B visits Feb before Jan: Chart.js joins its points in data order.
+    assert_eq!(values(&spec, 1), [Some(5.0), Some(7.0)]);
+    assert_eq!(spec.series[1].row_categories(), Some(&[2, 0][..]));
 }
 
 #[test]
@@ -578,4 +579,54 @@ fn hidden_datasets_leave_a_time_x_scale_built_from_object_data() {
           "options":{"scales":{"x":{"type":"time"}}}}"#,
     );
     assert_eq!(polylines(&with_hidden), polylines(&without));
+}
+
+#[test]
+fn lines_join_out_of_order_and_repeated_categories_in_data_order() {
+    // Chart.js 4.6.2: A runs Mar → Jan → Feb, B Jan → Feb → Jan again.
+    let svg = render_800x400(
+        r#"{"type":"line","data":{"labels":["Jan","Feb","Mar"],"datasets":[
+          {"label":"A","data":[{"x":"Mar","y":3},{"x":"Jan","y":1},{"x":"Feb","y":5}]},
+          {"label":"B","data":[{"x":"Jan","y":2},{"x":"Feb","y":4},{"x":"Jan","y":4.5}]}]}}"#,
+    );
+    assert_eq!(
+        polylines(&svg),
+        [
+            "786.42,201.8 30.66,371.6 408.54,32",
+            "30.66,286.7 408.54,116.9 30.66,74.45"
+        ]
+    );
+}
+
+#[test]
+fn linear_x_lines_keep_data_order_and_repeated_x() {
+    // The two points at x = 2 are joined vertically, through Chart.js' fast path.
+    let svg = render_800x400(
+        r#"{"type":"line","data":{"datasets":[{"label":"A","data":[
+          {"x":3,"y":1},{"x":1,"y":2},{"x":2,"y":3},{"x":2,"y":1.5}]}]},
+          "options":{"scales":{"x":{"type":"linear"}}}}"#,
+    );
+    assert_eq!(
+        polylines(&svg),
+        ["788.67,371.6 30.66,201.8 409.66,32 409.66,286.7 409.66,32 409.66,286.7"]
+    );
+}
+
+#[test]
+fn stacked_filled_or_windowed_lines_keep_one_value_per_category() {
+    for options in [
+        r#""options":{"scales":{"y":{"stacked":true}}}"#,
+        r#""options":{"scales":{"x":{"min":"Jan"}}}"#,
+    ] {
+        let spec = parse(&format!(
+            r#"{{"type":"line","data":{{"labels":["Jan","Feb"],"datasets":[
+              {{"data":[{{"x":"Feb","y":2}},{{"x":"Jan","y":1}}]}}]}},{options}}}"#
+        ));
+        assert_eq!(spec.series[0].row_categories(), None, "{options}");
+    }
+    let filled = parse(
+        r#"{"type":"line","data":{"labels":["Jan","Feb"],"datasets":[
+          {"fill":true,"data":[{"x":"Feb","y":2},{"x":"Jan","y":1}]}]}}"#,
+    );
+    assert_eq!(filled.series[0].row_categories(), None);
 }
