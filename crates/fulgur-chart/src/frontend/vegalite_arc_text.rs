@@ -232,7 +232,9 @@ fn merged_encoding(
                 if let Some(own) = definition.as_object_mut().filter(|own| is_field(own))
                     && let Some(shared) = encoding.get(channel).and_then(Value::as_object)
                 {
-                    for (key, value) in shared {
+                    // The own field wins over a shared constant, except for texts.
+                    let is_kept = |key: &str| key != "value" || channel == "text";
+                    for (key, value) in shared.iter().filter(|(key, _)| is_kept(key)) {
                         own.entry(key.clone()).or_insert_with(|| value.clone());
                     }
                 }
@@ -310,7 +312,8 @@ struct ArcFrame {
 /// What a stack is sorted by: `order`, else the fields that split it.
 #[derive(Debug, PartialEq)]
 enum StackSort {
-    Order(Value),
+    /// The field, its type and the direction.
+    Order([Option<String>; 3]),
     Color(String),
     Text(String),
     Data,
@@ -319,7 +322,15 @@ enum StackSort {
 impl StackSort {
     fn new(encoding: &Map<String, Value>) -> Self {
         if let Some(order) = encoding.get("order").filter(|order| !order.is_null()) {
-            return Self::Order(order.clone());
+            let option = |key: &str, default: Option<&str>| {
+                let given = order.get(key).and_then(Value::as_str);
+                given.or(default).map(str::to_owned)
+            };
+            return Self::Order([
+                option("field", None),
+                option("type", Some("quantitative")),
+                option("sort", Some("ascending")),
+            ]);
         }
         super::channel_field(encoding, "color")
             .map(Self::Color)
@@ -547,7 +558,7 @@ fn text_labels(
 
     // The text of each slice: a field read per record, or one literal.
     enum Source {
-        Field(String),
+        Field { field: String, is_number: bool },
         Literal(String),
     }
     let source = match (encoding.get("text"), property("text")) {
@@ -560,8 +571,12 @@ fn text_labels(
                 )?;
             }
             match (channel.get("field"), channel.get("value")) {
-                (Some(Value::String(field)), None) => Source::Field(field.clone()),
-                (None, Some(value)) => {
+                (Some(Value::String(field)), None) => Source::Field {
+                    field: field.clone(),
+                    is_number: channel.get("type").and_then(Value::as_str) == Some("quantitative"),
+                },
+                // As in Vega-Lite, a constant wins over a field.
+                (_, Some(value)) => {
                     Source::Literal(scalar_text(Some(value), "encoding.text.value")?)
                 }
                 _ => {
@@ -579,10 +594,12 @@ fn text_labels(
         }
     };
 
+    let default_format = crate::d3format::NumberFormat::parse("")?;
+
     // One record per slice, indexed once by its category.
     let by_category = match &source {
         Source::Literal(_) => None,
-        Source::Field(_) => {
+        Source::Field { .. } => {
             let mut index = std::collections::HashMap::with_capacity(records.len());
             for record in records {
                 let category = super::field_category(record, frame.category.as_deref());
@@ -611,13 +628,17 @@ fn text_labels(
         };
         let text = match &source {
             Source::Literal(text) => text.clone(),
-            Source::Field(field) => {
+            Source::Field { field, is_number } => {
                 let record = by_category
                     .as_ref()
                     .and_then(|by_category| by_category.get(category))
                     .ok_or_else(|| format!("arc slice {category:?} has no record"))?;
                 match record.get(field) {
                     None | Some(Value::Null) => String::new(),
+                    // d3's default format, as on other text marks.
+                    Some(Value::Number(number)) if *is_number => {
+                        default_format.format(number.as_f64().unwrap_or(f64::NAN))
+                    }
                     value => scalar_text(value, &format!("{path} text field {field:?}"))?,
                 }
             }

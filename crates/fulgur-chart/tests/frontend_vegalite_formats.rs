@@ -233,3 +233,10 @@ fn the_number_format_works_on_every_scale_of_numbers() {
     let log = r#""mark":"point","encoding":{"x":{"field":"n","type":"quantitative","scale":{"type":"log"}}}"#;
     assert_labels(MONEY, log, &["$1.00", "$2.00"], &["1"]);
 }
+
+#[test]
+fn headers_of_bins_stay_numbers_with_a_time_format_type() {
+    let bins = r#""mark":"point","encoding":{"x":{"field":"k","type":"nominal"},"row":{"field":"v","bin":{"step":2000},"type":"quantitative","header":{"formatType":"time"}}}"#;
+    assert_labels(MONEY, bins, &["$2,000.00 – $4,000.00"], &["Jan 01, 1970"]);
+    assert_labels("{}", bins, &["2000 – 4000"], &["Jan 01, 1970"]);
+}

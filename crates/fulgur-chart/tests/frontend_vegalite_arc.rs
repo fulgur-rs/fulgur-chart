@@ -1466,3 +1466,67 @@ fn texts_that_stack_in_another_order_are_rejected() {
     let error = vegalite::parse(&share, false).expect_err(&share);
     assert!(error.contains("must stack like the arc layer"), "{error}");
 }
+
+#[test]
+fn texts_on_arcs_keep_a_shared_constant_and_write_numbers_as_vega_does() {
+    let json = |shared: &str, text: &str| {
+        format!(
+            r#"{{"data":{{"values":[{{"c":"a","v":-3}},{{"c":"b","v":1234567}}]}},"encoding":{{"theta":{{"field":"v","type":"quantitative","stack":true}},"color":{{"field":"c","type":"nominal"}}{shared}}},"layer":[{{"mark":"arc"}},{{"mark":{{"type":"text","radius":90}},"encoding":{{"text":{text}}}}}]}}"#
+        )
+    };
+    let texts = |json: &str| -> Vec<String> {
+        labels(&parse_both(json))
+            .iter()
+            .map(|label| label.text.clone())
+            .collect()
+    };
+    let shared = json(r#","text":{"value":"x"}"#, r#"{"field":"c"}"#);
+    assert_eq!(texts(&shared), ["x", "x"]);
+    let numbers = json("", r#"{"field":"v","type":"quantitative"}"#);
+    assert_eq!(texts(&numbers), ["\u{2212}3", "1234567"]);
+    let names = json("", r#"{"field":"v","type":"nominal"}"#);
+    assert_eq!(texts(&names), ["-3", "1234567"]);
+}
+
+#[test]
+fn the_same_order_may_be_written_in_two_ways() {
+    let json = |sort: &str| {
+        format!(
+            r#"{{"data":{{"values":[{{"c":"a","v":3}},{{"c":"b","v":1}}]}},"encoding":{{"theta":{{"field":"v","type":"quantitative","stack":true}},"color":{{"field":"c","type":"nominal"}}}},"layer":[{{"mark":"arc","encoding":{{"order":{{"field":"v","type":"quantitative"}}}}}},{{"mark":{{"type":"text","radius":90}},"encoding":{{"text":{{"field":"c"}},"order":{{"field":"v","type":"quantitative","sort":"{sort}"}}}}}}]}}"#
+        )
+    };
+    assert_eq!(labels(&parse_both(&json("ascending"))).len(), 2);
+    let json = json("descending");
+    let error = vegalite::parse(&json, false).expect_err(&json);
+    assert!(error.contains("must repeat the color and order"), "{error}");
+}
+
+#[test]
+fn shares_do_not_depend_on_the_values_at_other_radii() {
+    let spec = parse_both(
+        r#"{"data":{"values":[{"c":"a","v":1e308,"r":5},{"c":"b","v":1e308,"r":5},{"c":"d","v":1e-300,"r":9}]},"mark":"arc","encoding":{"theta":{"field":"v","type":"quantitative","stack":"normalize"},"radius":{"field":"r","type":"quantitative"},"color":{"field":"c","type":"nominal"}}}"#,
+    );
+    let slices = geometry(&spec).slices;
+    let turns: Vec<f64> = slices
+        .iter()
+        .map(|slice| {
+            let slice = slice.as_ref().unwrap();
+            (slice.end_angle - slice.start_angle).abs() / std::f64::consts::TAU
+        })
+        .collect();
+    assert_eq!(turns, [0.5, 0.5, 1.0]);
+}
+
+#[test]
+fn a_nearly_full_slice_is_still_drawn() {
+    let spec = parse_both(
+        r#"{"data":{"values":[{"c":"a","v":1},{"c":"b","v":1000000}]},"mark":"arc","encoding":{"theta":{"field":"v","type":"quantitative"},"color":{"field":"c","type":"nominal"}}}"#,
+    );
+    // Its ends are equal once they are rounded, so it takes two arcs.
+    let svg = render_chart(&spec);
+    let arcs: Vec<usize> = slice_paths(&svg)
+        .iter()
+        .map(|path| path.matches('A').count())
+        .collect();
+    assert_eq!(arcs, [1, 2], "{svg}");
+}

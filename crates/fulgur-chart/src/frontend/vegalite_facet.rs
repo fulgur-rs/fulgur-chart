@@ -1623,8 +1623,12 @@ impl Header {
         let has_unit = definition
             .get("timeUnit")
             .is_some_and(|unit| !unit.is_null());
+        // The label of a bin is made of numbers, whatever `formatType` says.
+        let is_bin = definition
+            .get("bin")
+            .is_some_and(|bin| bin != "binned" && !matches!(bin, Value::Null | Value::Bool(false)));
         let format = format.or_else(|| match format_type.as_deref() {
-            _ if has_unit => None,
+            _ if has_unit || is_bin => None,
             Some("time") => Some(DATE_FORMAT.to_owned()),
             // d3's default format, which keeps twelve digits.
             _ if definition.get("type").and_then(Value::as_str) == Some("quantitative") => {
@@ -1634,7 +1638,7 @@ impl Header {
         });
         let is_date = has_unit
             || definition.get("type").and_then(Value::as_str) == Some("temporal")
-            || format_type.as_deref() == Some("time");
+            || (format_type.as_deref() == Some("time") && !is_bin);
         Self {
             is_removed: definition.get("header").is_some_and(Value::is_null),
             has_default_title: title.is_none_or(|title| match title {

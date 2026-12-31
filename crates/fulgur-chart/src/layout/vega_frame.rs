@@ -968,8 +968,9 @@ fn circular_path_bounds(d: &str) -> Option<Bounds> {
     let mut tokens = d.split_ascii_whitespace();
     let mut points = Vec::new();
     let mut current = (0.0, 0.0);
-    // The start of the last arc, its radius and the number of points before its extremes.
-    let mut half: Option<((f64, f64), f64, usize)> = None;
+    // The last arc: where it starts, its radius and flags, and the number of points before it.
+    type LastArc = ((f64, f64), (f64, bool, bool), usize);
+    let mut half: Option<LastArc> = None;
     while let Some(command) = tokens.next() {
         let mut number = || tokens.next()?.parse::<f64>().ok();
         let first_half = half.take();
@@ -985,9 +986,10 @@ fn circular_path_bounds(d: &str) -> Option<Bounds> {
                 if rx != ry {
                     return None;
                 }
-                if let Some((start, radius, before)) = first_half
+                if let Some((start, arc, before)) = first_half
                     && start == end
-                    && radius == rx
+                    // A slice without thickness goes back along its own arc instead.
+                    && arc == (rx, large, sweep)
                 {
                     // Two halves of a circle. Their rounded ends tell its center, but the
                     // arcs alone would tell it a pixel or two beside.
@@ -996,7 +998,7 @@ fn circular_path_bounds(d: &str) -> Option<Bounds> {
                     points.push((center.0 - rx, center.1 - rx));
                     points.push((center.0 + rx, center.1 + rx));
                 } else {
-                    half = Some((current, rx, points.len()));
+                    half = Some((current, (rx, large, sweep), points.len()));
                     points.extend(arc_extremes(current, end, rx, large, sweep));
                 }
                 points.push(end);
@@ -1064,6 +1066,24 @@ mod tests {
             (bounds.bottom, 308.0),
         ] {
             assert!((found - expected).abs() < 0.01, "{found} {expected}");
+        }
+    }
+
+    #[test]
+    fn a_slice_without_thickness_is_no_circle() {
+        // Out along a quarter of the circle around (100, 100) and back.
+        let line = "M 100 10 A 90 90 0 0 1 190 100 L 190 100 A 90 90 0 0 0 100 10 Z";
+        let direct = line.replace(" L 190 100", "");
+        for path in [line, &direct] {
+            let bounds = super::circular_path_bounds(path).unwrap();
+            for (found, expected) in [
+                (bounds.left, 100.0),
+                (bounds.top, 10.0),
+                (bounds.right, 190.0),
+                (bounds.bottom, 100.0),
+            ] {
+                assert!((found - expected).abs() < 0.01, "{path} {found} {expected}");
+            }
         }
     }
 }

@@ -94,6 +94,13 @@ impl PathBuilder {
             let x1 = x + r * a1.cos();
             let y1 = y + r * a1.sin();
             let large = if da >= PI { 1.0 } else { 0.0 };
+            let same = |a: f64, b: f64| crate::num::fmt_num(a) == crate::num::fmt_num(b);
+            if large == 1.0 && same(cx + x0, cx + x1) && same(cy + y0, cy + y1) {
+                // Nearly a full turn: SVG draws no arc between equal points, which these are
+                // once they are rounded.
+                let end = [cx + x - dx, cy + y - dy];
+                self.push('A', &[r, r, 0.0, 1.0, sweep, end[0], end[1]]);
+            }
             self.push('A', &[r, r, 0.0, large, sweep, cx + x1, cy + y1]);
             self.last = Some((x1, y1));
         }

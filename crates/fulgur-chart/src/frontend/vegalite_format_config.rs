@@ -75,9 +75,9 @@ impl FormatConfig {
         };
         match definition.get("type").and_then(Value::as_str) {
             _ if given("timeUnit") => None,
-            _ if format_type == Some("time") => self.time.as_deref(),
             // The numbers of a bin, whatever its type.
             _ if given("bin") && definition["bin"] != "binned" => self.number.as_deref(),
+            _ if format_type == Some("time") => self.time.as_deref(),
             Some("quantitative") => self.number.as_deref(),
             Some("temporal") => self.time.as_deref(),
             None if given("aggregate") => self.number.as_deref(),

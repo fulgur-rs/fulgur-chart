@@ -877,6 +877,17 @@ fn resolve_slices(
     // The ends of each stack below and above zero.
     let mut stacks: std::collections::HashMap<u64, (f64, f64)> = std::collections::HashMap::new();
     let mut layers = vec![0; values.len()];
+    // Shares do not depend on the values at other radii, so each stack has its own unit.
+    let mut units: std::collections::HashMap<u64, f64> = std::collections::HashMap::new();
+    if let Some(radius) = layered.filter(|_| encoding.theta_normalized && unit != 1.0) {
+        for (index, value) in values.iter().enumerate().filter(|(_, v)| v.is_finite()) {
+            let record = single_record(&groups, &spec.categories, index, "radius")?;
+            let layer = (finite_number(record, &radius.field, "radius")? + 0.0).to_bits();
+            let largest = units.entry(layer).or_default();
+            *largest = largest.max(value.abs());
+        }
+        units.retain(|_, largest| *largest > 0.0);
+    }
     if stacked || encoding.radius_only {
         for index in stack_order(spec, encoding, &groups)? {
             let Some(&value) = values.get(index) else {
@@ -893,7 +904,7 @@ fn resolve_slices(
             // A zero value keeps a zero-width extent at its stack boundary, as in Vega,
             // so that its text label still has a position.
             if value.is_finite() && largest > 0.0 {
-                let value = value / unit;
+                let value = value / units.get(&layer).unwrap_or(&unit);
                 let (below, above) = stacks.entry(layer).or_default();
                 let end = if encoding.theta_normalized {
                     above
