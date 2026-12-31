@@ -12023,10 +12023,7 @@
         },
         "filled": {
           "description": "`false` paints the outline by the color and leaves the inside empty.",
-          "type": [
-            "boolean",
-            "null"
-          ]
+          "type": "boolean"
         },
         "cornerRadius": {
           "description": "Radius of all corners in pixels.",
@@ -24035,10 +24032,7 @@
         },
         "filled": {
           "description": "`false` paints the outline by the color and leaves the inside empty.",
-          "type": [
-            "boolean",
-            "null"
-          ]
+          "type": "boolean"
         },
         "cornerRadius": {
           "description": "Radius of all corners in pixels.",

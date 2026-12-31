@@ -3865,7 +3865,12 @@ pub struct MarkBarObject {
     #[schemars(range(min = 0.0, max = 32768.0))]
     pub bin_spacing: Option<f64>,
     /// `false` paints the outline by the color and leaves the inside empty.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "bool")]
     pub filled: Option<bool>,
     /// Radius of all corners in pixels.
     #[serde(rename = "cornerRadius", skip_serializing_if = "Option::is_none")]
@@ -5469,7 +5474,12 @@ pub struct MarkRangedRectObject {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub height: Option<VlBarExtent>,
     /// `false` paints the outline by the color and leaves the inside empty.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "bool")]
     pub filled: Option<bool>,
     /// Radius of all corners in pixels.
     #[serde(rename = "cornerRadius", skip_serializing_if = "Option::is_none")]

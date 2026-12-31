@@ -323,3 +323,28 @@ fn what_is_not_drawn_yet_is_an_error() {
         assert!(error.contains(message), "{error}");
     }
 }
+
+#[test]
+fn the_json_schema_takes_no_null_for_filled() {
+    let schema: Value =
+        serde_json::from_str(include_str!("../../bindings/wasm/src/vegalite-schema.json")).unwrap();
+    let mut found = 0;
+    let mut nodes = vec![&schema];
+    while let Some(node) = nodes.pop() {
+        let filled = node.pointer("/properties/filled");
+        if let Some(filled) = filled
+            && filled["description"]
+                .as_str()
+                .is_some_and(|text| text.contains("the outline by the color"))
+        {
+            assert_eq!(filled["type"], "boolean");
+            found += 1;
+        }
+        match node {
+            Value::Object(members) => nodes.extend(members.values()),
+            Value::Array(items) => nodes.extend(items),
+            _ => {}
+        }
+    }
+    assert_eq!(found, 2);
+}
