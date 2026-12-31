@@ -9,8 +9,8 @@ pub const GEO_FEATURE_DISABLED: &str = "geoshape rendering requires the fulgur-c
 mod projection;
 #[cfg(feature = "geo")]
 pub(crate) use projection::{
-    MAX_GEOSHAPE_PATH_BYTES, project_features_with_primitive_limit, validate_raster_coordinate,
-    write_path,
+    GeoFit, MAX_GEOSHAPE_PATH_BYTES, fit_projection, project_features_with_primitive_limit,
+    project_points, validate_raster_coordinate, write_path,
 };
 #[cfg(feature = "geo")]
 pub use projection::{ProjectedFeature, ProjectedGeometry, project_features};
@@ -622,6 +622,19 @@ fn parse_feature(
             }
         }
     }
+    // What a transform added to the Feature, and its `id`, are fields like the properties.
+    let record = if record.is_empty() {
+        let members = object
+            .iter()
+            .filter(|(key, _)| !matches!(key.as_str(), "type" | "geometry" | "properties"));
+        Arc::new(
+            members
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect(),
+        )
+    } else {
+        record
+    };
     features.push(RawGeoFeature {
         geometry: if geometry.is_null() {
             None

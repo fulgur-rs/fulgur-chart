@@ -79,6 +79,15 @@ pub(crate) fn plot_rect_for_spec(
                 frame.plot_bottom,
             )
         }
+        ChartKind::GeoShape { .. } => {
+            let viewport = crate::layout::common::map_viewport(spec);
+            (
+                viewport.x,
+                viewport.y,
+                viewport.x + viewport.w,
+                viewport.y + viewport.h,
+            )
+        }
         ChartKind::VegaRect { .. } => crate::layout::vega_rect::plot_rect(spec),
         ChartKind::VegaRule(_) => crate::layout::vega_rule::plot_rect(spec, measurer),
         ChartKind::VegaTick(_) => crate::layout::vega_tick::plot_rect(spec, measurer),

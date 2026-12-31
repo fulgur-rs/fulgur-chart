@@ -83,6 +83,8 @@ pub(super) mod fields;
 pub(super) mod format_config;
 #[path = "vegalite_free_path.rs"]
 pub(in crate::frontend) mod free_path;
+#[path = "vegalite_geo.rs"]
+mod geo;
 #[path = "vegalite_grid.rs"]
 mod grid;
 #[path = "vegalite_guides.rs"]
@@ -260,6 +262,8 @@ fn parse_prepared_value(
     // `filter` and `calculate` are applied to the data first (vegalite_transform.rs).
     transform::apply_transforms(&mut value, strict)?;
     sources::drop_names(&mut value, 0);
+    // Places on a map become pixels (vegalite_geo.rs).
+    geo::place_marks(&mut value, limits)?;
     // Columns that nothing reads are not copied from here on (vegalite_columns.rs).
     columns::drop_unread_columns(&mut value);
     // A `fill` or `stroke` field that colors the mark is its `color` (vegalite_channels.rs).
@@ -1640,6 +1644,11 @@ fn parse_geoshape_spec(
     let features = crate::geoshape::parse_geojson(values, shape_field.as_deref(), limits)?;
     let projection = parse_geoshape_projection(top.get("projection"))?;
     let mut style = parse_geoshape_mark_style(top.get("mark"))?;
+    let clip_marks = match top.get("mark").and_then(|mark| mark.get("clip")) {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(clip)) => *clip,
+        Some(_) => return Err("mark.clip must be a boolean".to_string()),
+    };
     let mark_fill_is_explicit = top
         .get("mark")
         .and_then(Value::as_object)
@@ -1661,10 +1670,10 @@ fn parse_geoshape_spec(
         )?;
         // A missing choropleth value remains unfilled; mark.fill/color is only a default when
         // there is no field encoding.
-        style.fill = None;
+        *style.painted() = None;
     } else if let Some(GeoshapeColorEncoding::Value(color)) = color_encoding {
-        style.fill = Some(color);
-    } else if style.fill.is_none() && !mark_fill_is_explicit {
+        *style.painted() = Some(color);
+    } else if style.fill.is_none() && !mark_fill_is_explicit && !style.outlined {
         // Vega-Lite's default geoshape color is the first Tableau10 color.
         style.fill = Some(GEOSHAPE_DEFAULT_COLOR);
     }
@@ -1733,7 +1742,7 @@ fn parse_geoshape_spec(
         size_mode: SizeMode::Canvas,
         view_frame: None,
         view_box: None,
-        clip_marks: false,
+        clip_marks,
         data_labels: false,
         theme,
         decimation: Decimation::default(),
@@ -1928,13 +1937,25 @@ fn parse_geoshape_mark_style(mark: Option<&Value>) -> Result<GeoShapeStyle, Stri
     };
     let Some(object) = mark.as_object() else {
         return Ok(GeoShapeStyle {
+            outlined: false,
             fill: Some(GEOSHAPE_DEFAULT_COLOR),
             stroke: None,
             stroke_width: 1.0,
         });
     };
-    let fill = parse_mark_color(object, "fill")?.or(parse_mark_color(object, "color")?);
-    let stroke = parse_mark_color(object, "stroke")?.flatten();
+    let outlined = match object.get("filled").filter(|value| !value.is_null()) {
+        None => false,
+        Some(Value::Bool(filled)) => !filled,
+        Some(_) => return Err("mark.filled must be a boolean".to_string()),
+    };
+    let color = parse_mark_color(object, "color")?;
+    let mut fill = parse_mark_color(object, "fill")?;
+    let mut stroke = parse_mark_color(object, "stroke")?;
+    if outlined {
+        stroke = stroke.or(color).or(Some(Some(GEOSHAPE_DEFAULT_COLOR)));
+    } else {
+        fill = fill.or(color);
+    }
     let stroke_width = match object.get("strokeWidth") {
         None | Some(Value::Null) => 1.0,
         Some(Value::Number(value)) => value
@@ -1949,8 +1970,9 @@ fn parse_geoshape_mark_style(mark: Option<&Value>) -> Result<GeoShapeStyle, Stri
         }
     };
     Ok(GeoShapeStyle {
+        outlined,
         fill: fill.flatten(),
-        stroke,
+        stroke: stroke.flatten(),
         stroke_width,
     })
 }
@@ -2245,6 +2267,7 @@ fn parse_geoshape_projection(value: Option<&Value>) -> Result<GeoProjection, Str
         geo_optional_bool(object, "reflectX", "projection.reflectX")?.unwrap_or(false);
     projection.reflect_y =
         geo_optional_bool(object, "reflectY", "projection.reflectY")?.unwrap_or(false);
+    projection.view = geo::map_view(Some(value));
     if projection.projection_type != GeoProjectionType::Identity
         && (projection.reflect_x || projection.reflect_y)
     {
@@ -4729,7 +4752,15 @@ fn check_geoshape_keys(top: &Map<String, Value>) -> Result<(), String> {
     if let Some(mark) = top.get("mark").and_then(Value::as_object) {
         check_object(
             mark,
-            &["type", "fill", "color", "stroke", "strokeWidth"],
+            &[
+                "type",
+                "fill",
+                "color",
+                "stroke",
+                "strokeWidth",
+                "filled",
+                "clip",
+            ],
             "mark",
         )?;
     }
@@ -5052,6 +5083,7 @@ pub(super) fn read_mark_name(top: &Map<String, Value>) -> Option<&str> {
 /// Whether an earlier step wrote this key, not the spec.
 fn is_internal_key(key: &str) -> bool {
     key == bin::RANGE_KEY
+        || key == geo::VIEW_KEY
         || key == time_bars::UNIT_KEY
         || key == bar_rows::ROWS_KEY
         || key == bar_rows::STACK_KEY

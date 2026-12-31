@@ -771,7 +771,7 @@ impl LegendContext {
         let filled = mark
             .get("filled")
             .and_then(Value::as_bool)
-            .filter(|_| matches!(name, "point" | "circle" | "square" | "arc"))
+            .filter(|_| matches!(name, "point" | "circle" | "square" | "arc" | "geoshape"))
             .unwrap_or(name != "point");
         let point = mark.get("point");
         let hollow_overlay = point

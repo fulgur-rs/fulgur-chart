@@ -137,6 +137,21 @@ pub(crate) fn resolve_radial_domain(ra: &RadialAxis, data_min: f64, data_max: f6
 
 pub const OUTER_PAD: f64 = 8.0;
 
+/// The view of a map. It has no axes.
+pub(crate) fn map_viewport(spec: &ChartSpec) -> crate::scene::ClipRect {
+    let title_band = if spec.title.is_some() {
+        TITLE_BAND
+    } else {
+        0.0
+    };
+    crate::scene::ClipRect {
+        x: OUTER_PAD,
+        y: OUTER_PAD + title_band,
+        w: (spec.width - 2.0 * OUTER_PAD).max(0.0),
+        h: (spec.height - 2.0 * OUTER_PAD - title_band).max(0.0),
+    }
+}
+
 /// Whether `spec` came from the Chart.js front end (only it sets the tick label layout).
 pub(crate) fn is_chartjs(spec: &ChartSpec) -> bool {
     spec.x_axis.ticks.label_layout.is_some() || spec.y_axis.ticks.label_layout.is_some()

@@ -1,9 +1,9 @@
 //! Vega-Lite inline GeoJSON rendering through the shared projection pipeline.
 
-use super::common::{OUTER_PAD, TITLE_BAND, TITLE_FONT};
+use super::common::{OUTER_PAD, TITLE_FONT, map_viewport};
 use crate::geoshape::{ProjectedGeometry, project_features_with_primitive_limit, write_path};
 use crate::ir::{ChartKind, ChartSpec};
-use crate::scene::{Anchor, ClipRect, Prim, Scene};
+use crate::scene::{Anchor, Prim, Scene};
 use crate::text::TextMeasurer;
 
 pub fn build(spec: &ChartSpec, _measurer: &TextMeasurer) -> Result<Scene, String> {
@@ -23,17 +23,7 @@ pub(crate) fn build_with_primitive_limit(
         unreachable!("geoshape::build called on non-geoshape kind");
     };
 
-    let title_band = if spec.title.is_some() {
-        TITLE_BAND
-    } else {
-        0.0
-    };
-    let viewport = ClipRect {
-        x: OUTER_PAD,
-        y: OUTER_PAD + title_band,
-        w: (spec.width - 2.0 * OUTER_PAD).max(0.0),
-        h: (spec.height - 2.0 * OUTER_PAD - title_band).max(0.0),
-    };
+    let viewport = map_viewport(spec);
     let mut items = Vec::new();
     if let Some(title) = &spec.title {
         items.push(Prim::Text {
@@ -47,10 +37,26 @@ pub(crate) fn build_with_primitive_limit(
         });
     }
 
+    let mut data = std::borrow::Cow::Borrowed(&**data);
+    if let Some(view) = data.projection.view {
+        let (scale, offset) = view.placed_in([viewport.w, viewport.h]);
+        if scale != 1.0 || offset != [0.0, 0.0] {
+            let projection = &mut data.to_mut().projection;
+            projection.scale = projection.scale.map(|natural| natural * scale);
+            projection.translate = projection
+                .translate
+                .map(|[x, y]| [x * scale + offset[0], y * scale + offset[1]]);
+        }
+    }
+    let data = data.as_ref();
     let features = project_features_with_primitive_limit(data, viewport, max_geo_primitives)?;
     let mut remaining_path_bytes = crate::geoshape::MAX_GEOSHAPE_PATH_BYTES;
     for feature in features {
-        let fill = feature.fill.or(data.style.fill);
+        let (fill, line) = if data.style.outlined {
+            (data.style.fill, feature.fill.or(data.style.stroke))
+        } else {
+            (feature.fill.or(data.style.fill), data.style.stroke)
+        };
         for geometry in feature.geometries {
             match geometry {
                 ProjectedGeometry::Path { subpaths, fillable } => {
@@ -59,9 +65,7 @@ pub(crate) fn build_with_primitive_limit(
                         continue;
                     }
                     let fill = fillable.then_some(fill).flatten();
-                    let stroke = (data.style.stroke_width > 0.0)
-                        .then_some(data.style.stroke)
-                        .flatten();
+                    let stroke = (data.style.stroke_width > 0.0).then_some(line).flatten();
                     if let Some(clip) = feature.clip {
                         items.push(Prim::ClippedPath {
                             d,
@@ -98,7 +102,7 @@ pub(crate) fn build_with_primitive_limit(
                         a: 0.0,
                     });
                     let stroke = if data.style.stroke_width > 0.0 {
-                        data.style.stroke.unwrap_or(fill)
+                        line.unwrap_or(fill)
                     } else {
                         crate::ir::Color {
                             r: 0,
@@ -514,6 +518,7 @@ mod tests {
                 ],
                 projection: GeoProjection::default(),
                 style: GeoShapeStyle {
+                    outlined: false,
                     fill: Some(color(100, 160, 210)),
                     stroke: Some(color(20, 20, 20)),
                     stroke_width: 1.0,
@@ -572,6 +577,7 @@ mod tests {
                 }],
                 projection: GeoProjection::default(),
                 style: GeoShapeStyle {
+                    outlined: false,
                     fill: None,
                     stroke: Some(stroke),
                     stroke_width: 1.0,
