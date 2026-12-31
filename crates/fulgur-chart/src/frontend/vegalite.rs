@@ -402,7 +402,7 @@ fn parse_preprocessed_unit(
         // A stroke channel on the color field shares its legend.
         color_legend.merge_field_legend(raw, path)?;
     }
-    let shapes = shape::ShapeScale::shared(value.as_object())?.map(Rc::new);
+    let shapes = Rc::new(shape::Shapes::shared(value.as_object())?);
     let plain = value.as_object().map(shape::legend_symbol).transpose()?;
     legends.set_shapes(shapes.clone(), plain.flatten());
     // Stack order and encoding.order of stacked bars / areas (vegalite_stack_order.rs).

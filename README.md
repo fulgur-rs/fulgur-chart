@@ -733,7 +733,7 @@ circle, and `scale: null` takes the values themselves as symbols. A constant
 
 A symbol is one of the names above, `arrow`, `wedge`, `triangle`, `stroke`, or an SVG path such as
 `"M-1,-1H1V1H-1Z"`, drawn with half the square root of the point's size as its unit. Paths take
-every SVG command, up to 16,384 bytes each, and all symbols of a chart together up to 1,000,000
+every SVG command, up to 16,384 bytes each, and all symbols of a chart together up to 250,000
 path commands.
 
 Layered, faceted and concatenated views share one shape scale and its legend. A `color` and a

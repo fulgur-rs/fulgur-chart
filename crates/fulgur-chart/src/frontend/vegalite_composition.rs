@@ -110,7 +110,7 @@ struct ResolvedScaleInput {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct VegaUnitScaleOverrides {
     /// The symbols of the values of `encoding.shape`.
-    pub(super) shapes: Option<Rc<super::vegalite::shape::ShapeScale>>,
+    pub(super) shapes: Rc<super::vegalite::shape::Shapes>,
     pub(super) color_categories: Option<Vec<String>>,
     pub(super) color_numeric_domain: Option<(f64, f64)>,
     pub(super) size_numeric_domain: Option<(f64, f64)>,
@@ -1648,12 +1648,12 @@ fn share_shape_scale(root: &mut ExpandedCompositionNode) -> Result<(), String> {
     let views = found
         .iter()
         .filter_map(|unit| unit.effective_spec.as_object());
-    let scale = super::vegalite::shape::ShapeScale::shared(views)?.map(Rc::new);
+    let shapes = Rc::new(super::vegalite::shape::Shapes::shared(views)?);
     for unit in found {
         let spec = unit.effective_spec.as_object();
         let plain = spec.map(super::vegalite::shape::legend_symbol).transpose();
         let plain = plain.map_err(|error| format!("{}.{error}", unit.path))?;
-        unit.legends.set_shapes(scale.clone(), plain.flatten());
+        unit.legends.set_shapes(shapes.clone(), plain.flatten());
     }
     Ok(())
 }
@@ -2026,7 +2026,7 @@ fn parse_resolved_node(
                 whole_rows: unit.whole_rows,
                 stack_total: unit.stack_total,
                 share_axes: unit.share_axes,
-                shapes: unit.legends.shapes().cloned(),
+                shapes: Rc::clone(unit.legends.shapes()),
                 steps: Some(view.steps),
                 ..VegaUnitScaleOverrides::from_domains(&leaf_scales)
             };
@@ -5059,7 +5059,7 @@ mod tests {
             }
         });
         let overrides = VegaUnitScaleOverrides {
-            shapes: None,
+            shapes: Rc::default(),
             share_axes: [false; 2],
             whole_rows: None,
             stack_total: None,
@@ -5106,7 +5106,7 @@ mod tests {
             }
         });
         let overrides = VegaUnitScaleOverrides {
-            shapes: None,
+            shapes: Rc::default(),
             size_numeric_domain: Some((0.0, 100.0)),
             opacity_numeric_domain: Some((0.0, 1.0)),
             ..VegaUnitScaleOverrides::default()
@@ -5148,7 +5148,7 @@ mod tests {
             }
         });
         let overrides = VegaUnitScaleOverrides {
-            shapes: None,
+            shapes: Rc::default(),
             share_axes: [false; 2],
             whole_rows: None,
             stack_total: None,

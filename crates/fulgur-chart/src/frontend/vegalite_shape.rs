@@ -17,6 +17,7 @@
 
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
@@ -39,6 +40,18 @@ const DEFAULT_SYMBOLS: [DatasetPointStyle; 8] = [
     DatasetPointStyle::VegaTriangleLeft,
 ];
 
+/// How errors name a symbol that the data gives.
+const NAMED_BY_DATA: &str = "the value of encoding.shape.field";
+
+/// What the points of all views have for symbols.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(in crate::frontend) struct Shapes {
+    /// `None` when no point has a `shape` field with a scale.
+    pub(super) scale: Option<Rc<ShapeScale>>,
+    /// The symbols that the data names (`scale: null`).
+    named: HashMap<String, DatasetPointStyle>,
+}
+
 /// The symbols of the values of a `shape` field.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::frontend) struct ShapeScale {
@@ -49,12 +62,86 @@ pub(in crate::frontend) struct ShapeScale {
     is_listed: bool,
 }
 
+impl Shapes {
+    /// The symbols of `views`, units with their data.
+    pub(in crate::frontend) fn shared<'a>(
+        views: impl IntoIterator<Item = &'a Map<String, Value>> + Clone,
+    ) -> Result<Self, String> {
+        check_fields(views.clone())?;
+        Ok(Self {
+            named: named_by_data(views.clone())?,
+            scale: ShapeScale::shared(views)?.map(Rc::new),
+        })
+    }
+}
+
+/// The records of a unit.
+fn records(view: &Map<String, Value>) -> impl Iterator<Item = &Value> {
+    let values = view.get("data").and_then(|data| data.get("values"));
+    values.and_then(Value::as_array).into_iter().flatten()
+}
+
+/// Report a `shape` field that no record of any view has, which is a typo.
+fn check_fields<'a>(views: impl IntoIterator<Item = &'a Map<String, Value>>) -> Result<(), String> {
+    let mut fields: Vec<(&str, bool)> = Vec::new();
+    for view in views {
+        let Some((field, _)) = shape_field(view) else {
+            continue;
+        };
+        let mut records = records(view).peekable();
+        if fields.contains(&(field, true)) || records.peek().is_none() {
+            continue;
+        }
+        let is_known = records.any(|record| record.get(field).is_some());
+        match fields.iter_mut().find(|(name, _)| *name == field) {
+            Some(known) => known.1 |= is_known,
+            None => fields.push((field, is_known)),
+        }
+    }
+    match fields.iter().find(|(_, is_known)| !is_known) {
+        Some((field, _)) => Err(format!("フィールド {field} が見つかりません(typo?)")),
+        None => Ok(()),
+    }
+}
+
+/// Read each symbol that the data of a view without a scale names once. Every point is
+/// counted here already, so that no view is laid out for symbols that are too much to draw.
+fn named_by_data<'a>(
+    views: impl IntoIterator<Item = &'a Map<String, Value>>,
+) -> Result<HashMap<String, DatasetPointStyle>, String> {
+    let mut named: HashMap<String, DatasetPointStyle> = HashMap::new();
+    let mut commands = 0_usize;
+    for view in views {
+        let Some((field, channel)) = shape_field(view) else {
+            continue;
+        };
+        if channel.get("scale") != Some(&Value::Null) {
+            continue;
+        }
+        for value in records(view).filter_map(|record| record.get(field)) {
+            let Value::String(name) = value else {
+                // `ShapeDefinition::of` reports it.
+                continue;
+            };
+            if !named.contains_key(name) {
+                named.insert(name.clone(), symbol(value, NAMED_BY_DATA)?);
+            }
+            commands = commands.saturating_add(crate::guard::path_commands(&named[name]));
+            crate::guard::check_symbol_path_commands(commands)?;
+        }
+    }
+    Ok(named)
+}
+
 impl ShapeScale {
     /// The scale that `views` share: units with their data. `None` when no point has a
     /// `shape` field with a scale.
-    pub(in crate::frontend) fn shared<'a>(
+    fn shared<'a>(
         views: impl IntoIterator<Item = &'a Map<String, Value>>,
     ) -> Result<Option<Self>, String> {
+        // Missing values are categories too.
+        let undefined = Value::from(super::missing::UNDEFINED_LABEL);
+        let null = Value::from(super::missing::NULL_LABEL);
         let mut values: Vec<&Value> = Vec::new();
         let mut seen: HashSet<(u8, String)> = HashSet::new();
         // The options of the views, which have to agree.
@@ -77,10 +164,11 @@ impl ShapeScale {
                 }
                 *known = known.or(own);
             }
-            let records = view.get("data").and_then(|data| data.get("values"));
-            for record in records.and_then(Value::as_array).into_iter().flatten() {
-                let Some(value) = record.get(field) else {
-                    continue;
+            for record in records(view) {
+                let value = match record.get(field) {
+                    None => &undefined,
+                    Some(Value::Null) => &null,
+                    Some(value) => value,
                 };
                 let kind = match value {
                     Value::String(_) => 0,
@@ -172,16 +260,18 @@ fn listed_domain(listed: &[Value]) -> Result<(Vec<String>, HashMap<String, usize
     Ok((domain, ranks))
 }
 
-/// The field of a `shape` channel with a scale, and the channel.
-fn scaled_field(top: &Map<String, Value>) -> Option<(&str, &Map<String, Value>)> {
+/// The field of a `shape` channel, and the channel.
+fn shape_field(top: &Map<String, Value>) -> Option<(&str, &Map<String, Value>)> {
     if super::read_mark_name(top) != Some("point") {
         return None;
     }
     let channel = top.get("encoding")?.get("shape")?.as_object()?;
-    if channel.get("scale") == Some(&Value::Null) {
-        return None;
-    }
     Some((channel.get("field")?.as_str()?, channel))
+}
+
+/// [`shape_field`] of a channel with a scale.
+fn scaled_field(top: &Map<String, Value>) -> Option<(&str, &Map<String, Value>)> {
+    shape_field(top).filter(|(_, channel)| channel.get("scale") != Some(&Value::Null))
 }
 
 /// A symbol by its Vega name, or as an SVG path.
@@ -419,7 +509,7 @@ impl ShapeDefinition {
     pub(super) fn of(
         &self,
         record: &Map<String, Value>,
-        scale: Option<&ShapeScale>,
+        shapes: &Shapes,
     ) -> Result<Option<DatasetPointStyle>, String> {
         let met = self
             .met
@@ -435,10 +525,17 @@ impl ShapeDefinition {
         if *is_unscaled {
             return match record.get(name) {
                 None | Some(Value::Null) => Ok(Some(DatasetPointStyle::Circle)),
-                Some(value) => symbol(value, "the value of encoding.shape.field").map(Some),
+                Some(value) => {
+                    let known = value.as_str().and_then(|name| shapes.named.get(name));
+                    let known = known.cloned().map(Ok);
+                    known
+                        .unwrap_or_else(|| symbol(value, NAMED_BY_DATA))
+                        .map(Some)
+                }
             };
         }
         let label = super::field_category(record, Some(name));
+        let scale = shapes.scale.as_ref();
         Ok(Some(scale.map_or(DatasetPointStyle::Circle, |scale| {
             scale.symbol(&label)
         })))

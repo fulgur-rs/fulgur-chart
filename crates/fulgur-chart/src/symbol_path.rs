@@ -273,7 +273,10 @@ impl Pen {
                 }
                 'z' => {
                     self.at = self.start;
-                    self.commands.push(Command::Close);
+                    // Closing a closed path again draws nothing.
+                    if self.commands.last() != Some(&Command::Close) {
+                        self.commands.push(Command::Close);
+                    }
                 }
                 _ => return Err(format!("has an unknown command {letter:?}")),
             }
@@ -452,6 +455,7 @@ mod tests {
             data("M0 0C0 1 1 1 1 0s1-1 1 0"),
             "M 0 0 C 0 1 1 1 1 0 C 1 -1 2 -1 2 0"
         );
+        assert_eq!(data("M1 1h1zzz"), "M 1 1 L 2 1 Z");
         assert_eq!(data("M0 0t3 0"), "M 0 0 C 0 0 1 0 3 0");
         assert_eq!(data("M0 0q1.5 3 3 0"), "M 0 0 C 1 2 2 2 3 0");
     }

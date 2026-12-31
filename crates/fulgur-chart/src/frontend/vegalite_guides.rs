@@ -12,7 +12,7 @@ use super::color_range::ColorRange;
 use super::composed_legends::{Channel, ComposedLegend, Entries, draw, ranked};
 use super::field_titles::FieldTitles;
 use super::legend::{ExplicitLegend, LegendProperties, parse_legend};
-use super::shape::ShapeScale;
+use super::shape::{ShapeScale, Shapes};
 use super::timeunit::ColorTimeKeys;
 use crate::color::parse_color;
 use crate::d3format::NumberFormat;
@@ -396,7 +396,7 @@ pub(in crate::frontend) struct LegendContext {
     /// The `shape` field, which has a legend of its own unless the color shares it.
     shape_channel: Option<FieldChannel>,
     /// The symbols of its values.
-    shapes: Option<Rc<ShapeScale>>,
+    shapes: Rc<Shapes>,
     /// The field of the color, and the `legend` it sets.
     color_source: Option<String>,
     /// Whether the color scale lists its values.
@@ -724,7 +724,7 @@ impl LegendContext {
                     let path = "encoding.shape.legend";
                     FieldChannel::capture(Channel::Shape, path, shape, titles, keys)
                 }),
-            shapes: None,
+            shapes: Rc::default(),
             color_source: encoding
                 .get("color")
                 .filter(|_| color_field)
@@ -749,7 +749,7 @@ impl LegendContext {
     /// have in the legends.
     pub(in crate::frontend) fn set_shapes(
         &mut self,
-        shapes: Option<Rc<ShapeScale>>,
+        shapes: Rc<Shapes>,
         plain: Option<DatasetPointStyle>,
     ) {
         self.shapes = shapes;
@@ -758,8 +758,8 @@ impl LegendContext {
         }
     }
 
-    pub(in crate::frontend) fn shapes(&self) -> Option<&Rc<ShapeScale>> {
-        self.shapes.as_ref()
+    pub(in crate::frontend) fn shapes(&self) -> &Rc<Shapes> {
+        &self.shapes
     }
 
     pub(super) fn title(&self) -> Option<&str> {
@@ -1168,6 +1168,7 @@ pub(in crate::frontend) fn take_composed_legends(
             field: channel.field().map(str::to_owned),
             is_listed: context
                 .shapes
+                .scale
                 .as_ref()
                 .is_some_and(|shapes| shapes.is_listed()),
             disabled: channel
@@ -1181,7 +1182,7 @@ pub(in crate::frontend) fn take_composed_legends(
             style: options.style,
             symbols: options.symbols,
             options: options.entries,
-            entries: match &context.shapes {
+            entries: match &context.shapes.scale {
                 Some(scale) => Entries::Shape {
                     style,
                     scale: Rc::clone(scale),

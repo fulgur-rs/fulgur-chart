@@ -379,3 +379,73 @@ fn long_paths_on_many_points_are_refused() {
     });
     assert!(refused.unwrap_err().contains("symbol"));
 }
+
+#[test]
+fn many_views_of_long_paths_are_refused_before_they_are_laid_out() {
+    let path = format!("M0 0{}", "h1".repeat(8_000));
+    let rows: Vec<String> = (0..60)
+        .map(|x| format!(r#"{{"x":{x},"y":{x},"p":"{path}"}}"#))
+        .collect();
+    let unit = view(r#""point""#, r#","shape":{"field":"p","scale":null}"#);
+    let json = format!(
+        r#"{{"data":{{"values":[{}]}},"layer":[{}]}}"#,
+        rows.join(","),
+        vec![format!("{{{unit}}}"); 100].join(",")
+    );
+    let error = vegalite::parse(&json, false).unwrap_err();
+    // The first records of the first view are enough.
+    assert!(error.contains("have 256032 lines and curves"), "{error}");
+}
+
+#[test]
+fn shapes_group_aggregates() {
+    let of = |y: &str, extra: &str| {
+        let json = format!(
+            r#"{{{DATA},"mark":"point","encoding":{{"x":{{"field":"t","type":"nominal"}},"y":{y}{extra}}}}}"#
+        );
+        let spec = parse(&json);
+        let mut drawn: Vec<_> = spec
+            .series
+            .iter()
+            .flat_map(|series| {
+                (0..series.points.len()).map(|i| {
+                    let style = series.marker_style_at(i).unwrap_or(CIRCLE);
+                    (series.points[i].y, style)
+                })
+            })
+            .collect();
+        drawn.sort_by(|a, b| a.0.total_cmp(&b.0));
+        drawn
+    };
+    let mean = r#"{"aggregate":"mean","field":"y"}"#;
+    // a and c stand in one category, and stay apart.
+    let expected = [(1.0, TRIANGLE), (2.0, CIRCLE), (3.0, SQUARE)];
+    assert_eq!(of(mean, SHAPE), expected);
+    assert_eq!(of(mean, &format!("{SHAPE}{COLOR}")), expected);
+    let other = format!(r#"{SHAPE},"color":{{"field":"t"}}"#);
+    assert_eq!(of(mean, &other), expected);
+    let count = of(r#"{"aggregate":"count"}"#, SHAPE);
+    assert_eq!(count.len(), 3);
+    assert!(count.iter().all(|(y, _)| *y == 1.0));
+    let unscaled = r#","shape":{"field":"p","scale":null}"#;
+    assert_eq!(of(mean, unscaled).len(), 3);
+
+    // A missing value is a category of its own, the first one.
+    let json = format!(
+        r#"{{{DATA},"mark":"point","encoding":{{"x":{{"field":"t","type":"nominal"}},"y":{mean}{SHAPE}}}}}"#
+    );
+    let spec = parse(&json.replace(r#""s":"c","#, ""));
+    let labels: Vec<_> = entries(&legends(&spec)[0]).iter().map(|e| e.0).collect();
+    assert_eq!(labels, ["undefined", "a", "b"]);
+}
+
+#[test]
+fn a_field_that_no_record_has_is_an_error() {
+    for scale in ["", r#","scale":null"#] {
+        let shape = format!(r#","shape":{{"field":"nope"{scale}}}"#);
+        for json in [single(&shape), layers(&["", &shape])] {
+            let error = vegalite::parse(&json, false).unwrap_err();
+            assert!(error.contains("nope"), "{error}");
+        }
+    }
+}

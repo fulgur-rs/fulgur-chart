@@ -21,7 +21,7 @@ use std::rc::Rc;
 use serde_json::{Map, Value};
 
 use super::condition::MARK_DEFAULT;
-use super::shape::{ShapeDefinition, ShapeScale};
+use super::shape::{ShapeDefinition, Shapes};
 use crate::color::parse_color;
 use crate::ir::{
     ChartKind, ChartSpec, Color, DatasetLineStyle, DatasetPointStyle, VegaNumberScale,
@@ -813,7 +813,7 @@ pub(in crate::frontend) fn strip_channels(value: &mut Value) -> Result<(), Strin
 /// What the scales of the channels depend on besides the records.
 pub(super) struct ScaleContext {
     /// The symbols of the values of `encoding.shape`.
-    pub(super) shapes: Option<Rc<ShapeScale>>,
+    pub(super) shapes: Rc<Shapes>,
     /// The domains of scales shared with other views.
     pub(super) size_domain: Option<(f64, f64)>,
     pub(super) opacity_domain: Option<(f64, f64)>,
@@ -963,7 +963,7 @@ pub(super) fn take_channels(
     }
     if definitions.shape.varies() {
         for (style, record) in styles.rows.iter_mut().zip(&records) {
-            style.shape = definitions.shape.of(record, context.shapes.as_deref())?;
+            style.shape = definitions.shape.of(record, &context.shapes)?;
         }
     }
     styles.keys = keys(top, &records)?;

@@ -101,7 +101,7 @@ pub const MAX_BORDER_DASH_ELEMENTS: usize = 64;
 /// This limits allocation amplification when many marks share one dash pattern.
 pub const MAX_STROKE_DASH_EXPANSION_ELEMENTS: usize = 1_000_000;
 /// The most lines and curves that symbols drawn from paths may have together.
-pub const MAX_SYMBOL_PATH_COMMANDS: usize = 1_000_000;
+pub const MAX_SYMBOL_PATH_COMMANDS: usize = 250_000;
 /// Backward-compatible name for the rule mark expansion limit.
 pub const MAX_RULE_DASH_EXPANSION_ELEMENTS: usize = MAX_STROKE_DASH_EXPANSION_ELEMENTS;
 
@@ -1011,7 +1011,7 @@ pub(crate) fn validate_clipped_dashes(items: &[Prim], view: (f64, f64)) -> Resul
     Ok(())
 }
 
-fn path_commands(style: &crate::ir::DatasetPointStyle) -> usize {
+pub(crate) fn path_commands(style: &crate::ir::DatasetPointStyle) -> usize {
     match style {
         crate::ir::DatasetPointStyle::VegaPath(path) => path.len(),
         _ => 0,
@@ -1033,7 +1033,7 @@ fn symbol_path_commands(spec: &ChartSpec) -> usize {
     })
 }
 
-fn check_symbol_path_commands(count: usize) -> Result<(), String> {
+pub(crate) fn check_symbol_path_commands(count: usize) -> Result<(), String> {
     if count > MAX_SYMBOL_PATH_COMMANDS {
         return Err(format!(
             "the symbols of the points have {count} lines and curves, more than {MAX_SYMBOL_PATH_COMMANDS}"
