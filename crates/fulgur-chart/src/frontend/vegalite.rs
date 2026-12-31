@@ -341,6 +341,7 @@ fn parse_prepared_value(
     mark::drop_overridden_color(&mut value);
     mark::write_line_size(&mut value)?;
     fields::drop_empty_positions(&mut value);
+    scale::hide_axes_of_pixels(&mut value);
     bar_look::write_range_orientation(&mut value, color_time_keys.scales.leaves_room());
     aggregate::write_position_types(&mut value);
     color_range::ColorRange::take_scale(&mut value)?;

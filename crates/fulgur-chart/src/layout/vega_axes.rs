@@ -320,9 +320,23 @@ pub(crate) struct AxisReach {
     pub(crate) top: f64,
     pub(crate) right: f64,
     pub(crate) bottom: f64,
+    /// How far axes with a `range` of their own count as wider and higher than the view.
+    pub(crate) beyond: (f64, f64),
 }
 
 impl AxisReach {
+    /// Vega measures the length of a range, but not where it starts.
+    fn add_range(&mut self, axis: &ViewAxis<'_>, plot: PlotRect) {
+        if axis.axis().range().is_some() {
+            let (start, end) = axis.range(plot);
+            if axis.horizontal {
+                self.beyond.0 = self.beyond.0.max(end - start - (plot.right - plot.left));
+            } else {
+                self.beyond.1 = self.beyond.1.max(end - start - (plot.bottom - plot.top));
+            }
+        }
+    }
+
     fn add(&mut self, axis: &ViewAxis<'_>, reach: f64) {
         let side = match (axis.horizontal, axis.opposite) {
             (true, false) => &mut self.bottom,
@@ -342,6 +356,9 @@ pub(crate) fn unit_reach(spec: &ChartSpec, m: &TextMeasurer) -> AxisReach {
     };
     for axis in &axes {
         reach.add(axis, axis.reach(plot, m));
+        if axis.is_drawn() {
+            reach.add_range(axis, plot);
+        }
     }
     reach
 }
@@ -613,6 +630,7 @@ fn draw(axes: &[ViewAxis<'_>], plot: PlotRect, m: &TextMeasurer) -> DrawnAxes {
         }
         let body = axis_body(axis, plot, m);
         drawn.reach.add(axis, body.reach);
+        drawn.reach.add_range(axis, plot);
         parts.push((axis.look().above_marks, body.items));
     }
     for (above, items) in parts {
@@ -864,10 +882,17 @@ impl ViewAxis<'_> {
 
     /// The two ends of the axis on the canvas: left and right, or top and bottom.
     fn range(&self, plot: PlotRect) -> (f64, f64) {
-        if self.horizontal {
+        let (start, end) = if self.horizontal {
             (plot.left, plot.right)
         } else {
             (plot.top, plot.bottom)
+        };
+        match self.axis().range() {
+            Some(range) => {
+                let (first, last) = range.ends(end - start);
+                (start + first.min(last), start + first.max(last))
+            }
+            None => (start, end),
         }
     }
 
@@ -1123,6 +1148,23 @@ pub(crate) fn grid_lines(axis: &ViewAxis<'_>, plot: PlotRect) -> Vec<Prim> {
     } else {
         look.grid_offset
     };
+    // Vega measures the range of the other scale from the side of the axis.
+    let (across, near, extent) = if axis.horizontal {
+        (&axis.spec.y_axis, plot.top, plot.bottom - plot.top)
+    } else {
+        (&axis.spec.x_axis, plot.left, plot.right - plot.left)
+    };
+    let (from, to) = match across.range() {
+        Some(range) if !range.pixels => {
+            let (first, last) = range.ends(extent);
+            if axis.horizontal == axis.opposite {
+                (near + first, near + last)
+            } else {
+                (near + extent - first, near + extent - last)
+            }
+        }
+        _ => (near, near + extent),
+    };
     let lines = axis
         .ticks(plot)
         .marks
@@ -1131,14 +1173,40 @@ pub(crate) fn grid_lines(axis: &ViewAxis<'_>, plot: PlotRect) -> Vec<Prim> {
             let at = mark.at;
             let own = mark.line(&plain, true);
             let (start, end) = if axis.horizontal {
-                ((at, plot.top + away), (at, plot.bottom + away))
+                ((at, from + away), (at, to + away))
             } else {
-                ((plot.left + away, at), (plot.right + away, at))
+                ((from + away, at), (to + away, at))
             };
             line(start, end, own.color, own.width, &own.dash)
         })
         .collect();
-    shifted(lines).into_iter().collect()
+    let shifted = shifted(lines);
+    if from == near && to == near + extent {
+        return shifted.into_iter().collect();
+    }
+    // These lines may leave the view: say that they are a grid, see `vega_frame::is_grid`.
+    shifted
+        .map(|lines| match lines {
+            Prim::Group {
+                translate_x,
+                translate_y,
+                clip,
+                children,
+            } => Prim::Group {
+                translate_x,
+                translate_y,
+                clip,
+                children: vec![Prim::Group {
+                    translate_x: 0.0,
+                    translate_y: 0.0,
+                    clip: None,
+                    children,
+                }],
+            },
+            lines => lines,
+        })
+        .into_iter()
+        .collect()
 }
 
 /// An axis without its grid lines.

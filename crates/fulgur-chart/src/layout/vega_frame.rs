@@ -270,6 +270,14 @@ fn frame_view(
             bounds.add_prims(std::slice::from_ref(item), strokes, shift, m);
         }
     }
+    if [&inner.x_axis, &inner.y_axis]
+        .iter()
+        .any(|axis| axis.range().is_some())
+    {
+        let beyond = super::vega_axes::unit_reach(inner, m).beyond;
+        bounds.right = bounds.right.max(view.right + beyond.0);
+        bounds.bottom = bounds.bottom.max(view.bottom + beyond.1);
+    }
     // Legends only reach away from the view here, not along it.
     let mut fitted = bounds;
     let inner = inner.clone();
@@ -930,7 +938,13 @@ pub(super) fn is_grid(prim: &Prim, view: PlotRect, (dx, dy): (f64, f64)) -> bool
     let is_line = |prim: &Prim| matches!(prim, Prim::Line { x1, y1, x2, y2, .. } if inside(*x1, *y1) && inside(*x2, *y2));
     matches!(prim, Prim::Group { translate_x, translate_y, children, .. }
         if (*translate_x, *translate_y) == (AXIS_SHIFT, AXIS_SHIFT)
-            && children.iter().all(is_line))
+            && (children.iter().all(is_line) || is_ranged_grid(children)))
+}
+
+/// Whether these are grid lines as long as the `range` of the other axis.
+fn is_ranged_grid(children: &[Prim]) -> bool {
+    matches!(children, [Prim::Group { translate_x: 0.0, translate_y: 0.0, children, .. }]
+        if children.iter().all(|child| matches!(child, Prim::Line { .. })))
 }
 
 /// How far a group moves the box of its content: Vega bounds its axes without their shift

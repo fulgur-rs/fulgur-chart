@@ -614,6 +614,9 @@ fn extent(value: &Value, channel: &str, offset_channel: &str) -> Extent {
     else {
         return Extent::Missing;
     };
+    if definition.get("scale").is_some_and(Value::is_null) {
+        return Extent::Missing;
+    }
     // A ranged mark's x2 / y2 values join the primary channel's discrete domain.
     let secondary = value
         .get("encoding")

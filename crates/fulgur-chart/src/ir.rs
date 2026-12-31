@@ -1725,6 +1725,17 @@ impl VegaTickChange {
 }
 
 impl AxisSpec {
+    /// Whether the values are pixels of a Vega-Lite view (`scale: null`).
+    pub(crate) fn holds_pixels(&self) -> bool {
+        self.range().is_some_and(|range| range.pixels)
+    }
+
+    /// Where a Vega-Lite scale lies in its view, if it does not fill it.
+    pub(crate) fn range(&self) -> Option<VegaRange> {
+        let continuous = self.ticks.vega.and_then(|vega| vega.range);
+        continuous.or(self.band_padding.range)
+    }
+
     /// This axis, and how it looks on the other side of a Vega-Lite view.
     pub(crate) fn sides(&self) -> impl Iterator<Item = &Self> {
         let look = self.ticks.vega_look.as_deref();
@@ -2025,6 +2036,12 @@ pub struct VegaScaleSpec {
     /// `constant` of a symlog scale.
     pub constant: Option<f64>,
     pub clamp: Option<bool>,
+    /// `range`, in pixels from the left or the top of the view.
+    pub range: Option<(f64, f64)>,
+    pub range_min: Option<f64>,
+    pub range_max: Option<f64>,
+    /// `scale: null`: the values are pixels already.
+    pub pixels: bool,
     /// What the scale uses for the properties above that no view sets.
     pub implicit: VegaImplicitScale,
 }
@@ -2038,6 +2055,15 @@ pub struct VegaImplicitScale {
 }
 
 impl VegaScaleSpec {
+    /// The places of both ends of the domain on a `vertical` axis or on a horizontal one.
+    pub fn placed(&self, vertical: bool) -> Option<VegaRange> {
+        let range = placed(self.range, self.range_min, self.range_max, vertical)?;
+        Some(VegaRange {
+            pixels: self.pixels,
+            ..range
+        })
+    }
+
     pub fn padding(&self) -> Option<f64> {
         self.padding.or(self.implicit.padding)
     }
@@ -2215,6 +2241,61 @@ pub struct VegaTicks {
     pub curve: VegaScaleCurve,
     /// Marks outside the domain sit on its ends.
     pub clamp: bool,
+    /// Where the domain lies in the view, if it does not fill it.
+    pub range: Option<VegaRange>,
+}
+
+impl VegaTicks {
+    /// The number of pixels that the domain covers, once the plot area is resolved.
+    pub(crate) fn span(&self) -> Option<f64> {
+        let extent = self.extent?;
+        Some(self.range.map_or(extent, |range| {
+            let (first, last) = range.ends(extent);
+            (last - first).abs()
+        }))
+    }
+}
+
+/// Vega-Lite `range` of a continuous position scale: the pixels, from the left or the top
+/// of the view, that the smallest and the largest value have. An end that is not given is
+/// that of the view.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VegaRange {
+    pub first: Option<f64>,
+    pub last: Option<f64>,
+    /// Values grow from the bottom to the top.
+    pub vertical: bool,
+    /// There is no scale: the values are pixels.
+    pub pixels: bool,
+}
+
+/// The range that these properties of a scale set together.
+fn placed(
+    range: Option<(f64, f64)>,
+    min: Option<f64>,
+    max: Option<f64>,
+    vertical: bool,
+) -> Option<VegaRange> {
+    // Vega-Lite reads `rangeMin` and `rangeMax` only without a `range`.
+    let (first, last) = range.map_or((min, max), |(first, last)| (Some(first), Some(last)));
+    (first.is_some() || last.is_some()).then_some(VegaRange {
+        first,
+        last,
+        vertical,
+        pixels: false,
+    })
+}
+
+impl VegaRange {
+    /// Both ends in a view of this side.
+    pub(crate) fn ends(self, extent: f64) -> (f64, f64) {
+        let (first, last) = if self.vertical {
+            (extent, 0.0)
+        } else {
+            (0.0, extent)
+        };
+        (self.first.unwrap_or(first), self.last.unwrap_or(last))
+    }
 }
 
 /// Chart.js `ticks.align`: how tick labels line up with their ticks along the axis.
@@ -2398,6 +2479,8 @@ pub struct BandPadding {
     /// The length of the axis whose pixels `round` is about, where the canvas is stretched to
     /// it afterwards.
     pub length: Option<f64>,
+    /// Where the bands lie, if they do not fill the axis.
+    pub range: Option<VegaRange>,
 }
 
 impl Default for BandPadding {
@@ -2425,6 +2508,7 @@ impl BandPadding {
             round: false,
             reverse: false,
             length: None,
+            range: None,
         }
     }
 
@@ -2476,6 +2560,17 @@ impl BandPadding {
     /// The `(center, step)` of category `index` of `count` on an axis from `start` to `end`.
     /// With rounded bands the step is the one that `1 - inner` gives the size of a band for.
     pub(crate) fn position(self, index: usize, count: usize, start: f64, end: f64) -> (f64, f64) {
+        if let Some(range) = self.range {
+            let (first, last) = range.ends(end - start);
+            let plain = Self {
+                range: None,
+                length: None,
+                reverse: self.reverse != (last < first),
+                ..self
+            };
+            let (first, last) = (first.min(last), first.max(last));
+            return plain.position(index, count, start + first, start + last);
+        }
         let (step, first, band) = self.bands(count, end - start);
         let index = if self.reverse {
             count.max(1) as f64 - 1.0 - index as f64
@@ -2549,6 +2644,10 @@ pub struct VegaBandOptions {
     pub align: Option<f64>,
     pub round: Option<bool>,
     pub reverse: Option<bool>,
+    /// `range`, in pixels from the left or the top of the view.
+    pub range: Option<(f64, f64)>,
+    pub range_min: Option<f64>,
+    pub range_max: Option<f64>,
 }
 
 impl VegaBandOptions {
@@ -2599,6 +2698,7 @@ impl VegaBandOptions {
             round: self.round.or(self.config.round).unwrap_or(false),
             reverse: self.reverse.or(self.config.reverse).unwrap_or(false),
             length: None,
+            range: placed(self.range, self.range_min, self.range_max, false),
         }
     }
 }

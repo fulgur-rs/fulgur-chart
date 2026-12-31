@@ -817,6 +817,8 @@ fn view_cell(
         bounds.union(title);
     }
     let reach = layout.axes;
+    bounds.right = bounds.right.max(view.0 + reach.beyond.0);
+    bounds.bottom = bounds.bottom.max(view.1 + reach.beyond.1);
     if parts.x_axis == AxisPart::Grid {
         bounds.top = bounds.top.min(-reach.top);
         bounds.bottom = bounds.bottom.max(view.1 + reach.bottom);
