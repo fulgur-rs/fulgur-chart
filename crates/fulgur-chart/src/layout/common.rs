@@ -865,6 +865,111 @@ impl ChartjsXTime {
     }
 }
 
+/// The ticks of an [`XPositions::Linear`] x axis over the values and the axis bounds.
+fn linear_x_ticks(spec: &ChartSpec, values: &[f64]) -> NiceTicks {
+    let (min, max) = values
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(min, max), &value| {
+            (min.min(value), max.max(value))
+        });
+    let (min, max) = resolve_axis_domain(&spec.x_axis, min, max);
+    configured_axis_ticks(min, max, &spec.x_axis)
+}
+
+/// The value range a linear x axis maps onto the plot: the ticks' range, widened by half a
+/// tick interval on each side under Chart.js `offset` (`LinearScaleBase.configure`, which
+/// counts the ticks before auto-skip).
+fn linear_x_mapped_domain(axis: &AxisSpec, ticks: &NiceTicks) -> (f64, f64) {
+    let (min, max) = (ticks.min, ticks.max);
+    if axis.offset && axis.ticks.vega.is_none() && !ticks.ticks.is_empty() {
+        let half = (max - min) / (ticks.ticks.len().saturating_sub(1).max(1) as f64) / 2.0;
+        (min - half, max + half)
+    } else {
+        (min, max)
+    }
+}
+
+/// A Chart.js linear x axis of a line chart (object data on `type: 'linear'`): its ticks,
+/// the label layout over them and the ticks auto-skip keeps.
+pub(crate) struct ChartjsXLinear {
+    pub(crate) ticks: NiceTicks,
+    pub(crate) labels: ChartjsXLabels,
+    pub(crate) kept: Vec<usize>,
+}
+
+impl ChartjsXLinear {
+    /// The ticks left after auto-skip, as the frame draws them.
+    pub(crate) fn kept_ticks(&self) -> NiceTicks {
+        NiceTicks {
+            ticks: self
+                .kept
+                .iter()
+                .map(|&index| self.ticks.ticks[index])
+                .collect(),
+            ..self.ticks.clone()
+        }
+    }
+}
+
+/// Chart.js `calculateLabelRotation`, `autoSkip` and `_calculatePadding` over the ticks of
+/// a linear x axis, as over a category axis' labels; `None` when the x axis is not a
+/// Chart.js linear one.
+pub(crate) fn chartjs_x_linear(
+    spec: &ChartSpec,
+    m: &TextMeasurer,
+    max_width: f64,
+) -> Option<ChartjsXLinear> {
+    let XPositions::Linear { values } = &spec.x_positions else {
+        return None;
+    };
+    let axis = &spec.x_axis;
+    if axis.ticks.vega.is_some()
+        || axis.ticks.label_layout.is_none()
+        || axis.ticks.label_padding.is_none()
+    {
+        return None;
+    }
+    let ticks = linear_x_ticks(spec, values);
+    let texts: Vec<String> = ticks
+        .ticks
+        .iter()
+        .map(|&tick| format_axis_tick(axis, &ticks, tick))
+        .collect();
+    // Chart.js `buildTicks` reverses a reversed scale's ticks, so they always run left to
+    // right: the layout sees them in that order.
+    let count = texts.len();
+    let reverse = axis.ticks.reverse;
+    let tick_index = |visual: usize| if reverse { count - 1 - visual } else { visual };
+    let visual_texts: Vec<String> = (0..count)
+        .map(|visual| texts[tick_index(visual)].clone())
+        .collect();
+    let (start, end) = linear_x_mapped_domain(axis, &ticks);
+    let span = end - start;
+    let fraction = |visual: usize| {
+        let fraction = if span > 0.0 {
+            (ticks.ticks[tick_index(visual)] - start) / span
+        } else {
+            0.5
+        };
+        if reverse { 1.0 - fraction } else { fraction }
+    };
+    let input = XLabelTicks {
+        labels: &visual_texts,
+        majors: None,
+        fraction: &fraction,
+        offset: axis.offset,
+        auto_skip: axis.ticks.label_layout.unwrap_or_default().auto_skip,
+    };
+    let (labels, kept) = chartjs_x_label_layout(spec, m, max_width, &input);
+    let mut kept: Vec<usize> = kept.into_iter().map(tick_index).collect();
+    kept.sort_unstable();
+    Some(ChartjsXLinear {
+        ticks,
+        labels,
+        kept,
+    })
+}
+
 /// The Chart.js time x axis of a bar, line or mixed chart, laid out over `max_width`;
 /// `None` when the x axis is not a Chart.js time axis.
 pub(crate) fn chartjs_x_time(
@@ -3569,6 +3674,7 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
         plot_bottom,
         chartjs_x,
         chartjs_time,
+        chartjs_linear,
     ) = match spec.size_mode {
         SizeMode::Canvas | SizeMode::VegaView => {
             // Right value axes give way before the plot's minimum width, as left ones do.
@@ -3589,8 +3695,10 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
                 .max(0.0);
             // Chart.js x labels may turn, skip and need room past the plot edges.
             let chartjs_time = chartjs_x_time(spec, m, base_right - base_left);
+            let chartjs_linear = chartjs_x_linear(spec, m, base_right - base_left);
             let chartjs_x = chartjs_x_labels(spec, m, base_right - base_left)
-                .or_else(|| chartjs_time.as_ref().map(|time| time.labels));
+                .or_else(|| chartjs_time.as_ref().map(|time| time.labels))
+                .or_else(|| chartjs_linear.as_ref().map(|linear| linear.labels));
             let x_band = chartjs_x.map_or_else(|| x_label_band(spec), |labels| labels.band);
             // Extra index scales (Chart.js `scales.x2`): their boxes, in declaration order
             // with `x_axis` among them, stack outwards from the plot on their side.
@@ -3762,6 +3870,7 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
                 plot_bottom,
                 chartjs_x,
                 chartjs_time,
+                chartjs_linear,
             )
         }
         SizeMode::PlotArea => {
@@ -3769,8 +3878,10 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
             let required_title_right_band = outer_pad(spec) + plot_area_title_right_overflow;
             // Chart.js x labels may turn and reach past the fixed-width plot's edges.
             let chartjs_time = chartjs_x_time(spec, m, spec.width);
+            let chartjs_linear = chartjs_x_linear(spec, m, spec.width);
             let chartjs_x = chartjs_x_labels(spec, m, spec.width)
-                .or_else(|| chartjs_time.as_ref().map(|time| time.labels));
+                .or_else(|| chartjs_time.as_ref().map(|time| time.labels))
+                .or_else(|| chartjs_linear.as_ref().map(|linear| linear.labels));
             let (temporal_edge_pad_left, temporal_edge_pad_right) = if chartjs_time.is_some() {
                 (0.0, 0.0)
             } else {
@@ -3818,6 +3929,7 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
                 plot_bottom,
                 chartjs_x,
                 chartjs_time,
+                chartjs_linear,
             )
         }
     };
@@ -3902,16 +4014,17 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
     };
     let x_linear = match &spec.x_positions {
         XPositions::Linear { values } => {
-            let (min, max) = values
-                .iter()
-                .fold((f64::INFINITY, f64::NEG_INFINITY), |(min, max), &value| {
-                    (min.min(value), max.max(value))
-                });
-            let (min, max) = resolve_axis_domain(&spec.x_axis, min, max);
-            let ticks = configured_axis_ticks(min, max, &spec.x_axis);
+            // Chart.js auto-skip takes the skipped labels' ticks and grid lines with them.
+            let all_ticks = chartjs_linear.as_ref().map_or_else(
+                || linear_x_ticks(spec, values),
+                |linear| linear.ticks.clone(),
+            );
+            let domain = linear_x_mapped_domain(&spec.x_axis, &all_ticks);
+            let ticks = chartjs_linear
+                .as_ref()
+                .map_or(all_ticks, ChartjsXLinear::kept_ticks);
             let (start, end) = oriented(&spec.x_axis, plot_left, plot_right);
-            let scale =
-                LinearScale::of_axis(&spec.x_axis.ticks, (ticks.min, ticks.max), start, end);
+            let scale = LinearScale::of_axis(&spec.x_axis.ticks, domain, start, end);
             Some((ticks, scale))
         }
         _ => None,
@@ -4598,8 +4711,76 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
                 ));
             }
         }
-        // Only Vega-Lite charts have it, whose axes are drawn by `vega_axes`.
-        XPositions::Linear { .. } => {}
+        // A Chart.js linear x axis; Vega-Lite's are drawn by `vega_axes`.
+        XPositions::Linear { .. } => {
+            if let (Some(labels), Some((ticks, scale))) = (frame.chartjs_x_labels, &frame.x_linear)
+            {
+                let x_grid = &spec.x_axis.grid;
+                let tick_count = ticks.ticks.len();
+                for (tick_index, &tick) in ticks.ticks.iter().enumerate() {
+                    let x = scale.map(tick);
+                    if x_grid.display {
+                        items.push(Prim::Line {
+                            x1: x,
+                            y1: frame.plot_top,
+                            x2: x,
+                            y2: frame.plot_bottom,
+                            stroke: x_grid.color.unwrap_or(spec.theme.grid_color),
+                            stroke_width: x_grid.line_width,
+                            dash: Vec::new(),
+                        });
+                    }
+                    if x_grid.draws_tick_marks() {
+                        items.push(Prim::Line {
+                            x1: x,
+                            y1: x_edge,
+                            x2: x,
+                            y2: x_edge + x_out * x_grid.tick_length,
+                            stroke: x_grid.resolved_tick_color(spec.theme.grid_color),
+                            stroke_width: x_grid.resolved_tick_width(),
+                            dash: Vec::new(),
+                        });
+                    }
+                    if spec.x_axis.ticks.hide_labels {
+                        continue;
+                    }
+                    let text = format_axis_tick(&spec.x_axis, ticks, tick);
+                    if labels.rotation != 0.0 {
+                        items.push(chartjs_rotated_x_label(
+                            spec,
+                            x_edge,
+                            labels.rotation,
+                            x,
+                            x_font,
+                            x_ink,
+                            &text,
+                        ));
+                    } else {
+                        items.push(tick_label_text(
+                            &spec.x_axis,
+                            Prim::Text {
+                                x,
+                                y: x_label_y,
+                                size: x_font,
+                                anchor: x_tick_label_anchor(
+                                    &spec.x_axis,
+                                    // `inner` anchors the leftmost and rightmost labels.
+                                    if spec.x_axis.ticks.reverse {
+                                        tick_count - 1 - tick_index
+                                    } else {
+                                        tick_index
+                                    },
+                                    tick_count,
+                                ),
+                                fill: x_ink,
+                                content: text,
+                                rotate_deg: None,
+                            },
+                        ));
+                    }
+                }
+            }
+        }
         XPositions::Temporal { unix_millis } => {
             // 4b. temporal x 軸。grid/tick は全 tick を描き、ラベルだけ決定的に重なり回避する。
             let x_grid = &spec.x_axis.grid;
