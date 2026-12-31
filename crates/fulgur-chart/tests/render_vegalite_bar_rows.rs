@@ -467,3 +467,16 @@ fn colors_that_are_null_or_not_there_stack_as_in_the_data() {
     ]);
     assert_eq!(heights(&spec), [[60, 120], [120, 200], [20, 60], [0, 20]]);
 }
+
+#[test]
+fn colors_that_are_dates_stack_by_their_time() {
+    let color = json!({"field": "t", "type": "temporal", "legend": null});
+    let mut spec = chart(outlined(), json!({"color": color}));
+    // 2030 as a number stacks above 2020 as a text.
+    spec["data"]["values"] = json!([
+        {"c": "a", "v": 1, "t": 1_893_456_000_000_i64},
+        {"c": "a", "v": 2, "t": "2020-01-01"},
+        {"c": "a", "v": 1, "t": 1_893_456_000_000_i64}
+    ]);
+    assert_eq!(heights(&spec), [[150, 200], [0, 100], [100, 150]]);
+}

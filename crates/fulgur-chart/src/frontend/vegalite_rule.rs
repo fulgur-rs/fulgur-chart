@@ -1535,6 +1535,24 @@ fn stack_ranks(
     if let Some(key) = time_key {
         // Time units stack by their dates. A missing one has none and comes first.
         ascending.sort_by_key(|label| key.date(label));
+    } else if super::channel_type(encoding, "color") == Some("temporal") {
+        // By the times, whatever way the data write them. One may be written in several.
+        let mut times = HashMap::new();
+        for record in records {
+            let value = field.and_then(|field| record.get(field));
+            let label = super::field_category(record, field);
+            if let Some(value) = value
+                && !super::missing::is_missing_label(&label)
+                && let Ok(millis) = crate::temporal::vega_millis("color", value)
+            {
+                times.entry(label).or_insert(millis);
+            }
+        }
+        let sorted: std::collections::BTreeSet<i64> = times.values().copied().collect();
+        let places: HashMap<i64, usize> = sorted.into_iter().zip(1..).collect();
+        let place = |label: &String| times.get(label).map_or(0, |millis| places[millis]);
+        let ranks = categories.iter().map(|label| (label.clone(), place(label)));
+        return ranks.collect();
     } else if sort.is_some_and(|sort| sort != "ascending") || encoding.contains_key("order") {
         let numeric: std::collections::HashSet<String> = records
             .iter()
