@@ -111,15 +111,13 @@ pub(super) fn take_free_path(
         let gaps: Vec<bool> = records.iter().map(is_gap).collect();
         gaps.contains(&true).then_some((field, gaps))
     });
-    for (channel, gaps) in ["x", "y"].into_iter().zip(&gaps) {
-        if let Some((field, gaps)) = gaps
-            && !gaps.contains(&false)
-        {
-            return Err(format!(
-                "encoding.{channel}.field: no record has a value of {}",
-                super::bounded_error_fragment(field)
-            ));
-        }
+    if let Some((field, gaps)) = &gaps[1]
+        && !gaps.contains(&false)
+    {
+        return Err(format!(
+            "encoding.y.field: no record has a value of {}",
+            super::bounded_error_fragment(field)
+        ));
     }
     if gaps[1].is_some() || gaps[0].is_some() && (order == VegaPathOrder::AlongX || is_binned) {
         let channel = if gaps[1].is_some() { "y" } else { "x" };
@@ -173,11 +171,14 @@ fn fill_gaps(
     field: &str,
     gaps: &[bool],
 ) -> Result<Filled, String> {
-    // Any value of the data leaves the domain as it is.
-    let known = gaps.iter().position(|is_gap| !is_gap).unwrap_or_default();
-    let values = (0..records.len())
-        .map(|index| if gaps[index] { known } else { index })
-        .map(|index| records[index].get(field).cloned().unwrap_or_default())
+    // Any value of the data leaves the domain as it is. A view may have none at all.
+    let known = gaps.iter().position(|is_gap| !is_gap);
+    let values = gaps
+        .iter()
+        .enumerate()
+        .map(|(index, is_gap)| if *is_gap { known } else { Some(index) })
+        .map(|index| index.and_then(|index| records[index].get(field).cloned()))
+        .map(|value| value.unwrap_or_else(|| 0.into()))
         .collect();
     let has_sort = encoding
         .get("y")

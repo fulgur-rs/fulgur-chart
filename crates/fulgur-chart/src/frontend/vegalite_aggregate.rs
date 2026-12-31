@@ -446,6 +446,11 @@ fn resolve_field_sorts(
     records: &[&Map<String, Value>],
     aggregated: &[Value],
 ) -> Result<Vec<(String, Value)>, String> {
+    let ranked = matches!(mark, "line" | "trail")
+        .then(|| rank_by_whole_categories(encoding))
+        .transpose()?
+        .flatten();
+    let encoding = ranked.as_ref().unwrap_or(encoding);
     let by_field = |channel: &Value| {
         channel
             .as_object()
@@ -495,6 +500,59 @@ fn resolve_field_sorts(
         resolved.push((name.clone(), order));
     }
     Ok(resolved)
+}
+
+/// Vega ranks a category by the aggregate over all of its records, also where `color` or
+/// `detail` splits them into several lines. Such a sort by an aggregated channel becomes the
+/// sort by its field that says so. `None` if there is none.
+fn rank_by_whole_categories(
+    encoding: &Map<String, Value>,
+) -> Result<Option<Map<String, Value>>, String> {
+    let splits = |channel: &str| match encoding.get(channel) {
+        Some(Value::Array(items)) => items.iter().any(|item| item.get("field").is_some()),
+        Some(definition) => definition.get("field").is_some(),
+        None => false,
+    };
+    if !splits("color") && !splits("detail") {
+        return Ok(None);
+    }
+    let mut ranked = None;
+    for name in ["x", "y"] {
+        let (by, order) = match encoding.get(name).and_then(|channel| channel.get("sort")) {
+            Some(Value::String(sort)) => match sort.strip_prefix('-') {
+                Some(by) => (by, Value::from("descending")),
+                None => (sort.as_str(), Value::from("ascending")),
+            },
+            Some(Value::Object(sort)) => match sort.get("encoding").and_then(Value::as_str) {
+                Some(by) => (by, sort.get("order").cloned().unwrap_or_default()),
+                None => continue,
+            },
+            _ => continue,
+        };
+        let Some(measure) = encoding.get(by) else {
+            continue;
+        };
+        let Some(aggregate) = measure.get("aggregate").filter(|value| !value.is_null()) else {
+            continue;
+        };
+        if !aggregate.as_str().is_some_and(super::sort::is_sort_op) {
+            return Err(format!(
+                "encoding.{name}.sort by this aggregate of {by} is not supported on lines with \
+                 color or detail yet"
+            ));
+        }
+        let mut sort = Map::new();
+        sort.insert("op".into(), aggregate.clone());
+        if let Some(field) = measure.get("field").filter(|field| field.is_string()) {
+            sort.insert("field".into(), field.clone());
+        }
+        sort.insert("order".into(), order);
+        let ranked = ranked.get_or_insert_with(|| encoding.clone());
+        if let Some(channel) = ranked.get_mut(name).and_then(Value::as_object_mut) {
+            channel.insert("sort".into(), sort.into());
+        }
+    }
+    Ok(ranked)
 }
 
 fn parse_measures(

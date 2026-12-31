@@ -266,3 +266,36 @@ fn errors_name_what_is_missing() {
     let error = vegalite::parse(&diagonal, true).err().unwrap_or_default();
     assert!(error.contains("mark.orient"), "{error}");
 }
+
+#[test]
+fn names_rank_by_all_their_records() {
+    // p sums up to 10 and q to 8, though each line of p starts lower.
+    let rows = r#"[{"u":"p","t":"a","q":1},{"u":"p","t":"b","q":9},
+        {"u":"q","t":"a","q":4},{"u":"q","t":"b","q":4}]"#;
+    for (sort, down) in [
+        (r#""x""#, -40),
+        (r#"{"encoding":"x"}"#, -40),
+        (r#""-x""#, 40),
+    ] {
+        for split in ["color", "detail"] {
+            let json = format!(
+                r#"{{"data":{{"values":{rows}}},"width":120,"height":100,"mark":"line","encoding":{{
+                    "x":{{"field":"q","type":"quantitative","aggregate":"sum"}},
+                    "y":{{"field":"u","type":"nominal","sort":{sort}}},
+                    "{split}":{{"field":"t","type":"nominal"}}}}}}"#
+            );
+            assert_eq!(lines(&json)[0], [(0, 0), (down, 50)], "{sort} {split}");
+        }
+    }
+}
+
+#[test]
+fn a_view_may_have_no_place_at_all() {
+    let rows = r#"[{"a":1,"n":1,"t":"p"},{"a":2,"n":3,"t":"p"},{"a":null,"n":2,"t":"q"}]"#;
+    let json = format!(
+        r#"{{"data":{{"values":{rows}}},"width":120,"height":90,"mark":"line","encoding":{{
+            "x":{{"field":"a","type":"quantitative"}},"y":{{"field":"n","type":"ordinal"}},
+            "column":{{"field":"t","type":"nominal"}}}}}}"#
+    );
+    assert_eq!(lines(&json).len(), 1);
+}
