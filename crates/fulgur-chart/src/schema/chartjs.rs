@@ -611,6 +611,25 @@ pub struct ElementsOptions {
     /// Slices of pie, doughnut and polarArea datasets.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub arc: Option<ArcElementOptions>,
+    /// chartjs-plugin-annotation: options every box annotation falls back to, after its own
+    /// and before the type's defaults.
+    #[serde(rename = "boxAnnotation", skip_serializing_if = "Option::is_none")]
+    pub box_annotation: Option<Box<crate::schema::common::AnnotationOptions>>,
+    /// The same for ellipse annotations.
+    #[serde(rename = "ellipseAnnotation", skip_serializing_if = "Option::is_none")]
+    pub ellipse_annotation: Option<Box<crate::schema::common::AnnotationOptions>>,
+    /// The same for label annotations.
+    #[serde(rename = "labelAnnotation", skip_serializing_if = "Option::is_none")]
+    pub label_annotation: Option<Box<crate::schema::common::AnnotationOptions>>,
+    /// The same for line annotations.
+    #[serde(rename = "lineAnnotation", skip_serializing_if = "Option::is_none")]
+    pub line_annotation: Option<Box<crate::schema::common::AnnotationOptions>>,
+    /// The same for point annotations.
+    #[serde(rename = "pointAnnotation", skip_serializing_if = "Option::is_none")]
+    pub point_annotation: Option<Box<crate::schema::common::AnnotationOptions>>,
+    /// The same for polygon annotations.
+    #[serde(rename = "polygonAnnotation", skip_serializing_if = "Option::is_none")]
+    pub polygon_annotation: Option<Box<crate::schema::common::AnnotationOptions>>,
 }
 
 /// `options.elements.point`. A line dataset's own `pointBackgroundColor` or

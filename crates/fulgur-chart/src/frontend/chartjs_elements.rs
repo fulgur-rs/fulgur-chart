@@ -75,6 +75,17 @@ static ZERO: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| Value::fro
 /// Option keys that name a color, for the Colors plugin's check.
 const COLOR_KEYS: &[&str] = &["backgroundColor", "borderColor"];
 
+/// chartjs-plugin-annotation's element scopes, `options.elements.<type>Annotation`, by the
+/// annotation type that reads them.
+pub(super) const ANNOTATION_SCOPES: &[(&str, &str)] = &[
+    ("boxAnnotation", "box"),
+    ("ellipseAnnotation", "ellipse"),
+    ("labelAnnotation", "label"),
+    ("lineAnnotation", "line"),
+    ("pointAnnotation", "point"),
+    ("polygonAnnotation", "polygon"),
+];
+
 /// The element options keys this frontend reads, by element.
 pub(super) const ELEMENT_KEYS: &[(&str, &[&str])] = &[
     ("line", LINE_KEYS),
@@ -212,6 +223,10 @@ pub(super) fn check_element_defaults(options: &Map<String, Value>) -> Result<(),
         Some(_) => return Err("options.elements must be an object".to_string()),
     };
     for (name, element) in elements {
+        // The annotation plugin's scopes are checked with the plugin.
+        if ANNOTATION_SCOPES.iter().any(|(scope, _)| scope == name) {
+            continue;
+        }
         let element = match element {
             Value::Null => continue,
             Value::Object(element) => element,

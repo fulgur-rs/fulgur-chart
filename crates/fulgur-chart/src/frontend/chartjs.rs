@@ -82,6 +82,10 @@ struct RawOptions {
     /// Chart.js `options.layout`, read with Chart.js's loose number rules.
     #[serde(default)]
     layout: Option<serde_json::Value>,
+    /// Chart.js `options.elements`, kept raw: the annotation plugin reads
+    /// `elements.<type>Annotation` between an annotation's own options and its defaults.
+    #[serde(default)]
+    elements: Option<serde_json::Value>,
     // scales.<index 軸>.stacked → placement_stacked(配置)、<値軸>.stacked → value_stacked(値域・累積)。
     // 型付きにすることで、schema 側 `AxisOptions` / `AxisTitleOptions` /
     // `GridLineOptions` / `AxisBorderOptions` の `deny_unknown_fields` が sub-object
@@ -3988,19 +3992,13 @@ impl HorizontalValueScales {
 
 /// Strict: annotations are placed on the scale `x` only, so one that names another x
 /// scale of a horizontal bar chart (`scaleID`, `xScaleID`, `yScaleID`) is refused.
+/// The scale ids count as an annotation's own, from its element scope or from `common`.
 fn refuse_annotations_on_scales(
     annotation: Option<&serde_json::Value>,
+    elements: Option<&serde_json::Value>,
     ids: &[String],
 ) -> Result<(), String> {
-    let Some(items) = annotation.and_then(|options| options.get("annotations")) else {
-        return Ok(());
-    };
-    let items: Vec<&serde_json::Value> = match items {
-        serde_json::Value::Object(map) => map.values().collect(),
-        serde_json::Value::Array(list) => list.iter().collect(),
-        _ => return Ok(()),
-    };
-    for item in items {
+    for item in annotation::resolved_annotations(annotation, elements) {
         for key in ["scaleID", "xScaleID", "yScaleID"] {
             if let Some(id) = item.get(key).and_then(serde_json::Value::as_str)
                 && ids.iter().any(|known| known == id)
@@ -7072,10 +7070,15 @@ fn parse_chart(
             values,
         };
         if strict && let Some(extra) = &horizontal_values {
-            refuse_annotations_on_scales(raw.options.plugins.annotation.as_ref(), &extra.ids[1..])?;
+            refuse_annotations_on_scales(
+                raw.options.plugins.annotation.as_ref(),
+                raw.options.elements.as_ref(),
+                &extra.ids[1..],
+            )?;
         }
         Some(annotation::parse(
             raw.options.plugins.annotation.as_ref(),
+            raw.options.elements.as_ref(),
             &scales,
             &theme,
             strict,
@@ -8323,9 +8326,15 @@ fn check_unknown_keys(
         }
         if element_root && let Some(elements) = options.get("elements").and_then(|v| v.as_object())
         {
+            // The annotation plugin's `<type>Annotation` scopes are checked with the plugin.
             let names: Vec<&str> = chartjs_elements::ELEMENT_KEYS
                 .iter()
                 .map(|(name, _)| *name)
+                .chain(
+                    chartjs_elements::ANNOTATION_SCOPES
+                        .iter()
+                        .map(|(name, _)| *name),
+                )
                 .collect();
             check_object(elements, &names, "options.elements")?;
             for (name, keys) in chartjs_elements::ELEMENT_KEYS {
@@ -8333,6 +8342,7 @@ fn check_unknown_keys(
                     check_object(element, keys, &format!("options.elements.{name}"))?;
                 }
             }
+            annotation::check_element_scopes(options.get("elements"))?;
             chartjs_elements::check_element_types(options)?;
         }
         if let Some(parsing) = chart_parsing {
@@ -8374,7 +8384,11 @@ fn check_unknown_keys(
             };
             check_object(plugins, allowed_plugins, "options.plugins")?;
             if let Some(annotation) = plugins.get("annotation").filter(|a| !a.is_null()) {
-                annotation::check(annotation, "options.plugins.annotation")?;
+                annotation::check(
+                    annotation,
+                    "options.plugins.annotation",
+                    options.get("elements"),
+                )?;
             }
             // A sparkline has no Chart.js palette to switch (its schema has no `colors`).
             if chart_type == Some("sparkline") && plugins.contains_key("colors") {

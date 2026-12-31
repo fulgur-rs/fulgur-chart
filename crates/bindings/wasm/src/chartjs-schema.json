@@ -5230,6 +5230,72 @@
               "type": "null"
             }
           ]
+        },
+        "boxAnnotation": {
+          "description": "chartjs-plugin-annotation: options every box annotation falls back to, after its own\nand before the type's defaults.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ellipseAnnotation": {
+          "description": "The same for ellipse annotations.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "labelAnnotation": {
+          "description": "The same for label annotations.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lineAnnotation": {
+          "description": "The same for line annotations.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pointAnnotation": {
+          "description": "The same for point annotations.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "polygonAnnotation": {
+          "description": "The same for polygon annotations.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false
