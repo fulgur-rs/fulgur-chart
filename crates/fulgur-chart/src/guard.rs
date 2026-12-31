@@ -3993,12 +3993,28 @@ fn validate_annotations(spec: &ChartSpec, limits: &InputLimits) -> Result<(), St
     for (index, annotation) in annotations.iter().enumerate() {
         let label = match &annotation.shape {
             AnnotationShape::Line { label, .. }
-            | AnnotationShape::Box { label }
+            | AnnotationShape::Box { label, .. }
             | AnnotationShape::Ellipse { label, .. } => label.as_deref(),
             AnnotationShape::Label(label) => Some(label.as_ref()),
             AnnotationShape::Point { .. } | AnnotationShape::Polygon { .. } => None,
         };
+        // Arrow heads take their own dash (non-strict input is not checked by the frontend).
+        let head_dash_too_long = match &annotation.shape {
+            AnnotationShape::Line {
+                arrows: Some(arrows),
+                ..
+            } => [&arrows.start, &arrows.end]
+                .into_iter()
+                .flatten()
+                .any(|head| {
+                    head.border_dash
+                        .as_ref()
+                        .is_some_and(|dash| dash.len() > MAX_BORDER_DASH_ELEMENTS)
+                }),
+            _ => false,
+        };
         let dash_too_long = annotation.border_dash.len() > MAX_BORDER_DASH_ELEMENTS
+            || head_dash_too_long
             || label.is_some_and(|label| label.border_dash.len() > MAX_BORDER_DASH_ELEMENTS);
         if dash_too_long {
             return Err(format!(
@@ -4006,23 +4022,41 @@ fn validate_annotations(spec: &ChartSpec, limits: &InputLimits) -> Result<(), St
             ));
         }
         let Some(label) = label else { continue };
-        let mut per_line = 0usize;
-        for (name, value) in [
-            ("family", label.font_family.as_deref()),
-            ("weight", label.font_weight.as_deref()),
-            ("style", label.font_style.as_deref()),
-        ] {
-            let Some(value) = value else { continue };
-            if value.len() > limits.max_label_bytes {
-                return Err(format!(
-                    "annotation {index}: label font.{name} length {} bytes exceeds limit {}",
-                    value.len(),
-                    limits.max_label_bytes
-                ));
-            }
-            per_line = per_line.saturating_add(crate::svg::xml_escape_attr_len(value));
+        if label.fonts.is_empty() || label.colors.is_empty() {
+            return Err(format!(
+                "annotation {index}: label needs at least one font and one color"
+            ));
         }
-        for line in &label.content {
+        if label.fonts.len() > limits.max_categorical_primitives
+            || label.colors.len() > limits.max_categorical_primitives
+        {
+            return Err(format!(
+                "annotation {index}: label font / color arrays exceed max_categorical_primitives limit {}",
+                limits.max_categorical_primitives
+            ));
+        }
+        // A line's text attributes are those of its own font (the last one past the end).
+        let mut per_font = Vec::with_capacity(label.fonts.len());
+        for font in &label.fonts {
+            let mut bytes = 0usize;
+            for (name, value) in [
+                ("family", font.family.as_deref()),
+                ("weight", font.weight.as_deref()),
+                ("style", font.style.as_deref()),
+            ] {
+                let Some(value) = value else { continue };
+                if value.len() > limits.max_label_bytes {
+                    return Err(format!(
+                        "annotation {index}: label font.{name} length {} bytes exceeds limit {}",
+                        value.len(),
+                        limits.max_label_bytes
+                    ));
+                }
+                bytes = bytes.saturating_add(crate::svg::xml_escape_attr_len(value));
+            }
+            per_font.push(bytes);
+        }
+        for (line_index, line) in label.content.iter().enumerate() {
             if line.len() > limits.max_label_bytes {
                 return Err(format!(
                     "annotation {index}: label line length {} bytes exceeds limit {}",
@@ -4030,6 +4064,7 @@ fn validate_annotations(spec: &ChartSpec, limits: &InputLimits) -> Result<(), St
                     limits.max_label_bytes
                 ));
             }
+            let per_line = per_font[line_index.min(per_font.len() - 1)];
             lines_total = lines_total.saturating_add(1);
             expanded = expanded.saturating_add(line.len()).saturating_add(per_line);
         }

@@ -10,9 +10,9 @@ use serde_json::Value;
 
 use crate::color::parse_color;
 use crate::ir::{
-    AnnotationAxis, AnnotationDrawTime, AnnotationLabel, AnnotationPosition, AnnotationShape,
-    ChartJsAnnotation, ChartSpec, Color, DatasetPointStyle, LegendTextAlign, LineCap, LineJoin,
-    Theme, TimeOptions,
+    AnnotationArrowHead, AnnotationArrows, AnnotationAxis, AnnotationDrawTime, AnnotationFont,
+    AnnotationLabel, AnnotationPosition, AnnotationShape, AnnotationSize, ChartJsAnnotation,
+    ChartSpec, Color, DatasetPointStyle, LegendTextAlign, LineCap, LineJoin, Theme, TimeOptions,
 };
 use crate::schema::common::ScaleBound;
 
@@ -445,6 +445,129 @@ pub(super) fn adjust_scale_ranges(spec: &mut ChartSpec, parsed: &Parsed, horizon
     widen(index_axis, parsed.index_limits);
 }
 
+/// A line's `arrowHeads`: `start` and `end` read their options from themselves, then
+/// `arrowHeads` (defaults: hidden, length 12, width 6, no fill), then the line.
+fn arrow_heads(options: &Value) -> Option<Box<AnnotationArrows>> {
+    let heads = options
+        .get("arrowHeads")
+        .filter(|heads| heads.is_object())?;
+    let maximum = crate::guard::DEFAULT_MAX_DIMENSION_PX;
+    let side = |name: &str| -> Option<AnnotationArrowHead> {
+        let own = heads.get(name).filter(|own| own.is_object());
+        let get = |key: &str| {
+            own.and_then(|own| own.get(key))
+                .filter(|value| !value.is_null())
+                .or_else(|| heads.get(key).filter(|value| !value.is_null()))
+        };
+        if get("display").and_then(Value::as_bool) != Some(true) {
+            return None;
+        }
+        // Border and background options go on to the line's.
+        let inherited = |key: &str| get(key).or_else(|| options.get(key).filter(|v| !v.is_null()));
+        let size = |key: &str, default: f64| {
+            get(key)
+                .and_then(Value::as_f64)
+                .filter(|value| value.is_finite())
+                .unwrap_or(default)
+                .clamp(-maximum, maximum)
+        };
+        let colour = |key: &str| inherited(key).and_then(Value::as_str).and_then(parse_color);
+        Some(AnnotationArrowHead {
+            length: size("length", 12.0),
+            width: size("width", 6.0),
+            fill: get("fill") == Some(&Value::Bool(true)),
+            background_color: colour("backgroundColor"),
+            border_color: colour("borderColor"),
+            border_width: inherited("borderWidth")
+                .and_then(Value::as_f64)
+                .filter(|width| width.is_finite())
+                .map(|width| width.clamp(0.0, maximum)),
+            border_dash: inherited("borderDash")
+                .map(|items| dash(&serde_json::json!({ "borderDash": items }))),
+            border_dash_offset: inherited("borderDashOffset")
+                .and_then(Value::as_f64)
+                .filter(|offset| offset.is_finite())
+                .map(|offset| offset.clamp(-maximum, maximum)),
+        })
+    };
+    let arrows = AnnotationArrows {
+        start: side("start"),
+        end: side("end"),
+    };
+    (arrows.start.is_some() || arrows.end.is_some()).then(|| Box::new(arrows))
+}
+
+/// A curved line's `controlPoint` (`toPosition(controlPoint, 0)` over the default
+/// `{y: "-50%"}`): offsets from the line's centre along and across it. `getSize` reads a
+/// number as pixels, a string ending in `%` as a share of the length (`parseFloat`, so
+/// what does not start with a number draws nothing), and anything else, `null` included,
+/// as the whole length.
+fn control_point(value: Option<&Value>) -> (AnnotationSize, AnnotationSize) {
+    let maximum = crate::guard::DEFAULT_MAX_DIMENSION_PX;
+    let size = |value: Option<&Value>, default: AnnotationSize| match value {
+        None => default,
+        Some(Value::Number(number)) => number
+            .as_f64()
+            .filter(|n| n.is_finite())
+            .map_or(AnnotationSize::Whole, |n| {
+                AnnotationSize::Pixels(n.clamp(-maximum, maximum))
+            }),
+        Some(Value::String(text)) if text.ends_with('%') => {
+            AnnotationSize::Percent(parse_float(text).clamp(-1e6, 1e6))
+        }
+        Some(_) => AnnotationSize::Whole,
+    };
+    match value {
+        Some(Value::Object(point)) => (
+            size(point.get("x"), AnnotationSize::Pixels(0.0)),
+            size(point.get("y"), AnnotationSize::Percent(-50.0)),
+        ),
+        None | Some(Value::Null) => (AnnotationSize::Pixels(0.0), AnnotationSize::Percent(-50.0)),
+        Some(other) => {
+            let one = size(Some(other), AnnotationSize::Pixels(0.0));
+            (one, one)
+        }
+    }
+}
+
+/// JavaScript `parseFloat`: the longest number at the start of `text` (after spaces),
+/// `NaN` when there is none.
+fn parse_float(text: &str) -> f64 {
+    let text = text.trim_start();
+    let bytes = text.as_bytes();
+    let mut end = 0;
+    if matches!(bytes.first(), Some(b'+' | b'-')) {
+        end = 1;
+    }
+    let digits_start = end;
+    while bytes.get(end).is_some_and(u8::is_ascii_digit) {
+        end += 1;
+    }
+    if bytes.get(end) == Some(&b'.') {
+        end += 1;
+        while bytes.get(end).is_some_and(u8::is_ascii_digit) {
+            end += 1;
+        }
+    }
+    if end == digits_start || (end == digits_start + 1 && bytes[digits_start] == b'.') {
+        return f64::NAN;
+    }
+    // An exponent counts only with digits after it.
+    if matches!(bytes.get(end), Some(b'e' | b'E')) {
+        let mut exponent = end + 1;
+        if matches!(bytes.get(exponent), Some(b'+' | b'-')) {
+            exponent += 1;
+        }
+        if bytes.get(exponent).is_some_and(u8::is_ascii_digit) {
+            while bytes.get(exponent).is_some_and(u8::is_ascii_digit) {
+                exponent += 1;
+            }
+            end = exponent;
+        }
+    }
+    text[..end].parse().unwrap_or(f64::NAN)
+}
+
 /// A shape's size or angle: finite, clamped to the pixel limit, `default` when unset.
 fn shape_number(options: &Value, key: &str, default: f64) -> f64 {
     let maximum = crate::guard::DEFAULT_MAX_DIMENSION_PX;
@@ -590,25 +713,57 @@ fn label(
 ) -> Option<AnnotationLabel> {
     let lines = content(options.get("content"))?;
     let maximum = crate::guard::DEFAULT_MAX_DIMENSION_PX;
-    let font = options.get("font").filter(|font| font.is_object());
-    let font_field = |key: &str| font.and_then(|font| font.get(key)).filter(|v| !v.is_null());
-    let font_size = font_field("size")
-        .and_then(Value::as_f64)
-        .filter(|size| size.is_finite() && *size > 0.0)
-        .unwrap_or(theme.font_size)
-        .min(maximum);
-    let font_weight = match font_field("weight") {
-        Some(Value::String(weight)) => Some(weight.clone()),
-        Some(Value::Number(weight)) => Some(weight.to_string()),
-        _ => defaults.bold.then(|| "bold".to_owned()),
+    // `toFonts`: an array gives one font per line; each entry still falls back to the
+    // label's font defaults.
+    let one_font = |font: Option<&Value>| {
+        let font = font.filter(|font| font.is_object());
+        let field = |key: &str| font.and_then(|font| font.get(key)).filter(|v| !v.is_null());
+        let size = field("size")
+            .and_then(Value::as_f64)
+            .filter(|size| size.is_finite() && *size > 0.0)
+            .unwrap_or(theme.font_size)
+            .min(maximum);
+        AnnotationFont {
+            size,
+            family: field("family").and_then(Value::as_str).map(str::to_owned),
+            weight: match field("weight") {
+                Some(Value::String(weight)) => Some(weight.clone()),
+                Some(Value::Number(weight)) => Some(weight.to_string()),
+                _ => defaults.bold.then(|| "bold".to_owned()),
+            },
+            style: field("style").and_then(Value::as_str).map(str::to_owned),
+            line_height: resolve_title_line_height(field("lineHeight"), size),
+        }
     };
+    let fonts = match options.get("font") {
+        Some(Value::Array(items)) if !items.is_empty() => {
+            items.iter().map(|item| one_font(Some(item))).collect()
+        }
+        other => vec![one_font(other)],
+    };
+    let one_color = |value: &Value| match value {
+        Value::String(text) => parse_color(text).unwrap_or(defaults.color),
+        _ => defaults.color,
+    };
+    let colors = match options.get("color") {
+        Some(Value::Array(items)) if !items.is_empty() => items.iter().map(one_color).collect(),
+        Some(Value::Null) | None => vec![defaults.color],
+        Some(other) => vec![one_color(other)],
+    };
+    let text_stroke = number(options, "textStrokeWidth")
+        .filter(|width| *width > 0.0)
+        .map(|width| {
+            // An unset `textStrokeColor` leaves the canvas stroke style: Chart.js's black.
+            let color = match color(options, "textStrokeColor") {
+                Some(Some(color)) => color,
+                _ => BLACK,
+            };
+            (color, width.min(maximum))
+        });
     let clamp = |value: f64| value.clamp(-maximum, maximum);
     Some(AnnotationLabel {
         content: lines,
-        color: match color(options, "color") {
-            Some(color) => color.unwrap_or(defaults.color),
-            None => defaults.color,
-        },
+        colors,
         background_color: match color(options, "backgroundColor") {
             Some(color) => color,
             None => defaults.background_color,
@@ -624,15 +779,8 @@ fn label(
             .unwrap_or(defaults.border_radius)
             .clamp(0.0, maximum),
         border_dash: dash(options),
-        font_size,
-        font_family: font_field("family")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
-        font_weight,
-        font_style: font_field("style")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
-        line_height: resolve_title_line_height(font_field("lineHeight"), font_size),
+        fonts,
+        text_stroke,
         padding: padding(options.get("padding"), 6.0).map(clamp),
         position: position(options.get("position")),
         text_align: match options.get("textAlign").and_then(Value::as_str) {
@@ -773,6 +921,9 @@ fn resolve(
                     value,
                     end_value,
                     label,
+                    arrows: arrow_heads(options),
+                    curve: (options.get("curve").and_then(Value::as_bool) == Some(true))
+                        .then(|| control_point(options.get("controlPoint"))),
                 },
                 2.0,
                 None,
@@ -802,16 +953,6 @@ fn resolve(
                     shape_number(options, "xAdjust", 0.0),
                     shape_number(options, "yAdjust", 0.0),
                 ),
-                cap: match options.get("borderCapStyle").and_then(Value::as_str) {
-                    Some("round") => LineCap::Round,
-                    Some("square") => LineCap::Square,
-                    _ => LineCap::Butt,
-                },
-                join: match options.get("borderJoinStyle").and_then(Value::as_str) {
-                    Some("round") => LineJoin::Round,
-                    Some("bevel") => LineJoin::Bevel,
-                    _ => LineJoin::Miter,
-                },
             },
             1.0,
             Some(DEFAULT_COLOR),
@@ -842,22 +983,21 @@ fn resolve(
                 label.background_color = None;
                 label
             });
+            let rotation = shape_number(options, "rotation", 0.0);
+            // The label falls back to its box's or ellipse's options (`_fallback`), so it
+            // turns with it unless it sets its own `rotation`.
+            // A `null` of its own stops the lookup too.
+            let own_rotation = options.pointer("/label/rotation").is_some();
+            let label = label.map(|mut label| {
+                if !own_rotation {
+                    label.rotation = Some(rotation % 360.0);
+                }
+                label
+            });
             let shape = if kind == "ellipse" {
-                let rotation = shape_number(options, "rotation", 0.0);
-                // The label falls back to the ellipse's options (`_fallback`), so it
-                // turns with the ellipse unless it sets its own `rotation`.
-                let own_rotation = options
-                    .pointer("/label/rotation")
-                    .is_some_and(|value| !value.is_null());
-                let label = label.map(|mut label| {
-                    if !own_rotation {
-                        label.rotation = Some(rotation % 360.0);
-                    }
-                    label
-                });
                 AnnotationShape::Ellipse { rotation, label }
             } else {
-                AnnotationShape::Box { label }
+                AnnotationShape::Box { label, rotation }
             };
             (shape, 1.0, Some(DEFAULT_COLOR), DEFAULT_COLOR)
         }
@@ -887,6 +1027,10 @@ fn resolve(
             )
         }
     };
+    let styled_border = matches!(
+        shape,
+        AnnotationShape::Box { .. } | AnnotationShape::Label(_) | AnnotationShape::Polygon { .. }
+    );
     let resolved_color = |key: &str, default: Option<Color>| match color(options, key) {
         Some(color) => color,
         None => default,
@@ -913,6 +1057,26 @@ fn resolve(
         border_radius: number(options, "borderRadius")
             .unwrap_or(0.0)
             .clamp(0.0, maximum),
+        // Only the types whose defaults name them read them (`setBorderStyle` sees the
+        // resolved options): lines, points and ellipses keep butt caps and miter joins.
+        border_cap: match options
+            .get("borderCapStyle")
+            .filter(|_| styled_border)
+            .and_then(Value::as_str)
+        {
+            Some("round") => LineCap::Round,
+            Some("square") => LineCap::Square,
+            _ => LineCap::Butt,
+        },
+        border_join: match options
+            .get("borderJoinStyle")
+            .filter(|_| styled_border)
+            .and_then(Value::as_str)
+        {
+            Some("round") => LineJoin::Round,
+            Some("bevel") => LineJoin::Bevel,
+            _ => LineJoin::Miter,
+        },
         draw_time,
         z,
         clip,
@@ -939,8 +1103,35 @@ const COMMON_KEYS: &[&str] = &[
     "borderDashOffset",
 ];
 
-const LINE_KEYS: &[&str] = &["scaleID", "value", "endValue", "label"];
-const BOX_KEYS: &[&str] = &["backgroundColor", "borderRadius", "label"];
+const LINE_KEYS: &[&str] = &[
+    "scaleID",
+    "value",
+    "endValue",
+    "label",
+    "arrowHeads",
+    "curve",
+    "controlPoint",
+];
+/// The options of `arrowHeads` and of its `start` / `end`.
+const ARROW_KEYS: &[&str] = &[
+    "display",
+    "length",
+    "width",
+    "fill",
+    "backgroundColor",
+    "borderColor",
+    "borderWidth",
+    "borderDash",
+    "borderDashOffset",
+];
+const BOX_KEYS: &[&str] = &[
+    "backgroundColor",
+    "borderRadius",
+    "label",
+    "rotation",
+    "borderCapStyle",
+    "borderJoinStyle",
+];
 const POINT_KEYS: &[&str] = &[
     "backgroundColor",
     "pointStyle",
@@ -967,6 +1158,8 @@ const POLYGON_KEYS: &[&str] = &[
 
 /// Keys of a label annotation besides [`COMMON_KEYS`]; they are its text's options too.
 const LABEL_KEYS: &[&str] = &[
+    "borderCapStyle",
+    "borderJoinStyle",
     "xValue",
     "yValue",
     "backgroundColor",
@@ -980,6 +1173,8 @@ const LABEL_KEYS: &[&str] = &[
     "xAdjust",
     "yAdjust",
     "rotation",
+    "textStrokeColor",
+    "textStrokeWidth",
 ];
 /// Keys of the `label` of a line or box.
 const SUB_LABEL_KEYS: &[&str] = &[
@@ -1000,6 +1195,8 @@ const SUB_LABEL_KEYS: &[&str] = &[
     "xAdjust",
     "yAdjust",
     "rotation",
+    "textStrokeColor",
+    "textStrokeWidth",
 ];
 
 /// Strict mode: rejects what `parse` would not draw as the plugin does.
@@ -1076,7 +1273,7 @@ pub(super) fn check(plugin: &Value, path: &str) -> Result<(), String> {
             }
         };
         // Only labels turn along a line (`"auto"`); a shape's angle is a number.
-        if matches!(kind, Some("point" | "ellipse" | "polygon"))
+        if matches!(kind, Some("box" | "point" | "ellipse" | "polygon"))
             && merged.get("rotation").is_some_and(Value::is_string)
         {
             return Err(format!("{item_path}.rotation: expected a number"));
@@ -1087,6 +1284,31 @@ pub(super) fn check(plugin: &Value, path: &str) -> Result<(), String> {
             check_object(merged_map, &allowed, &item_path)?;
         }
         check_values(&merged, &item_path)?;
+        // The plugin reads `controlPoint.x` of a `null` control point and fails.
+        if merged.get("controlPoint").is_some_and(Value::is_null) {
+            return Err(format!(
+                "{item_path}.controlPoint: expected a number, a percentage or an object"
+            ));
+        }
+        if let Some(heads) = merged.get("arrowHeads").filter(|heads| !heads.is_null()) {
+            let heads_path = format!("{item_path}.arrowHeads");
+            let Some(map) = heads.as_object() else {
+                return Err(format!("{heads_path}: expected an object"));
+            };
+            let keys: Vec<&str> = ARROW_KEYS.iter().copied().chain(["start", "end"]).collect();
+            check_object(map, &keys, &heads_path)?;
+            check_values(heads, &heads_path)?;
+            for side in ["start", "end"] {
+                let Some(head) = heads.get(side).filter(|head| !head.is_null()) else {
+                    continue;
+                };
+                let Some(map) = head.as_object() else {
+                    return Err(format!("{heads_path}.{side}: expected an object"));
+                };
+                check_object(map, ARROW_KEYS, &format!("{heads_path}.{side}"))?;
+                check_values(head, &format!("{heads_path}.{side}"))?;
+            }
+        }
         if let Some(label) = merged.get("label").filter(|label| !label.is_null()) {
             let Some(label_map) = label.as_object() else {
                 return Err(format!("{item_path}.label: expected an object"));
@@ -1122,6 +1344,25 @@ fn check_values(options: &Value, path: &str) -> Result<(), String> {
             "z" | "xAdjust" | "yAdjust" | "borderDashOffset" => finite(value),
             "rotation" => finite(value) || value.as_str() == Some("auto"),
             "radius" => finite(value),
+            "length" | "width" => finite(value),
+            "fill" | "curve" => value.is_boolean(),
+            "controlPoint" => {
+                let one = |value: &Value| {
+                    finite(value)
+                        || value.as_str().is_some_and(|text| {
+                            text.strip_suffix('%')
+                                .is_some_and(|p| p.trim().parse::<f64>().is_ok_and(f64::is_finite))
+                        })
+                };
+                match value {
+                    Value::Object(point) => {
+                        check_object(point, &["x", "y"], &format!("{path}.controlPoint"))?;
+                        // `null` is the whole length (`getSize`).
+                        point.values().all(|side| side.is_null() || one(side))
+                    }
+                    other => one(other),
+                }
+            }
             "sides" => {
                 finite(value) && value.as_f64() <= Some(crate::guard::MAX_ANNOTATION_POLYGON_SIDES)
             }
@@ -1134,9 +1375,18 @@ fn check_values(options: &Value, path: &str) -> Result<(), String> {
             "borderCapStyle" => matches!(value.as_str(), Some("butt" | "round" | "square")),
             "borderJoinStyle" => matches!(value.as_str(), Some("miter" | "round" | "bevel")),
             "borderWidth" | "borderRadius" => finite(value) && value.as_f64() >= Some(0.0),
-            "borderColor" | "backgroundColor" | "color" => value
+            "borderColor" | "backgroundColor" | "textStrokeColor" => value
                 .as_str()
                 .is_some_and(|text| parse_color(text).is_some()),
+            // One color, or one per line.
+            "color" => {
+                let one = |value: &Value| value.as_str().is_some_and(|t| parse_color(t).is_some());
+                match value {
+                    Value::Array(items) => !items.is_empty() && items.iter().all(one),
+                    other => one(other),
+                }
+            }
+            "textStrokeWidth" => finite(value) && value.as_f64() >= Some(0.0),
             "borderDash" => value.as_array().is_some_and(|items| {
                 items.len() <= crate::guard::MAX_BORDER_DASH_ELEMENTS
                     && items
@@ -1183,18 +1433,34 @@ fn check_values(options: &Value, path: &str) -> Result<(), String> {
                 }
                 other => finite(other),
             },
+            // One font, or one per line.
             "font" => {
-                let Some(font) = value.as_object() else {
-                    return Err(format!("{path}.font: expected an object"));
+                let fonts = match value {
+                    Value::Array(items) if !items.is_empty() => items.iter().collect(),
+                    Value::Array(_) => return Err(format!("{path}.font: expected fonts")),
+                    other => vec![other],
                 };
-                check_object(
-                    font,
-                    &["size", "family", "weight", "style", "lineHeight"],
-                    &format!("{path}.font"),
-                )?;
-                font.get("size")
-                    .filter(|size| !size.is_null())
-                    .is_none_or(|size| size.as_f64().is_some_and(|s| s.is_finite() && s > 0.0))
+                let mut ok = true;
+                for (i, font) in fonts.into_iter().enumerate() {
+                    let font_path = if value.is_array() {
+                        format!("{path}.font[{i}]")
+                    } else {
+                        format!("{path}.font")
+                    };
+                    let Some(font) = font.as_object() else {
+                        return Err(format!("{font_path}: expected an object"));
+                    };
+                    check_object(
+                        font,
+                        &["size", "family", "weight", "style", "lineHeight"],
+                        &font_path,
+                    )?;
+                    ok &= font
+                        .get("size")
+                        .filter(|size| !size.is_null())
+                        .is_none_or(|size| size.as_f64().is_some_and(|s| s.is_finite() && s > 0.0));
+                }
+                ok
             }
             // Coordinates are checked against their scale by `parse`.
             _ => true,

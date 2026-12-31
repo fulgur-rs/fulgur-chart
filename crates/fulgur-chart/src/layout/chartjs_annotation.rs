@@ -5,11 +5,12 @@
 //! scriptable options are out of scope.
 
 use crate::ir::{
-    AnnotationAxis, AnnotationDrawTime, AnnotationLabel, AnnotationPosition, AnnotationShape,
-    ChartJsAnnotation, ChartSpec, Color, DatasetPointStyle, LegendTextAlign, TextBaseline,
+    AnnotationArrowHead, AnnotationArrows, AnnotationAxis, AnnotationDrawTime, AnnotationFont,
+    AnnotationLabel, AnnotationPosition, AnnotationShape, AnnotationSize, ChartJsAnnotation,
+    ChartSpec, Color, DatasetPointStyle, LegendTextAlign, TextBaseline,
 };
 use crate::num::fmt_num;
-use crate::scene::{Anchor, ClipRect, Prim, StyledText};
+use crate::scene::{Anchor, ClipRect, Prim, StyledText, TextStroke};
 use crate::text::TextMeasurer;
 
 use super::datalabels::{frame_path, place};
@@ -178,6 +179,29 @@ fn annotation_drawables(
     m: &TextMeasurer,
     out: &mut Vec<Drawable>,
 ) {
+    let start = out.len();
+    element_drawables(annotation, scales, m, out);
+    // `setBorderStyle`: the element's own caps and joins (its first drawable; labels keep
+    // theirs).
+    let style = (annotation.border_cap, annotation.border_join);
+    if style != Default::default()
+        && let Some(element) = out.get_mut(start)
+        && !element.prims.is_empty()
+    {
+        element.prims = vec![Prim::StrokeStyle {
+            cap: style.0,
+            join: style.1,
+            children: std::mem::take(&mut element.prims),
+        }];
+    }
+}
+
+fn element_drawables(
+    annotation: &ChartJsAnnotation,
+    scales: &Scales<'_>,
+    m: &TextMeasurer,
+    out: &mut Vec<Drawable>,
+) {
     let push = |out: &mut Vec<Drawable>, z: f64, draw_time, prims| {
         out.push(Drawable {
             z,
@@ -186,7 +210,7 @@ fn annotation_drawables(
         });
     };
     match &annotation.shape {
-        AnnotationShape::Box { label } => {
+        AnnotationShape::Box { label, rotation } => {
             let Some(rect) = box_rect(annotation, scales) else {
                 return;
             };
@@ -194,7 +218,7 @@ fn annotation_drawables(
                 out,
                 annotation.z,
                 annotation.draw_time,
-                box_prims(annotation, rect),
+                box_prims(annotation, rect, *rotation),
             );
             if let Some(label) = label {
                 push(
@@ -210,22 +234,25 @@ fn annotation_drawables(
             value,
             end_value,
             label,
+            arrows,
+            curve,
         } => {
             let Some(line) = line_segment(annotation, scales, *scale, *value, *end_value) else {
                 return;
             };
+            let control = curve.map(|point| control_point(line.points, line.center, point));
             push(
                 out,
                 annotation.z,
                 annotation.draw_time,
-                line_prims(annotation, line.points),
+                line_prims(annotation, line.points, arrows.as_deref(), control),
             );
             if let (Some(label), true) = (label, line.inside) {
                 push(
                     out,
                     label.z,
                     label.draw_time,
-                    line_label_prims(line.points, label, &scales.area, m),
+                    line_label_prims(line.points, control, label, &scales.area, m),
                 );
             }
         }
@@ -277,8 +304,6 @@ fn annotation_drawables(
             radius,
             rotation,
             adjust,
-            cap,
-            join,
         } => {
             let Some((center, r)) = point_circle(annotation, scales, *radius, *adjust) else {
                 return;
@@ -287,7 +312,7 @@ fn annotation_drawables(
                 out,
                 annotation.z,
                 annotation.draw_time,
-                polygon_prims(annotation, center, r, *sides, *rotation, (*cap, *join)),
+                polygon_prims(annotation, center, r, *sides, *rotation),
             );
         }
     }
@@ -487,7 +512,6 @@ fn polygon_prims(
     radius: f64,
     sides: f64,
     rotation: f64,
-    (cap, join): (crate::ir::LineCap, crate::ir::LineJoin),
 ) -> Vec<Prim> {
     if sides.is_nan()
         || sides <= 0.0
@@ -521,13 +545,6 @@ fn polygon_prims(
         Some(annotation.background_color.unwrap_or(DEFAULT_COLOR)),
         &mut prims,
     );
-    if (cap, join) != Default::default() && !prims.is_empty() {
-        prims = vec![Prim::StrokeStyle {
-            cap,
-            join,
-            children: prims,
-        }];
-    }
     prims
 }
 
@@ -609,6 +626,8 @@ struct LineSegment {
     points: Rect,
     /// Whether the line crosses the chart area; its label is drawn only then.
     inside: bool,
+    /// The middle of the line before it is cut to the chart area (`centerX` / `centerY`).
+    center: (f64, f64),
 }
 
 fn line_segment(
@@ -667,6 +686,7 @@ fn line_segment(
         || (line.x > area.right && line.x2 > area.right)
         || (line.y < area.top && line.y2 < area.top)
         || (line.y > area.bottom && line.y2 > area.bottom));
+    let center = ((line.x + line.x2) / 2.0, (line.y + line.y2) / 2.0);
     if inside {
         let (x, y) = limit_point_to_area((line.x, line.y), (line.x2, line.y2), &area);
         let (x2, y2) = limit_point_to_area((line.x2, line.y2), (line.x, line.y), &area);
@@ -675,6 +695,7 @@ fn line_segment(
     Some(LineSegment {
         points: line,
         inside,
+        center,
     })
 }
 
@@ -709,36 +730,300 @@ fn limit_point_to_area(p: (f64, f64), other: (f64, f64), area: &Area) -> (f64, f
     (x, y)
 }
 
-fn line_prims(annotation: &ChartJsAnnotation, line: Rect) -> Vec<Prim> {
+fn line_prims(
+    annotation: &ChartJsAnnotation,
+    line: Rect,
+    arrows: Option<&AnnotationArrows>,
+    control: Option<(f64, f64)>,
+) -> Vec<Prim> {
     // `setBorderStyle`: no border width draws no line.
     if annotation.border_width <= 0.0 {
         return Vec::new();
     }
     let color = annotation.border_color.unwrap_or(DEFAULT_COLOR);
-    if annotation.border_dash.is_empty() {
-        return vec![Prim::Line {
-            x1: line.x,
-            y1: line.y,
-            x2: line.x2,
-            y2: line.y2,
+    let start = arrows.and_then(|arrows| arrows.start.as_ref());
+    let end = arrows.and_then(|arrows| arrows.end.as_ref());
+    if start.is_none() && end.is_none() && control.is_none() {
+        if annotation.border_dash.is_empty() {
+            return vec![Prim::Line {
+                x1: line.x,
+                y1: line.y,
+                x2: line.x2,
+                y2: line.y2,
+                stroke: color,
+                stroke_width: annotation.border_width,
+                dash: Vec::new(),
+            }];
+        }
+        return vec![Prim::StyledPath {
+            d: format!(
+                "M {} {} L {} {}",
+                fmt_num(line.x),
+                fmt_num(line.y),
+                fmt_num(line.x2),
+                fmt_num(line.y2)
+            ),
             stroke: color,
             stroke_width: annotation.border_width,
-            dash: Vec::new(),
+            dash: annotation.border_dash.clone(),
+            dash_offset: annotation.border_dash_offset,
         }];
     }
-    vec![Prim::StyledPath {
-        d: format!(
-            "M {} {} L {} {}",
-            fmt_num(line.x),
-            fmt_num(line.y),
-            fmt_num(line.x2),
-            fmt_num(line.y2)
-        ),
-        stroke: color,
-        stroke_width: annotation.border_width,
+    let length = (line.x2 - line.x).hypot(line.y2 - line.y);
+    let start_adjust = arrow_adjust(annotation, start);
+    let end_adjust = arrow_adjust(annotation, end);
+    let mut prims = Vec::new();
+    let stroke = |d: String, prims: &mut Vec<Prim>| {
+        prims.push(Prim::StyledPath {
+            d,
+            stroke: color,
+            stroke_width: annotation.border_width,
+            dash: annotation.border_dash.clone(),
+            dash_offset: annotation.border_dash_offset,
+        });
+    };
+    match control {
+        Some(cp) => {
+            // `drawCurve`: a quadratic curve from `startAdjust` to `endAdjust` along it,
+            // the heads turned to its ends' tangents.
+            let p1 = (line.x, line.y);
+            let p2 = (line.x2, line.y2);
+            let at = |t: f64| quadratic_point(p1, cp, p2, t);
+            let tangent = |t: f64| {
+                let dx = 2.0 * (1.0 - t) * (cp.0 - p1.0) + 2.0 * t * (p2.0 - cp.0);
+                let dy = 2.0 * (1.0 - t) * (cp.1 - p1.1) + 2.0 * t * (p2.1 - cp.1);
+                -dx.atan2(dy) + std::f64::consts::FRAC_PI_2
+            };
+            let (t0, t1) = (start_adjust / length, 1.0 - end_adjust / length);
+            let (ps, pe) = (at(t0), at(t1));
+            // `quadraticCurveTo(cp, pe)` from `ps`: a new curve that keeps the original
+            // control point, written as the equivalent cubic.
+            if [ps.0, ps.1, pe.0, pe.1, cp.0, cp.1]
+                .iter()
+                .all(|v| v.is_finite())
+            {
+                stroke(
+                    format!(
+                        "M {} {} C {} {} {} {} {} {}",
+                        fmt_num(ps.0),
+                        fmt_num(ps.1),
+                        fmt_num(ps.0 + 2.0 / 3.0 * (cp.0 - ps.0)),
+                        fmt_num(ps.1 + 2.0 / 3.0 * (cp.1 - ps.1)),
+                        fmt_num(pe.0 + 2.0 / 3.0 * (cp.0 - pe.0)),
+                        fmt_num(pe.1 + 2.0 / 3.0 * (cp.1 - pe.1)),
+                        fmt_num(pe.0),
+                        fmt_num(pe.1),
+                    ),
+                    &mut prims,
+                );
+            }
+            // `drawArrowHeadOnCurve`: `drawArrowHead(ctx, 0, -adjust)` at the curve's end,
+            // each between `save` and `restore`.
+            let state = line_stroke(annotation);
+            if let Some(head) = start {
+                let angle = tangent(0.0);
+                arrow_prims(
+                    annotation,
+                    head,
+                    state.clone(),
+                    ps,
+                    angle,
+                    0.0,
+                    -start_adjust,
+                    &mut prims,
+                );
+            }
+            if let Some(head) = end {
+                let angle = tangent(1.0) - std::f64::consts::PI;
+                arrow_prims(
+                    annotation,
+                    head,
+                    state,
+                    pe,
+                    angle,
+                    0.0,
+                    -end_adjust,
+                    &mut prims,
+                );
+            }
+        }
+        None => {
+            let angle = (line.y2 - line.y).atan2(line.x2 - line.x);
+            let (sin, cos) = angle.sin_cos();
+            let along = |d: f64| (line.x + d * cos, line.y + d * sin);
+            let (a, b) = (along(start_adjust), along(length - end_adjust));
+            if [a.0, a.1, b.0, b.1].iter().all(|v| v.is_finite()) {
+                stroke(
+                    format!(
+                        "M {} {} L {} {}",
+                        fmt_num(a.0),
+                        fmt_num(a.1),
+                        fmt_num(b.0),
+                        fmt_num(b.1)
+                    ),
+                    &mut prims,
+                );
+            }
+            let origin = (line.x, line.y);
+            // No save / restore between the two heads: an end head without a border width
+            // strokes with what the start head set.
+            let mut state = line_stroke(annotation);
+            if let Some(head) = start {
+                state = arrow_prims(
+                    annotation,
+                    head,
+                    state,
+                    origin,
+                    angle,
+                    0.0,
+                    start_adjust,
+                    &mut prims,
+                );
+            }
+            if let Some(head) = end {
+                arrow_prims(
+                    annotation,
+                    head,
+                    state,
+                    origin,
+                    angle,
+                    length,
+                    -end_adjust,
+                    &mut prims,
+                );
+            }
+        }
+    }
+    prims
+}
+
+/// `getLineAdjust`: how far the line stops short of a head's tip, so its border does not
+/// poke out past the head's point.
+fn arrow_adjust(annotation: &ChartJsAnnotation, head: Option<&AnnotationArrowHead>) -> f64 {
+    let Some(head) = head else {
+        return 0.0;
+    };
+    // `interpolateX(0, {x: length, y: width + w / 2}, {x: 0, y: w / 2})`.
+    let half = annotation.border_width / 2.0;
+    let t = ((0.0 - (head.width + half)) / (half - (head.width + half))).abs();
+    (head.length + t * (0.0 - head.length)).abs()
+}
+
+/// The canvas stroke style: color, width, dash and dash offset.
+#[derive(Clone)]
+struct StrokeState {
+    color: Color,
+    width: f64,
+    dash: Vec<f64>,
+    dash_offset: f64,
+}
+
+fn line_stroke(annotation: &ChartJsAnnotation) -> StrokeState {
+    StrokeState {
+        color: annotation.border_color.unwrap_or(DEFAULT_COLOR),
+        width: annotation.border_width,
         dash: annotation.border_dash.clone(),
         dash_offset: annotation.border_dash_offset,
-    }]
+    }
+}
+
+/// `drawArrowHead(ctx, offset, adjust, opts)` in the frame turned by `angle` at `origin`:
+/// the sides from `|offset - length| + adjust` (±`width`) to the tip at `offset + adjust`.
+/// `setBorderStyle` sets the head's own stroke only when its border width (else the
+/// line's) is not 0; otherwise the canvas keeps `state`. Returns the stroke style the
+/// canvas is left with.
+#[allow(clippy::too_many_arguments)]
+fn arrow_prims(
+    annotation: &ChartJsAnnotation,
+    head: &AnnotationArrowHead,
+    state: StrokeState,
+    origin: (f64, f64),
+    angle: f64,
+    offset: f64,
+    adjust: f64,
+    out: &mut Vec<Prim>,
+) -> StrokeState {
+    let head_color = head
+        .border_color
+        .unwrap_or(annotation.border_color.unwrap_or(DEFAULT_COLOR));
+    let width = head.border_width.unwrap_or(annotation.border_width);
+    let state = if width > 0.0 {
+        StrokeState {
+            color: head_color,
+            width,
+            dash: head
+                .border_dash
+                .clone()
+                .unwrap_or_else(|| annotation.border_dash.clone()),
+            dash_offset: head
+                .border_dash_offset
+                .unwrap_or(annotation.border_dash_offset),
+        }
+    } else {
+        state
+    };
+    let (sin, cos) = angle.sin_cos();
+    let at = |x: f64, y: f64| (origin.0 + x * cos - y * sin, origin.1 + x * sin + y * cos);
+    let back = (offset - head.length).abs() + adjust;
+    let points = [
+        at(back, -head.width),
+        at(offset + adjust, 0.0),
+        at(back, head.width),
+    ];
+    if !points.iter().all(|(x, y)| x.is_finite() && y.is_finite()) {
+        return state;
+    }
+    let mut d = format!(
+        "M {} {} L {} {} L {} {}",
+        fmt_num(points[0].0),
+        fmt_num(points[0].1),
+        fmt_num(points[1].0),
+        fmt_num(points[1].1),
+        fmt_num(points[2].0),
+        fmt_num(points[2].1),
+    );
+    if head.fill {
+        d.push_str(" Z");
+        // `backgroundColor || borderColor`: the head's own resolved colors.
+        let fill = head
+            .background_color
+            .or(annotation.background_color)
+            .unwrap_or(head_color);
+        out.push(Prim::Path {
+            d: d.clone(),
+            fill: Some(fill),
+            stroke: None,
+            stroke_width: 0.0,
+        });
+    }
+    out.push(Prim::StyledPath {
+        d,
+        stroke: state.color,
+        stroke_width: state.width,
+        dash: state.dash.clone(),
+        dash_offset: state.dash_offset,
+    });
+    state
+}
+
+/// `getControlPoint`: the control point, offset from the centre of the uncut line by sizes
+/// of the drawn line's length, turned with the line.
+fn control_point(
+    line: Rect,
+    (cx, cy): (f64, f64),
+    (x, y): (AnnotationSize, AnnotationSize),
+) -> (f64, f64) {
+    let length = (line.x2 - line.x).hypot(line.y2 - line.y);
+    let (dx, dy) = (x.of(length), y.of(length));
+    let (sin, cos) = (line.y2 - line.y).atan2(line.x2 - line.x).sin_cos();
+    (cx + dx * cos - dy * sin, cy + dx * sin + dy * cos)
+}
+
+/// `pointInCurve`.
+fn quadratic_point(p1: (f64, f64), cp: (f64, f64), p2: (f64, f64), t: f64) -> (f64, f64) {
+    let at =
+        |a: f64, c: f64, b: f64| (1.0 - t) * (1.0 - t) * a + 2.0 * (1.0 - t) * t * c + t * t * b;
+    (at(p1.0, cp.0, p2.0), at(p1.1, cp.1, p2.1))
 }
 
 /// `drawBox`: a rectangle, rounded by `radius`, filled and outlined. The path is centred on
@@ -794,12 +1079,13 @@ fn rounded_box(
     }
 }
 
-fn box_prims(annotation: &ChartJsAnnotation, rect: Rect) -> Vec<Prim> {
+/// `BoxAnnotation.draw`: the box turned by `rotation` degrees around its centre.
+fn box_prims(annotation: &ChartJsAnnotation, rect: Rect, rotation: f64) -> Vec<Prim> {
     let mut prims = Vec::new();
     let (w, h) = (rect.x2 - rect.x, rect.y2 - rect.y);
     rounded_box(
         ((rect.x + rect.x2) / 2.0, (rect.y + rect.y2) / 2.0),
-        (0.0, 1.0),
+        rotation.to_radians().sin_cos(),
         w,
         h,
         annotation.border_radius,
@@ -815,15 +1101,23 @@ fn box_prims(annotation: &ChartJsAnnotation, rect: Rect) -> Vec<Prim> {
     prims
 }
 
-/// `measureLabelSize`: the text block, as wide as its widest line and as high as its line
-/// heights together.
+/// `measureLabelSize` (`calculateLabelSize`): the text block, as wide as its widest line and
+/// as high as its line heights together, each line in its own font, plus the text outline.
 fn text_size(label: &AnnotationLabel, m: &TextMeasurer) -> (f64, f64) {
-    let width = label
-        .content
-        .iter()
-        .map(|line| f64::from(m.width(line, label.font_size as f32)))
-        .fold(0.0, f64::max);
-    (width, label.line_height * label.content.len() as f64)
+    let stroke = label.text_stroke.map_or(0.0, |(_, width)| width);
+    let mut width: f64 = 0.0;
+    let mut height = stroke;
+    for (i, line) in label.content.iter().enumerate() {
+        let font = line_font(label, i);
+        width = width.max(f64::from(m.width(line, font.size as f32)) + stroke);
+        height += font.line_height;
+    }
+    (width, height)
+}
+
+/// The font of line `i`: past the end of the list, the last one.
+fn line_font(label: &AnnotationLabel, i: usize) -> &AnnotationFont {
+    &label.fonts[i.min(label.fonts.len() - 1)]
 }
 
 /// `getRelativePosition`: where `position` puts something along `size`.
@@ -864,26 +1158,55 @@ fn label_prims(
         LegendTextAlign::Center => (left + inner_width / 2.0, Anchor::Middle),
         LegendTextAlign::Right => (left + inner_width, Anchor::End),
     };
-    let color = label.color;
+    // `drawLabel`: the text starts half the outline down; each line is centred in its
+    // own line height.
+    let stroke = label
+        .text_stroke
+        .map(|(color, width)| Box::new(TextStroke { color, width }));
+    let mut y = top + stroke.as_ref().map_or(0.0, |stroke| stroke.width / 2.0);
+    let mut lines = Vec::with_capacity(label.content.len());
     for (i, line) in label.content.iter().enumerate() {
-        let y = top + label.line_height * (i as f64 + 0.5);
-        let (px, py) = place(c, rotation, x, y);
-        prims.push(Prim::StyledText(Box::new(StyledText {
+        let font = line_font(label, i);
+        let (px, py) = place(c, rotation, x, y + font.line_height / 2.0);
+        y += font.line_height;
+        lines.push(StyledText {
             x: px,
             y: py,
-            size: label.font_size,
+            size: font.size,
             anchor,
-            fill: color,
+            fill: label.colors[i.min(label.colors.len() - 1)],
             content: line.clone(),
             rotate_deg: (degrees != 0.0).then_some(degrees),
             baseline: TextBaseline::Middle,
-            font_family: label.font_family.clone(),
-            font_weight: label.font_weight.clone(),
-            font_style: label.font_style.clone(),
-            stroke: None,
+            font_family: font.family.clone(),
+            font_weight: font.weight.clone(),
+            font_style: font.style.clone(),
+            stroke: stroke.clone(),
             shadow: None,
-        })));
+        });
     }
+    // `drawLabel` strokes every line before it fills any, so a later outline never covers
+    // an earlier line's glyphs: with more than one line, the outlines go first on their
+    // own (no fill), then the fills.
+    if stroke.is_some() && lines.len() > 1 {
+        for line in &lines {
+            prims.push(Prim::StyledText(Box::new(StyledText {
+                fill: Color {
+                    a: 0.0,
+                    ..line.fill
+                },
+                ..line.clone()
+            })));
+        }
+        for line in &mut lines {
+            line.stroke = None;
+        }
+    }
+    prims.extend(
+        lines
+            .into_iter()
+            .map(|line| Prim::StyledText(Box::new(line))),
+    );
     prims
 }
 
@@ -940,6 +1263,7 @@ fn box_label_prims(
 /// The label of a line (`resolveLabelElementProperties` of `LineAnnotation`).
 fn line_label_prims(
     line: Rect,
+    control: Option<(f64, f64)>,
     label: &AnnotationLabel,
     area: &Area,
     m: &TextMeasurer,
@@ -1004,10 +1328,13 @@ fn line_label_prims(
         AnnotationPosition::End => 1.0 - t_adjust(line.x - line.x2, line.y - line.y2),
         other => other.fraction(),
     };
-    let point = (
-        line.x + t * (line.x2 - line.x),
-        line.y + t * (line.y2 - line.y),
-    );
+    let point = match control {
+        Some(cp) => quadratic_point((line.x, line.y), cp, (line.x2, line.y2), t),
+        None => (
+            line.x + t * (line.x2 - line.x),
+            line.y + t * (line.y2 - line.y),
+        ),
+    };
     // `adjustLabelCoordinate`: kept inside the chart area where it fits.
     let adjust = |coordinate: f64, size: f64, min: f64, max: f64, padding: f64| {
         let half = size / 2.0;

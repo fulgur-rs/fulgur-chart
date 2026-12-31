@@ -3196,15 +3196,19 @@
           ]
         },
         "color": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationColors"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "font": {
           "anyOf": [
             {
-              "$ref": "#/$defs/FontSpec"
+              "$ref": "#/$defs/AnnotationFonts"
             },
             {
               "type": "null"
@@ -3220,6 +3224,21 @@
               "type": "null"
             }
           ]
+        },
+        "textStrokeColor": {
+          "description": "An outline drawn under the text (`textStrokeWidth` > 0; default color black).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "textStrokeWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
         },
         "position": {
           "anyOf": [
@@ -3256,7 +3275,7 @@
           "format": "double"
         },
         "rotation": {
-          "description": "Degrees clockwise: a label's turn (`\"auto\"` along its line), or a point's,\nellipse's or polygon's (a number).",
+          "description": "Degrees clockwise: a label's turn (`\"auto\"` along its line), or a box's, point's,\nellipse's or polygon's (a number).",
           "anyOf": [
             {
               "$ref": "#/$defs/AnnotationRotation"
@@ -3295,7 +3314,7 @@
           "maximum": 1000.0
         },
         "borderCapStyle": {
-          "description": "How a polygon's outline ends where a dash breaks it.",
+          "description": "How the annotation's border ends where it stops or a dash breaks it (default `butt`).",
           "anyOf": [
             {
               "$ref": "#/$defs/BorderCapStyle"
@@ -3306,10 +3325,39 @@
           ]
         },
         "borderJoinStyle": {
-          "description": "How a polygon's sides meet.",
+          "description": "How the annotation's border turns its corners (default `miter`).",
           "anyOf": [
             {
               "$ref": "#/$defs/BorderJoinStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "arrowHeads": {
+          "description": "A line's arrow heads.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationArrowHeads"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "curve": {
+          "description": "Draws a line as a quadratic curve through `controlPoint` (default false).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "controlPoint": {
+          "description": "A curved line's control point, offset from the line's centre along (`x`) and across\n(`y`) it, in pixels or percent of its length (default `{y: \"-50%\"}`).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationControlPoint"
             },
             {
               "type": "null"
@@ -3390,9 +3438,13 @@
           ]
         },
         "color": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationColors"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "backgroundColor": {
@@ -3437,7 +3489,7 @@
         "font": {
           "anyOf": [
             {
-              "$ref": "#/$defs/FontSpec"
+              "$ref": "#/$defs/AnnotationFonts"
             },
             {
               "type": "null"
@@ -3453,6 +3505,21 @@
               "type": "null"
             }
           ]
+        },
+        "textStrokeColor": {
+          "description": "An outline drawn under the text (`textStrokeWidth` > 0; default color black).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "textStrokeWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
         },
         "position": {
           "anyOf": [
@@ -3512,6 +3579,36 @@
           "items": {
             "$ref": "#/$defs/AnnotationValue"
           }
+        }
+      ]
+    },
+    "AnnotationColors": {
+      "description": "A label's text color: one for every line, or one per line (lines past the end take the\nlast).",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        }
+      ]
+    },
+    "AnnotationFonts": {
+      "description": "A label's font: one for every line, or one per line (lines past the end take the last).",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/FontSpec"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FontSpec"
+          },
+          "minItems": 1
         }
       ]
     },
@@ -3624,6 +3721,219 @@
         },
         {
           "type": "boolean"
+        }
+      ]
+    },
+    "AnnotationArrowHeads": {
+      "description": "A line annotation's `arrowHeads`: options for both heads, and `start` / `end` for each.\nUnset border options come from the line.",
+      "type": "object",
+      "properties": {
+        "display": {
+          "description": "Shows the head (default false).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "length": {
+          "description": "How far the head's sides reach back along the line (default 12).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "width": {
+          "description": "How far each side reaches out from the line (default 6).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "fill": {
+          "description": "Closes and fills the head with `backgroundColor` (else the border color).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "backgroundColor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "borderColor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "borderWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "borderDash": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "borderDashOffset": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "start": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationArrowHead"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "end": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationArrowHead"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnnotationArrowHead": {
+      "description": "One arrow head's options.",
+      "type": "object",
+      "properties": {
+        "display": {
+          "description": "Shows the head (default false).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "length": {
+          "description": "How far the head's sides reach back along the line (default 12).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "width": {
+          "description": "How far each side reaches out from the line (default 6).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "fill": {
+          "description": "Closes and fills the head with `backgroundColor` (else the border color).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "backgroundColor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "borderColor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "borderWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "borderDash": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "borderDashOffset": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnnotationControlPoint": {
+      "description": "A control point: one offset for both directions, or `x` / `y`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AnnotationOffset"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "x": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AnnotationOffset"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "y": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AnnotationOffset"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "AnnotationOffset": {
+      "description": "Pixels, or a percentage string such as `\"-50%\"`.",
+      "anyOf": [
+        {
+          "type": "number",
+          "format": "double"
+        },
+        {
+          "type": "string"
         }
       ]
     },

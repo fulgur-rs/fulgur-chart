@@ -615,8 +615,8 @@ fn strict_mode_rejects_what_is_not_drawn() {
             "sides",
         ),
         (
-            r#"{"annotations":[{"type":"line","arrowHeads":{}}]}"#,
-            "arrowHeads",
+            r#"{"annotations":[{"type":"line","shadowBlur":4}]}"#,
+            "shadowBlur",
         ),
         (r#"{"annotations":[{"type":"box","xMin":"zz"}]}"#, "zz"),
         (
@@ -994,4 +994,408 @@ fn scatter_and_bubble_charts_place_annotations_on_their_linear_scales() {
 "options":{"plugins":{"annotation":{"annotations":[{"type":"point","xValue":1,"yValue":2}]}}}}"#;
     let scene = render(bubble);
     assert!(!layers(&scene).is_empty());
+}
+
+fn styled_paths(layer: &Layer) -> Vec<&str> {
+    layer
+        .children
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::StyledPath { d, .. } => Some(d.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn line_arrow_heads_follow_the_plugin() {
+    // A 2px line across the area at y = 2 with an end head (length 12, width 6): the line
+    // stops `getLineAdjust` = 12 · 1 / 6 = 2px short of the tip, and the head's sides reach
+    // 12px back from the tip, 6px out.
+    let json = bar_with(
+        r#"{"annotations":[{"type":"line","scaleID":"y","value":2,"arrowHeads":{"end":{"display":true}}}]}"#,
+        "",
+    );
+    let scene = render(&json);
+    let layer = &layers(&scene)[0];
+    let a = layer.area;
+    let y = a.y(0.5);
+    let paths = styled_paths(layer);
+    assert_eq!(paths.len(), 2, "{:?}", layer.children);
+    let line = numbers(paths[0]);
+    assert_close(line[0], a.left, 0.01);
+    assert_close(line[2], a.right() - 2.0, 0.01);
+    assert_close(line[1], y, 0.01);
+    let head = numbers(paths[1]);
+    let expected = [
+        a.right() - 14.0,
+        y - 6.0,
+        a.right() - 2.0,
+        y,
+        a.right() - 14.0,
+        y + 6.0,
+    ];
+    for (actual, expected) in head.iter().zip(expected) {
+        assert_close(*actual, expected, 0.01);
+    }
+
+    // A filled head is closed and filled with its background, else the border color.
+    let json = bar_with(
+        r#"{"annotations":[{"type":"line","scaleID":"y","value":2,"borderColor":"red","arrowHeads":{"display":true,"fill":true,"start":{"backgroundColor":"blue"}}}]}"#,
+        "",
+    );
+    let scene = render(&json);
+    let fills: Vec<_> = layers(&scene)[0]
+        .children
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::Path { d, fill, .. } => Some((d.ends_with(" Z"), *fill)),
+            _ => None,
+        })
+        .collect();
+    let rgb = |r, g, b| Some(fulgur_chart::ir::Color { r, g, b, a: 1.0 });
+    assert_eq!(fills, vec![(true, rgb(0, 0, 255)), (true, rgb(255, 0, 0))]);
+}
+
+#[test]
+fn a_curved_line_bends_through_its_control_point() {
+    // The default control point is half the line's length above its centre; the
+    // quadratic curve is written as the equivalent cubic.
+    let json = bar_with(
+        r#"{"annotations":[{"type":"line","scaleID":"y","value":2,"curve":true}]}"#,
+        "",
+    );
+    let scene = render(&json);
+    let layer = &layers(&scene)[0];
+    let a = layer.area;
+    let y = a.y(0.5);
+    let paths = styled_paths(layer);
+    assert_eq!(paths.len(), 1, "{:?}", layer.children);
+    assert!(paths[0].contains(" C "), "{}", paths[0]);
+    let values = numbers(paths[0]);
+    let cp = ((a.left + a.right()) / 2.0, y - a.width / 2.0);
+    let expected = [
+        a.left,
+        y,
+        a.left + 2.0 / 3.0 * (cp.0 - a.left),
+        y + 2.0 / 3.0 * (cp.1 - y),
+        a.right() + 2.0 / 3.0 * (cp.0 - a.right()),
+        y + 2.0 / 3.0 * (cp.1 - y),
+        a.right(),
+        y,
+    ];
+    for (actual, expected) in values.iter().zip(expected) {
+        assert_close(*actual, expected, 0.01);
+    }
+}
+
+#[test]
+fn strict_mode_checks_arrow_heads_and_control_points() {
+    let ok = bar_with(
+        r#"{"annotations":[{"type":"line","scaleID":"y","value":2,"curve":true,"controlPoint":{"x":10,"y":"-20%"},"arrowHeads":{"length":8,"start":{"display":true,"fill":true,"borderDash":[2,2]}}}]}"#,
+        "",
+    );
+    chartjs::parse(&ok, true).unwrap();
+    for (annotation, needle) in [
+        (
+            r#"{"annotations":[{"type":"line","arrowHeads":{"shadowBlur":2}}]}"#,
+            "shadowBlur",
+        ),
+        (
+            r#"{"annotations":[{"type":"line","arrowHeads":{"end":{"length":"x"}}}]}"#,
+            "length",
+        ),
+        (
+            r#"{"annotations":[{"type":"line","controlPoint":{"z":1}}]}"#,
+            "z",
+        ),
+        (r#"{"annotations":[{"type":"box","curve":true}]}"#, "curve"),
+    ] {
+        let json = bar_with(annotation, "");
+        let error = chartjs::parse(&json, true)
+            .err()
+            .unwrap_or_else(|| panic!("{annotation} parsed"));
+        assert!(error.contains(needle), "{annotation}: {error}");
+    }
+}
+
+#[test]
+fn curves_with_heads_keep_their_control_point_and_clipped_curves_bend_from_the_uncut_centre() {
+    // `drawCurve` draws `quadraticCurveTo(cp, pe)` from `ps`: the stroke between the
+    // heads keeps the original control point.
+    let json = bar_with(
+        r#"{"annotations":[{"type":"line","scaleID":"y","value":2,"curve":true,"borderWidth":8,"arrowHeads":{"display":true,"length":40,"width":6}}]}"#,
+        "",
+    );
+    let scene = render(&json);
+    let layer = &layers(&scene)[0];
+    let a = layer.area;
+    let y = a.y(0.5);
+    let cp = ((a.left + a.right()) / 2.0, y - a.width / 2.0);
+    let curve = numbers(styled_paths(layer)[0]);
+    let (ps, c1) = ((curve[0], curve[1]), (curve[2], curve[3]));
+    assert_close(c1.0, ps.0 + 2.0 / 3.0 * (cp.0 - ps.0), 0.02);
+    assert_close(c1.1, ps.1 + 2.0 / 3.0 * (cp.1 - ps.1), 0.02);
+    // ps sits `getLineAdjust` = 40 · 4 / 6 along the curve's length from the start.
+    let t = 40.0 * 4.0 / 6.0 / a.width;
+    let expected = (
+        (1.0 - t) * (1.0 - t) * a.left + 2.0 * (1.0 - t) * t * cp.0 + t * t * a.right(),
+        (1.0 - t) * (1.0 - t) * y + 2.0 * (1.0 - t) * t * cp.1 + t * t * y,
+    );
+    assert_close(ps.0, expected.0, 0.02);
+    assert_close(ps.1, expected.1, 0.02);
+
+    // A vertical line from y = -4 (below the area) to y = 4 is cut at y = 0; its control
+    // point is half the cut length to the side of the uncut line's centre (y = 0).
+    let json = bar_with(
+        r#"{"annotations":[{"type":"line","xMin":1,"xMax":1,"yMin":-4,"yMax":4,"curve":true,"adjustScaleRange":false}]}"#,
+        "",
+    );
+    let scene = render(&json);
+    let layer = &layers(&scene)[0];
+    let a = layer.area;
+    let curve = numbers(styled_paths(layer)[0]);
+    let (start, c1) = ((curve[0], curve[1]), (curve[2], curve[3]));
+    assert_close(start.1, a.y(1.0), 0.01);
+    let x = a.x(0.375);
+    // Upwards line (angle -90°): `y: -50%` turns to -x.
+    let cp = (x - a.height / 2.0, a.y(1.0));
+    assert_close(c1.0, start.0 + 2.0 / 3.0 * (cp.0 - start.0), 0.02);
+    assert_close(c1.1, start.1 + 2.0 / 3.0 * (cp.1 - start.1), 0.02);
+}
+
+#[test]
+fn a_head_without_a_border_width_keeps_the_canvas_stroke() {
+    // On a straight line there is no save / restore between the heads: the end head
+    // (borderWidth 0) strokes with the start head's blue 4px; its fill is its own
+    // border color.
+    let json = bar_with(
+        r#"{"annotations":[{"type":"line","scaleID":"y","value":2,"borderColor":"black","arrowHeads":{"start":{"display":true,"borderColor":"blue","borderWidth":4},"end":{"display":true,"borderWidth":0,"fill":true,"borderColor":"red"}}}]}"#,
+        "",
+    );
+    let scene = render(&json);
+    let layer = &layers(&scene)[0];
+    let strokes: Vec<_> = layer
+        .children
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::StyledPath {
+                stroke,
+                stroke_width,
+                ..
+            } => Some((stroke.r, stroke.g, stroke.b, *stroke_width)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        strokes,
+        vec![(0, 0, 0, 2.0), (0, 0, 255, 4.0), (0, 0, 255, 4.0)]
+    );
+    let fill = layer.children.iter().find_map(|prim| match prim {
+        Prim::Path { fill, .. } => *fill,
+        _ => None,
+    });
+    assert_eq!(fill.map(|c| (c.r, c.g, c.b)), Some((255, 0, 0)));
+}
+
+#[test]
+fn a_box_turns_around_its_centre_and_only_some_types_take_caps_and_joins() {
+    // A box turned 90 degrees around its centre spans its height across and its width
+    // down; its label turns with it. Its round caps and joins wrap it, while a line's
+    // `borderCapStyle` is not read (no line default names it).
+    let json = bar_with(
+        r#"{"annotations":[
+{"type":"box","xMin":0,"xMax":2,"yMin":1,"yMax":2,"rotation":90,"borderCapStyle":"round","borderJoinStyle":"round","label":{"display":true,"content":"B"}},
+{"type":"line","scaleID":"y","value":3,"borderDash":[4,4]}
+]}"#,
+        "",
+    );
+    let mut lenient = json.clone();
+    lenient = lenient.replace(
+        r#""borderDash":[4,4]"#,
+        r#""borderDash":[4,4],"borderCapStyle":"round""#,
+    );
+    let scene = render(&json);
+    let layer = &layers(&scene)[0];
+    let a = layer.area;
+    let Prim::StrokeStyle {
+        cap,
+        join,
+        children,
+    } = &layer.children[0]
+    else {
+        panic!("{:?}", layer.children[0]);
+    };
+    assert_eq!(*cap, fulgur_chart::ir::LineCap::Round);
+    assert_eq!(*join, fulgur_chart::ir::LineJoin::Round);
+    let Prim::Path { d, .. } = &children[0] else {
+        panic!("{children:?}");
+    };
+    let (x0, y0, x1, y1) = frame_bounds(d);
+    // Category 0 to 2 runs from the first label's centre to the third's.
+    let (cx, cy) = (a.x(0.375), a.y(0.625));
+    let (w, h) = (a.width / 2.0, a.height / 4.0);
+    assert_close(x0, cx - h / 2.0, 0.02);
+    assert_close(x1, cx + h / 2.0, 0.02);
+    assert_close(y0, cy - w / 2.0, 0.02);
+    assert_close(y1, cy + w / 2.0, 0.02);
+    assert_eq!(text(layer, "B").rotate_deg, Some(90.0));
+
+    // The line's cap is ignored (lenient mode), so nothing wraps it.
+    let scene = render_lenient(&lenient);
+    let layer = &layers(&scene)[0];
+    assert!(matches!(
+        layer.children.last(),
+        Some(Prim::StyledPath { .. })
+    ));
+    // Strict mode rejects it.
+    assert!(chartjs::parse(&lenient, true).is_err());
+}
+
+fn render_lenient(json: &str) -> Scene {
+    let spec = chartjs::parse(json, false).unwrap();
+    let m = TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
+    build_scene(&spec, &m)
+}
+
+#[test]
+fn a_box_turns_clockwise_and_its_label_can_keep_its_own_angle() {
+    // 30 degrees clockwise around the centre: the top-left corner (no radius) moves to
+    // (cx - w/2·cos + h/2·sin, cy - w/2·sin - h/2·cos). A label `rotation` of its own,
+    // `null` included, stops the fallback to the box's.
+    let json = bar_with(
+        r#"{"annotations":[{"type":"box","xMin":0,"xMax":2,"yMin":1,"yMax":2,"rotation":30,"label":{"display":true,"content":"B","rotation":null}}]}"#,
+        "",
+    );
+    let scene = render(&json);
+    let layer = &layers(&scene)[0];
+    let a = layer.area;
+    let Prim::Path { d, .. } = &layer.children[0] else {
+        panic!("{:?}", layer.children[0]);
+    };
+    let (cx, cy) = (a.x(0.375), a.y(0.625));
+    let (w, h) = (a.width / 2.0, a.height / 4.0);
+    let (sin, cos) = 30f64.to_radians().sin_cos();
+    let (x, y) = start(d);
+    assert_close(x, cx - w / 2.0 * cos + h / 2.0 * sin, 0.02);
+    assert_close(y, cy - w / 2.0 * sin - h / 2.0 * cos, 0.02);
+    assert_eq!(text(layer, "B").rotate_deg, None);
+    let strict = bar_with(r#"{"annotations":[{"type":"box","rotation":"auto"}]}"#, "");
+    assert!(chartjs::parse(&strict, true).is_err());
+}
+
+#[test]
+fn label_lines_take_their_own_font_and_color_and_an_outline() {
+    // `font` / `color` arrays give one per line (later lines take the last); the text block
+    // grows by `textStrokeWidth` and starts half of it down; an unset stroke color is black.
+    let json = bar_with(
+        r#"{"annotations":[{"type":"label","xValue":1,"yValue":2,"padding":0,"content":["A","B","C"],
+"font":[{"size":20,"lineHeight":1},{"size":10,"lineHeight":1,"style":"italic"}],"color":["red","blue"],"textStrokeWidth":2}]}"#,
+        "",
+    );
+    let scene = render(&json);
+    let layer = &layers(&scene)[0];
+    // `drawLabel` outlines every line first, then fills them: an outline-only pass (no
+    // fill), then the fills without outlines.
+    let texts: Vec<&fulgur_chart::scene::StyledText> = layer
+        .children
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::StyledText(text) => Some(text.as_ref()),
+            _ => None,
+        })
+        .collect();
+    let order: Vec<&str> = texts.iter().map(|text| text.content.as_str()).collect();
+    assert_eq!(order, ["A", "B", "C", "A", "B", "C"]);
+    let black = fulgur_chart::color::parse_color("black").unwrap();
+    for outline in &texts[..3] {
+        let stroke = outline.stroke.as_deref().expect("an outline");
+        assert_eq!((stroke.color, stroke.width), (black, 2.0));
+        assert_eq!(outline.fill.a, 0.0);
+    }
+    let (a, b, c) = (texts[3], texts[4], texts[5]);
+    for (outline, fill) in texts[..3].iter().zip(&texts[3..]) {
+        assert!(fill.stroke.is_none());
+        assert_eq!(
+            (outline.x, outline.y, outline.size),
+            (fill.x, fill.y, fill.size)
+        );
+    }
+    assert_eq!((a.size, b.size, c.size), (20.0, 10.0, 10.0));
+    assert_eq!(b.font_style.as_deref(), Some("italic"));
+    assert_eq!(c.font_style.as_deref(), Some("italic"));
+    let red = fulgur_chart::color::parse_color("red").unwrap();
+    let blue = fulgur_chart::color::parse_color("blue").unwrap();
+    assert_eq!((a.fill, b.fill, c.fill), (red, blue, blue));
+    assert_close(b.y - a.y, 15.0, 1e-9);
+    assert_close(c.y - b.y, 10.0, 1e-9);
+    // The block (2 + 20 + 10 + 10 = 42 high) is centred on the point; line A is centred
+    // 1 + 10 below its top.
+    let top = a.y - 11.0;
+    assert_close(top + 21.0, layer.area.y(0.5), 0.6);
+
+    // Strict mode takes the arrays and the outline, but not empty or wrong entries.
+    assert!(chartjs::parse(&json, true).is_ok());
+    for bad in [
+        r#""font":[]"#,
+        r#""font":[{"size":-1}]"#,
+        r#""color":["red",1]"#,
+        r#""color":[]"#,
+        r#""textStrokeWidth":-1"#,
+    ] {
+        let spec = bar_with(
+            &format!(
+                r#"{{"annotations":[{{"type":"label","xValue":1,"yValue":2,"content":"x",{bad}}}]}}"#
+            ),
+            "",
+        );
+        assert!(chartjs::parse(&spec, true).is_err(), "{bad}");
+    }
+    let sub = bar_with(
+        r#"{"annotations":[{"type":"line","scaleID":"y","value":2,"label":{"display":true,"content":"x","textStrokeColor":"white","textStrokeWidth":3,"font":[{"size":9}],"color":["red"]}}]}"#,
+        "",
+    );
+    assert!(chartjs::parse(&sub, true).is_ok());
+    let scene = render(&sub);
+    let layer = &layers(&scene)[0];
+    let x = text(layer, "x");
+    assert_eq!(x.size, 9.0);
+    let white = fulgur_chart::color::parse_color("white").unwrap();
+    assert_eq!(
+        x.stroke.as_deref().map(|s| (s.color, s.width)),
+        Some((white, 3.0))
+    );
+    // A font entry still takes the line label's bold default.
+    assert_eq!(x.font_weight.as_deref(), Some("bold"));
+}
+
+#[test]
+fn each_label_line_counts_only_its_own_font_against_the_text_budget() {
+    use fulgur_chart::guard::{InputLimits, validate_spec};
+    // 1,500 lines with 1,500 identical fonts cost what one font would.
+    let lines = vec!["\"x\""; 1500].join(",");
+    let fonts = vec![r#"{"family":"sans-serif"}"#; 1500].join(",");
+    let json = bar_with(
+        &format!(
+            r#"{{"annotations":[{{"type":"label","xValue":1,"yValue":2,"content":[{lines}],"font":[{fonts}]}}]}}"#
+        ),
+        "",
+    );
+    let spec = chartjs::parse(&json, true).unwrap();
+    validate_spec(&spec, &InputLimits::default()).unwrap();
+}
+
+#[test]
+fn an_arrow_head_dash_is_bounded_like_the_line_dash() {
+    use fulgur_chart::guard::{InputLimits, validate_spec};
+    let dash = vec!["1"; 65].join(",");
+    let json = bar_with(
+        &format!(
+            r#"{{"annotations":[{{"type":"line","scaleID":"y","value":2,"arrowHeads":{{"end":{{"display":true,"borderDash":[{dash}]}}}}}}]}}"#
+        ),
+        "",
+    );
+    let spec = chartjs::parse(&json, false).unwrap();
+    let error = validate_spec(&spec, &InputLimits::default()).unwrap_err();
+    assert!(error.contains("borderDash"), "{error}");
 }
