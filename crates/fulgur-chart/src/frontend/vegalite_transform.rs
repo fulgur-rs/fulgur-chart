@@ -63,7 +63,11 @@ fn facet_fields(view: &Value, depth: usize, fields: &mut Vec<String>) {
     let channels = view.get("facet").and_then(|facet| facet.get("channels"));
     let channels = channels.and_then(Value::as_object);
     for definition in channels.into_iter().flat_map(Map::values) {
-        for source in [Some(definition), definition.get("sort")] {
+        let sort = definition.get("sort").filter(|sort| {
+            let operation = sort.get("op").and_then(Value::as_str);
+            matches!(operation, None | Some("min" | "max"))
+        });
+        for source in [Some(definition), sort] {
             let field = source.and_then(|source| source.get("field")?.as_str());
             fields.extend(field.map(str::to_owned));
         }
@@ -1438,6 +1442,7 @@ fn check_lookup_views<'a>(
 }
 
 /// The conversions of the view's own records before all of its transforms.
+/// `None` stands for dates in a format of their own.
 fn source_parses(
     node: &Value,
     data: &Map<String, Value>,
@@ -1445,7 +1450,11 @@ fn source_parses(
     path: &str,
     depth: usize,
     meter: &Meter,
-) -> Result<Parses, String> {
+) -> Result<BTreeMap<String, Option<Parse>>, String> {
+    let some = |parses: Parses| -> BTreeMap<_, _> {
+        let parses = parses.into_iter();
+        parses.map(|(field, parse)| (field, Some(parse))).collect()
+    };
     let Some(explicit) = explicit_parses(data, path)? else {
         // Only `timeUnit` still converts its input.
         let mut plan = Plan::new(meter);
@@ -1459,13 +1468,13 @@ fn source_parses(
             }
             plan.step(produced(step).0)?;
         }
-        return Ok(plan.parses.swap_remove(0));
+        return Ok(some(plan.parses.swap_remove(0)));
     };
-    let mut parses = collect_parses(node, encodings, depth, meter)?.swap_remove(0);
+    let mut parses = some(collect_parses(node, encodings, depth, meter)?.swap_remove(0));
     for (field, parse) in explicit {
         match parse {
-            Explicit::Convert(parse) => parses.insert(field, parse),
-            Explicit::Dates(_) => parses.insert(field, Parse::Date { encoded: false }),
+            Explicit::Convert(parse) => parses.insert(field, Some(parse)),
+            Explicit::Dates(_) => parses.insert(field, None),
             Explicit::Keep => parses.remove(&field),
         };
     }
@@ -1473,7 +1482,11 @@ fn source_parses(
 }
 
 /// The keys whose values `parses` change. Nested fields are copied, not changed.
-fn converted_keys(values: &[Value], parses: &Parses, meter: &Meter) -> Result<Vec<String>, String> {
+fn converted_keys(
+    values: &[Value],
+    parses: &BTreeMap<String, Option<Parse>>,
+    meter: &Meter,
+) -> Result<Vec<String>, String> {
     let mut keys = Vec::new();
     for (field, parse) in parses {
         meter.charge(VIEW_WORK + field.len() * PATH_WORK)?;
@@ -1485,10 +1498,11 @@ fn converted_keys(values: &[Value], parses: &Parses, meter: &Meter) -> Result<Ve
         let mut values = values.iter().filter_map(|record| record.get(&key));
         let changes = values.any(|value| match parse {
             _ if value.is_null() => false,
-            Parse::Number | Parse::Date { .. } | Parse::TimeUnitInput => !value.is_number(),
-            Parse::Text => !value.is_string(),
-            Parse::Boolean => !value.is_boolean(),
-            Parse::Flatten => false,
+            None => true,
+            Some(Parse::Number | Parse::Date { .. } | Parse::TimeUnitInput) => !value.is_number(),
+            Some(Parse::Text) => !value.is_string(),
+            Some(Parse::Boolean) => !value.is_boolean(),
+            Some(Parse::Flatten) => false,
         });
         if changes {
             keys.push(key);
@@ -1624,12 +1638,35 @@ impl Uses {
             read_mark_name(object),
             Some("boxplot" | "errorbar" | "errorband")
         );
-        // Stacks sort their categories by sums, other marks by the smallest value.
-        let sums = matches!(read_mark_name(object), Some("bar" | "area"))
-            && !["x", "y"].iter().any(|axis| {
-                let stack = effective.get(axis).and_then(|axis| axis.get("stack"));
-                matches!(stack, Some(Value::Null | Value::Bool(false)))
-            });
+        // Stacks sort their categories by the sum of what they stack, and by the smallest
+        // value of any other field, as other marks do.
+        let is_stacked = |axis: &&str| {
+            let axis = effective.get(*axis).copied().unwrap_or(&Value::Null);
+            let is_given = |key: &str| {
+                axis.get(key)
+                    .is_some_and(|value| !value.is_null() && value != false)
+            };
+            axis["type"] == "quantitative"
+                && !is_given("bin")
+                && axis.get("stack").is_none_or(|_| is_given("stack"))
+        };
+        let stacks = matches!(read_mark_name(object), Some("bar" | "area"))
+            && !effective.contains_key("x2")
+            && !effective.contains_key("y2");
+        let axes = ["x", "y"]
+            .into_iter()
+            .filter(|axis| stacks && is_stacked(axis));
+        let measures = axes.filter_map(|axis| effective.get(axis)?.get("field")?.as_str());
+        // A field that also groups the stack is not summed.
+        let measures: Vec<_> = measures
+            .filter(|field| {
+                let all = effective.values().flat_map(|channel| definitions(channel));
+                all.filter(|channel| channel.get("field").and_then(Value::as_str) == Some(field))
+                    .count()
+                    == 1
+            })
+            .map(|field| self.flat_name(field))
+            .collect();
         for (channel, definition) in &effective {
             if matches!(*channel, "tooltip" | "href" | "url" | "description" | "key") {
                 continue;
@@ -1637,9 +1674,7 @@ impl Uses {
             for definition in definitions(definition) {
                 self.collect_aggregates(definition);
                 self.collect_tests(definition, meter)?;
-                if !sums {
-                    self.collect_smallest(definition, &effective);
-                }
+                self.collect_smallest(definition, &effective, &measures);
                 let Some(field) = definition.get("field").and_then(Value::as_str) else {
                     continue;
                 };
@@ -1684,7 +1719,12 @@ impl Uses {
     }
 
     /// The field whose smallest value sorts the categories of a channel.
-    fn collect_smallest(&mut self, definition: &Value, encoding: &Channels<'_>) {
+    fn collect_smallest(
+        &mut self,
+        definition: &Value,
+        encoding: &Channels<'_>,
+        measures: &[String],
+    ) {
         let Some(sort) = definition.get("sort") else {
             return;
         };
@@ -1693,15 +1733,16 @@ impl Uses {
         }
         let channel = sort.as_str().or_else(|| sort.get("encoding")?.as_str());
         let channel = channel.map(|channel| channel.strip_prefix('-').unwrap_or(channel));
-        let sorted = channel.and_then(|channel| encoding.get(channel));
-        let field = sorted
-            .copied()
-            .unwrap_or(sort)
-            .get("field")
-            .and_then(Value::as_str);
+        let sorted = channel.and_then(|channel| encoding.get(channel)).copied();
+        if sorted.is_some_and(|sorted| sorted.get("aggregate").is_some()) {
+            return; // It sorts by the aggregate.
+        }
+        let field = sorted.unwrap_or(sort).get("field").and_then(Value::as_str);
         if let Some(field) = field {
             let field = self.flat_name(field);
-            self.compared.insert(field);
+            if !measures.contains(&field) {
+                self.compared.insert(field);
+            }
         }
     }
 

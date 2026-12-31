@@ -174,6 +174,39 @@ fn numbers_read_as_texts_or_booleans_are_drawn_as_numbers() {
     let texts = sum(values.clone(), json!({"v": "string"}));
     assert_eq!(render(&texts), render(&sum(values, json!({"v": "number"}))));
 
+    // Bars are sorted by the sum of what they stack, but by the text of other fields.
+    let bars = |text: &str, color: &str, sort: Value| {
+        json!({
+            "data": {"values": [
+                {"v": 10, "w": 1, "g": "a"},
+                {"v": 9, "w": 2, "g": "b"},
+                {"v": 100, "w": 3, "g": "c"},
+            ]},
+            "transform": [{"calculate": text, "as": "t"}],
+            "mark": "bar",
+            "encoding": {
+                "x": {"field": if color == "t" { "w" } else { "t" }, "type": "quantitative"},
+                "y": {"field": "g", "type": "nominal", "sort": sort},
+                "color": {"field": color, "type": "quantitative"},
+            },
+        })
+    };
+    let (text, number) = ("toString(datum.v)", "datum.v");
+    assert_eq!(
+        render(&bars(text, "w", json!("x"))),
+        render(&bars(number, "w", json!("x"))),
+    );
+    let categories = |spec: &Value| -> Vec<String> {
+        let svg = render(spec);
+        let texts = svg
+            .split("</text>")
+            .filter_map(|text| text.rsplit('>').next());
+        let is_category = |text: &&str| ["a", "b", "c"].contains(text);
+        texts.filter(is_category).map(str::to_owned).collect()
+    };
+    let sorted = bars(text, "t", json!("color"));
+    assert_eq!(categories(&sorted), ["a", "c", "b"]);
+
     // The order of a line and of the categories is that of the texts.
     let ordered = |parse: &str| {
         json!({
@@ -243,6 +276,19 @@ fn a_lookup_in_equal_data_of_another_name_reads_it_apart() {
         })
     };
     render(&spec("b"));
+    let years = json!([{"d": 2020, "v": 1}]);
+    let years = json!({
+        "data": {"values": years, "format": {"parse": {"d": "date:'%Y'"}}},
+        "transform": [{
+            "lookup": "v",
+            "from": {"data": {"values": years}, "key": "v", "fields": ["d"]},
+            "as": ["e"],
+        }],
+        "mark": "point",
+        "encoding": {"x": {"field": "d", "type": "temporal"}},
+    });
+    let error = vegalite::parse(&years.to_string(), false).unwrap_err();
+    assert!(error.contains("converted in Vega-Lite"), "{error}");
     let error = vegalite::parse(&spec("a").to_string(), false).unwrap_err();
     assert!(error.contains("converted in Vega-Lite"), "{error}");
 }
