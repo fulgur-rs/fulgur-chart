@@ -2026,6 +2026,17 @@ struct CategoryObjects {
     absent: Vec<bool>,
     /// Each category's floating bar start (NaN: not a range), when any datum is a range.
     starts: Option<Vec<f64>>,
+    /// Every datum in data order, when the data visit the categories out of order or more
+    /// than once (no ranges): Chart.js joins a line's points in data order.
+    path: Option<Vec<PathVertex>>,
+}
+
+/// One datum of a line drawn in data order ([`CategoryObjects::path`]).
+struct PathVertex {
+    /// Its category; `None` has no position and breaks the line.
+    category: Option<usize>,
+    value: f64,
+    text: Option<String>,
 }
 
 impl CategoryObjects {
@@ -2043,13 +2054,24 @@ impl CategoryObjects {
             texts: vec![None; categories],
             absent: vec![true; categories],
             starts: None,
+            path: None,
         };
+        let mut path = Vec::with_capacity(objects.len());
+        let mut in_order = true;
+        let mut previous: Option<usize> = None;
         for (index, (datum, position)) in objects.into_iter().zip(positions).enumerate() {
             // A datum without a position (null `x`) is not drawn.
             if !position.is_finite() || *position as usize >= categories {
+                path.push(PathVertex {
+                    category: None,
+                    value: f64::NAN,
+                    text: datum.text,
+                });
                 continue;
             }
             let category = *position as usize;
+            in_order &= previous.is_none_or(|previous| category > previous);
+            previous = Some(category);
             if let Some((start, end)) = datum.range {
                 let field = |end: &str| {
                     format!("data.datasets[{dataset_index}].data[{index}].{value_key}{end}")
@@ -2080,12 +2102,28 @@ impl CategoryObjects {
                 })?,
                 None => f64::NAN,
             };
+            path.push(PathVertex {
+                category: Some(category),
+                value,
+                text: datum.text.clone(),
+            });
             layout.values[category] = value;
             layout.item_at[category] = Some(index);
             layout.texts[category] = datum.text;
             layout.absent[category] = false;
         }
+        if !in_order && layout.starts.is_none() {
+            layout.path = Some(path);
+        }
         Ok(layout)
+    }
+
+    /// The data label texts: per datum in data order, or per category.
+    fn label_texts(&self) -> Vec<Option<String>> {
+        match &self.path {
+            Some(path) => path.iter().map(|vertex| vertex.text.clone()).collect(),
+            None => self.texts.clone(),
+        }
     }
 
     /// Per-datum colors (`backgroundColor: [...]`) moved to the categories their data
@@ -2094,6 +2132,12 @@ impl CategoryObjects {
     fn by_category<T: Copy>(&self, colors: Vec<T>) -> Vec<T> {
         if colors.len() <= 1 {
             return colors;
+        }
+        // In data order each vertex is its datum, so the colors keep their indices.
+        if let Some(path) = &self.path {
+            return std::iter::once(colors[0])
+                .chain((0..path.len()).map(|index| colors[index % colors.len()]))
+                .collect();
         }
         std::iter::once(colors[0])
             .chain(
@@ -5878,6 +5922,17 @@ fn parse_chart(
         .as_ref()
         .and_then(|legend| legend.labels.as_ref())
         .is_some_and(|labels| labels.use_point_style == Some(true));
+    // A fill reads its target line by category, so a chart with any fill keeps every line
+    // on one value per category.
+    let any_fill = raw
+        .data
+        .datasets
+        .iter()
+        .enumerate()
+        .any(|(index, dataset)| dataset.fill.to_area_fill(index, dataset_count).is_some());
+    let line_data_order_allowed = matches!(kind, ChartKind::Line { stacked: false, .. })
+        && !any_fill
+        && x_opts.is_none_or(|axis| axis.min.is_none() && axis.max.is_none());
     let series: Vec<Series> = raw
         .data
         .datasets
@@ -5893,7 +5948,7 @@ fn parse_chart(
                 }
                 let area_fill = ds.fill.to_area_fill(i, dataset_count);
                 // Object data sit at the categories they name: one value per category.
-                let objects = match (objects, &category_xs) {
+                let mut objects = match (objects, &category_xs) {
                     (Some(objects), Some(xs)) => Some(CategoryObjects::new(
                         objects,
                         xs,
@@ -5904,6 +5959,14 @@ fn parse_chart(
                     )?),
                     _ => None,
                 };
+                // Chart.js joins a line's points in data order. The lines of an unstacked,
+                // unfilled line chart without an index window draw out-of-order or repeated
+                // data so; the others keep one value per category.
+                let data_order_allowed =
+                    series_types[i] == SeriesType::Line && line_data_order_allowed;
+                if let Some(objects) = objects.as_mut().filter(|_| !data_order_allowed) {
+                    objects.path = None;
+                }
                 let data_label = if points_labelled
                     || labels_by_dataset
                         && matches!(series_types[i], SeriesType::Bar | SeriesType::Line)
@@ -5915,7 +5978,7 @@ fn parse_chart(
                         || {
                             objects.as_ref().map_or_else(
                                 || data_label_texts(&ds.data),
-                                |objects| objects.texts.clone(),
+                                CategoryObjects::label_texts,
                             )
                         },
                         &theme,
@@ -5942,7 +6005,14 @@ fn parse_chart(
                     ));
                 }
                 if let (Some(objects), Some(style)) = (&objects, line_style.as_mut()) {
-                    if objects.absent.iter().any(|absent| *absent) {
+                    if let Some(path) = &objects.path {
+                        // A vertex without a position sits on category 0 with no value.
+                        style.row_categories = path
+                            .iter()
+                            .map(|vertex| vertex.category.unwrap_or(0))
+                            .collect();
+                        style.ordered = true;
+                    } else if objects.absent.iter().any(|absent| *absent) {
                         style.absent_categories = objects.absent.clone();
                     }
                     let points = &mut style.points;
@@ -5958,7 +6028,11 @@ fn parse_chart(
                 let mut bar_starts = objects.as_ref().and_then(|objects| objects.starts.clone());
                 let mut past_label_values = Vec::new();
                 let (values, points, box_points, violin_samples) = if let Some(objects) = &objects {
-                    (objects.values.clone(), vec![], vec![], vec![])
+                    let values = match &objects.path {
+                        Some(path) => path.iter().map(|vertex| vertex.value).collect(),
+                        None => objects.values.clone(),
+                    };
+                    (values, vec![], vec![], vec![])
                 } else if let Some(xs) = &category_xs {
                     (vec![], ds.data.into_category_points(xs, i)?, vec![], vec![])
                 } else if is_point_based {
@@ -5992,7 +6066,7 @@ fn parse_chart(
                     (values, vec![], vec![], vec![])
                 };
                 let n = if let Some(objects) = &objects {
-                    objects.item_at.len()
+                    objects.path.as_ref().map_or(objects.item_at.len(), Vec::len)
                 } else if is_point_based || category_xs.is_some() {
                     points.len()
                 } else if is_boxplot {
