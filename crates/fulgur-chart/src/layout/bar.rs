@@ -988,7 +988,7 @@ pub(crate) fn unclipped_bar_ends(
             .into_iter()
             .find(|delta| *delta != 0.0 && delta.is_finite())?
             .signum();
-        let ends = (base, base + direction * minimum);
+        let ends = (base, (base + direction * minimum).clamp(low, high));
         return (ends != (base, head)).then_some(ends);
     }
     let unclip = |value: f64, pixel: f64| {
