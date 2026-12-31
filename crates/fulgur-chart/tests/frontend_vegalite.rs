@@ -4556,17 +4556,17 @@ fn vegalite_trail_sizes_each_record_and_scales_across_groups() {
 }
 
 #[test]
-fn vegalite_trail_size_defaults_to_one_and_constant_encoding_to_the_maximum() {
+fn vegalite_trail_size_defaults_to_two_and_constant_encoding_to_the_maximum() {
     let base = r#"{"mark":"trail","data":{"values":[{"x":"a","y":1,"size":7},{"x":"b","y":2,"size":7}]},"encoding":{"x":{"field":"x"},"y":{"field":"y","type":"quantitative"}}}"#;
     let no_size = vegalite::parse(base, true).expect("trail without size should parse");
-    assert_eq!(no_size.series[0].trail_widths_slice(), &[1.0, 1.0]);
+    assert_eq!(no_size.series[0].trail_widths_slice(), &[2.0, 2.0]);
 
     let null_size = base.replace(
         r#""y":{"field":"y","type":"quantitative"}"#,
         r#""y":{"field":"y","type":"quantitative"},"size":null"#,
     );
     let null_size = vegalite::parse(&null_size, true).expect("null size should be omitted");
-    assert_eq!(null_size.series[0].trail_widths_slice(), &[1.0, 1.0]);
+    assert_eq!(null_size.series[0].trail_widths_slice(), &[2.0, 2.0]);
 
     let constant_size = base.replace(
         r#""y":{"field":"y","type":"quantitative"}"#,
@@ -4588,8 +4588,8 @@ fn vegalite_trail_rejects_unsupported_mark_and_size_options_in_both_modes() {
         ),
         (
             "\"trail\"",
-            r#"{"field":"size","scale":{"zero":false}}"#,
-            "encoding.size.scale",
+            r#"{"field":"size","scale":{"type":"log"}}"#,
+            "encoding.size.scale.type",
         ),
         (
             "\"trail\"",

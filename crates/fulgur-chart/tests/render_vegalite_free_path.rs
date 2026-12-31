@@ -168,10 +168,8 @@ fn what_these_lines_cannot_do_is_an_error() {
     )
     .expect_err("a horizontal line over a measure");
     assert!(error.contains("mark.orient"), "{error}");
-    for mark in [r#""trail""#, r#""area""#] {
-        let error = vegalite::parse(&spec(mark, DAY, RANK, ""), false).expect_err(mark);
-        assert!(error.contains("encoding.y.type"), "{error}");
-    }
+    let error = vegalite::parse(&spec(r#""area""#, DAY, RANK, ""), false).expect_err("an area");
+    assert!(error.contains("encoding.y.type"), "{error}");
 }
 
 #[test]

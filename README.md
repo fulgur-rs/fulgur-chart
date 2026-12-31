@@ -221,7 +221,7 @@ Supported subset: `mark` (`bar` / `line` / `area` / `trail` / `point` → scatte
 inline `data.values`, and `encoding` fields `x` / `y` / `color` / `theta` / `shape` / `size` / `opacity` / `url` / `text`;
 `point`, `circle` and `square` take their size, opacity, stroke width and angle from the data (see
 [Looks from the data](#looks-from-the-data)), while `trail` uses quantitative `size`
-for a variable line width (1–4 px by default, or a uniform 1 px when omitted). `area` stacks by default when `color` is present
+for a variable line width (1–4 px by default, 2 px when omitted, see [Width of trails](#width-of-trails)). `area` stacks by default when `color` is present
 (`encoding.y.stack: null` to disable), matching Vega-Lite, and takes the same stacks as bars. `bar` places categories at band centers and
 also stacks color series by default (`encoding.y.stack`: `"zero"` / `true`); `null` / `false` overlays the series in
 the same band and `"normalize"` stacks each band's shares of its absolute total. `"center"` lines up the middles of the stacks (not with
@@ -263,12 +263,12 @@ records are grouped by every non-aggregated field channel (first-seen order), an
 value is drawn in place of the field.
 
 - **Channels:** `y` on `bar` / `line` / `area` / `trail` (`x` on a horizontal bar, whose `y` is the
-  category), `x`, `y`, `color` and the [channels of numbers](#looks-from-the-data) on `point` / `circle` / `square`, `color` on `rect`, and `theta` on `arc`. `aggregate` on any
+  category, and on lines and trails whose `y` is no measure), `size` on `trail`, `x`, `y`, `color` and the [channels of numbers](#looks-from-the-data) on `point` / `circle` / `square`, `color` on `rect`, and `theta` on `arc`. `aggregate` on any
   other channel of these marks is an error. Records are grouped only by channels the mark draws
   separately (`x` / `color` / `xOffset` for bar, or `y` / `color` / `yOffset` for a horizontal bar;
-  `x` / `color` for line, area, and trail;
+  `x` / `color` for line and area, and `size` as well for trail;
   `x` / `y` / `color` and the channels of numbers for point marks; the slice category for arc). Any other field channel,
-  such as a trail `size` or an arc's unused `x`, is rejected instead of being summed.
+  such as an arc's unused `x`, is rejected instead of being summed.
 - **Operators:** `count` (no `field` needed), `valid`, `missing`, `distinct`, `sum`, `mean` /
   `average`, `median`, `q1`, `q3` (R-7 quantiles, as in Vega), `min`, `max`, `variance`,
   `variancep`, `stdev`, `stdevp`, `stderr`, `product`, `ci0` / `ci1` (95% bootstrap interval of
@@ -732,8 +732,19 @@ charts. `x` may be of any type and may have an `aggregate`. The line runs from l
 bottom if only `x` is quantitative or only `y` is temporal; `mark.orient` (`"vertical"` or `"horizontal"`)
 and `encoding.order` say otherwise. `color`, `detail`, `strokeDash`, `mark.point` and `interpolate` work as
 on other lines. The line breaks where `x` is missing. Missing values on the axis that the line runs along,
-and `orient: "horizontal"` with a quantitative `y`, are rejected for now, and so are `area` and `trail` marks
-on such a `y`.
+and `orient: "horizontal"` with a quantitative `y`, are rejected for now, and so are `area` marks on
+such a `y`.
+
+A `trail` takes such a `y` as well, and always runs from left to right.
+
+### Width of trails
+
+`encoding.size` sets the width of a `trail` in pixels: a quantitative field or an `aggregate`, from 1 to 4 px
+by default, or `{"value": <pixels>}`. `scale` (`range`, `rangeMin`, `rangeMax`, `domain`, `zero`, `nice` and
+the types `linear`, `sqrt` and `pow`), `title` and `legend` work as on points, and `scale: null` uses the
+numbers as widths. Without `size` a trail is 2 px wide. It breaks where the size is missing. A quantitative
+`color` draws one trail per number, with a color ramp as the legend. `size.sort`, `size.condition`,
+`size.bin` and discrete sizes are rejected for now.
 
 ### Detail
 

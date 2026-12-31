@@ -93,6 +93,8 @@ pub const DEFAULT_MAX_DIMENSION_PX: f64 = 32_768.0;
 /// 有用な差を加えず、SVG と raster で異なる数値限界だけを露出する。このため
 /// backend-neutral な IR 契約として scene 寸法上限に揃える。
 pub const MAX_MARKER_RADIUS_PX: f64 = DEFAULT_MAX_DIMENSION_PX;
+/// The widest place of a trail drawn through points, like the largest point.
+const MAX_TRAIL_WIDTH_PX: f64 = 2.0 * MAX_MARKER_RADIUS_PX;
 
 /// Dataset `borderDash` の要素数上限。
 /// gap ごとの線分に dash を複製する際のメモリ・出力サイズ増幅を定数倍に制限する。
@@ -2238,12 +2240,34 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
                 ));
             }
         }
-    } else if spec
-        .series
-        .iter()
-        .any(|series| series.trail_widths.is_some())
-    {
-        return Err("trail widths are only valid for trail charts".to_string());
+    } else {
+        for (index, series) in spec.series.iter().enumerate() {
+            let Some(widths) = &series.trail_widths else {
+                continue;
+            };
+            let is_path = matches!(spec.kind, ChartKind::Scatter)
+                && series
+                    .line_style
+                    .as_ref()
+                    .is_some_and(|style| style.vega_path.is_some());
+            if !is_path {
+                return Err("trail widths are only valid for trail charts".to_string());
+            }
+            if widths.len() != series.points.len() {
+                return Err(format!(
+                    "series {index}: trail widths do not match the points"
+                ));
+            }
+            // NaN marks a missing size, where the trail breaks.
+            if widths
+                .iter()
+                .any(|width| !width.is_nan() && !(0.0..=MAX_TRAIL_WIDTH_PX).contains(width))
+            {
+                return Err(format!(
+                    "series {index}: trail widths must be from 0 to {MAX_TRAIL_WIDTH_PX} pixels"
+                ));
+            }
+        }
     }
 
     let x_is_temporal_scale = matches!(

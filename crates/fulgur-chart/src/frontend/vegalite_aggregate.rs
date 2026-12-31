@@ -129,8 +129,10 @@ fn aggregate_channels(
     match mark {
         "bar" if is_horizontal_aggregate(encoding) => Some(&["x"]),
         "line" if super::free_path::is_free(encoding) => Some(&["x"]),
+        "trail" if super::free_path::is_free(encoding) => Some(&["x", "size"]),
+        "trail" => Some(&["y", "size"]),
         "area" => Some(&["y", "y2"]),
-        "bar" | "line" | "trail" => Some(&["y"]),
+        "bar" | "line" => Some(&["y"]),
         "point" | "circle" | "square" => Some(&[
             "x",
             "y",
@@ -711,7 +713,7 @@ fn key_role(mark: &str, path_scale: Option<super::path::PathScale>, channel: &st
         ("bar" | "line" | "area" | "trail", "x" | "color") => KeyRole::Category,
         // The paths of a line are told apart by the same text (`path::PathPlan`).
         ("line" | "trail", "detail") => KeyRole::Category,
-        ("line", "y") => KeyRole::Category,
+        ("line" | "trail", "y") => KeyRole::Category,
         ("point" | "circle" | "square", "x" | "y") => KeyRole::Number,
         ("point" | "circle" | "square", "color" | "shape") => KeyRole::Category,
         ("text", "x" | "y") => KeyRole::Number,
@@ -731,7 +733,8 @@ fn renderer_group_channels(mark: &str, encoding: &Map<String, Value>) -> &'stati
         "bar" => &["x", "x2", "color", "xOffset"],
         // The end of the bins on x.
         "line" if super::free_path::is_free(encoding) => &["x", "x2", "y", "color", "detail"],
-        "line" | "trail" => &["x", "x2", "color", "detail"],
+        "line" => &["x", "x2", "color", "detail"],
+        "trail" => &["x", "x2", "y", "color", "size", "detail"],
         "area" => &["x", "x2", "color"],
         "point" | "circle" | "square" => &[
             "x",
@@ -763,7 +766,7 @@ fn renderer_group_channels(mark: &str, encoding: &Map<String, Value>) -> &'stati
 
 /// Whether `encoding.order` sorts by the field of the axis whose places are the groups.
 fn is_along_group(encoding: &Map<String, Value>, mark: &str, order: &Value) -> bool {
-    let is_free = mark == "line" && super::free_path::is_free(encoding);
+    let is_free = matches!(mark, "line" | "trail") && super::free_path::is_free(encoding);
     let axis = encoding.get(if is_free { "y" } else { "x" });
     let field = axis.and_then(|axis| axis.get("field"));
     field.is_some() && order.get("field") == field
@@ -1730,21 +1733,20 @@ mod tests {
     }
 
     #[test]
-    fn trail_rejects_aggregate_with_a_size_field() {
-        let error = apply(json!({
+    fn trail_groups_an_aggregate_by_its_size() {
+        let spec = apply(json!({
             "mark": "trail",
-            "data": {"values": [{"x": "a", "v": 2, "s": 1}, {"x": "a", "v": 3, "s": 2}]},
+            "data": {"values": [
+                {"x": "a", "v": 2, "s": 1}, {"x": "a", "v": 4, "s": 1}, {"x": "a", "v": 3, "s": 2}
+            ]},
             "encoding": {
                 "x": {"field": "x"},
                 "y": {"field": "v", "aggregate": "mean"},
                 "size": {"field": "s"}
             }
         }))
-        .unwrap_err();
-        assert_eq!(
-            error,
-            "encoding.size.field cannot be combined with aggregate on trail marks"
-        );
+        .unwrap();
+        assert_eq!(spec["data"]["values"].as_array().unwrap().len(), 2);
     }
 
     #[test]

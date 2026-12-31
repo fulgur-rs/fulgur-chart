@@ -96,3 +96,151 @@ fn trail_decimation_keeps_widths_aligned() {
     assert!(decimated_path.len() < full_path.len());
     assert!(!decimated_path.contains("NaN") && !decimated_path.contains("inf"));
 }
+
+const ROWS: &str = r#"[{"day":1,"team":"a","n":0,"at":"2024-01-01"},
+    {"day":2,"team":"b","n":10,"at":"2024-01-03"},
+    {"day":3,"team":"a","n":5,"at":"2024-01-02"}]"#;
+const DAY: &str = r#"{"field":"day","type":"ordinal"}"#;
+const DAYS: &str = r#"{"field":"day","type":"quantitative"}"#;
+const TEAM: &str = r#"{"field":"team","type":"nominal"}"#;
+const NUMBER: &str = r#"{"field":"n","type":"quantitative"}"#;
+
+fn trail_of(rows: &str, x: &str, y: &str, rest: &str) -> String {
+    format!(
+        r#"{{"data":{{"values":{rows}}},"width":100,"height":100,"mark":"trail","encoding":{{
+            "x":{x},"y":{y}{rest}}}}}"#
+    )
+}
+
+/// The fill and the drawing commands of each trail.
+fn drawn(json: &str) -> Vec<(String, String)> {
+    serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(json)
+        .unwrap_or_else(|error| panic!("typed schema rejected {json}: {error}"));
+    let strict = vegalite::parse(json, true).unwrap_or_else(|error| panic!("{json}: {error}"));
+    let lenient = vegalite::parse(json, false).unwrap_or_else(|error| panic!("{json}: {error}"));
+    let svg = fulgur_chart::render::render_chart(&strict);
+    assert_eq!(svg, fulgur_chart::render::render_chart(&lenient));
+    let attribute = |tag: &str, name: &str| {
+        let (_, rest) = tag.split_once(&format!(" {name}=\""))?;
+        rest.split('"').next().map(str::to_owned)
+    };
+    svg.split("<path")
+        .skip(1)
+        .filter_map(|tag| {
+            let tag = tag.split('>').next()?;
+            let d = attribute(tag, "d")?;
+            // Every segment has round caps; symbols of legends are single circles.
+            (d.contains('A') && d.contains('L')).then_some((attribute(tag, "fill")?, d))
+        })
+        .collect()
+}
+
+/// The radii of the caps in drawing order, two for each segment: its end, then its start.
+fn radii(d: &str) -> Vec<f64> {
+    d.split('A')
+        .skip(1)
+        .filter_map(|arc| arc.trim().split([' ', ',']).next()?.parse().ok())
+        .collect()
+}
+
+#[test]
+fn a_trail_on_names_runs_from_left_to_right() {
+    // Vega-Lite never runs a trail from top to bottom, also when only x is a measure.
+    for x in [DAY, DAYS] {
+        let trails = drawn(&trail_of(ROWS, x, TEAM, &format!(r#","size":{NUMBER}"#)));
+        assert_eq!(trails.len(), 1);
+        // Widths from 1 to 4 px: 1, 4 and 2.5 at the days 1, 2 and 3.
+        assert_eq!(radii(&trails[0].1), [2.0, 0.5, 1.25, 2.0]);
+    }
+}
+
+#[test]
+fn dates_and_order_place_a_trail() {
+    let at = r#"{"field":"at","type":"temporal"}"#;
+    let size = format!(r#","size":{NUMBER}"#);
+    assert_eq!(
+        radii(&drawn(&trail_of(ROWS, DAY, at, &size))[0].1),
+        [2.0, 0.5, 1.25, 2.0]
+    );
+    let order = format!(r#"{size},"order":{{"field":"at","type":"temporal"}}"#);
+    assert_eq!(
+        radii(&drawn(&trail_of(ROWS, DAY, at, &order))[0].1),
+        [1.25, 0.5, 2.0, 1.25]
+    );
+}
+
+#[test]
+fn numbers_color_one_trail_each() {
+    let rows = r#"[{"day":1,"n":1,"v":2},{"day":2,"n":1,"v":3},
+        {"day":1,"n":2,"v":5},{"day":2,"n":2,"v":1}]"#;
+    let value = r#"{"field":"v","type":"quantitative"}"#;
+    let color = r#","color":{"field":"n","type":"quantitative","scale":{"range":["red","blue"]}}"#;
+    let trails = drawn(&trail_of(rows, DAY, value, color));
+    let fills: Vec<&str> = trails.iter().map(|(fill, _)| fill.as_str()).collect();
+    assert_eq!(fills, ["#ff0000", "#0000ff"]);
+    // Two pixels wide without a size.
+    assert!(trails.iter().all(|(_, d)| radii(d) == [1.0, 1.0]));
+}
+
+#[test]
+fn the_width_takes_scales_constants_and_aggregates() {
+    let widths = |y: &str, size: &str| {
+        radii(&drawn(&trail_of(ROWS, DAY, y, &format!(r#","size":{size}"#)))[0].1)
+    };
+    for y in [TEAM, NUMBER] {
+        assert_eq!(widths(y, r#"{"value":6}"#), [3.0; 4]);
+        let range = r#"{"field":"n","type":"quantitative","scale":{"range":[2,12]}}"#;
+        assert_eq!(widths(y, range), [6.0, 1.0, 3.5, 6.0]);
+        // The numbers themselves, where nothing means one pixel.
+        let own = r#"{"field":"n","type":"quantitative","scale":null}"#;
+        assert_eq!(widths(y, own), [5.0, 0.5, 2.5, 5.0]);
+    }
+    let rows = r#"[{"day":1,"team":"a"},{"day":2,"team":"b"},{"day":2,"team":"b"}]"#;
+    let count = r#","size":{"aggregate":"count","scale":{"range":[2,4],"zero":false}}"#;
+    assert_eq!(
+        radii(&drawn(&trail_of(rows, DAY, TEAM, count))[0].1),
+        [2.0, 1.0]
+    );
+}
+
+#[test]
+fn a_missing_width_breaks_the_trail() {
+    let rows = r#"[{"day":1,"team":"a","n":0},{"day":2,"team":"b","n":10},{"day":3,"team":"a"},
+        {"day":4,"team":"a","n":10},{"day":5,"team":"b","n":10}]"#;
+    let size = format!(r#","size":{NUMBER}"#);
+    let trails = drawn(&trail_of(rows, DAY, TEAM, &size));
+    // Both pieces are one element, as in Vega.
+    assert_eq!(trails.len(), 1);
+    assert_eq!(radii(&trails[0].1), [2.0, 0.5, 2.0, 2.0]);
+}
+
+#[test]
+fn trails_share_a_view_with_points() {
+    let trail =
+        format!(r#"{{"mark":"trail","encoding":{{"x":{DAY},"y":{TEAM},"size":{NUMBER}}}}}"#);
+    let points = format!(r#"{{"mark":"point","encoding":{{"x":{DAY},"y":{TEAM}}}}}"#);
+    let trails = drawn(&format!(
+        r#"{{"data":{{"values":{ROWS}}},"layer":[{trail},{points}]}}"#
+    ));
+    assert_eq!(trails.len(), 1);
+    assert_eq!(radii(&trails[0].1), [2.0, 0.5, 1.25, 2.0]);
+}
+
+#[test]
+fn what_trails_cannot_do_is_an_error() {
+    let sort = r#","size":{"field":"n","type":"quantitative","sort":"descending"}"#;
+    let kind = r#","size":{"field":"team","type":"nominal"}"#;
+    let condition = r#","size":{"value":3,"condition":{"test":"datum.n>3","value":2}}"#;
+    for (rest, message) in [
+        (sort, "encoding.size.sort is not supported for trail charts"),
+        (kind, "encoding.size.type must be \"quantitative\""),
+        (
+            condition,
+            "encoding.size.condition is not supported on trail marks yet",
+        ),
+    ] {
+        let json = trail_of(ROWS, DAY, TEAM, rest);
+        assert_eq!(vegalite::parse(&json, false).unwrap_err(), message);
+        assert!(serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&json).is_err());
+    }
+}
