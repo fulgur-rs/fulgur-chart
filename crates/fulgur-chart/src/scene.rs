@@ -73,6 +73,9 @@ pub enum Prim {
         stroke: Option<Color>,
         stroke_width: f64,
     },
+    /// Path filled with the even-odd rule (canvas `fill('evenodd')`), with no stroke.
+    /// `d` follows the same rules as that of `Prim::Path`.
+    EvenOddPath { d: String, fill: Color },
     /// Path whose fill and stroke are clipped to a user-space rectangle.
     ClippedPath {
         /// SVG path data using the same restricted commands as Path.

@@ -442,7 +442,7 @@ fn transform_primitive(
                 *point_y = y(*point_y);
             }
         }
-        Prim::Path { d, .. } | Prim::StyledPath { d, .. } => {
+        Prim::Path { d, .. } | Prim::EvenOddPath { d, .. } | Prim::StyledPath { d, .. } => {
             *d = transform_path_data(d, scale_x, scale_y, offset_x, offset_y, apply_offset)?;
         }
         Prim::ClippedPath {

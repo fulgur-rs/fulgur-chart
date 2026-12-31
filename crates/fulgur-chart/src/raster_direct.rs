@@ -1608,6 +1608,18 @@ fn render_prim(
             pixmap.fill_path(&path, &paint, FillRule::Winding, transform, inherited_clip);
         }
 
+        Prim::EvenOddPath { d, fill } => {
+            if let Some(path) = parse_path_data(d) {
+                pixmap.fill_path(
+                    &path,
+                    &solid_paint(*fill),
+                    FillRule::EvenOdd,
+                    transform,
+                    inherited_clip,
+                );
+            }
+        }
+
         Prim::GradientShape(shape) => {
             use tiny_skia::{GradientStop, LinearGradient, Shader, SpreadMode};
             let Some(path) = parse_path_data(&shape.d) else {

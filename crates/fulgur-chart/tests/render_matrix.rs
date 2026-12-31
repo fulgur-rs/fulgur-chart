@@ -157,6 +157,41 @@ fn matrix_borders_are_rings_inside_the_cell() {
 }
 
 #[test]
+fn matrix_rounded_borders_fill_even_odd_as_on_the_canvas() {
+    // The radius is past half the inside, so its arcs cross: the plugin fills the outline
+    // and the inside together, the background nonzero and the border even-odd.
+    let svg = render(
+        r##"{"type":"matrix","data":{"datasets":[{"data":[{"x":1,"y":1}],
+        "backgroundColor":"#010203","borderColor":"#0a0b0c","borderWidth":6,
+        "borderRadius":40,"width":60,"height":60}]},
+        "options":{"plugins":{"legend":{"display":false}}}}"##,
+    );
+    let path = |color: &str| {
+        svg.split("<path")
+            .find(|tag| tag.contains(color))
+            .unwrap_or_else(|| panic!("{color}: {svg}"))
+            .split("/>")
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+    let (fill, ring) = (path("#010203"), path("#0a0b0c"));
+    assert!(ring.contains(r#"fill-rule="evenodd""#), "{ring}");
+    assert!(!fill.contains("fill-rule"), "{fill}");
+    let d = |tag: &str| {
+        tag.split(r#"d=""#)
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(d(&fill), d(&ring));
+    assert_eq!(d(&ring).matches('Z').count(), 2, "{ring}");
+}
+
+#[test]
 fn matrix_rejects_huge_cells() {
     let json = r#"{"type":"matrix","data":{"datasets":[{"data":[{"x":1,"y":1}],"width":1e300}]}}"#;
     let spec = chartjs::parse(json, false).unwrap();
