@@ -219,3 +219,84 @@ fn unusable_classes_are_errors() {
     let mixed = parse(&mixed).expect_err("two kinds of classes");
     assert!(mixed.contains("differs between views"), "{mixed}");
 }
+
+#[test]
+fn views_of_one_table_count_its_numbers_once() {
+    let color = channel(json!({"type": "quantile"}));
+    let view = |mark: &str| json!({"mark": mark, "encoding": encoding(json!({"color": color}))});
+    let one = unit(json!({"color": color}));
+    let bounds = ["37.0", "52.2", "83.4"];
+    assert_eq!(legend(&one), bounds);
+    let layered = json!({"data": data(&VALUES), "layer": [view("circle"), view("square")]});
+    assert_eq!(legend(&layered), bounds);
+}
+
+#[test]
+fn classes_do_not_reach_views_without_them() {
+    let plain = json!({"field": "b", "type": "quantitative"});
+    for name in ["color", "size"] {
+        let view = |definition: Value| {
+            let mut channels = json!({});
+            channels[name] = definition;
+            json!({"mark": "circle", "encoding": encoding(channels)})
+        };
+        let views = json!([
+            view(channel(json!({"type": "quantize"}))),
+            view(plain.clone())
+        ]);
+        let shared = json!({"data": data(&VALUES), "layer": views});
+        let error = parse(&shared).expect_err("different scales");
+        assert!(error.contains("differs between views"), "{error}");
+        let mut own = shared.clone();
+        own["resolve"] = json!({"scale": {name: "independent"}});
+        draw(&own);
+    }
+}
+
+#[test]
+fn channels_of_different_layers_join_their_legends_in_any_order() {
+    let plain = json!({"field": "b", "type": "quantitative"});
+    let sizes = legend(&unit(json!({"size": plain})));
+    let opacities = legend(&unit(json!({"opacity": plain})));
+    let layers = |first: &[&str], second: &[&str]| {
+        let view = |mark: &str, names: &[&str]| {
+            let mut channels = json!({});
+            for name in names {
+                channels[*name] = plain.clone();
+            }
+            json!({"mark": mark, "encoding": encoding(channels)})
+        };
+        json!({
+            "data": data(&VALUES),
+            "layer": [view("circle", first), view("square", second)]
+        })
+    };
+    for (first, second, expected) in [
+        (&["size"][..], &["color"][..], &sizes),
+        (&["color"], &["size"], &sizes),
+        (&["opacity"], &["color"], &opacities),
+        (&["opacity"], &["size"], &sizes),
+        (&["color", "opacity"], &["color", "size"], &sizes),
+        (&["color", "size"], &["color", "opacity"], &sizes),
+    ] {
+        let found = legend(&layers(first, second));
+        assert_eq!(&found, expected, "{first:?} {second:?}");
+    }
+}
+
+#[test]
+fn a_domain_without_length_has_one_label() {
+    let mut spec = unit(json!({"color": channel(json!({"type": "quantize"}))}));
+    spec["data"] = data(&[5.0, 5.0]);
+    let labels = texts(&draw(&spec));
+    let count = labels.iter().filter(|label| *label == "5.000000").count();
+    assert_eq!(count, 1, "{labels:?}");
+}
+
+#[test]
+fn classes_ignore_the_ends_of_a_range() {
+    let plain = unit(json!({"size": channel(json!({"type": "quantize"}))}));
+    let ends = json!({"type": "quantize", "rangeMin": 100, "rangeMax": 300});
+    let ends = unit(json!({"size": channel(ends)}));
+    assert_eq!(draw(&ends), draw(&plain));
+}

@@ -209,3 +209,36 @@ fn raster_output_draws_gradients() {
     assert!(count(|red, blue| red < 50 && blue > 200) > 100);
     assert!(count(|red, blue| red.abs_diff(blue) < 20 && red > 100) > 100);
 }
+
+#[test]
+fn points_over_an_area_stack_by_the_encoding_around_it() {
+    let rows = json!({"values": [
+        {"a": 1, "b": 3, "k": "u"}, {"a": 2, "b": 6, "k": "u"},
+        {"a": 1, "b": 2, "k": "v"}, {"a": 2, "b": 5, "k": "v"}
+    ]});
+    let mark = json!({"type": "area", "point": {"size": 90}});
+    let color = json!({"field": "k", "type": "nominal"});
+    let (x, y) = (quantitative("a"), quantitative("b"));
+    let whole = json!({"x": x, "y": y, "color": color});
+    let expected = svg(&json!({"data": rows, "layer": [{"mark": mark, "encoding": whole}]}));
+    for (around, own) in [
+        (whole.clone(), json!({})),
+        (json!({"color": color}), json!({"x": x, "y": y})),
+        (json!({"x": x, "y": y}), json!({"color": color})),
+    ] {
+        let spec = json!({
+            "data": rows, "encoding": around, "layer": [{"mark": mark, "encoding": own}]
+        });
+        assert_eq!(svg(&spec), expected, "{spec}");
+    }
+}
+
+#[test]
+fn a_line_over_an_area_takes_no_points_from_the_configuration() {
+    let mut spec = unit(json!({"type": "area", "line": {"color": "red"}}));
+    let plain = svg(&spec);
+    for point in [json!(true), json!({"color": "green"})] {
+        spec["config"] = json!({"line": {"point": point}});
+        assert_eq!(render(&spec, false).expect("a chart"), plain);
+    }
+}

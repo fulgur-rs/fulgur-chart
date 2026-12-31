@@ -599,7 +599,8 @@ impl ColorRange {
 
     /// Whether views with `ranges` give the scale that they share one middle at most.
     pub(in crate::frontend) fn check_shared(ranges: &[Self]) -> Result<(), String> {
-        ClassRule::check_shared(ranges.iter().filter_map(|range| range.classes.as_ref()))?;
+        let numbers = ranges.iter().filter(|range| range.is_continuous());
+        ClassRule::check_shared(numbers.map(|range| range.classes.as_ref()))?;
         // Different domains are joined without their middle.
         let domain = Self::shared(ranges).map(|range| range.domain);
         if domain.is_some_and(|domain| domain.mid.is_some() && domain.between.is_some()) {

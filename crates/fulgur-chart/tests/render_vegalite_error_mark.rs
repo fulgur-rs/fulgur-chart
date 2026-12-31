@@ -98,6 +98,10 @@ fn errorbar_ticks_are_optional_and_use_part_styles() {
         .items
         .iter()
         .filter_map(|item| match item {
+            // Ticks are filled.
+            Prim::Rect { x, y, w, h, fill } if fill.g == 128 => {
+                Some((*x, *y, x + w, *y, *h, *fill))
+            }
             Prim::Line {
                 x1,
                 y1,

@@ -19,8 +19,8 @@ use crate::color::parse_color;
 use crate::d3format::NumberFormat;
 use crate::ir::{
     ChartKind, ChartSpec, Color, DatasetPointStyle, LegendPos, VegaClasses, VegaColorRamp,
-    VegaLegend, VegaLegendEntry, VegaLegendGradient, VegaLegendShape, VegaLegendSymbol,
-    VegaNumberScale,
+    VegaLegend, VegaLegendEntry, VegaLegendGradient, VegaLegendOrient, VegaLegendShape,
+    VegaLegendSymbol, VegaNumberScale,
 };
 use crate::layout::vega_legend::single_value_label;
 use serde_json::{Map, Value};
@@ -230,6 +230,13 @@ pub(in crate::frontend) struct EntryOptions {
     pub(super) format: Option<NumberFormat>,
     /// `config.numberFormat`, which is only for scales of numbers.
     pub(super) default_format: Option<NumberFormat>,
+}
+
+impl VegaLegendGradient {
+    /// Whether the bar consists of the blocks of no classes.
+    pub(super) fn is_empty(&self) -> bool {
+        self.ramp.classes.is_some() && self.values.as_ref().is_some_and(Vec::is_empty)
+    }
 }
 
 impl EntryOptions {
@@ -535,8 +542,30 @@ pub(super) struct SizeScale {
     encoding: SymbolEncoding,
     /// The first one names the values.
     scales: Vec<(Channel, VegaNumberScale)>,
-    /// The scale of colors that the legend also shows, and how it paints the symbols.
-    color: Option<(VegaColorRamp, SymbolStyle)>,
+    /// The scale of colors that the legend also shows.
+    color: Option<SharedColor>,
+    /// Whether the look of a bar, which symbols do not have, came before `encoding`.
+    looks_like_a_bar: bool,
+}
+
+/// The scale of colors in a legend of sizes.
+#[derive(Clone, Debug)]
+struct SharedColor {
+    ramp: VegaColorRamp,
+    /// How it paints the symbols.
+    style: SymbolStyle,
+    /// The side that the legend of the colors asks for.
+    orient: Option<VegaLegendOrient>,
+}
+
+/// The legend of a color scale that joins one of sizes.
+pub(super) struct ColorPart<'a> {
+    pub(super) ramp: &'a VegaColorRamp,
+    pub(super) style: &'a SymbolStyle,
+    /// Whether the legend sets the look of its bar.
+    pub(super) looks: bool,
+    pub(super) orient: Option<VegaLegendOrient>,
+    pub(super) is_first: bool,
 }
 
 impl SizeScale {
@@ -552,12 +581,66 @@ impl SizeScale {
         }
     }
 
-    /// The legend that also shows the colors of a scale.
-    pub(super) fn colored(&self, ramp: &VegaColorRamp, style: &SymbolStyle) -> Self {
+    /// The legend that also shows the colors of a scale. The first legend that sets the look of
+    /// its symbols, or of its bar, decides about the symbols.
+    pub(super) fn colored(&self, color: &ColorPart) -> Self {
+        let (own, theirs) = (self.encoding.clone(), color.style.encoding.clone());
+        let encoding = match (color.is_first, color.ramp.classes.is_some()) {
+            (true, true) => theirs.or(own),
+            (true, false) if color.looks => SymbolEncoding::default(),
+            _ if self.looks_like_a_bar => own,
+            (false, true) => own.or(theirs),
+            _ => own,
+        };
         Self {
-            color: Some((ramp.clone(), style.clone())),
+            encoding,
+            looks_like_a_bar: self.looks_like_a_bar
+                || (color.is_first && color.looks && color.ramp.classes.is_none()),
+            color: Some(SharedColor {
+                ramp: color.ramp.clone(),
+                style: color.style.clone(),
+                orient: color.orient,
+            }),
             ..self.clone()
         }
+    }
+
+    /// The legend that also shows the scales of `other`, a later one.
+    pub(super) fn with(&self, other: &Self) -> Self {
+        let mut scales = self.scales.clone();
+        for scale in &other.scales {
+            if scales.iter().all(|(channel, _)| *channel != scale.0) {
+                scales.push(scale.clone());
+            }
+        }
+        // The sizes name the values.
+        scales.sort_by_key(|(channel, _)| *channel != Channel::Size);
+        let color = match (self.color.clone(), &other.color) {
+            (Some(mut color), Some(other)) => {
+                color.style.merge_paint(&other.style);
+                Some(color)
+            }
+            (own, other) => own.or_else(|| other.clone()),
+        };
+        let encoding = self.encoding.clone();
+        Self {
+            encoding: if self.looks_like_a_bar {
+                encoding
+            } else {
+                encoding.or(other.encoding.clone())
+            },
+            scales,
+            color,
+            ..self.clone()
+        }
+    }
+
+    /// Whether the legend runs like the bar of its colors would. `orient` is the default side.
+    pub(super) fn runs_like_a_bar(&self, orient: Option<VegaLegendOrient>) -> bool {
+        self.color.as_ref().is_some_and(|color| {
+            let orient = color.orient.or(orient).unwrap_or_default();
+            color.ramp.classes.is_none() && orient.is_corner()
+        })
     }
 
     /// The entries of the legend with the properties it is drawn with.
@@ -568,8 +651,8 @@ impl SizeScale {
         let shown = |count: usize| properties.symbols.shown(count);
         // Vega names the values by the scale of the sizes, or else by that of the colors.
         let labeled = match &self.color {
-            Some((ramp, _)) if *channel != Channel::Size => {
-                ramp_labels(ramp, &properties.entries, shown)
+            Some(color) if *channel != Channel::Size => {
+                ramp_labels(&color.ramp, &properties.entries, shown)
             }
             _ => match &first.classes {
                 Some(classes) => properties.entries.class_labels(classes, shown),
@@ -590,20 +673,13 @@ impl SizeScale {
                 if let Some(opacity) = scaled(Channel::Opacity) {
                     encoding.opacity = Some(opacity.min(1.0));
                 }
-                let (kind, color) = match &self.color {
-                    None => (LegendKind::Other, None),
-                    Some((ramp, style)) => {
-                        let opacity = encoding
-                            .opacity
-                            .filter(|_| scaled(Channel::Opacity).is_some());
-                        encoding = style.encoding.clone();
-                        encoding.opacity = opacity.or(encoding.opacity);
-                        (LegendKind::Color, Some(color_at(ramp, value)))
-                    }
-                };
-                let mut style = self.context.style(self.shape.clone(), kind, &encoding);
-                if let Some((_, other)) = &self.color {
-                    style.merge_paint(other);
+                let mut style =
+                    self.context
+                        .style(self.shape.clone(), LegendKind::Other, &encoding);
+                let mut color = None;
+                if let Some(shared) = &self.color {
+                    style.merge_paint(&shared.style);
+                    color = Some(color_at(&shared.ramp, value));
                 }
                 let mut symbol = style.symbol(color, &properties.symbols);
                 properties.symbols.apply(&mut symbol);
@@ -1081,7 +1157,7 @@ pub(super) fn apply_legends(
             title: spec.legend_title.clone(),
             style: bar_style,
             entries: Vec::new(),
-            gradient: Some(gradient),
+            gradient: Some(gradient).filter(|bar| !bar.is_empty()),
         };
         legends.extend((spec.legend != LegendPos::None).then_some(bar));
     } else if spec.legend != LegendPos::None && entries.iter().any(named) {
@@ -1277,6 +1353,7 @@ pub(in crate::frontend) fn take_composed_legends(
                     opacity: context
                         .own_opacity(bar_opacity)
                         .filter(|_| ramp.classes.is_none()),
+                    looks: context.own_opacity(bar_opacity).is_some(),
                     style: if ramp.classes.is_some() {
                         context.style(shape, LegendKind::Color, &encoding)
                     } else {
@@ -1394,6 +1471,7 @@ fn size_scale(
         encoding: context.encoding(LegendKind::Other, mark_color(spec, context), overrides),
         scales,
         color: None,
+        looks_like_a_bar: false,
     }
 }
 

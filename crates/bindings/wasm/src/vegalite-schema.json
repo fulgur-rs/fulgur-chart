@@ -7257,15 +7257,23 @@
       "type": "object",
       "properties": {
         "color": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPaint"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "fill": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPaint"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "stroke": {
@@ -7712,6 +7720,110 @@
         "url": true
       },
       "additionalProperties": false
+    },
+    "VlPaint": {
+      "description": "A CSS color or a gradient.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/VlLinearGradient"
+        }
+      ]
+    },
+    "VlLinearGradient": {
+      "description": "A gradient that spans each shape: its ends go from 0 to 1 over the bounding box.",
+      "type": "object",
+      "properties": {
+        "gradient": {
+          "$ref": "#/$defs/VlLinearGradientName"
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "x1": {
+          "description": "0 by default.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": -1000.0,
+          "maximum": 1000.0
+        },
+        "y1": {
+          "description": "0 by default.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": -1000.0,
+          "maximum": 1000.0
+        },
+        "x2": {
+          "description": "1 by default.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": -1000.0,
+          "maximum": 1000.0
+        },
+        "y2": {
+          "description": "0 by default.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": -1000.0,
+          "maximum": 1000.0
+        },
+        "stops": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VlGradientStop"
+          },
+          "minItems": 1,
+          "maxItems": 256
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "gradient",
+        "stops"
+      ]
+    },
+    "VlLinearGradientName": {
+      "type": "string",
+      "enum": [
+        "linear"
+      ]
+    },
+    "VlGradientStop": {
+      "type": "object",
+      "properties": {
+        "offset": {
+          "type": "number",
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "color": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "offset",
+        "color"
+      ]
     },
     "VlBarOrient": {
       "type": "string",
@@ -11256,110 +11368,6 @@
       "additionalProperties": false,
       "required": [
         "type"
-      ]
-    },
-    "VlPaint": {
-      "description": "A CSS color or a gradient.",
-      "anyOf": [
-        {
-          "type": "string"
-        },
-        {
-          "$ref": "#/$defs/VlLinearGradient"
-        }
-      ]
-    },
-    "VlLinearGradient": {
-      "description": "A gradient that spans each shape: its ends go from 0 to 1 over the bounding box.",
-      "type": "object",
-      "properties": {
-        "gradient": {
-          "$ref": "#/$defs/VlLinearGradientName"
-        },
-        "id": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "x1": {
-          "description": "0 by default.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "minimum": -1000.0,
-          "maximum": 1000.0
-        },
-        "y1": {
-          "description": "0 by default.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "minimum": -1000.0,
-          "maximum": 1000.0
-        },
-        "x2": {
-          "description": "1 by default.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "minimum": -1000.0,
-          "maximum": 1000.0
-        },
-        "y2": {
-          "description": "0 by default.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "minimum": -1000.0,
-          "maximum": 1000.0
-        },
-        "stops": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/VlGradientStop"
-          },
-          "minItems": 1,
-          "maxItems": 256
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "gradient",
-        "stops"
-      ]
-    },
-    "VlLinearGradientName": {
-      "type": "string",
-      "enum": [
-        "linear"
-      ]
-    },
-    "VlGradientStop": {
-      "type": "object",
-      "properties": {
-        "offset": {
-          "type": "number",
-          "format": "double",
-          "minimum": 0.0,
-          "maximum": 1.0
-        },
-        "color": {
-          "type": "string"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "offset",
-        "color"
       ]
     },
     "VlBarEncoding": {

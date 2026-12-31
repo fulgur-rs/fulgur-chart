@@ -1879,10 +1879,20 @@ fn set_quantiles(views: &mut [&mut ExpandedUnitSpec], channel: &str) {
     if !views.iter().any(is_open) {
         return;
     }
-    let mut numbers: Vec<f64> = views
-        .iter()
-        .flat_map(|unit| numbers_in(&unit.effective_spec, channel))
-        .collect();
+    // Views that read one field of the same records count them once, as in Vega.
+    let mut sources: Vec<(Option<&Value>, Option<&Value>)> = Vec::new();
+    let mut numbers = Vec::new();
+    for unit in views.iter() {
+        let spec = &unit.effective_spec;
+        let field = spec
+            .get("encoding")
+            .and_then(|encoding| encoding.get(channel)?.get("field"));
+        let source = (spec.pointer("/data/values"), field);
+        if field.is_some() && !sources.contains(&source) {
+            sources.push(source);
+            numbers.extend(numbers_in(spec, channel));
+        }
+    }
     numbers.sort_by(f64::total_cmp);
     if is_color {
         let numbers = Rc::new(numbers);
@@ -4521,7 +4531,7 @@ fn inherited_at_node(
     })
 }
 
-fn merge_encoding(
+pub(super) fn merge_encoding(
     inherited: Option<&Value>,
     own: Option<&Value>,
     path: &str,

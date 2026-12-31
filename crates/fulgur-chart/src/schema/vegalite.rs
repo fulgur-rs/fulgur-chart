@@ -8113,9 +8113,9 @@ pub enum VlLineOverlay {
 #[serde(deny_unknown_fields)]
 pub struct VlMarkDefaults {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<String>,
+    pub color: Option<VlPaint>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub fill: Option<String>,
+    pub fill: Option<VlPaint>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stroke: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

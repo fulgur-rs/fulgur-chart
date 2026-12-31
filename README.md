@@ -663,7 +663,7 @@ marks) or `stroke` (lines and hollow symbols) value drops a `color` field). `fil
 ignored. A `line` also takes `xOffset` and `yOffset`, which move it but not its points. The `color` or `fill` of a
 `bar`, `area` or `trail` can be a linear gradient, whose ends go from 0 to 1 over each shape:
 `{"gradient": "linear", "x1": 1, "y1": 1, "x2": 1, "y2": 0, "stops": [{"offset": 0, "color": "white"}, ...]}`.
-Radial gradients are not supported yet. `line` on areas and `point` on lines and areas draw a line or
+Radial gradients, and gradients on binned or ranged bars, are not supported yet. `line` on areas and `point` on lines and areas draw a line or
 points over the path; an object holds their own properties, such as `"line": {"color": "darkgreen"}`,
 but not yet over stacked areas. Ignored
 too are the channels `tooltip`, `href`, `description` and `key`, except in strict mode, but on

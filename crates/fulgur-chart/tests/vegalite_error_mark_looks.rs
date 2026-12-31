@@ -60,6 +60,15 @@ fn draw(mark: Value, encoding: Value, config: Value) -> Drawn {
             Prim::Group { children, .. } | Prim::StrokeStyle { children, .. } => {
                 items.extend(children.iter().rev());
             }
+            // Ticks are filled.
+            Prim::Rect { w, h, fill, .. } if hex(*fill) != "#ffffff" => {
+                let (span, width) = match w >= h {
+                    true => ((round(*w), 0.0), *h),
+                    false => ((0.0, round(*h)), *w),
+                };
+                let opacity = round(f64::from(fill.a));
+                drawn.lines.push((hex(*fill), opacity, round(width), span));
+            }
             Prim::Line {
                 x1,
                 y1,

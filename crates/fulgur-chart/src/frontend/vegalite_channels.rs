@@ -1253,10 +1253,8 @@ fn class_scale(
     if flag("zero") == Some(true) {
         domain = (domain.0.min(0.0), domain.1.max(0.0));
     }
-    let end = |key: &str, default: f64| given(key).and_then(Value::as_f64).unwrap_or(default);
     let default_range = |count: usize| {
         let (min, max) = default_range(top, channel, context);
-        let (min, max) = (end("rangeMin", min), end("rangeMax", max));
         if channel != Number::Size || count < 2 {
             return vec![min, max];
         }
@@ -1565,6 +1563,19 @@ pub(in crate::frontend) fn share_scale_options(
         {
             return Err(differs(whole));
         }
+    }
+    // A scale of classes is no scale of the other views.
+    let is_classed = |options: &Value| {
+        let kind = options.get("type").and_then(Value::as_str);
+        matches!(kind, Some("quantize" | "quantile" | "threshold"))
+    };
+    let mut kinds = sharing.iter().map(|&index| {
+        let options = views[index].get(channel).and_then(|own| own.get("scale"));
+        options.is_some_and(is_classed)
+    });
+    let first = kinds.next();
+    if kinds.any(|kind| Some(kind) != first) {
+        return Err(differs("type"));
     }
     let merged = Value::Object(merged);
     let bytes = merged.to_string().len();

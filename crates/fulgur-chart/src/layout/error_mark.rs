@@ -885,6 +885,34 @@ fn clip_segment(
     ))
 }
 
+/// A filled tick around `center`, which reaches `half` to each side.
+fn push_tick(
+    items: &mut Vec<Prim>,
+    center: (f64, f64),
+    half: (f64, f64),
+    fill: Color,
+    clip: bool,
+    frame: &ErrorMarkFrame,
+) {
+    let (mut left, mut right) = (center.0 - half.0, center.0 + half.0);
+    let (mut top, mut bottom) = (center.1 - half.1, center.1 + half.1);
+    if clip {
+        (left, right) = (left.max(frame.plot_left), right.min(frame.plot_right));
+        (top, bottom) = (top.max(frame.plot_top), bottom.min(frame.plot_bottom));
+    }
+    let (w, h) = (right - left, bottom - top);
+    let is_finite = [left, top, w, h].iter().all(|value| value.is_finite());
+    if is_finite && w > 0.0 && h > 0.0 {
+        items.push(Prim::Rect {
+            x: left,
+            y: top,
+            w,
+            h,
+            fill,
+        });
+    }
+}
+
 fn push_segment(
     items: &mut Vec<Prim>,
     segment: ((f64, f64), (f64, f64)),
@@ -1004,19 +1032,14 @@ fn draw_errorbars(
             let half_size = ticks.size.unwrap_or_else(default_size) / 2.0;
             let cap_color = resolved_color(spec, range, ticks, ticks.fill);
             for (x, y) in [start, end] {
-                let cap = if measure_axis == ErrorAxis::X {
-                    ((x, y - half_size), (x, y + half_size))
+                let half = thickness / 2.0;
+                let (w, h) = if measure_axis == ErrorAxis::X {
+                    (half, half_size)
                 } else {
-                    ((x - half_size, y), (x + half_size, y))
+                    (half_size, half)
                 };
-                push_segment(items, cap, cap_color, thickness, &[], clip, frame);
+                push_tick(items, (x, y), (w, h), cap_color, clip, frame);
                 if ticks.stroke.is_some() {
-                    let half = thickness / 2.0;
-                    let (w, h) = if measure_axis == ErrorAxis::X {
-                        (half, half_size)
-                    } else {
-                        (half_size, half)
-                    };
                     let corners = [
                         (x - w, y - h),
                         (x + w, y - h),
@@ -2055,36 +2078,24 @@ mod tests {
         spec.y_axis.max = Some(5.0);
         let frame = compute_frame(&spec, &measurer());
         let scene = build_checked(&spec, &measurer(), 100).unwrap();
-        let horizontal_red_lines = scene
+        let red_ticks = scene
             .items
             .iter()
             .filter_map(|item| match item {
-                Prim::Line {
-                    x1,
-                    y1,
-                    x2,
-                    y2,
-                    stroke,
-                    ..
-                } if stroke.r == 255
-                    && stroke.g == 0
-                    && stroke.b == 0
-                    && (x1 - x2).abs() > 0.0
-                    && (y1 - y2).abs() < f64::EPSILON =>
-                {
-                    Some((*x1, *y1, *x2, *y2))
+                Prim::Rect { x, y, w, h, fill } if (fill.r, fill.g, fill.b) == (255, 0, 0) => {
+                    Some((*x, *y + h / 2.0, x + w))
                 }
                 _ => None,
             })
             .collect::<Vec<_>>();
 
         assert!(
-            horizontal_red_lines
+            red_ticks
                 .iter()
                 .any(|line| { line.1 > frame.plot_top && line.1 < frame.plot_bottom })
         );
         assert!(
-            horizontal_red_lines
+            red_ticks
                 .iter()
                 .all(|line| (line.1 - frame.plot_top).abs() >= 1e-8)
         );
@@ -2137,19 +2148,12 @@ mod tests {
             .items
             .iter()
             .filter_map(|item| match item {
-                Prim::Line {
-                    x1,
-                    y1,
-                    x2,
-                    y2,
-                    stroke,
-                    ..
-                } if *stroke == green => Some((*x1, *y1, *x2, *y2)),
+                Prim::Rect { w, h, fill, .. } if *fill == green => Some((*w, *h)),
                 _ => None,
             })
             .collect::<Vec<_>>();
         assert_eq!(caps.len(), 2);
-        assert!(caps.iter().all(|(x1, _, x2, _)| (x1 - x2).abs() > 0.0));
+        assert_eq!(caps, [(12.0, 1.0); 2]);
     }
 
     #[test]

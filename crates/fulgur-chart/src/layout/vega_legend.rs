@@ -164,7 +164,10 @@ fn clip_height(legend: &VegaLegend) -> Option<f64> {
 fn is_horizontal(legend: &VegaLegend) -> bool {
     legend.style.horizontal.unwrap_or(match legend.orient {
         VegaLegendOrient::Top | VegaLegendOrient::Bottom => true,
-        orient => orient.is_corner() && legend.gradient.is_some(),
+        orient => {
+            let bar = legend.gradient.as_ref();
+            orient.is_corner() && bar.is_some_and(|bar| bar.ramp.classes.is_none())
+        }
     })
 }
 
@@ -271,6 +274,7 @@ fn measure_gradient<'a>(
             let width = f64::from(m.width(&label, font as f32));
             if vertical {
                 let baseline = match position {
+                    _ if classes.is_some() && min == max => middle,
                     p if p <= 0.0 => below,
                     p if p >= 1.0 => above,
                     _ => middle,
@@ -281,6 +285,7 @@ fn measure_gradient<'a>(
                 (span, x + width, (left + x, top + y, Anchor::Start, label))
             } else {
                 let (anchor, before) = match position {
+                    _ if classes.is_some() && min == max => (Anchor::Middle, width / 2.0),
                     p if p <= 0.0 => (Anchor::Start, 0.0),
                     p if p >= 1.0 => (Anchor::End, width),
                     _ => (Anchor::Middle, width / 2.0),
@@ -393,15 +398,26 @@ fn class_blocks(
         let first = std::iter::once(f64::NEG_INFINITY);
         first.chain(classes.bounds.iter().copied()).collect()
     });
+    let mut values = values;
+    // Of equal ones, Vega keeps one block.
+    values.dedup();
     let (min, max) = classes.span;
-    let place = |value: f64| fraction(value, min, max) * length;
+    // Without any length of the domain, the first block has none and the others start at the end.
+    let place = |value: f64| match max > min {
+        true => fraction(value, min, max) * length,
+        false => length,
+    };
     let colors = &gradient.ramp.colors;
     values
         .iter()
         .enumerate()
         .filter_map(|(index, &value)| {
             let start = if index == 0 { 0.0 } else { place(value) };
-            let end = values.get(index + 1).map_or(length, |next| place(*next));
+            let end = match values.get(index + 1) {
+                _ if max <= min => start,
+                None => length,
+                Some(next) => place(*next),
+            };
             let color = classes.index(value).min(colors.len().saturating_sub(1));
             Some((start, end, value, *colors.get(color)?))
         })
@@ -858,7 +874,7 @@ impl GradientBox<'_> {
         if ramp.descending {
             stops.reverse();
         }
-        if self.blocks.is_empty() {
+        if ramp.classes.is_none() {
             items.push(Prim::GradientRect(Box::new(GradientRect {
                 x: x + self.x,
                 y: y + self.y,

@@ -5,6 +5,7 @@
 use serde_json::{Map, Value};
 
 use super::mark_config::{MAX_DEPTH, VIEWS};
+use crate::frontend::vegalite_composition::merge_encoding;
 
 /// Vega-Lite's opacity of an area below a line or points.
 const AREA_OPACITY: f64 = 0.7;
@@ -40,7 +41,7 @@ pub(super) fn expand_overlays(spec: &mut Value) {
         }
         _ => Map::new(),
     };
-    expand(spec, &config, 0);
+    expand(spec, &config, None, 0);
 }
 
 /// Whether some path below `view` has an overlay with a look.
@@ -64,22 +65,33 @@ fn is_look(overlay: &Value) -> bool {
     overlay.is_object() || overlay == "transparent"
 }
 
-fn expand(view: &mut Value, config: &Map<String, Value>, depth: usize) {
+/// `inherited` is the encoding of the layers around `view`.
+fn expand(view: &mut Value, config: &Map<String, Value>, inherited: Option<&Value>, depth: usize) {
     let Some(object) = view.as_object_mut().filter(|_| depth <= MAX_DEPTH) else {
         return;
     };
+    // The composition reports an encoding that cannot be merged.
+    let merged = object
+        .get("encoding")
+        .filter(|_| inherited.is_some() && object.contains_key("layer"))
+        .and_then(|own| merge_encoding(inherited, Some(own), "").ok().flatten());
+    let own = object
+        .get("encoding")
+        .filter(|_| object.contains_key("layer"));
+    let around = merged.or_else(|| own.cloned());
+    let around = around.as_ref().or(inherited);
     for key in VIEWS {
         match object.get_mut(key) {
             Some(Value::Array(children)) => {
                 for child in children.iter_mut() {
-                    expand(child, config, depth + 1);
+                    expand(child, config, around, depth + 1);
                 }
             }
-            Some(child) => expand(child, config, depth + 1),
+            Some(child) => expand(child, config, around, depth + 1),
             None => {}
         }
     }
-    if let Some(layers) = overlaid(object, config) {
+    if let Some(layers) = overlaid(object, config, inherited) {
         object.shift_remove("mark");
         object.shift_remove("encoding");
         object.insert("layer".into(), Value::Array(layers));
@@ -87,7 +99,11 @@ fn expand(view: &mut Value, config: &Map<String, Value>, depth: usize) {
 }
 
 /// The layers of a path with an overlay that has a look.
-fn overlaid(view: &Map<String, Value>, config: &Map<String, Value>) -> Option<Vec<Value>> {
+fn overlaid(
+    view: &Map<String, Value>,
+    config: &Map<String, Value>,
+    inherited: Option<&Value>,
+) -> Option<Vec<Value>> {
     let name = view
         .get("mark")
         .map(|mark| mark.get("type").unwrap_or(mark));
@@ -129,15 +145,22 @@ fn overlaid(view: &Map<String, Value>, config: &Map<String, Value>) -> Option<Ve
             base.insert("opacity".into(), AREA_OPACITY.into());
         }
     }
+    let is_inherited = |channel: &str| inherited.is_some_and(|all| all.get(channel).is_some());
+    let without = |encoding: &mut Map<String, Value>, channel: &str| {
+        encoding.shift_remove(channel);
+        if is_inherited(channel) {
+            encoding.insert(channel.into(), Value::Null);
+        }
+    };
     let mut below = encoding.clone();
-    below.shift_remove("shape");
+    without(&mut below, "shape");
     let mut layers = vec![layer(base, below)];
 
     let mut above = encoding.clone();
-    above.shift_remove("x2");
-    above.shift_remove("y2");
+    without(&mut above, "x2");
+    without(&mut above, "y2");
     if name == "area" {
-        write_stack(&mut above, mark);
+        write_stack(&mut above, mark, inherited);
     }
     let shared = |keys: &[&str]| {
         keys.iter()
@@ -154,6 +177,8 @@ fn overlaid(view: &Map<String, Value>, config: &Map<String, Value>) -> Option<Ve
     };
     if let Some(look) = look(line) {
         let mut mark = Map::from_iter([("type".to_string(), "line".into())]);
+        // Not the points of the lines in the configuration.
+        mark.insert("point".into(), false.into());
         mark.extend(shared(&["clip", "interpolate", "tension"]));
         mark.extend(look);
         layers.push(layer(mark, above.clone()));
@@ -179,7 +204,26 @@ fn layer(mark: Map<String, Value>, encoding: Map<String, Value>) -> Value {
 }
 
 /// What lies over stacked areas stacks as they do, which lines and points do not by default.
-fn write_stack(encoding: &mut Map<String, Value>, mark: &Map<String, Value>) {
+fn write_stack(
+    encoding: &mut Map<String, Value>,
+    mark: &Map<String, Value>,
+    inherited: Option<&Value>,
+) {
+    // The position as a whole, of which the encoding of the view may say only a part.
+    let position = |encoding: &Map<String, Value>, channel: &str| {
+        let part = |all: Option<&Value>| {
+            let definition = all.and_then(|all| all.get(channel)).cloned();
+            Value::Object(Map::from_iter(
+                definition.map(|definition| (channel.to_string(), definition)),
+            ))
+        };
+        let own = encoding.get(channel).cloned();
+        let own = Value::Object(Map::from_iter(own.map(|own| (channel.to_string(), own))));
+        merge_encoding(Some(&part(inherited)), Some(&own), "")
+            .ok()
+            .flatten()
+            .and_then(|mut merged| merged.get_mut(channel).map(Value::take))
+    };
     for channel in ["x", "y"] {
         if let Some(Value::Object(definition)) = encoding.get_mut(channel)
             && matches!(
@@ -192,7 +236,8 @@ fn write_stack(encoding: &mut Map<String, Value>, mark: &Map<String, Value>) {
         }
     }
     let is_divided = STACK_BY.iter().any(|channel| {
-        let definitions = match encoding.get(*channel) {
+        let own = encoding.get(*channel);
+        let definitions = match own.or_else(|| inherited?.get(*channel)) {
             Some(Value::Array(definitions)) => definitions.as_slice(),
             Some(definition) => std::slice::from_ref(definition),
             None => &[],
@@ -207,7 +252,7 @@ fn write_stack(encoding: &mut Map<String, Value>, mark: &Map<String, Value>) {
         return;
     }
     let is_measured = |channel: &str| {
-        encoding.get(channel).is_some_and(|definition| {
+        position(encoding, channel).is_some_and(|definition| {
             definition.get("type").and_then(Value::as_str) == Some("quantitative")
                 || definition
                     .get("aggregate")
@@ -217,9 +262,10 @@ fn write_stack(encoding: &mut Map<String, Value>, mark: &Map<String, Value>) {
     let across = is_measured("x")
         && (!is_measured("y") || mark.get("orient").and_then(Value::as_str) == Some("horizontal"));
     let channel = if across { "x" } else { "y" };
-    if let Some(Value::Object(definition)) = encoding.get_mut(channel)
+    if let Some(Value::Object(mut definition)) = position(encoding, channel)
         && matches!(definition.get("stack"), None | Some(Value::Bool(true)))
     {
         definition.insert("stack".into(), "zero".into());
+        encoding.insert(channel.into(), Value::Object(definition));
     }
 }

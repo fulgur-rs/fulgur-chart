@@ -1135,6 +1135,11 @@ fn parse_color_channel(
 }
 
 fn parse_color_value(value: &Value, path: &str) -> Result<Color, String> {
+    if value.get("gradient").is_some() {
+        return Err(format!(
+            "a gradient as {path} is not supported on rules and on binned or ranged bars yet"
+        ));
+    }
     value
         .as_str()
         .and_then(parse_color)

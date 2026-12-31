@@ -85,8 +85,11 @@ impl ClassRule {
         matches!(self, Self::Quantile(None))
     }
 
-    /// Views that share a scale agree on its classes.
-    pub(super) fn check_shared<'a>(rules: impl Iterator<Item = &'a Self>) -> Result<(), String> {
+    /// Views that share a scale agree on its classes. `rules` are those of their fields of
+    /// numbers.
+    pub(super) fn check_shared<'a>(
+        rules: impl Iterator<Item = Option<&'a Self>>,
+    ) -> Result<(), String> {
         let mut rules = rules.peekable();
         let Some(first) = rules.peek().copied() else {
             return Ok(());
