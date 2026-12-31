@@ -22,8 +22,8 @@ const DEFAULT_POINT_R: f64 = 3.0;
 /// Vega-Lite's default square size is 30px²; `PointBox.r` stores half the side.
 const DEFAULT_SQUARE_HALF_SIDE: f64 = 2.738_612_787_525_830_6;
 
-/// bubble で `point.r` が無い場合の既定半径。bubble は通常 r を持つが保険。
-const DEFAULT_BUBBLE_R: f64 = 5.0;
+/// The radius of a bubble without `r` or a dataset radius: Chart.js `elements.point.radius`.
+const DEFAULT_BUBBLE_R: f64 = 3.0;
 
 /// 単一データ点の画素空間情報（scatter/line/bubble/square 共用）。
 /// モデル geometry とレンダラが共有する単一の真実源。
@@ -835,8 +835,10 @@ pub(crate) fn point_radius(
     };
     match kind {
         _ if bubble => {
+            // A negative or non-finite radius draws nothing, as Chart.js skips a point
+            // whose radius is under 0.1.
             let r = point.r.or(dataset_radius).unwrap_or(DEFAULT_BUBBLE_R);
-            valid(r, DEFAULT_BUBBLE_R)
+            valid(r, 0.0)
         }
         ChartKind::Square => {
             let half_side = point.r.unwrap_or(DEFAULT_SQUARE_HALF_SIDE);
