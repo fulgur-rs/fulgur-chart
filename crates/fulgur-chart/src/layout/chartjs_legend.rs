@@ -491,45 +491,32 @@ fn draw_box(
     }
     if options.labels_use_point_style {
         // Point styles are drawn centered half a font size down, `boxHeight · √2 / 2` in
-        // radius. `pointStyleWidth` (the box width here) stretches them sideways, as
-        // `drawPointLegend(…, w)` does; that case still draws the legend-level style
-        // inside the box.
+        // radius, with `labels.pointStyle || style.pointStyle`, filled and outlined like
+        // the dataset's first point. `pointStyleWidth` (the box width here) stretches
+        // them sideways, as `drawPointLegend(…, w)` does.
         let stretch = options
             .chartjs
             .as_deref()
-            .is_some_and(|chartjs| chartjs.point_style_width.is_some());
-        if !stretch {
-            // `drawPointLegend` with `labels.pointStyle || style.pointStyle`, filled and
-            // outlined like the dataset's first point.
-            let (stroke, stroke_width) = entry
-                .stroke
-                .as_ref()
-                .map_or((entry.fill, 0.0), |stroke| (stroke.color, stroke.width));
-            common::chartjs_point_marker(
-                items,
-                x + box_width / 2.0,
-                y + font_size / 2.0,
-                box_height * std::f64::consts::SQRT_2 / 2.0,
-                entry.fill,
-                stroke,
-                stroke_width,
-                options
-                    .labels_point_style
-                    .map(crate::ir::DatasetPointStyle::from)
-                    .or_else(|| entry.point_style.clone()),
-                entry.rotation,
-            );
-            return;
-        }
-        common::legend_point_marker(
+            .and_then(|chartjs| chartjs.point_style_width)
+            .map(|_| box_width);
+        let (stroke, stroke_width) = entry
+            .stroke
+            .as_ref()
+            .map_or((entry.fill, 0.0), |stroke| (stroke.color, stroke.width));
+        common::chartjs_point_marker_stretched(
             items,
-            x,
-            y + font_size / 2.0 - box_height / 2.0,
-            box_width,
-            box_height,
-            entry.fill,
-            options,
+            x + box_width / 2.0,
+            y + font_size / 2.0,
+            box_height * std::f64::consts::SQRT_2 / 2.0,
             stretch,
+            entry.fill,
+            stroke,
+            stroke_width,
+            options
+                .labels_point_style
+                .map(crate::ir::DatasetPointStyle::from)
+                .or_else(|| entry.point_style.clone()),
+            entry.rotation,
         );
         return;
     }

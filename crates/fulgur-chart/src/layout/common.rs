@@ -5705,14 +5705,11 @@ fn legend_marker(
         });
         return;
     }
-    legend_point_marker(items, x, y, width, height, color, options, false);
+    legend_point_marker(items, x, y, width, height, color, options);
 }
 
-/// The point-style legend marker drawn inside the `width` × `height` box at `(x, y)`. With
-/// `stretch` (Chart.js `pointStyleWidth`), round shapes widen to the box width instead of
-/// fitting its shorter side.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn legend_point_marker(
+/// The point-style legend marker drawn inside the `width` × `height` box at `(x, y)`.
+fn legend_point_marker(
     items: &mut Vec<Prim>,
     x: f64,
     y: f64,
@@ -5720,7 +5717,6 @@ pub(crate) fn legend_point_marker(
     height: f64,
     color: Color,
     options: &LegendOptions,
-    stretch: bool,
 ) {
     let cx = x + width / 2.0;
     let cy = y + height / 2.0;
@@ -5755,28 +5751,6 @@ pub(crate) fn legend_point_marker(
         .labels_point_style
         .unwrap_or(LegendPointStyle::Circle)
     {
-        LegendPointStyle::Circle if stretch && (width - height).abs() > 1e-9 => {
-            // A `pointStyleWidth` wider than the box height draws an ellipse.
-            let (rx, ry) = (width / 2.0, height / 2.0);
-            items.push(Prim::Path {
-                d: format!(
-                    "M {} {} A {} {} 0 1 0 {} {} A {} {} 0 1 0 {} {} Z",
-                    fmt_num(cx - rx),
-                    fmt_num(cy),
-                    fmt_num(rx),
-                    fmt_num(ry),
-                    fmt_num(cx + rx),
-                    fmt_num(cy),
-                    fmt_num(rx),
-                    fmt_num(ry),
-                    fmt_num(cx - rx),
-                    fmt_num(cy),
-                ),
-                fill: Some(color),
-                stroke: None,
-                stroke_width: 0.0,
-            });
-        }
         LegendPointStyle::Circle => items.push(Prim::Circle {
             cx,
             cy,
@@ -5817,16 +5791,14 @@ pub(crate) fn legend_point_marker(
             (x, y + height),
         ])),
         LegendPointStyle::Star => {
-            // Chart.js stretches the x offsets to `pointStyleWidth / 2`.
             let radius = width.min(height) / 2.0;
-            let x_radius = if stretch { width / 2.0 } else { radius };
             let points: Vec<(f64, f64)> = (0..10)
                 .map(|index| {
                     let angle =
                         -std::f64::consts::FRAC_PI_2 + index as f64 * std::f64::consts::PI / 5.0;
                     let scale = if index % 2 == 0 { 1.0 } else { 0.45 };
                     (
-                        cx + angle.cos() * x_radius * scale,
+                        cx + angle.cos() * radius * scale,
                         cy + angle.sin() * radius * scale,
                     )
                 })
@@ -6140,12 +6112,46 @@ pub fn chartjs_point_marker(
     style: Option<DatasetPointStyle>,
     rotation: f64,
 ) {
+    chartjs_point_marker_stretched(
+        items,
+        cx,
+        cy,
+        r,
+        None,
+        fill,
+        stroke,
+        stroke_width,
+        style,
+        rotation,
+    );
+}
+
+/// [`chartjs_point_marker`] stretched to `width` like Chart.js `drawPointLegend(…, w)`
+/// (a legend's `pointStyleWidth`): the horizontal offsets that Chart.js scales by the
+/// radius are scaled by `w / 2` instead and the vertical ones are kept, so an upright
+/// circle draws an ellipse `w` wide, `rect` a rectangle and `line` spans `w` across.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn chartjs_point_marker_stretched(
+    items: &mut Vec<Prim>,
+    cx: f64,
+    cy: f64,
+    r: f64,
+    width: Option<f64>,
+    fill: Color,
+    stroke: Color,
+    stroke_width: f64,
+    style: Option<DatasetPointStyle>,
+    rotation: f64,
+) {
     use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, FRAC_PI_4, PI};
     if r.is_nan() || r <= 0.0 || !r.is_finite() {
         return;
     }
+    // `w / 2` when stretched (`if (w)`: a zero or NaN width draws the plain shape).
+    let half_width = width.filter(|w| *w > 0.0 && w.is_finite()).map(|w| w / 2.0);
+    let wide = |plain: f64| half_width.unwrap_or(plain);
     let stroked = stroke_width > 0.0;
-    let width = if stroked { stroke_width } else { 0.0 };
+    let line_width = if stroked { stroke_width } else { 0.0 };
     let rad = if rotation.is_finite() {
         rotation.to_radians()
     } else {
@@ -6169,16 +6175,10 @@ pub fn chartjs_point_marker(
     // The two strokes of Chart.js `cross` at angle `rad`.
     let cross = |strokes: &mut String, rad: f64| {
         let (sin, cos) = rad.sin_cos();
-        segment(
-            strokes,
-            (cx - cos * r, cy - sin * r),
-            (cx + cos * r, cy + sin * r),
-        );
-        segment(
-            strokes,
-            (cx + sin * r, cy - cos * r),
-            (cx - sin * r, cy + cos * r),
-        );
+        let (xo, yo) = (cos * r, sin * r);
+        let (xow, yow) = (cos * wide(r), sin * wide(r));
+        segment(strokes, (cx - xow, cy - yo), (cx + xow, cy + yo));
+        segment(strokes, (cx + yow, cy - xo), (cx - yow, cy + xo));
     };
     let polygon = |items: &mut Vec<Prim>, points: &[(f64, f64)]| {
         let mut d = String::new();
@@ -6191,25 +6191,28 @@ pub fn chartjs_point_marker(
             d,
             fill: Some(fill),
             stroke: stroked.then_some(stroke),
-            stroke_width: width,
+            stroke_width: line_width,
         });
     };
     let diamond = |items: &mut Vec<Prim>, rad: f64| {
         let (sin, cos) = rad.sin_cos();
+        let (xo, yo) = (cos * r, sin * r);
+        let (xow, yow) = (cos * wide(r), sin * wide(r));
         polygon(
             items,
             &[
-                (cx - cos * r, cy - sin * r),
-                (cx + sin * r, cy - cos * r),
-                (cx + cos * r, cy + sin * r),
-                (cx - sin * r, cy + cos * r),
+                (cx - xow, cy - yo),
+                (cx + yow, cy - xo),
+                (cx + xow, cy + yo),
+                (cx - yow, cy + xo),
             ],
         );
     };
     match style.unwrap_or(DatasetPointStyle::Circle) {
         DatasetPointStyle::Hidden => {}
         DatasetPointStyle::Triangle => {
-            let corner = |rad: f64| (cx + rad.sin() * r, cy - rad.cos() * r);
+            let half = wide(r);
+            let corner = |rad: f64| (cx + rad.sin() * half, cy - rad.cos() * r);
             polygon(
                 items,
                 &[
@@ -6222,14 +6225,16 @@ pub fn chartjs_point_marker(
         DatasetPointStyle::RectRounded => {
             let corner_radius = r * 0.516;
             let size = r - corner_radius;
+            let size_w = half_width.map_or(size, |half| half - corner_radius);
             let (sin, cos) = (rad + FRAC_PI_4).sin_cos();
             let (xo, yo) = (cos * size, sin * size);
+            let (xow, yow) = (cos * size_w, sin * size_w);
             // Arc centres and start angles, clockwise from the top-left corner.
             let corners = [
-                ((cx - xo, cy - yo), rad - PI),
-                ((cx + yo, cy - xo), rad - FRAC_PI_2),
-                ((cx + xo, cy + yo), rad),
-                ((cx - yo, cy + xo), rad + FRAC_PI_2),
+                ((cx - xow, cy - yo), rad - PI),
+                ((cx + yow, cy - xo), rad - FRAC_PI_2),
+                ((cx + xow, cy + yo), rad),
+                ((cx - yow, cy + xo), rad + FRAC_PI_2),
             ];
             let at = |(x, y): (f64, f64), angle: f64| {
                 (
@@ -6257,18 +6262,19 @@ pub fn chartjs_point_marker(
                 d,
                 fill: Some(fill),
                 stroke: stroked.then_some(stroke),
-                stroke_width: width,
+                stroke_width: line_width,
             });
         }
         DatasetPointStyle::Rect if rotation == 0.0 || !rotation.is_finite() => {
             let size = FRAC_1_SQRT_2 * r;
+            let half = wide(size);
             polygon(
                 items,
                 &[
-                    (cx - size, cy - size),
-                    (cx + size, cy - size),
-                    (cx + size, cy + size),
-                    (cx - size, cy + size),
+                    (cx - half, cy - size),
+                    (cx + half, cy - size),
+                    (cx + half, cy + size),
+                    (cx - half, cy + size),
                 ],
             );
         }
@@ -6282,26 +6288,48 @@ pub fn chartjs_point_marker(
         }
         DatasetPointStyle::Line => {
             let (sin, cos) = rad.sin_cos();
+            // Stretched, the line spans `w` across whatever its rotation.
+            let xo = wide(cos * r);
             segment(
                 &mut strokes,
-                (cx - cos * r, cy - sin * r),
-                (cx + cos * r, cy + sin * r),
+                (cx - xo, cy - sin * r),
+                (cx + xo, cy + sin * r),
             );
         }
         DatasetPointStyle::Dash => {
             let (sin, cos) = rad.sin_cos();
-            segment(&mut strokes, (cx, cy), (cx + cos * r, cy + sin * r));
+            segment(&mut strokes, (cx, cy), (cx + cos * wide(r), cy + sin * r));
         }
         // Circles, and the Vega-Lite shapes Chart.js never produces, draw as circles
-        // like Chart.js's default branch.
-        _ => items.push(Prim::Circle {
-            cx,
-            cy,
-            r,
-            fill,
-            stroke,
-            stroke_width: width,
-        }),
+        // like Chart.js's default branch; stretched, as an ellipse.
+        _ => match half_width {
+            Some(rx) => items.push(Prim::Path {
+                d: format!(
+                    "M {} {} A {} {} 0 1 0 {} {} A {} {} 0 1 0 {} {} Z",
+                    fmt_num(cx - rx),
+                    fmt_num(cy),
+                    fmt_num(rx),
+                    fmt_num(r),
+                    fmt_num(cx + rx),
+                    fmt_num(cy),
+                    fmt_num(rx),
+                    fmt_num(r),
+                    fmt_num(cx - rx),
+                    fmt_num(cy),
+                ),
+                fill: Some(fill),
+                stroke: stroked.then_some(stroke),
+                stroke_width: line_width,
+            }),
+            None => items.push(Prim::Circle {
+                cx,
+                cy,
+                r,
+                fill,
+                stroke,
+                stroke_width: line_width,
+            }),
+        },
     }
     if stroked && !strokes.is_empty() {
         items.push(Prim::Path {
