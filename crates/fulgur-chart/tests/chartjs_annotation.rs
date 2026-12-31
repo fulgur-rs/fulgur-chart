@@ -1340,5 +1340,11 @@ fn label_lines_take_their_own_font_and_color_and_an_outline() {
     let layer = &layers(&scene)[0];
     let x = text(layer, "x");
     assert_eq!(x.size, 9.0);
-    assert_eq!(x.stroke.as_deref().map(|s| s.width), Some(3.0));
+    let white = fulgur_chart::color::parse_color("white").unwrap();
+    assert_eq!(
+        x.stroke.as_deref().map(|s| (s.color, s.width)),
+        Some((white, 3.0))
+    );
+    // A font entry still takes the line label's bold default.
+    assert_eq!(x.font_weight.as_deref(), Some("bold"));
 }

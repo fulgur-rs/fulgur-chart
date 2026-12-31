@@ -575,7 +575,7 @@ pub enum AnnotationRotationAuto {
 #[serde(untagged)]
 pub enum AnnotationColors {
     One(ColorString),
-    PerLine(Vec<ColorString>),
+    PerLine(#[schemars(length(min = 1))] Vec<ColorString>),
 }
 
 /// A label's font: one for every line, or one per line (lines past the end take the last).
@@ -583,7 +583,7 @@ pub enum AnnotationColors {
 #[serde(untagged)]
 pub enum AnnotationFonts {
     One(FontSpec),
-    PerLine(Vec<FontSpec>),
+    PerLine(#[schemars(length(min = 1))] Vec<FontSpec>),
 }
 
 /// Options of the label of a line or box annotation.
