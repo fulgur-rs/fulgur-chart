@@ -142,6 +142,22 @@ pub(crate) fn is_chartjs(spec: &ChartSpec) -> bool {
     spec.x_axis.ticks.label_layout.is_some() || spec.y_axis.ticks.label_layout.is_some()
 }
 
+/// The canvas 2D default `miterLimit`, which Chart.js never changes.
+pub(crate) const CHARTJS_MITER_LIMIT: f64 = 10.0;
+
+/// The SVG default `stroke-miterlimit`, which every other front end keeps.
+pub(crate) const SVG_MITER_LIMIT: f64 = 4.0;
+
+/// The miter limit of every stroke of `spec`: Chart.js draws on a canvas, whose miter
+/// joins only fall back to bevels past a ratio of 10; the other front ends keep the SVG 4.
+pub(crate) fn stroke_miter_limit(spec: &ChartSpec) -> f64 {
+    if is_chartjs(spec) {
+        CHARTJS_MITER_LIMIT
+    } else {
+        SVG_MITER_LIMIT
+    }
+}
+
 /// The margin kept between the canvas edges and the chart. Chart.js lays its boxes out
 /// from the canvas edges (`layout.padding` defaults to 0); the other front ends keep
 /// [`OUTER_PAD`].
