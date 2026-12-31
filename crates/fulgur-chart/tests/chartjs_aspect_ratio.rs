@@ -261,3 +261,91 @@ fn an_override_keeps_a_titled_plot_area_chart_inside_its_container() {
     let scene = build_scene(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap());
     assert_eq!((scene.width, scene.height), (900.0, 450.0));
 }
+
+// `responsive: false` keeps the canvas at the size `initCanvas` gives the element (measured
+// with Chart.js 4.6.2): the top-level `width` / `height` are the canvas attributes, a
+// missing width is 300 and a missing height `width / (aspectRatio || 2)`, truncated, with
+// the chart type's ratio. The container and `maintainAspectRatio` play no part.
+#[test]
+fn responsive_false_keeps_the_canvas_attribute_size() {
+    let with_size = |mut spec: Value, width: Option<f64>, height: Option<f64>| {
+        if let Some(width) = width {
+            spec["width"] = json!(width);
+        }
+        if let Some(height) = height {
+            spec["height"] = json!(height);
+        }
+        spec
+    };
+    for (kind, options, width, height, expected) in [
+        ("line", json!({}), None, None, (300.0, 150.0)),
+        ("pie", json!({}), None, None, (300.0, 300.0)),
+        (
+            "pie",
+            json!({"maintainAspectRatio": false}),
+            None,
+            None,
+            (300.0, 300.0),
+        ),
+        (
+            "line",
+            json!({"aspectRatio": 3}),
+            None,
+            None,
+            (300.0, 100.0),
+        ),
+        (
+            "line",
+            json!({"aspectRatio": 1.2}),
+            None,
+            None,
+            (300.0, 250.0),
+        ),
+        (
+            "line",
+            json!({"aspectRatio": 0}),
+            None,
+            None,
+            (300.0, 150.0),
+        ),
+        (
+            "line",
+            json!({"aspectRatio": 3}),
+            Some(800.0),
+            None,
+            (800.0, 266.0),
+        ),
+        ("line", json!({}), Some(640.0), Some(480.0), (640.0, 480.0)),
+        ("radar", json!({}), None, Some(120.0), (300.0, 120.0)),
+        (
+            "pie",
+            json!({"aspectRatio": null}),
+            None,
+            None,
+            (300.0, 150.0),
+        ),
+        ("matrix", json!({}), None, None, (300.0, 150.0)),
+        ("treemap", json!({}), Some(500.0), None, (500.0, 250.0)),
+        ("gauge", json!({}), None, None, (300.0, 300.0)),
+    ] {
+        let mut options = options;
+        options["responsive"] = json!(false);
+        let spec = with_size(chart(kind, options), width, height);
+        assert_eq!(size(&parse(&spec, false)), expected, "{spec}");
+        assert_eq!(size(&parse(&spec, true)), expected, "{spec}");
+    }
+    // JS truthiness outside strict mode; strict mode takes a boolean.
+    for (value, expected) in [
+        (json!(null), (300.0, 150.0)),
+        (json!(0), (300.0, 150.0)),
+        (json!(1), (800.0, 400.0)),
+        (json!(true), (800.0, 400.0)),
+    ] {
+        let spec = chart("line", json!({"responsive": value}));
+        assert_eq!(size(&parse(&spec, false)), expected, "{value}");
+    }
+    let spec = chart("line", json!({"responsive": "no"}));
+    assert!(chartjs::parse(&spec.to_string(), true).is_err());
+    let spec = chart("bar", json!({"responsive": false}));
+    assert!(serde_json::from_value::<fulgur_chart::schema::ChartJsSpec>(spec).is_ok());
+}

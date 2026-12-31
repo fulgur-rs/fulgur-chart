@@ -371,5 +371,21 @@ mod tests {
         let v = apply_overrides_value(spec, Some(640), Some(360), None);
         let parsed = render::parse_and_validate(&v.to_string(), "chartjs", false).unwrap();
         assert_eq!((parsed.width, parsed.height), (640.0, 360.0));
+        // The config's own `responsive: false` changes nothing: the canvas is the requested
+        // size, or the default one.
+        for (w, h) in [(Some(640), Some(360)), (None, None)] {
+            let spec = json!({"type": "pie", "options": {"responsive": false},
+                "data": {"labels": ["A"], "datasets": [{"data": [1]}]}});
+            let plain = json!({"type": "pie",
+                "data": {"labels": ["A"], "datasets": [{"data": [1]}]}});
+            let size = |spec: Value| {
+                let v = apply_overrides_value(spec, w, h, None);
+                let text = render::parse_and_validate(&v.to_string(), "chartjs", false).unwrap();
+                let value = render::parse_and_validate_value(v, "chartjs", false).unwrap();
+                assert_eq!((text.width, text.height), (value.width, value.height));
+                (text.width, text.height)
+            };
+            assert_eq!(size(spec), size(plain));
+        }
     }
 }
