@@ -3132,6 +3132,10 @@ pub struct ChartJsLegend {
     /// Displayed Chart.js titles and subtitles at the left or right, laid out around this
     /// view: they count among the left and right boxes that share `vBoxMaxWidth`.
     pub side_titles: usize,
+    /// A legend that is not `fullSize`: the chart area's side it spans, once known. Chart.js
+    /// refits such a box against the final chart area (the `fitBoxes` refit loop); the
+    /// layout draws the chart once to learn that side and sets this for the final drawing.
+    pub refit_extent: Option<f64>,
 }
 
 impl Default for ChartJsLegend {
@@ -3146,6 +3150,7 @@ impl Default for ChartJsLegend {
             category_strokes: Vec::new(),
             canvas_inset: (0.0, 0.0, 0.0, 0.0),
             side_titles: 0,
+            refit_extent: None,
         }
     }
 }
