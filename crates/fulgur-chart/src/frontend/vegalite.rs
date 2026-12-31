@@ -254,7 +254,7 @@ fn parse_prepared_value(
     // Constants (`datum`) and nested fields become columns of the data (vegalite_fields.rs).
     fields::write_columns(&mut value, strict)?;
     // Positions with text name categories (vegalite_default_types.rs).
-    default_types::write_position_types(&mut value);
+    default_types::write_position_types(&mut value)?;
     // Text that spells numbers is read as such (vegalite_numbers.rs).
     numbers::read_numbers(&mut value);
     if strict {

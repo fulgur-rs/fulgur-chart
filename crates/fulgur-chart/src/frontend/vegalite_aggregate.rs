@@ -502,22 +502,37 @@ fn resolve_field_sorts(
     Ok(resolved)
 }
 
-/// Vega ranks a category by the aggregate over all of its records, also where `color` or
-/// `detail` splits them into several lines. Such a sort by an aggregated channel becomes the
+/// Vega ranks a category by the aggregate over all of its records, also where other channels
+/// split them into several values. Such a sort by an aggregated channel becomes the
 /// sort by its field that says so. `None` if there is none.
 fn rank_by_whole_categories(
     encoding: &Map<String, Value>,
 ) -> Result<Option<Map<String, Value>>, String> {
-    let splits = |channel: &str| match encoding.get(channel) {
-        Some(Value::Array(items)) => items.iter().any(|item| item.get("field").is_some()),
-        Some(definition) => definition.get("field").is_some(),
-        None => false,
-    };
-    if !splits("color") && !splits("detail") {
-        return Ok(None);
+    fn definitions(channel: &Value) -> &[Value] {
+        match channel {
+            Value::Array(items) => items,
+            channel => std::slice::from_ref(channel),
+        }
     }
+    let is_measure = |definition: &Value| {
+        definition
+            .get("aggregate")
+            .is_some_and(|value| !value.is_null())
+    };
+    let groups: Vec<&Value> = ["x", "y", "color", "detail"]
+        .into_iter()
+        .filter_map(|channel| encoding.get(channel))
+        .flat_map(definitions)
+        .filter(|definition| !is_measure(definition))
+        .filter_map(|definition| definition.get("field"))
+        .collect();
     let mut ranked = None;
-    for name in ["x", "y"] {
+    for name in ["x", "y", "color"] {
+        let own = encoding.get(name).and_then(|channel| channel.get("field"));
+        if groups.iter().all(|field| Some(*field) == own) {
+            // Each category has one value.
+            continue;
+        }
         let (by, order) = match encoding.get(name).and_then(|channel| channel.get("sort")) {
             Some(Value::String(sort)) => match sort.strip_prefix('-') {
                 Some(by) => (by, Value::from("descending")),
@@ -537,8 +552,8 @@ fn rank_by_whole_categories(
         };
         if !aggregate.as_str().is_some_and(super::sort::is_sort_op) {
             return Err(format!(
-                "encoding.{name}.sort by this aggregate of {by} is not supported on lines with \
-                 color or detail yet"
+                "encoding.{name}.sort by this aggregate of {by} is not supported yet when \
+                 other channels split its categories"
             ));
         }
         let mut sort = Map::new();

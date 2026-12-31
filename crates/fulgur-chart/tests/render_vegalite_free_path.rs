@@ -299,3 +299,36 @@ fn a_view_may_have_no_place_at_all() {
     );
     assert_eq!(lines(&json).len(), 1);
 }
+
+#[test]
+fn colors_rank_by_all_their_records_and_their_own_field_splits_nothing() {
+    // a sums up to 10 and b to 8.
+    let rows = r#"[{"u":"p","t":"a","q":1},{"u":"p","t":"b","q":4},
+        {"u":"r","t":"a","q":9},{"u":"r","t":"b","q":4}]"#;
+    let chart = |op: &str, x: &str, y: &str, color: &str| {
+        format!(
+            r#"{{"data":{{"values":{rows}}},"mark":"line","encoding":{{
+                "{x}":{{"field":"q","type":"quantitative","aggregate":"{op}"}},
+                "{y}":{{"field":"u","type":"nominal","sort":"{x}"}},
+                "color":{{"field":"{color}","type":"nominal","sort":"{x}"}}}}}}"#
+        )
+    };
+    for (x, y) in [("x", "y"), ("y", "x")] {
+        let spec = vegalite::parse(&chart("sum", x, y, "t"), true).unwrap();
+        let names: Vec<_> = spec.series.iter().map(|series| &series.name).collect();
+        assert_eq!(names, ["b", "a"]);
+        // Each name has a color of its own.
+        vegalite::parse(&chart("stdev", x, y, "u"), true).unwrap();
+        let error = vegalite::parse(&chart("stdev", x, y, "t"), true)
+            .err()
+            .unwrap_or_default();
+        assert!(error.contains(&format!("encoding.{y}.sort")), "{error}");
+    }
+}
+
+#[test]
+fn an_unknown_field_on_x_is_an_error() {
+    let json = line_of(THREE, NUMBER, "", "").replace(r#""field":"a""#, r#""field":"zz""#);
+    let error = vegalite::parse(&json, false).err().unwrap_or_default();
+    assert!(error.contains("encoding.x.field: no record has the field zz"));
+}
