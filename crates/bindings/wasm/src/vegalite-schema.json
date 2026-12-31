@@ -5345,14 +5345,21 @@
     "VlViewStyle": {
       "anyOf": [
         {
-          "type": "string"
+          "$ref": "#/$defs/VlViewStyleName"
         },
         {
           "type": "array",
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/VlViewStyleName"
           }
         }
+      ]
+    },
+    "VlViewStyleName": {
+      "type": "string",
+      "enum": [
+        "cell",
+        "view"
       ]
     },
     "VlChartConfig": {

@@ -246,6 +246,7 @@ fn values_that_nothing_draws_are_errors() {
         (json!({"strokeCap": "flat"}), "strokeCap must be"),
         (json!({"strokeDash": [-1]}), "strokeDash must be an array"),
         (json!({"clip": 1}), "clip must be true or false"),
+        (json!({"cursor": 5}), "cursor must be a name"),
         (
             json!({"fill": {"expr": "'red'"}}),
             "fill does not support expressions",
@@ -263,4 +264,26 @@ fn values_that_nothing_draws_are_errors() {
             .contains("view.foo")
     );
     vegalite::parse(&unknown, false).unwrap();
+    let style = with(bars(), "view", json!({"style": ["cell", "guide-label"]}));
+    assert!(serde_json::from_value::<VegaLiteSpec>(style.clone()).is_err());
+    let error = vegalite::parse(&style.to_string(), true).unwrap_err();
+    assert!(error.contains("view.style \"guide-label\""), "{error}");
+    vegalite::parse(&style.to_string(), false).unwrap();
+}
+
+#[test]
+fn a_view_with_a_null_style_has_no_outline() {
+    assert_eq!(
+        view_box(&with(bars(), "view", json!({"style": null}))),
+        None
+    );
+}
+
+#[test]
+fn the_views_of_a_facet_cover_the_axes_they_share() {
+    let mut spec = with(bars(), "view", json!({"stroke": "red", "strokeWidth": 9}));
+    spec["encoding"]["column"] = json!({"field": "a", "type": "nominal"});
+    let svg = svg(&spec);
+    let axis = svg.rfind(r##"stroke="#888888""##).expect("an axis line");
+    assert!(axis < svg.find(r##"stroke="#ff0000""##).unwrap(), "{svg}");
 }

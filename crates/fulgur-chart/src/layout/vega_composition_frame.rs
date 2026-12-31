@@ -1145,7 +1145,10 @@ fn concat_cell(
     cell.fitted = fitted;
     cell.inner_titles_stick_out = inner_titles_stick_out;
     if let Some(surroundings) = surroundings {
+        // Vega draws the shared axes and the headers first, so the views cover them.
+        let views = std::mem::take(&mut cell.items);
         cell.surround(surroundings);
+        cell.items.extend(views);
     }
     Ok(cell)
 }

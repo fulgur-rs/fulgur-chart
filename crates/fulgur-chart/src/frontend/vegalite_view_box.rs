@@ -147,7 +147,19 @@ impl ViewConfig {
             Value::Null => Ok(Look::default()),
             Value::Object(mut view) => {
                 let look = Look::take(&mut view, "view")?;
-                view.shift_remove("style");
+                let names = match view.shift_remove("style") {
+                    Some(Value::Array(names)) => names,
+                    style => style.into_iter().collect(),
+                };
+                let unknown = names
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .find(|name| known_style(name).is_none());
+                if let Some(name) = unknown.filter(|_| self.strict) {
+                    return Err(format!(
+                        "view.style {name:?} is not supported, only \"cell\" and \"view\""
+                    ));
+                }
                 match view.keys().next() {
                     Some(key) if self.strict => Err(format!("view.{key} is not supported")),
                     _ => Ok(look),
@@ -177,27 +189,31 @@ impl ViewConfig {
     }
 }
 
-/// The styles that Vega knows for views. Names that `config.style` could define set nothing.
+/// The styles for views. Other names set nothing, and strict mode rejects them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::frontend) enum Style {
     Cell,
     View,
 }
 
-/// The styles of a unit view: those of `view.style`, or one by its channels.
-pub(in crate::frontend) fn unit_styles(unit: &Value) -> Result<Vec<Style>, String> {
-    let known = |name: &str| match name {
+fn known_style(name: &str) -> Option<Style> {
+    match name {
         "cell" => Some(Style::Cell),
         "view" => Some(Style::View),
         _ => None,
-    };
+    }
+}
+
+/// The styles of a unit view: those of `view.style`, or one by its channels.
+pub(in crate::frontend) fn unit_styles(unit: &Value) -> Result<Vec<Style>, String> {
     let error = || "view.style must be a string or an array of strings".to_string();
     match unit.get("view").and_then(|view| view.get("style")) {
-        Some(Value::String(name)) => Ok(known(name).into_iter().collect()),
+        Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::String(name)) => Ok(known_style(name).into_iter().collect()),
         Some(Value::Array(names)) => {
             let mut styles = Vec::new();
             for name in names {
-                styles.extend(known(name.as_str().ok_or_else(error)?));
+                styles.extend(known_style(name.as_str().ok_or_else(error)?));
             }
             Ok(styles)
         }
@@ -282,6 +298,7 @@ impl Look {
             Some("bevel") => Some(LineJoin::Bevel),
             Some(_) => return Err(error("strokeJoin", "\"miter\", \"round\" or \"bevel\"")),
         };
+        name("cursor")?;
         let clip = match taken.get("clip") {
             None | Some(Value::Null) => None,
             Some(Value::Bool(clip)) => Some(*clip),

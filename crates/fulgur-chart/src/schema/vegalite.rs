@@ -7793,8 +7793,15 @@ pub struct VlViewBackground {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum VlViewStyle {
-    One(String),
-    Several(Vec<String>),
+    One(VlViewStyleName),
+    Several(Vec<VlViewStyleName>),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlViewStyleName {
+    Cell,
+    View,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
