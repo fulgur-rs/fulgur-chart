@@ -8700,7 +8700,9 @@ fn check_unknown_keys(
                             if let Some(day) = time.get("isoWeekday").filter(|day| {
                                 !day.is_null()
                                     && !day.is_boolean()
-                                    && !day.as_u64().is_some_and(|day| day <= 6)
+                                    && !day.as_f64().is_some_and(|day| {
+                                        day.fract() == 0.0 && (0.0..=6.0).contains(&day)
+                                    })
                             }) {
                                 return Err(format!(
                                     "options.scales.{axis}.time.isoWeekday: expected true, false or a whole day from 0 to 6, got {day}"

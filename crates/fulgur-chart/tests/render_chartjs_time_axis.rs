@@ -530,6 +530,9 @@ fn iso_weekday_must_be_a_day_of_the_week() {
         let error = chartjs::parse(&json(day), true).err().unwrap_or_default();
         assert!(error.contains("isoWeekday"), "{day}: {error}");
     }
+    for day in ["1.0", "-0"] {
+        assert!(chartjs::parse(&json(day), true).is_ok(), "{day}");
+    }
     let half = week_labels(r#"{"unit":"week","isoWeekday":1.5}"#);
     assert_eq!(half, week_labels(r#"{"unit":"week","isoWeekday":1}"#));
     let text = week_labels(r#"{"unit":"week","isoWeekday":"1"}"#);
