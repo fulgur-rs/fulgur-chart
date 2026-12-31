@@ -494,6 +494,10 @@ impl Defaults {
         // colors marks by `color`, and its `size` hides any `fontSize`.
         if let Some(paint) = paint {
             style.shift_remove(paint);
+            // What `color` leaves empty is transparent before Vega looks for a `fill` there.
+            if paint == "stroke" && matches!(&*name, "bar" | "point" | "circle" | "square") {
+                style.shift_remove("fill");
+            }
         }
         let named = traits.alias.and_then(|(name, alias)| {
             if style.contains_key(alias) {

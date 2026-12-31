@@ -180,10 +180,64 @@ fn a_rounded_stack_of_one_color_has_an_outline_around_it() {
 }
 
 #[test]
+fn without_a_stroke_only_the_fill_is_painted() {
+    let null = json!({"stroke": null});
+    let bare = |mut spec: Value, fill: &str| {
+        spec["mark"]["fill"] = json!(fill);
+        let svg = svg(&spec).unwrap();
+        assert!(!svg.contains(BLUE) && !svg.contains("#ff0000"), "{svg}");
+        assert!(svg.contains("#008000"), "{svg}");
+    };
+    bare(chart(null.clone(), json!({})), "green");
+    bare(chart(null.clone(), json!({"color": color()})), "green");
+    bare(chart(null.clone(), json!({"y2": {"field": "w"}})), "green");
+    let mut spec = chart(null.clone(), json!({}));
+    spec["config"] = json!({"bar": {"stroke": "red"}});
+    bare(spec, "green");
+    // The channel still wins, and Vega-Lite does not see a null in the config.
+    assert_eq!(looks(&chart(null, json!({"stroke": color()}))), by_color());
+    let mut spec = chart(json!({}), json!({"color": color()}));
+    spec["config"] = json!({"bar": {"stroke": null}});
+    assert_eq!(looks(&spec), by_color());
+}
+
+#[test]
+fn a_fill_of_a_style_does_not_show() {
+    let mut spec = chart(json!({"style": "red"}), json!({}));
+    spec["config"] = json!({"style": {"red": {"fill": "red"}}});
+    assert_eq!(looks(&spec), same(["none", BLUE, "1"]));
+}
+
+#[test]
+fn the_opacity_of_the_data_leaves_the_outline_of_a_stack_alone() {
+    let opacity = |low: f64| json!({"opacity": {"condition": {"test": "datum.v < 3", "value": low}, "value": 0.8}});
+    for low in [0.2, 0.0] {
+        for color in [
+            json!(null),
+            json!({"value": "red"}),
+            json!({"datum": "one", "legend": null}),
+        ] {
+            let mut encoding = opacity(low);
+            let expected = if color.get("value").is_some() {
+                "#ff0000"
+            } else {
+                BLUE
+            };
+            encoding["color"] = color;
+            let looks = looks(&chart(json!({"cornerRadius": 5}), encoding));
+            assert_eq!(looks[looks.len() - 2..], same(["none", expected, "1"]));
+        }
+    }
+    let looks = looks(&chart(json!({"cornerRadius": 5, "opacity": 0}), json!({})));
+    assert_eq!(looks[looks.len() - 2..], same(["none", BLUE, "1"]));
+}
+
+#[test]
 fn what_is_not_drawn_yet_is_an_error() {
     let condition = |value: Value, other: Value| json!({"condition": {"test": "datum.v > 2", "value": value}, "value": other});
     let gradient = json!({"gradient": "linear", "stops": [{"offset": 0, "color": "red"}]});
     let faded = json!({"fillOpacity": condition(json!(0.5), json!(1))});
+    let painted = json!({"color": condition(json!("red"), json!("blue"))});
     let filled = json!({"fill": condition(json!("red"), json!("blue"))});
     for (mark, encoding, message) in [
         (json!({"type": "area"}), json!({}), "mark.filled"),
@@ -203,6 +257,16 @@ fn what_is_not_drawn_yet_is_an_error() {
             json!({"fill": "red"}),
             faded,
             "encoding.fillOpacity from data",
+        ),
+        (
+            json!({"filled": null}),
+            json!({}),
+            "mark.filled must be a boolean",
+        ),
+        (
+            json!({"cornerRadius": 5}),
+            painted,
+            "encoding.color.condition",
         ),
     ] {
         let error = svg(&chart(mark, encoding)).unwrap_err();
