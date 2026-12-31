@@ -11,6 +11,9 @@
 //! - A discrete scale shows a missing value as one more category, `null` or `undefined`,
 //!   which sorts before every other one.
 //!
+//! With `invalid: null` or `"show"` Vega puts a missing position at the start of its axis.
+//! [`place_invalid_points`] does that for the points of a single view on axes from zero.
+//!
 //! `invalid: "filter"` on the mark (or in `config`) drops the records of paths too. The
 //! other modes are rejected when the data has missing values, instead of drawing them the
 //! default way.
@@ -104,6 +107,84 @@ pub(super) fn normalize_missing_values(
         mark.remove("invalid");
     }
     Ok(())
+}
+
+/// Give the points that `invalid: null` keeps the position where Vega draws them: the start of
+/// the axis, which is zero for data without negative numbers. Anything else is left to the
+/// error of [`normalize_missing_values`]. `encoding` conditions are evaluated before this.
+pub(super) fn place_invalid_points(top: &mut Map<String, Value>) {
+    let is_symbol = matches!(
+        super::read_mark_name(top),
+        Some("point" | "circle" | "square")
+    );
+    let shows = top
+        .get("mark")
+        .and_then(|mark| mark.as_object()?.get("invalid"))
+        .is_some_and(|invalid| invalid.is_null() || invalid == "show");
+    let changes_scales = top
+        .get("config")
+        .is_some_and(|config| config.get("scale").is_some());
+    if !is_symbol || !shows || changes_scales {
+        return;
+    }
+    let Some(encoding) = top.get("encoding").and_then(Value::as_object) else {
+        return;
+    };
+    let field_of = |definition: &Value| {
+        let field = definition.get("field").and_then(Value::as_str);
+        field.map(str::to_owned)
+    };
+    let rows = top.get("data").and_then(|data| data.get("values"));
+    let Some(rows) = rows.and_then(Value::as_array) else {
+        return;
+    };
+    let mut fields: Vec<String> = Vec::new();
+    for channel in ["x", "y"] {
+        let Some(definition) = encoding.get(channel) else {
+            continue;
+        };
+        let is_plain = definition.get("type").and_then(Value::as_str) == Some("quantitative")
+            && ["aggregate", "bin", "timeUnit", "scale", "stack"]
+                .iter()
+                .all(|key| definition.get(key).is_none_or(Value::is_null))
+            && !encoding.contains_key(&format!("{channel}2"));
+        let Some(field) = field_of(definition).filter(|_| is_plain) else {
+            continue;
+        };
+        // The other channels still read what is missing.
+        let is_shared = encoding.iter().any(|(name, other)| {
+            !matches!(name.as_str(), "x" | "y" | "tooltip") && names_field(other, &field)
+        });
+        let starts_at_zero = rows
+            .iter()
+            .filter_map(|row| row.get(&field))
+            .all(|value| value.is_null() || value.as_f64().is_some_and(|value| value >= 0.0));
+        if !is_shared && starts_at_zero && field_has_gaps(rows, &field) {
+            fields.push(field);
+        }
+    }
+    let rows = top.get_mut("data").and_then(|data| data.get_mut("values"));
+    for row in rows.and_then(Value::as_array_mut).into_iter().flatten() {
+        let Some(row) = row.as_object_mut() else {
+            continue;
+        };
+        for field in &fields {
+            if is_missing(row.get(field)) {
+                row.insert(field.clone(), Value::from(0));
+            }
+        }
+    }
+}
+
+/// Whether some definition below `value` reads `field`.
+fn names_field(value: &Value, field: &str) -> bool {
+    match value {
+        Value::Object(members) => members.iter().any(|(key, member)| {
+            key == "field" && member.as_str() == Some(field) || names_field(member, field)
+        }),
+        Value::Array(items) => items.iter().any(|item| names_field(item, field)),
+        _ => false,
+    }
 }
 
 fn drop_missing_values(top: &mut Map<String, Value>, max_records: usize) -> Result<(), String> {

@@ -243,13 +243,13 @@ fn write_view(
     Ok(Columns::new())
 }
 
-/// Drop the positions of a text that name nothing to place it by, such as the shared
+/// Drop the positions of a text or a rule that name nothing to place it by, such as the shared
 /// `{"type": "quantitative", "scale": ...}` of the layers around it.
 pub(in crate::frontend) fn drop_empty_positions(view: &mut Value) {
     let Some(view) = view.as_object_mut() else {
         return;
     };
-    if super::read_mark_name(view) != Some("text") {
+    if !matches!(super::read_mark_name(view), Some("text" | "rule")) {
         return;
     }
     if let Some(Value::Object(encoding)) = view.get_mut("encoding") {

@@ -1076,6 +1076,8 @@ fn parse_dataset_line_style(
         join: parse_border_join_style(ds, &prefix, strict)?,
         clip: None,
         window_context: None,
+        fill: None,
+        offset: (0.0, 0.0),
     })
 }
 
@@ -5293,6 +5295,8 @@ fn parse_chart(
                             join: Default::default(),
                             clip: None,
                             window_context: None,
+                            fill: None,
+                            offset: (0.0, 0.0),
                         })
                     }),
                 )

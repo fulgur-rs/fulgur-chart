@@ -201,7 +201,8 @@ pub(super) fn takes_condition(mark: &str, channel: &str) -> bool {
 /// Stands for a bar or a rect between ends of its own.
 const RANGED: &str = "ranged";
 
-fn drawn_mark(top: &Map<String, Value>) -> Option<&str> {
+/// The mark of a view as [`takes_field`] and [`takes_condition`] know it.
+pub(in crate::frontend) fn drawn_mark(top: &Map<String, Value>) -> Option<&str> {
     if super::is_ranged_bar_or_rect(top) {
         return Some(RANGED);
     }
@@ -218,7 +219,10 @@ fn is_own_side(mark: Option<&str>, paint: Paint) -> bool {
 
 /// Whether `mark` draws `channel` from a field here.
 pub(in crate::frontend) fn takes_field(mark: &str, channel: &str) -> bool {
-    is_symbol(mark) && Number::ALL.iter().any(|number| number.name() == channel)
+    match mark {
+        RANGED => matches!(channel, "opacity" | "fillOpacity"),
+        _ => is_symbol(mark) && Number::ALL.iter().any(|number| number.name() == channel),
+    }
 }
 
 /// The side of a mark that its `color` paints.

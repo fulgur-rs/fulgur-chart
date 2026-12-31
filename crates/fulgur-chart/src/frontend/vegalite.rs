@@ -68,6 +68,8 @@ mod expr;
 mod expr_date;
 #[path = "vegalite_expr_functions.rs"]
 mod expr_functions;
+#[path = "vegalite_expr_statistics.rs"]
+mod expr_statistics;
 #[path = "vegalite_facet.rs"]
 pub(super) mod facet;
 #[path = "vegalite_field_titles.rs"]
@@ -330,6 +332,7 @@ fn parse_prepared_value(
     if let Some(top) = value.as_object_mut() {
         if !aggregate::has_aggregate(top) {
             channels::evaluate_conditions(top, strict, &color_time_keys)?;
+            missing::place_invalid_points(top);
             missing::normalize_missing_values(top, limits.max_total_data_points)?;
         } else if missing::has_missing_values(top) {
             // A spec this cannot resolve fails below, with the error of its mark.
@@ -717,6 +720,10 @@ fn parse_unit_value_without_arc_geometry(
             clamp: color_time_keys.scales.clamp(),
         };
         records = channels::take_channels(top, strict, &context)?;
+        // The aggregates have read them by now, and some marks accept only what they draw.
+        if !strict && let Some(encoding) = top.get_mut("encoding").and_then(Value::as_object_mut) {
+            encoding.retain(|channel, _| !ignored::UNDRAWN_CHANNELS.contains(&channel.as_str()));
+        }
     }
     // Discrete / temporal positions on point marks (vegalite_point_scale.rs).
     let mut point_axes = match value.as_object_mut() {

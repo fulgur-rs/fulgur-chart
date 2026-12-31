@@ -700,7 +700,11 @@ impl LegendContext {
             (Channel::Opacity, "opacity", "encoding.opacity.legend"),
         ]
         .into_iter()
-        .filter(|(channel, ..)| symbols || *channel == Channel::Size)
+        .filter(|(channel, ..)| match channel {
+            Channel::Size => true,
+            Channel::Opacity => symbols || matches!(name, "bar" | "rect"),
+            _ => symbols,
+        })
         .filter_map(|(channel, name, path)| {
             NumberChannel::capture(channel, path, encoding.get(name)?, titles, keys)
         })

@@ -1759,7 +1759,7 @@ fn share_number_scale<'a>(
         ExpandedCompositionNode::Unit(unit) => {
             let spec = unit.effective_spec.as_object_mut();
             let spec = spec.filter(|spec| {
-                super::vegalite::read_mark_name(spec)
+                super::vegalite::channels::drawn_mark(spec)
                     .is_some_and(|mark| super::vegalite::channels::takes_field(mark, channel))
             });
             views.extend(

@@ -32,6 +32,8 @@ pub(in crate::frontend) const DEFAULT_SYMBOL_STROKE_WIDTH: f64 = 2.0;
 
 /// Vega-Lite's default `size` of symbol marks, in square pixels.
 const DEFAULT_SYMBOL_SIZE: f64 = 30.0;
+/// The most pixels a line is moved.
+const MAX_OFFSET: f64 = 10_000.0;
 
 /// Vega's own default `size` of symbols, where Vega-Lite's does not apply.
 const VEGA_SYMBOL_SIZE: f64 = 64.0;
@@ -80,7 +82,17 @@ pub(in crate::frontend) fn write_aggregate_opacity(top: &mut Map<String, Value>)
 fn supported_keys(mark: &str) -> Option<&'static [&'static str]> {
     Some(match mark {
         "bar" | "area" | "trail" => &["color", "fill", "opacity", "fillOpacity"],
-        "line" => &["color", "stroke", "opacity", "strokeOpacity", "strokeWidth"],
+        "line" => &[
+            "color",
+            "stroke",
+            "opacity",
+            "strokeOpacity",
+            "strokeWidth",
+            "fill",
+            "fillOpacity",
+            "xOffset",
+            "yOffset",
+        ],
         "point" | "circle" | "square" => &[
             "color",
             "fill",
@@ -95,23 +107,6 @@ fn supported_keys(mark: &str) -> Option<&'static [&'static str]> {
         ],
         _ => return None,
     })
-}
-
-/// Encoding value channels each mark takes: its style keys, plus `fill` / `fillOpacity` on a
-/// line, which reach only its (filled) point overlay.
-fn encoding_keys(mark: &str) -> Option<&'static [&'static str]> {
-    match mark {
-        "line" => Some(&[
-            "color",
-            "stroke",
-            "opacity",
-            "strokeOpacity",
-            "strokeWidth",
-            "fill",
-            "fillOpacity",
-        ]),
-        _ => supported_keys(mark),
-    }
 }
 
 /// Mark style properties removed from a unit spec.
@@ -130,6 +125,8 @@ pub(in crate::frontend) struct MarkStyle {
     /// The area of a symbol, and its turn in degrees.
     size: Option<f64>,
     angle: Option<f64>,
+    /// Pixels a line is moved.
+    offset: (f64, f64),
     /// `fill` / `stroke` came from an encoding value, which wins over a color field
     /// (Vega-Lite drops the color encoding then), unlike the mark property.
     fill_encoded: bool,
@@ -394,8 +391,20 @@ pub(in crate::frontend) fn take_mark_style(value: &mut Value) -> Result<MarkStyl
     if style.size.is_some_and(|size| !(0.0..=1e8).contains(&size)) {
         return Err("mark.size must be a number from 0 to 100000000".to_string());
     }
+    style.offset = (
+        number("xOffset")?.unwrap_or(0.0),
+        number("yOffset")?.unwrap_or(0.0),
+    );
+    if [style.offset.0, style.offset.1]
+        .iter()
+        .any(|offset| offset.abs() > MAX_OFFSET)
+    {
+        return Err(format!(
+            "mark.xOffset and mark.yOffset must be from -{MAX_OFFSET} to {MAX_OFFSET}"
+        ));
+    }
     style.angle = number("angle")?.map(|angle| angle.rem_euclid(360.0));
-    take_encoding_values(top, encoding_keys(style.mark).unwrap_or(keys), &mut style)?;
+    take_encoding_values(top, keys, &mut style)?;
     Ok(style)
 }
 
@@ -414,7 +423,7 @@ fn take_encoding_values(
     for key in keys
         .iter()
         // vegalite_channels.rs reads the last two.
-        .filter(|key| !matches!(**key, "filled" | "size" | "angle"))
+        .filter(|key| !matches!(**key, "filled" | "size" | "angle" | "xOffset" | "yOffset"))
     {
         let is_value_def = encoding
             .get(*key)
@@ -538,7 +547,7 @@ fn apply_paint(
     let fill = if filled {
         style.fill.or(color)
     } else if line {
-        // A line has no fill; an encoded one is for its point overlay only.
+        // The shape that the line encloses, not its points.
         None
     } else {
         style.fill
@@ -610,6 +619,11 @@ fn apply_paint(
                 // Filled marks draw their edge in the fill color.
                 series.stroke = vec![fill];
             }
+        }
+        if line && (style.fill.is_some() || style.offset != (0.0, 0.0)) {
+            let look = crate::layout::common::line_style(series);
+            look.fill = style.fill.map(|fill| fill.faded(fill_alpha));
+            look.offset = style.offset;
         }
         if line && let Some(stroke) = stroke {
             // Line point markers follow the line color.

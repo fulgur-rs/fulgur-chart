@@ -1,0 +1,257 @@
+//! What some of the official Vega-Lite examples need: filled and moved lines, opacities of
+//! ranged marks from the data, missing values at zero, fonts of titles.
+
+use fulgur_chart::font::DEFAULT_FONT;
+use fulgur_chart::frontend::vegalite;
+use fulgur_chart::layout::build_scene;
+use fulgur_chart::schema::VegaLiteSpec;
+use fulgur_chart::svg::render_svg;
+use fulgur_chart::text::TextMeasurer;
+use serde_json::{Value, json};
+
+fn render(spec: &Value, strict: bool) -> Result<String, String> {
+    let chart = vegalite::parse(&spec.to_string(), strict)?;
+    let measurer = TextMeasurer::new(DEFAULT_FONT).expect("bundled font");
+    Ok(render_svg(&build_scene(&chart, &measurer), "sans-serif"))
+}
+
+/// Draw in strict mode, which the typed schema must agree with.
+fn svg(spec: &Value) -> String {
+    serde_json::from_value::<VegaLiteSpec>(spec.clone())
+        .unwrap_or_else(|error| panic!("typed schema: {error}: {spec}"));
+    render(spec, true).unwrap_or_else(|error| panic!("{error}: {spec}"))
+}
+
+fn quantitative(field: &str) -> Value {
+    json!({"field": field, "type": "quantitative"})
+}
+
+/// Values of `name` in the elements of `svg` that contain `part`.
+fn attributes(svg: &str, part: &str, name: &str) -> Vec<String> {
+    svg.split('<')
+        .filter(|element| element.contains(part))
+        .filter_map(|element| {
+            let (_, value) = element.split_once(&format!(" {name}=\""))?;
+            Some(value.split('"').next()?.to_string())
+        })
+        .collect()
+}
+
+fn line(mark: Value) -> Value {
+    json!({
+        "data": {"values": [{"a": 1, "b": 3}, {"a": 2, "b": 6}, {"a": 4, "b": 1}]},
+        "mark": mark,
+        "encoding": {"x": quantitative("a"), "y": quantitative("b")},
+        "config": {"view": {"stroke": null}}
+    })
+}
+
+#[test]
+fn a_line_fills_the_shape_it_encloses() {
+    let filled = svg(&line(
+        json!({"type": "line", "fill": "#ffcccc", "fillOpacity": 0.5}),
+    ));
+    assert_eq!(
+        attributes(&filled, "fill=\"#ffcccc\"", "fill-opacity"),
+        ["0.5"]
+    );
+    let plain = svg(&line(json!("line")));
+    assert!(!plain.contains("#ffcccc"));
+
+    let mut encoded = line(json!("line"));
+    encoded["encoding"]["fill"] = json!({"value": "#ffcccc"});
+    assert!(svg(&encoded).contains("fill=\"#ffcccc\""));
+
+    let mut configured = line(json!("line"));
+    configured["config"]["line"] = json!({"fill": "#ffcccc", "fillOpacity": 0.5});
+    assert_eq!(svg(&configured), filled);
+}
+
+#[test]
+fn offsets_move_a_line_but_not_its_points() {
+    let path = |spec: &Value| {
+        let paths = attributes(&svg(spec), "polyline", "points");
+        paths.first().cloned().expect("a line")
+    };
+    let first = |path: &str| -> Vec<f64> {
+        path.split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
+            .filter_map(|number| number.parse().ok())
+            .take(2)
+            .collect()
+    };
+    let plain = first(&path(&line(json!("line"))));
+    let moved = first(&path(&line(
+        json!({"type": "line", "xOffset": 5, "yOffset": -3}),
+    )));
+    assert!(
+        (moved[0] - plain[0] - 5.0).abs() < 0.02,
+        "{plain:?} {moved:?}"
+    );
+    assert!(
+        (moved[1] - plain[1] + 3.0).abs() < 0.02,
+        "{plain:?} {moved:?}"
+    );
+
+    let circles = |mark: Value| {
+        let svg = svg(&line(mark));
+        (
+            attributes(&svg, "circle", "cx"),
+            attributes(&svg, "circle", "cy"),
+        )
+    };
+    let still = circles(json!({"type": "line", "point": true}));
+    assert_eq!(still.0.len(), 3);
+    assert_eq!(
+        circles(json!({"type": "line", "point": true, "xOffset": 5})),
+        still
+    );
+    let error = render(&line(json!({"type": "line", "xOffset": "5"})), false).unwrap_err();
+    assert!(error.contains("mark.xOffset"), "{error}");
+}
+
+fn ranged(mark: &str, opacity: Value) -> Value {
+    json!({
+        "data": {"values": [
+            {"a": 1, "b": 2, "c": 1, "d": 3, "o": 0},
+            {"a": 2, "b": 4, "c": 2, "d": 5, "o": 5},
+            {"a": 5, "b": 6, "c": 0, "d": 1, "o": 10}
+        ]},
+        "mark": mark,
+        "encoding": {
+            "x": quantitative("a"), "x2": {"field": "b"},
+            "y": quantitative("c"), "y2": {"field": "d"},
+            "opacity": opacity
+        },
+        "config": {"view": {"stroke": null}}
+    })
+}
+
+#[test]
+fn ranged_marks_take_their_opacity_from_a_field() {
+    for mark in ["rect", "bar"] {
+        let mut opacity = quantitative("o");
+        opacity["legend"] = Value::Null;
+        let drawn = svg(&ranged(mark, opacity.clone()));
+        let found = attributes(&drawn, "fill=\"#4c78a8\"", "fill-opacity");
+        assert_eq!(found, ["0.3", "0.55", "0.8"], "{mark}: {drawn}");
+        assert!(!drawn.contains(">o<"));
+
+        opacity["scale"] = json!({"range": [0.1, 0.5]});
+        let drawn = svg(&ranged(mark, opacity));
+        let found = attributes(&drawn, "fill=\"#4c78a8\"", "fill-opacity");
+        assert_eq!(found, ["0.1", "0.3", "0.5"], "{mark}");
+
+        // The legend has the opacities of its values, 0, 2, ..., 10.
+        let drawn = svg(&ranged(mark, quantitative("o")));
+        assert!(drawn.contains(">o<"), "{mark}: {drawn}");
+        let found = attributes(&drawn, "fill=\"#4c78a8\"", "fill-opacity");
+        assert_eq!(found.len(), 3 + 6, "{mark}: {found:?}");
+    }
+    let nominal = ranged("rect", json!({"field": "o", "type": "nominal"}));
+    let error = render(&nominal, false).unwrap_err();
+    assert!(error.contains("encoding.opacity.type"), "{error}");
+}
+
+#[test]
+fn channels_without_a_look_are_left_out_of_all_marks() {
+    let mut spec = ranged("rect", json!({"value": 0.5}));
+    let plain = render(&spec, false).unwrap();
+    spec["encoding"]["tooltip"] = json!([{"field": "a", "type": "nominal"}]);
+    spec["encoding"]["description"] = json!({"value": "text"});
+    assert_eq!(render(&spec, false).unwrap(), plain);
+    let error = render(&spec, true).unwrap_err();
+    assert!(error.contains("unknown key: encoding."), "{error}");
+}
+
+#[test]
+fn shown_missing_values_of_points_are_at_zero() {
+    let points = |rows: Value, invalid: Value| {
+        json!({
+            "data": {"values": rows},
+            "mark": {"type": "circle", "invalid": invalid},
+            "encoding": {"x": quantitative("a"), "y": quantitative("b")},
+        })
+    };
+    let missing = json!([{"a": 1, "b": 3}, {"a": null, "b": 6}, {"a": 4}, {"a": 5, "b": 5}]);
+    let zero = json!([{"a": 1, "b": 3}, {"a": 0, "b": 6}, {"a": 4, "b": 0}, {"a": 5, "b": 5}]);
+    let expected = svg(&points(zero, json!("filter")));
+    for invalid in [Value::Null, json!("show")] {
+        assert_eq!(svg(&points(missing.clone(), invalid)), expected);
+    }
+    assert_ne!(svg(&points(missing.clone(), json!("filter"))), expected);
+
+    // No value stands for them where the axis has no zero.
+    let mut narrow = points(missing, Value::Null);
+    narrow["encoding"]["x"]["scale"] = json!({"zero": false});
+    let error = render(&narrow, false).unwrap_err();
+    assert!(error.contains("invalid mode"), "{error}");
+}
+
+#[test]
+fn titles_take_fonts() {
+    let mut spec = line(json!("line"));
+    spec["title"] = json!({
+        "text": "Main", "subtitle": "Below", "font": "serif", "fontStyle": "italic",
+        "subtitleFont": "monospace", "subtitleFontStyle": "oblique"
+    });
+    let drawn = svg(&spec);
+    let texts: Vec<&str> = drawn.split("<text").collect();
+    let main = texts.iter().find(|text| text.contains(">Main<")).unwrap();
+    assert!(main.contains("serif") && main.contains("italic"), "{main}");
+    let below = texts.iter().find(|text| text.contains(">Below<")).unwrap();
+    assert!(
+        below.contains("monospace") && below.contains("oblique"),
+        "{below}"
+    );
+    spec["title"]["font"] = json!(1);
+    let error = render(&spec, false).unwrap_err();
+    assert!(error.contains("title.font"), "{error}");
+}
+
+#[test]
+fn a_part_drawn_by_true_takes_its_defaults() {
+    let boxes = |median: Value| {
+        json!({
+            "data": {"values": [{"a": 1}, {"a": 3}, {"a": 4}, {"a": 6}, {"a": 9}]},
+            "mark": {"type": "boxplot", "median": median},
+            "encoding": {"y": quantitative("a")},
+            "config": {"boxplot": {"median": {"color": "red"}}}
+        })
+    };
+    let red = svg(&boxes(json!({})));
+    assert!(red.contains("#ff0000"));
+    assert_eq!(svg(&boxes(json!(true))), red);
+    assert!(!svg(&boxes(json!(false))).contains("#ff0000"));
+}
+
+#[test]
+fn second_axes_and_quantiles_draw() {
+    // `aggregate` on both ends of an area beside the axis of a line.
+    let rows: Vec<Value> = (0..12)
+        .map(|i| json!({"d": format!("2020-{:02}-01", i % 3 + 1), "l": i, "h": i + 5, "r": 2 * i}))
+        .collect();
+    let average =
+        |field: &str| json!({"aggregate": "average", "field": field, "type": "quantitative"});
+    let dual = svg(&json!({
+        "data": {"values": rows},
+        "encoding": {"x": {"timeUnit": "month", "field": "d"}},
+        "layer": [
+            {"mark": {"type": "area", "opacity": 0.3, "color": "#85C5A6"},
+             "encoding": {"y": average("h"), "y2": {"aggregate": "average", "field": "l"}}},
+            {"mark": {"type": "line", "stroke": "#85A9C5"}, "encoding": {"y": average("r")}}
+        ],
+        "resolve": {"scale": {"y": "independent"}}
+    }));
+    assert!(dual.contains("#85c5a6") && dual.contains("#85a9c5"));
+
+    let normal = svg(&json!({
+        "data": {"values": [{"u": 3}, {"u": 1}, {"u": 2}, {"u": 9}]},
+        "transform": [
+            {"quantile": "u", "step": 0.1, "as": ["p", "v"]},
+            {"calculate": "quantileNormal(datum.p)", "as": "norm"}
+        ],
+        "mark": "point",
+        "encoding": {"x": quantitative("norm"), "y": quantitative("v")}
+    }));
+    assert!(attributes(&normal, "circle", "cx").len() + normal.matches("<path").count() >= 10);
+}

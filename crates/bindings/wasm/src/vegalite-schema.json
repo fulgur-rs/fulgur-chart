@@ -5138,6 +5138,30 @@
             }
           ]
         },
+        "font": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fontStyle": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "subtitleFont": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "subtitleFontStyle": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "offset": {
           "type": [
             "number",
@@ -13855,6 +13879,43 @@
             "null"
           ]
         },
+        "fill": {
+          "description": "Color of the shape that the line encloses.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fillOpacity": {
+          "description": "Fill opacity, 0 to 1.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "xOffset": {
+          "description": "Pixels the line is moved to the right.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": -10000.0,
+          "maximum": 10000.0
+        },
+        "yOffset": {
+          "description": "Pixels the line is moved down.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": -10000.0,
+          "maximum": 10000.0
+        },
         "strokeDash": {
           "description": "Dash pattern in pixels for every line.",
           "type": [
@@ -16776,6 +16837,17 @@
               "type": "null"
             }
           ]
+        },
+        "invalid": {
+          "description": "What becomes of missing values. `null` and `\"show\"` put them at the zero of their axis.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlInvalidMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -16795,6 +16867,16 @@
         "triangle-down",
         "triangle-left",
         "triangle-right"
+      ]
+    },
+    "VlInvalidMode": {
+      "description": "Vega-Lite's modes for missing values that marks without a path draw.",
+      "type": "string",
+      "enum": [
+        "filter",
+        "break-paths-filter-domains",
+        "break-paths-show-path-domains",
+        "show"
       ]
     },
     "VlPointEncoding": {
@@ -18235,6 +18317,17 @@
               "type": "null"
             }
           ]
+        },
+        "invalid": {
+          "description": "What becomes of missing values. `null` and `\"show\"` put them at the zero of their axis.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlInvalidMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -18756,6 +18849,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlVerticalPlace"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "invalid": {
+          "description": "What becomes of missing values. `null` and `\"show\"` put them at the zero of their axis.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlInvalidMode"
             },
             {
               "type": "null"
@@ -20447,7 +20551,7 @@
         "opacity": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlConditionalNumber"
+              "$ref": "#/$defs/VlNumberChannel2"
             },
             {
               "type": "null"
@@ -20457,7 +20561,7 @@
         "fillOpacity": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlConditionalNumber"
+              "$ref": "#/$defs/VlNumberChannel2"
             },
             {
               "type": "null"
@@ -20983,7 +21087,7 @@
         "opacity": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlConditionalNumber"
+              "$ref": "#/$defs/VlNumberChannel2"
             },
             {
               "type": "null"
@@ -20993,7 +21097,7 @@
         "fillOpacity": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlConditionalNumber"
+              "$ref": "#/$defs/VlNumberChannel2"
             },
             {
               "type": "null"
@@ -21090,7 +21194,7 @@
         "opacity": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlConditionalNumber"
+              "$ref": "#/$defs/VlNumberChannel2"
             },
             {
               "type": "null"
@@ -21100,7 +21204,7 @@
         "fillOpacity": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlConditionalNumber"
+              "$ref": "#/$defs/VlNumberChannel2"
             },
             {
               "type": "null"
@@ -21267,7 +21371,7 @@
         "opacity": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlConditionalNumber"
+              "$ref": "#/$defs/VlNumberChannel2"
             },
             {
               "type": "null"
@@ -21277,7 +21381,7 @@
         "fillOpacity": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlConditionalNumber"
+              "$ref": "#/$defs/VlNumberChannel2"
             },
             {
               "type": "null"
@@ -21749,7 +21853,7 @@
         "opacity": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlConditionalNumber"
+              "$ref": "#/$defs/VlNumberChannel2"
             },
             {
               "type": "null"
@@ -21759,7 +21863,7 @@
         "fillOpacity": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlConditionalNumber"
+              "$ref": "#/$defs/VlNumberChannel2"
             },
             {
               "type": "null"
@@ -21960,7 +22064,7 @@
         "opacity": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlConditionalNumber"
+              "$ref": "#/$defs/VlNumberChannel2"
             },
             {
               "type": "null"
@@ -21970,7 +22074,7 @@
         "fillOpacity": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlConditionalNumber"
+              "$ref": "#/$defs/VlNumberChannel2"
             },
             {
               "type": "null"
@@ -22067,7 +22171,7 @@
         "opacity": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlConditionalNumber"
+              "$ref": "#/$defs/VlNumberChannel2"
             },
             {
               "type": "null"
@@ -22077,7 +22181,7 @@
         "fillOpacity": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlConditionalNumber"
+              "$ref": "#/$defs/VlNumberChannel2"
             },
             {
               "type": "null"
@@ -22173,7 +22277,7 @@
         "opacity": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlConditionalNumber"
+              "$ref": "#/$defs/VlNumberChannel2"
             },
             {
               "type": "null"
@@ -22183,7 +22287,7 @@
         "fillOpacity": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlConditionalNumber"
+              "$ref": "#/$defs/VlNumberChannel2"
             },
             {
               "type": "null"
