@@ -306,10 +306,7 @@ fn with_defaults(raw: &Value, elements: Option<&Value>, common: Option<&Value>) 
     match (scope, raw.as_object()) {
         (Some(scope), Some(map)) => {
             let mut map = map.clone();
-            // The scope was picked by the annotation's own type; it does not change it.
-            let mut scope = scope.clone();
-            scope.remove("type");
-            fill_from_scope(&mut map, &scope);
+            fill_from_scope(&mut map, scope);
             with_common(&Value::Object(map), common)
         }
         _ => with_common(raw, common),

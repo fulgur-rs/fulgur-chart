@@ -1937,15 +1937,18 @@ fn a_scope_scale_id_counts_for_the_horizontal_x_scale_check() {
 }
 
 #[test]
-fn a_scope_type_does_not_change_the_annotation_type() {
-    let svg = |json: &str| fulgur_chart::svg::render_svg(&render_lenient(json), "sans-serif");
-    let scoped = bar_with(
+fn a_scope_type_draws_that_shape_as_chart_js_does() {
+    // The plugin picks the scope by the annotation's own type, but the element it draws by
+    // the type its options resolve to, scope included.
+    let spec = bar_with(
         r#"{"annotations":[{"scaleID":"y","value":1,"xMin":0,"xMax":1,"yMin":1,"yMax":2}]}"#,
-        r#""elements":{"lineAnnotation":{"type":"box","borderWidth":7}},"#,
+        r#""elements":{"lineAnnotation":{"type":"box","borderColor":"red"}},"#,
     );
-    let inline = bar_with(
-        r#"{"annotations":[{"scaleID":"y","value":1,"xMin":0,"xMax":1,"yMin":1,"yMax":2,"borderWidth":7}]}"#,
-        "",
-    );
-    assert_eq!(svg(&scoped), svg(&inline));
+    let scene = render_lenient(&spec);
+    let layer = &layers(&scene)[0];
+    let closed = layer.children.iter().any(|prim| match prim {
+        Prim::Path { d, .. } => d.contains('Z'),
+        _ => false,
+    });
+    assert!(closed, "{:?}", layer.children.len());
 }
