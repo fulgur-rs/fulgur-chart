@@ -5,6 +5,7 @@ use crate::num::fmt_num;
 use crate::scene::{Anchor, ClipRect, LineCap, LineJoin, Prim, Scene, visit_prims};
 use std::collections::HashMap;
 use std::fmt::Write;
+use std::sync::Arc;
 
 type ClipKey = (u64, u64, u64, u64);
 
@@ -32,6 +33,7 @@ pub fn render_svg_with_miter_limit(scene: &Scene, font_family: &str, miter_limit
     let mut gi = 0usize;
     let mut clip_defs = String::new();
     let mut clip_ids = HashMap::<ClipKey, usize>::new();
+    let mut gradients = Gradients::default();
     visit_prims(&scene.items, 0.0, 0.0, &mut |item, _, _| match item {
         Prim::GradientPath {
             x0,
@@ -49,6 +51,16 @@ pub fn render_svg_with_miter_limit(scene: &Scene, font_family: &str, miter_limit
             write_linear_gradient(&mut grad_defs, gi, from, to, rect.offsets());
             gi += 1;
         }
+        Prim::GradientShape(shape) => {
+            let index = gradients.fills.len();
+            gradients
+                .fills
+                .entry(Arc::as_ptr(&shape.gradient))
+                .or_insert_with(|| {
+                    write_shape_gradient(&mut grad_defs, index, &shape.gradient);
+                    index
+                });
+        }
         Prim::ClippedPath { clip, .. } | Prim::ClippedCircle { clip, .. } => {
             add_clip_def(clip, &mut clip_ids, &mut clip_defs)
         }
@@ -57,7 +69,7 @@ pub fn render_svg_with_miter_limit(scene: &Scene, font_family: &str, miter_limit
         } => add_clip_def(clip, &mut clip_ids, &mut clip_defs),
         _ => {}
     });
-    if gi > 0 || !clip_ids.is_empty() {
+    if !grad_defs.is_empty() || !clip_ids.is_empty() {
         s.push_str("<defs>");
         s.push_str(&grad_defs);
         s.push_str(&clip_defs);
@@ -66,14 +78,13 @@ pub fn render_svg_with_miter_limit(scene: &Scene, font_family: &str, miter_limit
 
     // 各プリミティブの出力は write_prim が担う。GradientPath は出現順に grad{n} を
     // 参照する必要があるため、defs パスと同じ順序で採番するカウンタを渡す。
-    let mut grad_idx = 0usize;
     let mut filter_idx = 0usize;
     for item in &scene.items {
         write_prim(
             &mut s,
             item,
             font_family,
-            &mut grad_idx,
+            &mut gradients,
             &clip_ids,
             &mut filter_idx,
             miter_limit,
@@ -81,6 +92,22 @@ pub fn render_svg_with_miter_limit(scene: &Scene, font_family: &str, miter_limit
     }
     s.push_str("</svg>\n");
     s
+}
+
+/// The ids of the gradients in `<defs>`.
+#[derive(Default)]
+struct Gradients {
+    /// How many of those with places in the drawing are used so far, in the order drawn.
+    used: usize,
+    /// Those that span the shapes they fill, which the shapes of a mark share.
+    fills: HashMap<*const crate::ir::VegaGradient, usize>,
+}
+
+impl Gradients {
+    fn take_next(&mut self) -> usize {
+        self.used += 1;
+        self.used - 1
+    }
 }
 
 fn write_linear_gradient<'a>(
@@ -96,6 +123,25 @@ fn write_linear_gradient<'a>(
         r#"<linearGradient id="grad{idx}" gradientUnits="userSpaceOnUse" x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}">"#
     )
     .unwrap();
+    write_gradient_stops(s, stops);
+    s.push_str("</linearGradient>");
+}
+
+/// A gradient between corners of the bounding box of each shape that it fills.
+fn write_shape_gradient(s: &mut String, idx: usize, gradient: &crate::ir::VegaGradient) {
+    let ((x1, y1), (x2, y2)) = (gradient.from, gradient.to);
+    let [x1, y1, x2, y2] = [x1, y1, x2, y2].map(fmt_num);
+    write!(
+        s,
+        r#"<linearGradient id="fill{idx}" x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}">"#
+    )
+    .unwrap();
+    let stops = &gradient.stops;
+    write_gradient_stops(s, stops.iter().map(|(offset, color)| (*offset, color)));
+    s.push_str("</linearGradient>");
+}
+
+fn write_gradient_stops<'a>(s: &mut String, stops: impl IntoIterator<Item = (f64, &'a Color)>) {
     for (offset, color) in stops {
         let offset = fmt_num(offset);
         let opacity = opacity_attr("stop-opacity", color.a);
@@ -106,7 +152,6 @@ fn write_linear_gradient<'a>(
         )
         .unwrap();
     }
-    s.push_str("</linearGradient>");
 }
 
 fn clip_key(clip: &ClipRect) -> ClipKey {
@@ -155,7 +200,7 @@ fn write_prim(
     s: &mut String,
     prim: &Prim,
     font_family: &str,
-    grad_idx: &mut usize,
+    gradients: &mut Gradients,
     clip_ids: &HashMap<ClipKey, usize>,
     filter_idx: &mut usize,
     miter_limit: f64,
@@ -393,24 +438,30 @@ fn write_prim(
             .unwrap();
         }
         // GradientPath: render_svg の defs パスが出力した grad{n} を url() で参照する。
-        // 採番は defs パスと同じ「出現順」で、grad_idx を GradientPath ごとに進める。
+        // 採番は defs パスと同じ「出現順」で、`Gradients::take_next` で進める。
         Prim::GradientPath { d, .. } => {
             let d = xml_escape_attr_cow(d);
+            let index = gradients.take_next();
             write!(
                 s,
-                r#"<path d="{d}" fill="url(#grad{grad_idx})" stroke="none"/>"#
+                r#"<path d="{d}" fill="url(#grad{index})" stroke="none"/>"#
             )
             .unwrap();
-            *grad_idx += 1;
         }
         Prim::GradientRect(rect) => {
             let [x, y, w, h] = [rect.x, rect.y, rect.w, rect.h].map(fmt_num);
+            let index = gradients.take_next();
             write!(
                 s,
-                r#"<rect x="{x}" y="{y}" width="{w}" height="{h}" fill="url(#grad{grad_idx})"/>"#
+                r#"<rect x="{x}" y="{y}" width="{w}" height="{h}" fill="url(#grad{index})"/>"#
             )
             .unwrap();
-            *grad_idx += 1;
+        }
+        Prim::GradientShape(shape) => {
+            let d = xml_escape_attr_cow(&shape.d);
+            let index = gradients.fills[&Arc::as_ptr(&shape.gradient)];
+            let opacity = opacity_attr("fill-opacity", shape.opacity);
+            write!(s, r#"<path d="{d}" fill="url(#fill{index})"{opacity}/>"#).unwrap();
         }
         Prim::Circle {
             cx,
@@ -636,7 +687,7 @@ fn write_prim(
                     s,
                     child,
                     font_family,
-                    grad_idx,
+                    gradients,
                     clip_ids,
                     filter_idx,
                     miter_limit,
@@ -665,7 +716,7 @@ fn write_prim(
                     s,
                     child,
                     font_family,
-                    grad_idx,
+                    gradients,
                     clip_ids,
                     filter_idx,
                     miter_limit,

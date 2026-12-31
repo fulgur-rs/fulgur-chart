@@ -12,8 +12,10 @@ use crate::text::TextMeasurer;
 const DEFAULT_DISCRETE_STEP: f64 = 20.0;
 /// `config.tick.minBandSize`.
 const MIN_BAND_LENGTH: f64 = 0.25;
+/// The share of a view that a tick without a position takes.
+pub(super) const VIEW_SHARE: f64 = 0.75;
 /// `config.tick.continuousBandSize`.
-const CONTINUOUS_LENGTH: f64 = 5.0;
+pub(super) const CONTINUOUS_LENGTH: f64 = 5.0;
 const MIN_SIZE_SCALE: f64 = 2.0;
 const MAX_SIZE_SCALE: f64 = DEFAULT_DISCRETE_STEP - 1.0;
 
@@ -87,16 +89,23 @@ fn default_length(
             None if position == VegaTickPosition::Center => data.view_share * span,
             None => DEFAULT_DISCRETE_STEP - 2.0,
         },
-        VegaTickPosition::Category(_) => {
-            let band = axis_spec.ticks.vega_band.as_deref();
-            band.filter(|band| band.options.is_point())
-                .and_then(|band| band.point_bar_size)
-                .or_else(|| frame.band_width(axis))
-                .unwrap_or_default()
-                .max(MIN_BAND_LENGTH)
-        }
+        VegaTickPosition::Category(_) => band_tick_length(spec, axis, frame),
         VegaTickPosition::Quantitative(_) | VegaTickPosition::Temporal(_) => CONTINUOUS_LENGTH,
     }
+}
+
+/// Length of a tick on the discrete `axis`.
+pub(super) fn band_tick_length(spec: &ChartSpec, axis: ErrorAxis, frame: &ErrorMarkFrame) -> f64 {
+    let axis_spec = match axis {
+        ErrorAxis::X => &spec.x_axis,
+        ErrorAxis::Y => &spec.y_axis,
+    };
+    let band = axis_spec.ticks.vega_band.as_deref();
+    band.filter(|band| band.options.is_point())
+        .and_then(|band| band.point_bar_size)
+        .or_else(|| frame.band_width(axis))
+        .unwrap_or_default()
+        .max(MIN_BAND_LENGTH)
 }
 
 fn tick_length(size: VegaTickSize, default: f64) -> f64 {

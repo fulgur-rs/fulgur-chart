@@ -2163,12 +2163,13 @@ pub(crate) fn build_checked_with_limits(
                                 (x, base)
                             })
                             .collect();
-                        items.push(Prim::Path {
+                        let piece = Prim::Path {
                             d: super::d3_curve::area_path(&top, &bottom, curve),
                             fill: Some(ser.fill_at(0)),
                             stroke: None,
                             stroke_width: 0.0,
-                        });
+                        };
+                        items.push(common::with_gradient(piece, ser));
                         continue;
                     }
                     let mut d = String::new();
@@ -2214,12 +2215,13 @@ pub(crate) fn build_checked_with_limits(
                         )
                         .unwrap();
                     }
-                    items.push(Prim::Path {
+                    let piece = Prim::Path {
                         d,
                         fill: Some(ser.fill_at(0)),
                         stroke: None,
                         stroke_width: 0.0,
-                    });
+                    };
+                    items.push(common::with_gradient(piece, ser));
                 }
             }
         }
@@ -2235,12 +2237,13 @@ pub(crate) fn build_checked_with_limits(
         for (seg_index, seg) in segments.iter().enumerate() {
             if is_trail {
                 if let Some(d) = trail_outline_path(seg, ser.trail_widths_slice()) {
-                    items.push(Prim::Path {
+                    let piece = Prim::Path {
                         d,
                         fill: Some(ser.fill_at(0)),
                         stroke: None,
                         stroke_width: 0.0,
-                    });
+                    };
+                    items.push(common::with_gradient(piece, ser));
                 }
                 continue;
             }

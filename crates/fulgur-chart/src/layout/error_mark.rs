@@ -16,8 +16,9 @@ use std::fmt::Write;
 const OUTER_PAD: f64 = 8.0;
 const TITLE_BAND: f64 = 28.0;
 const TITLE_FONT: f64 = 16.0;
-const DEFAULT_RULE_WIDTH: f64 = 1.5;
-const DEFAULT_TICK_SIZE: f64 = 6.0;
+const DEFAULT_RULE_WIDTH: f64 = 1.0;
+const DEFAULT_BORDER_WIDTH: f64 = 2.0;
+const TICK_THICKNESS: f64 = 1.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ErrorAxis {
@@ -818,10 +819,14 @@ fn draw_legend(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &ErrorMarkFrame, 
     }
 }
 
-fn resolved_color(spec: &ChartSpec, range: &ErrorRangePoint, style: &ErrorPartStyle) -> Color {
-    let base = style
-        .stroke
-        .or(style.fill)
+/// The color of a part whose own color for the side it paints is `own`.
+fn resolved_color(
+    spec: &ChartSpec,
+    range: &ErrorRangePoint,
+    style: &ErrorPartStyle,
+    own: Option<Color>,
+) -> Color {
+    let base = own
         .or_else(|| {
             spec.series
                 .get(range.series_index)
@@ -878,6 +883,34 @@ fn clip_segment(
         (start.0 + enter * dx, start.1 + enter * dy),
         (start.0 + leave * dx, start.1 + leave * dy),
     ))
+}
+
+/// A filled tick around `center`, which reaches `half` to each side.
+fn push_tick(
+    items: &mut Vec<Prim>,
+    center: (f64, f64),
+    half: (f64, f64),
+    fill: Color,
+    clip: bool,
+    frame: &ErrorMarkFrame,
+) {
+    let (mut left, mut right) = (center.0 - half.0, center.0 + half.0);
+    let (mut top, mut bottom) = (center.1 - half.1, center.1 + half.1);
+    if clip {
+        (left, right) = (left.max(frame.plot_left), right.min(frame.plot_right));
+        (top, bottom) = (top.max(frame.plot_top), bottom.min(frame.plot_bottom));
+    }
+    let (w, h) = (right - left, bottom - top);
+    let is_finite = [left, top, w, h].iter().all(|value| value.is_finite());
+    if is_finite && w > 0.0 && h > 0.0 {
+        items.push(Prim::Rect {
+            x: left,
+            y: top,
+            w,
+            h,
+            fill,
+        });
+    }
 }
 
 fn push_segment(
@@ -974,7 +1007,7 @@ fn draw_errorbars(
             push_segment(
                 items,
                 (start, end),
-                resolved_color(spec, range, &data.style.rule),
+                resolved_color(spec, range, &data.style.rule, data.style.rule.stroke),
                 data.style.rule.stroke_width.unwrap_or(DEFAULT_RULE_WIDTH),
                 &data.style.rule.stroke_dash,
                 clip,
@@ -982,24 +1015,50 @@ fn draw_errorbars(
             );
         }
         if data.style.ticks.visible {
-            let half_size = data.style.ticks.size.unwrap_or(DEFAULT_TICK_SIZE) / 2.0;
-            let cap_color = resolved_color(spec, range, &data.style.ticks);
-            let cap_width = data.style.ticks.stroke_width.unwrap_or(DEFAULT_RULE_WIDTH);
+            let ticks = &data.style.ticks;
+            let default_size = || match range.position {
+                ErrorPosition::Category(_) => {
+                    super::vega_tick::band_tick_length(spec, cross_axis, frame)
+                }
+                ErrorPosition::FullAxis => {
+                    let (start, end) = frame.full_axis_extent(cross_axis);
+                    (end - start) * super::vega_tick::VIEW_SHARE
+                }
+                ErrorPosition::Quantitative(_) | ErrorPosition::Temporal(_) => {
+                    super::vega_tick::CONTINUOUS_LENGTH
+                }
+            };
+            let thickness = ticks.thickness.unwrap_or(TICK_THICKNESS);
+            let half_size = ticks.size.unwrap_or_else(default_size) / 2.0;
+            let cap_color = resolved_color(spec, range, ticks, ticks.fill);
             for (x, y) in [start, end] {
-                let cap = if measure_axis == ErrorAxis::X {
-                    ((x, y - half_size), (x, y + half_size))
+                let half = thickness / 2.0;
+                let (w, h) = if measure_axis == ErrorAxis::X {
+                    (half, half_size)
                 } else {
-                    ((x - half_size, y), (x + half_size, y))
+                    (half_size, half)
                 };
-                push_segment(
-                    items,
-                    cap,
-                    cap_color,
-                    cap_width,
-                    &data.style.ticks.stroke_dash,
-                    clip,
-                    frame,
-                );
+                push_tick(items, (x, y), (w, h), cap_color, clip, frame);
+                if ticks.stroke.is_some() {
+                    let corners = [
+                        (x - w, y - h),
+                        (x + w, y - h),
+                        (x + w, y + h),
+                        (x - w, y + h),
+                    ];
+                    let Some(outline) = path_from_points(&corners, true) else {
+                        continue;
+                    };
+                    push_errorband_border(
+                        items,
+                        outline,
+                        resolved_color(spec, range, ticks, ticks.stroke),
+                        ticks.stroke_width.unwrap_or(DEFAULT_RULE_WIDTH),
+                        &ticks.stroke_dash,
+                        clip,
+                        frame,
+                    );
+                }
             }
         }
     }
@@ -1578,11 +1637,11 @@ fn errorband_color(
 ) -> Color {
     let series = spec.series.get(range.series_index);
     let base = if fill {
-        style.fill.or(style.stroke).or_else(|| {
+        style.fill.or_else(|| {
             series.and_then(|series| series.fill.first().or(series.stroke.first()).copied())
         })
     } else {
-        style.stroke.or(style.fill).or_else(|| {
+        style.stroke.or_else(|| {
             series.and_then(|series| series.stroke.first().or(series.fill.first()).copied())
         })
     }
@@ -1718,11 +1777,12 @@ fn draw_errorbands(
         }
         if data.style.borders.visible {
             let color = errorband_color(spec, &group.representative, &data.style.borders, false);
-            let width = data
-                .style
-                .borders
-                .stroke_width
-                .unwrap_or(DEFAULT_RULE_WIDTH);
+            let is_rule = group.representative.position == ErrorPosition::FullAxis;
+            let width = data.style.borders.stroke_width.unwrap_or(if is_rule {
+                DEFAULT_RULE_WIDTH
+            } else {
+                DEFAULT_BORDER_WIDTH
+            });
             for path in [upper, lower] {
                 push_errorband_border(
                     items,
@@ -2012,42 +2072,30 @@ mod tests {
     #[test]
     fn errorbar_clipping_does_not_pin_an_out_of_domain_tick_to_plot_edge() {
         let mut spec = parse(
-            r##"{"width":320,"height":220,"mark":{"type":"errorbar","clip":true,"color":"blue","ticks":{"stroke":"red"}},"data":{"values":[{"x":"A","lo":1,"hi":10}]},"encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"lo","type":"quantitative"},"y2":{"field":"hi"}}}"##,
+            r##"{"width":320,"height":220,"mark":{"type":"errorbar","clip":true,"color":"blue","ticks":{"fill":"red"}},"data":{"values":[{"x":"A","lo":1,"hi":10}]},"encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"lo","type":"quantitative"},"y2":{"field":"hi"}}}"##,
         );
         spec.y_axis.min = Some(0.0);
         spec.y_axis.max = Some(5.0);
         let frame = compute_frame(&spec, &measurer());
         let scene = build_checked(&spec, &measurer(), 100).unwrap();
-        let horizontal_red_lines = scene
+        let red_ticks = scene
             .items
             .iter()
             .filter_map(|item| match item {
-                Prim::Line {
-                    x1,
-                    y1,
-                    x2,
-                    y2,
-                    stroke,
-                    ..
-                } if stroke.r == 255
-                    && stroke.g == 0
-                    && stroke.b == 0
-                    && (x1 - x2).abs() > 0.0
-                    && (y1 - y2).abs() < f64::EPSILON =>
-                {
-                    Some((*x1, *y1, *x2, *y2))
+                Prim::Rect { x, y, w, h, fill } if (fill.r, fill.g, fill.b) == (255, 0, 0) => {
+                    Some((*x, *y + h / 2.0, x + w))
                 }
                 _ => None,
             })
             .collect::<Vec<_>>();
 
         assert!(
-            horizontal_red_lines
+            red_ticks
                 .iter()
                 .any(|line| { line.1 > frame.plot_top && line.1 < frame.plot_bottom })
         );
         assert!(
-            horizontal_red_lines
+            red_ticks
                 .iter()
                 .all(|line| (line.1 - frame.plot_top).abs() >= 1e-8)
         );
@@ -2093,25 +2141,19 @@ mod tests {
             r: 0,
             g: 128,
             b: 0,
-            a: 1.0,
+            // The default opacity of ticks.
+            a: 0.7,
         };
         let caps = scene
             .items
             .iter()
             .filter_map(|item| match item {
-                Prim::Line {
-                    x1,
-                    y1,
-                    x2,
-                    y2,
-                    stroke,
-                    ..
-                } if *stroke == green => Some((*x1, *y1, *x2, *y2)),
+                Prim::Rect { w, h, fill, .. } if *fill == green => Some((*w, *h)),
                 _ => None,
             })
             .collect::<Vec<_>>();
         assert_eq!(caps.len(), 2);
-        assert!(caps.iter().all(|(x1, _, x2, _)| (x1 - x2).abs() > 0.0));
+        assert_eq!(caps, [(12.0, 1.0); 2]);
     }
 
     #[test]

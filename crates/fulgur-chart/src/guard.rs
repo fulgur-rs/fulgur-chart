@@ -1113,8 +1113,11 @@ fn vega_rule_stroke_dash_expansion(data: &crate::ir::VegaRuleData) -> usize {
 /// Scene primitives emitted per error-mark range, given which parts are visible.
 fn error_mark_primitives_per_range(data: &crate::ir::ErrorMarkData) -> usize {
     match data.kind {
-        crate::ir::ErrorMarkKind::ErrorBar => usize::from(data.style.rule.visible)
-            .saturating_add(usize::from(data.style.ticks.visible).saturating_mul(2)),
+        crate::ir::ErrorMarkKind::ErrorBar => usize::from(data.style.rule.visible).saturating_add(
+            // An outline is a second piece of a tick.
+            usize::from(data.style.ticks.visible)
+                .saturating_mul(2 + 2 * usize::from(data.style.ticks.stroke.is_some())),
+        ),
         // Fill, optional band outline, and two border paths (FCHART-45).
         crate::ir::ErrorMarkKind::ErrorBand => {
             let band = if data.style.band.visible {
@@ -1274,7 +1277,7 @@ pub(crate) fn validate_error_mark(spec: &ChartSpec, primitive_limit: usize) -> R
         ("band", &data.style.band),
         ("borders", &data.style.borders),
     ] {
-        if [style.stroke_width, style.size]
+        if [style.stroke_width, style.size, style.thickness]
             .into_iter()
             .flatten()
             .any(|value| !value.is_finite() || value < 0.0)

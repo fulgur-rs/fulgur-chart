@@ -87,7 +87,7 @@ impl Facets {
     }
 
     /// The path that the view at `path` had before its facet was divided.
-    pub(super) fn undivided<'a>(&self, path: &'a str) -> Cow<'a, str> {
+    pub(in crate::frontend) fn undivided<'a>(&self, path: &'a str) -> Cow<'a, str> {
         for node in self.nodes.keys() {
             let prefix = join_path(node, "concat[");
             if let Some(rest) = path.strip_prefix(&prefix)

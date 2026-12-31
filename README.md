@@ -444,8 +444,17 @@ rendering. See the [tick mark example](examples/specs/vegalite-tick.json).
   are not painted, as in Vega-Lite. On a nominal field, the list orders stacks and grouped bars too.
 - `reverse` turns the colors around, and `"scale": null` takes the values as colors.
 
-Views that share a color scale share these settings. Binning scales (`quantize`, `quantile`,
-`threshold`), scales of dates and `unionWith` are errors for now.
+`type` sorts a field of numbers into classes that have one color each:
+
+- `quantize`: classes of one length between the ends of the `domain`.
+- `quantile`: classes with as many records each, out of the data or the numbers in `domain`.
+- `threshold`: classes that begin at the numbers in `domain`.
+
+`scheme` gives the first two five colors, or its `count`, and `range` lists the color of each class.
+Their legend is a bar of blocks with the numbers between them.
+
+Views that share a color scale share these settings. Scales of dates and `unionWith` are errors for
+now.
 
 ### Sorting discrete scales
 
@@ -652,7 +661,12 @@ take all of these, `size` (square pixels), `angle` (degrees) and `filled` (`fill
 (a `fill` of the mark, or the `stroke` of lines, still wins over an encoding `color`, and an encoding `fill` (filled
 marks) or `stroke` (lines and hollow symbols) value drops a `color` field). `fill: null` on filled marks and
 `stroke: null` on lines and hollow symbols draw nothing there. `tooltip` is accepted and
-ignored. A `line` also takes `xOffset` and `yOffset`, which move it but not its points. Ignored
+ignored. A `line` also takes `xOffset` and `yOffset`, which move it but not its points. The `color` or `fill` of a
+`bar`, `area` or `trail` can be a linear gradient, whose ends go from 0 to 1 over each shape:
+`{"gradient": "linear", "x1": 1, "y1": 1, "x2": 1, "y2": 0, "stops": [{"offset": 0, "color": "white"}, ...]}`.
+Radial gradients, and gradients on binned or ranged bars, are not supported yet. `line` on areas and `point` on lines and areas draw a line or
+points over the path; an object holds their own properties, such as `"line": {"color": "darkgreen"}`,
+but not yet over stacked areas. Ignored
 too are the channels `tooltip`, `href`, `description` and `key`, except in strict mode, but on
 `errorbar`, `errorband` and `boxplot` a field that would split the groups of the mark is an error. Other
 mark properties (`shape`, `strokeDash` on bars, ...) are rejected in strict mode for
@@ -707,7 +721,9 @@ has that very name. The title of a constant on `x` or `y` comes from `axis.title
 Vega-Lite's default scales: areas from 4 px² to (0.95 × the smaller step)², opacities from 0.3 to
 0.8, widths from 1 to 4 px and angles from 0 to 360 degrees. `scale` takes `type` (`linear`, `sqrt`
 or `pow` with `exponent`), `domain`, `domainMin`, `domainMax`, `range`, `rangeMin`, `rangeMax`,
-`zero`, `clamp` and `reverse`; `null` uses the numbers as they are. `size`, `strokeWidth` and
+`zero`, `clamp` and `reverse`; `null` uses the numbers as they are. The types `quantize`, `quantile`
+and `threshold` sort the numbers into classes with one value of `range` each, as for
+[colors](#color-scales); their legend names the classes, such as `< 20` and `20 – 40`. `size`, `strokeWidth` and
 `opacity` have a legend, which channels on the same field share. In layered or concatenated views,
 the channels other than `size` and `opacity` need a `scale.domain`. Bars and rects with an end of their own
 (`x2` or `y2`) take `opacity` and `fillOpacity` in the same way, without `aggregate`.
@@ -878,8 +894,8 @@ null` removes the titles that come from field names, and `gradientDirection` set
 every legend. Its `labelLimit` and `labelOffset` do not reach color bars, as in Vega. Strict mode
 rejects its other properties and unusable values, and lenient mode ignores them.
 
-Vega-Lite merges the legends of `color` and `size` when both read one field; fulgur-chart still
-draws one for each.
+A quantitative `color` field and a `size`, `opacity` or `strokeWidth` on the same field share one
+legend of symbols, as in Vega-Lite.
 
 A quantitative `color` field has a gradient legend: a bar in the colors of its scale with labeled
 ticks. `color.sort: "descending"` turns the scale around. Views that share such a scale and both fill
@@ -975,7 +991,10 @@ Examples: [gantt chart](examples/specs/vegalite-bar-ranged.json),
   through `mark.opacity` or `encoding.opacity.value`. `errorbar` draws `rule` by default and adds endpoint
   `ticks` when requested. `errorband` fills `band` by default (opacity 0.3) and draws `borders` when
   requested. Style objects accept `color`, `fill`, `stroke`, `opacity`, `strokeWidth`, and
-  `strokeDash`; `rule` and `ticks` also accept `size`. Both marks support `clip` (default `true`);
+  `strokeDash`; `rule` and `ticks` also accept `size`, and `ticks` accept `thickness`. As in Vega-Lite,
+  rules are black and 1 pixel wide, ticks are filled at opacity 0.7 and as long as a band of the axis
+  they run along, borders are 2 pixels wide, and a color or opacity in `encoding` wins over that of a
+  part. Both marks support `clip` (default `true`);
   error bands also support `interpolate` and `tension`.
 - **Renderers:** native SVG and PNG and the WASM binding use the same rendering scene.
 

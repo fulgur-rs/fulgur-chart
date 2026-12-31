@@ -45,6 +45,8 @@ pub(super) mod bar_look;
 pub(super) mod bin;
 #[path = "vegalite_channels.rs"]
 pub(super) mod channels;
+#[path = "vegalite_classes.rs"]
+pub(super) mod classes;
 #[path = "vegalite_color_range.rs"]
 pub(super) mod color_range;
 #[path = "vegalite_color_schemes.rs"]
@@ -109,10 +111,14 @@ pub(super) mod missing;
 mod numbers;
 #[path = "vegalite_path.rs"]
 pub(in crate::frontend) mod path;
+#[path = "vegalite_path_overlay.rs"]
+mod path_overlay;
 #[path = "vegalite_point_scale.rs"]
 pub(super) mod point_scale;
 #[path = "vegalite_point_stack.rs"]
 pub(in crate::frontend) mod point_stack;
+#[path = "vegalite_quantile_sources.rs"]
+mod quantile_sources;
 #[path = "vegalite_repeat.rs"]
 mod repeat;
 #[path = "vegalite_rule.rs"]
@@ -233,6 +239,9 @@ fn parse_prepared_value(
     limits: &crate::guard::InputLimits,
     facets: &facet::Prepared,
 ) -> Result<ChartSpec, String> {
+    // Points and lines with looks over a path become layers (vegalite_path_overlay.rs).
+    path_overlay::expand_overlays(&mut value);
+    let config = value.get("config").cloned();
     // The defaults of marks in `config` become properties of the marks
     // (vegalite_mark_config.rs).
     mark_config::write_mark_defaults(&mut value, strict)?;
@@ -242,6 +251,7 @@ fn parse_prepared_value(
     if !strict {
         scale_binding::drop_idle_selections(&mut value);
     }
+    let quantile_sources = quantile_sources::quantile_sources(&value, config.as_ref());
     // `filter` and `calculate` are applied to the data first (vegalite_transform.rs).
     transform::apply_transforms(&mut value, strict)?;
     sources::drop_names(&mut value, 0);
@@ -278,6 +288,7 @@ fn parse_prepared_value(
     let view_defaults = view_size::take_view_defaults(&mut value, strict)?;
     // The rest of config.view is the look of the views (vegalite_view_box.rs).
     let view_config = view_box::ViewConfig::take(&mut value, strict)?;
+    classes::drop_bar_options(&mut value, 0);
     let mut legends = guides::LegendContext::capture(&value, &legend_config, facets.titles(), None);
     mark_config::drop_legend_defaults(&mut value);
     // encoding.<x|y>.bin becomes a pre-binned channel pair (vegalite_bin.rs).
@@ -290,6 +301,7 @@ fn parse_prepared_value(
     let mut color_time_keys = timeunit::apply_time_units(&mut value, limits)?;
     color_time_keys.axes = axis_config;
     color_time_keys.scales = scale_config;
+    color_time_keys.quantile_sources = quantile_sources;
     color_time_keys.view_config = view_config;
     color_time_keys.titles = facets.titles().clone();
     color_time_keys.categories = axis::category_values(&value, &color_time_keys);
@@ -331,7 +343,7 @@ fn parse_prepared_value(
     color_range::ColorRange::take_scale(&mut value)?;
     // The view size and the shape and stroke domains read the drawn records
     // (vegalite_missing.rs). Aggregates read the raw ones, so with them the records stay
-    // until those are resolved, and only the view size looks ahead.
+    // until those are resolved, and only the view size and scales of quantiles look ahead.
     let mut drawn = None;
     if let Some(top) = value.as_object_mut() {
         if !aggregate::has_aggregate(top) {
@@ -340,7 +352,7 @@ fn parse_prepared_value(
                 missing::place_invalid_points(top);
             }
             missing::normalize_missing_values(top, limits.max_total_data_points)?;
-        } else if missing::has_missing_values(top) {
+        } else if missing::has_missing_values(top) || legends.color_range().needs_numbers() {
             // A spec this cannot resolve fails below, with the error of its mark.
             let mut resolved = top.clone();
             view_size::write_aggregate_types(&mut resolved);
@@ -350,6 +362,7 @@ fn parse_prepared_value(
             }
         }
     }
+    legends.set_numbers_of(drawn.as_ref().unwrap_or(&value));
     let bands = scale::PositionScales::bands_of(&value, &scale_config);
     let drawn_value = drawn.as_ref().unwrap_or(&value);
     let size = view_size::view_size(drawn_value, &bands, view_defaults, strict)?;
@@ -4550,6 +4563,9 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
                 {
                     channel_allowed.push("bin");
                 }
+                if matches!(*channel, "x" | "y") && turns_stacks_off(ch) {
+                    channel_allowed.push("stack");
+                }
                 check_object(ch, &channel_allowed, &format!("encoding.{channel}"))?;
             }
         }
@@ -4777,7 +4793,11 @@ fn check_line_keys(top: &Map<String, Value>, encoding: &Map<String, Value>) -> R
             } else {
                 &["field", "type", "title", "sort"]
             };
-            check_line_object(channel_object, allowed, &format!("encoding.{channel}"))?;
+            let mut allowed = allowed.to_vec();
+            if turns_stacks_off(channel_object) {
+                allowed.push("stack");
+            }
+            check_line_object(channel_object, &allowed, &format!("encoding.{channel}"))?;
             check_line_string(
                 channel_object,
                 "field",
@@ -4876,6 +4896,12 @@ fn validate_line_channel_types(
         }
     }
     Ok(())
+}
+
+/// Whether a position turns stacks off, which a definition around several layers may say to
+/// marks that have none.
+fn turns_stacks_off(channel: &Map<String, Value>) -> bool {
+    matches!(channel.get("stack"), Some(Value::Null | Value::Bool(false)))
 }
 
 fn check_line_object(

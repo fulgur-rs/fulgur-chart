@@ -1096,7 +1096,8 @@ fn number_scale(
         "exponent",
         "round",
     ];
-    if let Some(key) = options.keys().find(|key| !KEYS.contains(&key.as_str())) {
+    let is_known = |key: &str| KEYS.contains(&key) || key == super::classes::QUANTILES_KEY;
+    if let Some(key) = options.keys().find(|key| !is_known(key)) {
         return Err(format!(
             "{path}.{} is not supported yet",
             crate::temporal::bounded_error_fragment(key)
@@ -1130,6 +1131,14 @@ fn number_scale(
             .map(Some)
             .ok_or_else(|| format!("{path}.{key} must be an array of numbers")),
     };
+    for key in ["nice", "round"] {
+        if flag(key)? == Some(true) {
+            return Err(format!("{path}.{key} is not supported yet"));
+        }
+    }
+    if let Some(scale) = class_scale(top, channel, options, values, context)? {
+        return Ok(Some(scale));
+    }
     let exponent = number("exponent")?;
     let kind = match given("type").map(Value::as_str) {
         None | Some(Some("linear")) => VegaNumberScaleKind::Linear,
@@ -1139,11 +1148,6 @@ fn number_scale(
     };
     if exponent.is_some_and(|exponent| exponent <= 0.0 || exponent > 100.0) {
         return Err(format!("{path}.exponent must be a number from 0 to 100"));
-    }
-    for key in ["nice", "round"] {
-        if flag(key)? == Some(true) {
-            return Err(format!("{path}.{key} is not supported yet"));
-        }
     }
 
     let explicit = numbers("domain")?;
@@ -1209,6 +1213,73 @@ fn number_scale(
         range,
         kind,
         clamp: flag("clamp")?.unwrap_or(context.clamp),
+        classes: None,
+    }))
+}
+
+/// The scale of a field of numbers that `options` sort into classes. The options that
+/// Vega-Lite drops from such scales have no effect.
+fn class_scale(
+    top: &Map<String, Value>,
+    channel: Number,
+    options: &Map<String, Value>,
+    values: &[f64],
+    context: &ScaleContext,
+) -> Result<Option<VegaNumberScale>, String> {
+    let path = format!("encoding.{}.scale", channel.name());
+    if super::classes::ClassRule::parse(options, &path)?.is_none() {
+        return Ok(None);
+    }
+    let given = |key: &str| options.get(key).filter(|value| !value.is_null());
+    let flag = |key: &str| given(key).and_then(Value::as_bool);
+    let explicit = given("domain").map(|domain| {
+        let end = |index: usize| domain.get(index)?.as_f64();
+        end(0).zip(end(1).or(end(0)))
+    });
+    let shared = match channel {
+        Number::Size => context.size_domain,
+        Number::Opacity => context.opacity_domain,
+        _ if context.composed && explicit.is_none() => {
+            return Err(format!(
+                "encoding.{} from data needs a scale.domain in layered or concatenated views",
+                channel.name()
+            ));
+        }
+        _ => None,
+    };
+    let mut domain = match explicit {
+        Some(ends) => ends.ok_or_else(|| format!("{path}.domain must be an array of numbers"))?,
+        None => shared
+            .or_else(|| super::extent_of(values.iter().copied()))
+            .unwrap_or((0.0, 1.0)),
+    };
+    if flag("zero") == Some(true) {
+        domain = (domain.0.min(0.0), domain.1.max(0.0));
+    }
+    let default_range = |count: usize| {
+        let (min, max) = default_range(top, channel, context);
+        if channel != Number::Size || count < 2 {
+            return vec![min, max];
+        }
+        let step = (max - min) / (count - 1) as f64;
+        (0..count).map(|index| min + step * index as f64).collect()
+    };
+    let classes = super::classes::number_classes(options, &path, values, domain, default_range)?;
+    let Some((classes, mut range)) = classes else {
+        return Ok(None);
+    };
+    if range.iter().any(|value| value.abs() > MAX_RANGE) {
+        return Err(format!("{path} has a range of too large numbers"));
+    }
+    if flag("reverse") == Some(true) {
+        range.reverse();
+    }
+    Ok(Some(VegaNumberScale {
+        domain: vec![classes.span.0, classes.span.1],
+        range,
+        kind: VegaNumberScaleKind::Linear,
+        clamp: false,
+        classes: Some(classes),
     }))
 }
 
@@ -1495,6 +1566,19 @@ pub(in crate::frontend) fn share_scale_options(
         {
             return Err(differs(whole));
         }
+    }
+    // A scale of classes is no scale of the other views.
+    let is_classed = |options: &Value| {
+        let kind = options.get("type").and_then(Value::as_str);
+        matches!(kind, Some("quantize" | "quantile" | "threshold"))
+    };
+    let mut kinds = sharing.iter().map(|&index| {
+        let options = views[index].get(channel).and_then(|own| own.get("scale"));
+        options.is_some_and(is_classed)
+    });
+    let first = kinds.next();
+    if kinds.any(|kind| Some(kind) != first) {
+        return Err(differs("type"));
     }
     let merged = Value::Object(merged);
     let bytes = merged.to_string().len();

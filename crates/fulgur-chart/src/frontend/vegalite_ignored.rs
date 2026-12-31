@@ -186,6 +186,8 @@ pub(super) const UNDRAWN_CHANNELS: [&str; 4] = ["tooltip", "href", "description"
 pub(super) fn drop_undrawn_channels(top: &mut Map<String, Value>) -> Result<(), String> {
     let mark = super::read_mark_name(top).unwrap_or_default().to_owned();
     let is_composite = matches!(mark.as_str(), "boxplot" | "errorbar" | "errorband");
+    let orient = top.get("mark").and_then(|mark| mark.get("orient"));
+    let orient = orient.and_then(Value::as_str).map(str::to_owned);
     let Some(encoding) = top.get_mut("encoding").and_then(Value::as_object_mut) else {
         return Ok(());
     };
@@ -194,18 +196,32 @@ pub(super) fn drop_undrawn_channels(top: &mut Map<String, Value>) -> Result<(), 
         let field = definition.get("field").filter(|_| is_grouped);
         field.and_then(Value::as_str).map(str::to_owned)
     };
-    // The measured position does not group.
-    let groups = |channel: &str, definition: &Value| match channel {
-        "x" | "y" => matches!(
-            definition.get("type").and_then(Value::as_str),
-            Some("nominal" | "ordinal" | "temporal")
-        ),
+    // The measured position does not group. Without a type a position is nominal.
+    let kind = |channel: &str| {
+        let definition = encoding.get(channel).filter(|value| !value.is_null())?;
+        let is_number = ["aggregate", "bin"].iter().any(|key| {
+            !matches!(
+                definition.get(*key),
+                None | Some(Value::Null | Value::Bool(false))
+            )
+        });
+        let kind = definition.get("type").and_then(Value::as_str);
+        Some(kind.unwrap_or(if is_number { "quantitative" } else { "nominal" }))
+    };
+    let is_continuous = |channel| matches!(kind(channel), Some("quantitative" | "temporal"));
+    let measured = match (is_continuous("x"), is_continuous("y")) {
+        (true, true) if orient.as_deref() == Some("horizontal") => "x",
+        (_, true) => "y",
+        _ => "x",
+    };
+    let groups = |channel: &str| match channel {
+        "x" | "y" => channel != measured,
         _ => matches!(channel, "color" | "fill" | "stroke" | "detail"),
     };
     if is_composite {
         let grouped: Vec<String> = encoding
             .iter()
-            .filter(|(channel, definition)| groups(channel, definition))
+            .filter(|(channel, _)| groups(channel))
             .filter_map(|(_, definition)| field_of(definition))
             .collect();
         for channel in UNDRAWN_CHANNELS {
