@@ -323,12 +323,20 @@ fn shows_text(records: &[Value], field: &str, uses: &Uses) -> bool {
     let numbers = texts
         .iter()
         .filter_map(|text| number(text).and_then(|number| number.as_f64()));
-    let is_plain = |(text, number): (&&str, f64)| number.to_string() == **text;
-    if !texts.iter().zip(numbers.clone()).all(is_plain) {
+    let numbers: Vec<f64> = numbers.collect();
+    // Areas are stacked in the order of the texts.
+    if uses.areas.contains(field) && !numbers.is_sorted() {
         return true;
     }
-    // Areas are stacked in the order of the texts.
-    uses.areas.contains(field) && !numbers.is_sorted()
+    let mut sorted = numbers;
+    let own = records
+        .iter()
+        .filter_map(|record| record.get(field)?.as_f64());
+    let own: BTreeSet<u64> = own.map(f64::to_bits).collect();
+    sorted.extend(own.into_iter().map(f64::from_bits));
+    sorted.sort_by(f64::total_cmp);
+    // Two texts of one number make two paths, and so do a text and the number itself.
+    sorted.windows(2).any(|pair| pair[0] == pair[1])
 }
 
 /// Whether an expression has the name, and not just as a part of a longer one.

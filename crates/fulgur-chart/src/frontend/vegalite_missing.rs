@@ -415,7 +415,7 @@ fn check_color_numbers(
     channel: &str,
     field: &str,
 ) -> Result<(), String> {
-    if !matches!(mark, "line" | "area" | "trail" | "rule" | "tick") {
+    if !matches!(mark, "line" | "area" | "rule" | "tick") {
         return Ok(());
     }
     let is_number = |value: &Value| match value {
@@ -423,8 +423,16 @@ fn check_color_numbers(
         Value::String(text) => is_missing_label(text) || super::numbers::number(text).is_some(),
         _ => false,
     };
-    let mut values = rows.iter().filter_map(|row| row.get(field));
-    if values.all(is_number) {
+    let values = || rows.iter().filter_map(|row| row.get(field));
+    // Texts that could be read as numbers are numbers by now (vegalite_numbers.rs).
+    let is_text = |value: &Value| value.as_str().is_some_and(|text| !is_missing_label(text));
+    if values().any(is_text) && values().any(Value::is_number) {
+        return Err(format!(
+            "encoding.{channel}.field: the values of {} mix numbers and text",
+            bounded_error_fragment(field)
+        ));
+    }
+    if values().all(is_number) {
         return Ok(());
     }
     Err(format!(

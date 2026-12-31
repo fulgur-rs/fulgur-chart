@@ -107,7 +107,7 @@ fn sorted(colors: &[&str]) -> Vec<String> {
     colors
 }
 
-fn texts(svg: &str) -> Vec<&str> {
+fn texts_in(svg: &str) -> Vec<&str> {
     svg.split("<text ")
         .skip(1)
         .filter_map(|text| text.split('>').nth(1)?.split('<').next())
@@ -119,7 +119,7 @@ fn numbers_and_dates_color_every_path() {
     for mark in ["line", "area", "rule", "tick"] {
         let svg = render(&chart(json!(mark), number()));
         assert_eq!(marks(&svg, mark), sorted(&NUMBERS), "{mark}");
-        assert_eq!(texts(&svg), ["2", "4", "6", "8", "n"], "{mark}");
+        assert_eq!(texts_in(&svg), ["2", "4", "6", "8", "n"], "{mark}");
 
         let descending = with(number(), json!({"sort": "descending"}));
         let svg = render(&chart(json!(mark), descending));
@@ -139,7 +139,7 @@ fn numbers_and_dates_color_every_path() {
         );
         let svg = render(&chart(json!(mark), classes));
         assert_eq!(marks(&svg, mark), sorted(&["86bcdc", "3887c0"]), "{mark}");
-        assert_eq!(texts(&svg), ["3", "n"], "{mark}");
+        assert_eq!(texts_in(&svg), ["3", "n"], "{mark}");
     }
 }
 
@@ -158,13 +158,13 @@ fn a_scale_that_fills_and_strokes_has_a_legend_of_symbols() {
     ] {
         let svg = render(&chart(mark.clone(), number()));
         assert!(!svg.contains("<linearGradient"), "{mark}");
-        assert_eq!(texts(&svg), ["2", "4", "6", "8", "n"], "{mark}");
+        assert_eq!(texts_in(&svg), ["2", "4", "6", "8", "n"], "{mark}");
         let classes = with(
             number(),
             json!({"scale": {"type": "threshold", "domain": [3]}}),
         );
         let svg = render(&chart(mark.clone(), classes));
-        assert_eq!(texts(&svg), ["&lt; 3", "≥ 3", "n"], "{mark}");
+        assert_eq!(texts_in(&svg), ["&lt; 3", "≥ 3", "n"], "{mark}");
     }
     // Hollow points are only stroked, like the line.
     let mark = json!({"type": "line", "point": {"filled": false, "fill": "white"}});
@@ -263,7 +263,7 @@ fn a_path_without_any_color_has_no_legend() {
         }
         let svg = render(&spec);
         assert!(marks(&svg, "line").is_empty());
-        assert!(texts(&svg).is_empty(), "{:?}", texts(&svg));
+        assert!(texts_in(&svg).is_empty(), "{:?}", texts_in(&svg));
     }
 }
 
@@ -296,9 +296,47 @@ fn numbers_written_as_text_keep_their_paths() {
     assert!(!bottom(&area(["9", "10", "100"]), "#0a4a90"));
 }
 
+/// The quantiles count the records, not the texts, also of texts that a transform writes.
+#[test]
+fn text_colors_keep_their_quantiles_and_come_through_transforms() {
+    let quantiles = with(
+        number(),
+        json!({"scale": {"type": "quantile", "scheme": "blues"}}),
+    );
+    let mut spec = chart(json!("line"), quantiles);
+    let texts = ["1", "4", "4.0"];
+    for (index, record) in spec["data"]["values"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .enumerate()
+    {
+        record["n"] = json!([1, 4, 4][index / 2]);
+    }
+    let numbers = render(&spec);
+    for (index, record) in spec["data"]["values"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .enumerate()
+    {
+        record["n"] = json!(texts[index / 2]);
+    }
+    let svg = render(&spec);
+    assert_eq!(texts_in(&svg), texts_in(&numbers));
+
+    let mut spec = chart(json!("line"), with(number(), json!({"legend": null})));
+    spec["transform"] = json!([{"calculate": "datum.n == 4 ? '1.0' : '' + datum.n", "as": "n"}]);
+    let svg = render(&spec);
+    assert_eq!(
+        svg.matches("#cfe1f2").count() + svg.matches("#0a4a90").count(),
+        3
+    );
+}
+
 #[test]
 fn colors_that_are_no_numbers_are_an_error() {
-    for mark in ["line", "area", "trail", "rule", "tick"] {
+    for mark in ["line", "area", "rule", "tick"] {
         for value in [json!(true), json!("0x10"), json!("abc"), json!({"a": 1})] {
             let mut spec = chart(json!(mark), number());
             spec["data"]["values"][0]["n"] = value;
@@ -306,6 +344,9 @@ fn colors_that_are_no_numbers_are_an_error() {
             assert!(error.contains("encoding.color"), "{mark}: {error}");
         }
     }
+    let mut spec = chart(json!("line"), number());
+    spec["data"]["values"][0]["n"] = json!("4");
+    assert!(error(&spec).contains("mix numbers and text"));
     let mut spec = chart(json!("area"), number());
     spec["encoding"]["color"]["field"] = json!("v");
     assert!(error(&spec).contains("the numbers that an area stacks"));
