@@ -493,3 +493,21 @@ fn inner_aligned_labels_hang_inside_a_reversed_linear_x() {
         "{svg}"
     );
 }
+
+#[test]
+fn a_null_y_keeps_the_numeric_x_of_the_other_points_on_a_linear_x() {
+    // A null y makes the data raw; x must still be read as a value.
+    let svg = render_800x400(
+        r#"{"type":"line","data":{"datasets":[{"label":"A","data":[
+          {"x":1,"y":3},{"x":2,"y":null},{"x":4,"y":5}]}]},
+          "options":{"scales":{"x":{"type":"linear"}}}}"#,
+    );
+    let texts: Vec<String> = centred_texts(&svg)
+        .into_iter()
+        .map(|(_, text)| text)
+        .collect();
+    assert_eq!(texts.first().map(String::as_str), Some("1.0"));
+    assert_eq!(texts.last().map(String::as_str), Some("4.0"));
+    // The null at x = 2 breaks the line: the two points are drawn alone.
+    assert!(polylines(&svg).is_empty(), "{svg}");
+}

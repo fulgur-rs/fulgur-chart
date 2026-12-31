@@ -1612,8 +1612,9 @@ fn mixed_parses_objects(data: &[Option<RawDatum>]) -> bool {
 /// One datum of a bar / line dataset that Chart.js reads with object parsing
 /// (`parseObjectData`), or from an object `data`.
 struct ObjectDatum {
-    /// The index-scale coordinate as [`category_point_position`] reads it: a label, a
-    /// number (the data index), or NaN for null / undefined.
+    /// The index-scale coordinate: a label, a number (the data index on a category scale,
+    /// as [`category_point_position`] reads it; its value on a linear or time scale), or NaN
+    /// for null / undefined.
     index: RawChartValue,
     /// The value-scale coordinate; `None` is null, undefined or not a number.
     value: Option<RawChartValue>,
@@ -1638,8 +1639,9 @@ fn object_value_range(
     }
 }
 
-/// A category scale's reading of an index coordinate (`CategoryScale.parse`): a string
-/// names a label, null / undefined is no position, anything else takes the data index.
+/// An index coordinate as Chart.js scales parse it: a string names a label (category), null
+/// / undefined is no position, and anything else is a number (the data index on a category
+/// scale, the value on a linear or time scale).
 fn object_index_coordinate(value: Option<&serde_json::Value>) -> RawChartValue {
     use serde_json::Value;
     let no_position = RawChartValue::Number(f64::NAN);
@@ -1653,7 +1655,11 @@ fn object_index_coordinate(value: Option<&serde_json::Value>) -> RawChartValue {
             no_position
         }
         Some(Value::String(label)) => RawChartValue::String(label.clone()),
-        Some(_) => RawChartValue::Number(0.0),
+        // A category scale places any number at the data index; linear and time scales
+        // read its value (`+raw`).
+        Some(Value::Number(number)) => RawChartValue::Number(number.as_f64().unwrap_or(0.0)),
+        Some(Value::Bool(flag)) => RawChartValue::Number(f64::from(u8::from(*flag))),
+        Some(array) => RawChartValue::Number(js_string_to_number(&chartjs_parsing::js_text(array))),
     }
 }
 
