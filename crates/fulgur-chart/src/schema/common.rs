@@ -482,7 +482,8 @@ pub enum AnnotationType {
     Polygon,
 }
 
-/// A point annotation's `pointStyle`: a Chart.js point style, or `false` for none.
+/// A point annotation's `pointStyle`: a Chart.js point style. A boolean draws the default
+/// circle, as the plugin does.
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, PartialEq, Eq)]
 #[serde(untagged)]
 pub enum AnnotationPointStyle {

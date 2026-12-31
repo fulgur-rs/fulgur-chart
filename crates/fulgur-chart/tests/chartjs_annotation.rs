@@ -773,9 +773,10 @@ fn point_polygon_and_ellipse_annotations_follow_the_plugin() {
         .collect();
     assert_eq!(paths.len(), 4, "{paths:?}");
 
-    // A point at a value: radius 12 around (b, 3), moved by the adjustments.
+    // A point at a value: radius 12 around (b, 3), moved by the adjustments. Its circle
+    // starts at the right end, like canvas `arc`.
     let (x, y) = start(paths[0]);
-    assert_close(x, a.x(0.375) + 5.0 - 12.0, 0.01);
+    assert_close(x, a.x(0.375) + 5.0 + 12.0, 0.01);
     assert_close(y, a.y(0.25) - 4.0, 0.01);
 
     // A point in a box with radius 0: half the box's shorter side, centred in it. A
@@ -803,14 +804,14 @@ fn point_polygon_and_ellipse_annotations_follow_the_plugin() {
         }
     ));
 
-    // The ellipse inscribed in a..b × 2..4, turned 30 degrees, starts at the end of its
-    // turned horizontal radius; its label turns with it.
+    // The ellipse inscribed in a..b × 2..4, turned 30 degrees, starts (like the plugin's
+    // canvas ellipse) at the turned bottom of its vertical radius; its label turns with it.
     let (cx, cy) = (a.x(0.25), a.y(0.25));
-    let rx = a.width / 8.0;
+    let ry = a.height / 4.0;
     let (sin, cos) = 30f64.to_radians().sin_cos();
     let (x, y) = start(paths[3]);
-    assert_close(x, cx - rx * cos, 0.01);
-    assert_close(y, cy - rx * sin, 0.01);
+    assert_close(x, cx - ry * sin, 0.01);
+    assert_close(y, cy + ry * cos, 0.01);
     assert!(paths[3].contains(&format!(" {} 1 1 ", 30)), "{}", paths[3]);
     let label = text(layer, "E");
     assert_eq!(label.rotate_deg, Some(30.0));
@@ -822,7 +823,6 @@ fn a_point_below_a_tenth_of_a_pixel_and_a_polygon_without_sides_draw_nothing() {
         r#"{"annotations":[
 {"type":"point","xValue":1,"yValue":3,"radius":0.05},
 {"type":"polygon","xValue":1,"yValue":3,"sides":0},
-{"type":"point","xValue":1,"yValue":3,"pointStyle":false},
 {"type":"line","scaleID":"y","value":2}
 ]}"#,
         "",
@@ -837,4 +837,77 @@ fn a_point_below_a_tenth_of_a_pixel_and_a_polygon_without_sides_draw_nothing() {
         "{:?}",
         layer.children
     );
+}
+
+#[test]
+fn shape_annotations_default_like_the_plugin() {
+    // Defaults: radius 10, 3 sides, #666 fill and 1px #666 border; `pointStyle: false`
+    // still draws the plugin's default circle; 3.5 sides make 4 corners (`i < sides`).
+    let json = bar_with(
+        r#"{"annotations":[
+{"type":"point","xValue":1,"yValue":3,"pointStyle":false},
+{"type":"polygon","xValue":2,"yValue":2},
+{"type":"polygon","xValue":0,"yValue":1,"sides":3.5,"xAdjust":4}
+]}"#,
+        "",
+    );
+    let scene = render(&json);
+    let layer = &layers(&scene)[0];
+    let a = layer.area;
+    let grey = fulgur_chart::ir::Color {
+        r: 0x66,
+        g: 0x66,
+        b: 0x66,
+        a: 1.0,
+    };
+    let paths: Vec<(
+        &str,
+        Option<fulgur_chart::ir::Color>,
+        Option<fulgur_chart::ir::Color>,
+        f64,
+    )> = layer
+        .children
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::Path {
+                d,
+                fill,
+                stroke,
+                stroke_width,
+            } => Some((d.as_str(), *fill, *stroke, *stroke_width)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(paths.len(), 3, "{:?}", layer.children);
+    for (_, fill, stroke, width) in &paths {
+        assert_eq!(*fill, Some(grey));
+        assert_eq!(*stroke, Some(grey));
+        assert_eq!(*width, 1.0);
+    }
+    let (x, y) = start(paths[0].0);
+    assert_close(x, a.x(0.375) + 10.0, 0.01);
+    assert_close(y, a.y(0.25), 0.01);
+    let (x, y) = start(paths[1].0);
+    assert_close(x, a.x(0.625), 0.01);
+    assert_close(y, a.y(0.5) - 10.0, 0.01);
+    assert_eq!(paths[1].0.matches(" L ").count(), 2);
+    let (x, _) = start(paths[2].0);
+    assert_close(x, a.x(0.125) + 4.0, 0.01);
+    assert_eq!(paths[2].0.matches(" L ").count(), 3);
+}
+
+#[test]
+fn strict_mode_accepts_the_shape_options_it_draws() {
+    let json = bar_with(
+        r#"{"annotations":[
+{"type":"point","xValue":1,"yValue":3,"pointStyle":"star","radius":8,"rotation":20,"xAdjust":1,"yAdjust":2,"backgroundColor":"red","borderDash":[2,2]},
+{"type":"ellipse","xMin":0,"xMax":1,"yMin":1,"yMax":2,"rotation":10,"label":{"display":true,"content":"E","rotation":0}},
+{"type":"polygon","xValue":1,"yValue":2,"sides":6,"radius":12,"rotation":5,"borderCapStyle":"round","borderJoinStyle":"bevel"}
+]}"#,
+        "",
+    );
+    chartjs::parse(&json, true).unwrap();
+    // A label's own rotation wins over the ellipse's.
+    let scene = render(&json);
+    assert_eq!(text(&layers(&scene)[0], "E").rotate_deg, None);
 }

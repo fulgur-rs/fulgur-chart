@@ -452,16 +452,14 @@ fn shape_number(options: &Value, key: &str, default: f64) -> f64 {
         .clamp(-maximum, maximum)
 }
 
-/// A point annotation's `pointStyle`: one of Chart.js's names, `false` for none, anything
-/// else the default circle (`drawPointStyle`'s default branch).
+/// A point annotation's `pointStyle`: one of Chart.js's names, anything else the default
+/// circle (`drawPointStyle`'s default branch; the plugin never hides a point by style).
 fn point_style(value: Option<&Value>) -> DatasetPointStyle {
-    match value {
-        Some(Value::Bool(false)) => DatasetPointStyle::Hidden,
-        Some(Value::String(name)) => super::legend_point_style(name)
-            .map(DatasetPointStyle::from)
-            .unwrap_or(DatasetPointStyle::Circle),
-        _ => DatasetPointStyle::Circle,
-    }
+    value
+        .and_then(Value::as_str)
+        .and_then(super::legend_point_style)
+        .map(DatasetPointStyle::from)
+        .unwrap_or(DatasetPointStyle::Circle)
 }
 
 fn number(options: &Value, key: &str) -> Option<f64> {
@@ -1127,7 +1125,7 @@ fn check_values(options: &Value, path: &str) -> Result<(), String> {
                 finite(value) && value.as_f64() <= Some(crate::guard::MAX_ANNOTATION_POLYGON_SIDES)
             }
             "pointStyle" => {
-                value == &Value::Bool(false)
+                value.is_boolean()
                     || value
                         .as_str()
                         .is_some_and(|name| super::legend_point_style(name).is_some())

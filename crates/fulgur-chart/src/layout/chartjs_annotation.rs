@@ -376,15 +376,16 @@ fn fill_and_outline(
     }
 }
 
-/// The path of a circle of radius `r` around `(cx, cy)`, in two half turns.
+/// The path of a circle of radius `r` around `(cx, cy)`, in two half turns clockwise from
+/// its right end like canvas `arc(x, y, r, 0, TAU)`, so dashes start where the plugin's do.
 fn circle_path(cx: f64, cy: f64, r: f64) -> String {
     format!(
-        "M {} {} A {r} {r} 0 1 0 {} {} A {r} {r} 0 1 0 {} {} Z",
-        fmt_num(cx - r),
-        fmt_num(cy),
+        "M {} {} A {r} {r} 0 1 1 {} {} A {r} {r} 0 1 1 {} {} Z",
         fmt_num(cx + r),
         fmt_num(cy),
         fmt_num(cx - r),
+        fmt_num(cy),
+        fmt_num(cx + r),
         fmt_num(cy),
         r = fmt_num(r),
     )
@@ -438,9 +439,11 @@ fn ellipse_prims(annotation: &ChartJsAnnotation, rect: Rect, rotation: f64) -> V
     if !(rx > 0.0 || ry > 0.0) || !cx.is_finite() || !cy.is_finite() {
         return Vec::new();
     }
+    // The plugin draws `ellipse(cx, cy, h / 2, w / 2, PI / 2, 0, TAU)` turned by
+    // `rotation`: clockwise from the bottom of the unturned ellipse, so dashes start there.
     let (sin, cos) = rotation.to_radians().sin_cos();
-    let (x0, y0) = (cx - rx * cos, cy - rx * sin);
-    let (x1, y1) = (cx + rx * cos, cy + rx * sin);
+    let (x0, y0) = (cx - ry * sin, cy + ry * cos);
+    let (x1, y1) = (cx + ry * sin, cy - ry * cos);
     let d = format!(
         "M {} {} A {rx} {ry} {phi} 1 1 {} {} A {rx} {ry} {phi} 1 1 {} {} Z",
         fmt_num(x0),

@@ -2470,7 +2470,7 @@
           ]
         },
         "annotation": {
-          "description": "chartjs-plugin-annotation: line, box and label annotations.",
+          "description": "chartjs-plugin-annotation: line, box, label, point, ellipse and polygon annotations.",
           "anyOf": [
             {
               "$ref": "#/$defs/AnnotationPlugin"
@@ -3617,7 +3617,7 @@
       ]
     },
     "AnnotationPointStyle": {
-      "description": "A point annotation's `pointStyle`: a Chart.js point style, or `false` for none.",
+      "description": "A point annotation's `pointStyle`: a Chart.js point style. A boolean draws the default\ncircle, as the plugin does.",
       "anyOf": [
         {
           "$ref": "#/$defs/LegendPointStyle"
