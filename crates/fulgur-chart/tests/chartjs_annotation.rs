@@ -1295,18 +1295,38 @@ fn label_lines_take_their_own_font_and_color_and_an_outline() {
     );
     let scene = render(&json);
     let layer = &layers(&scene)[0];
-    let (a, b, c) = (text(layer, "A"), text(layer, "B"), text(layer, "C"));
+    // `drawLabel` outlines every line first, then fills them: an outline-only pass (no
+    // fill), then the fills without outlines.
+    let texts: Vec<&fulgur_chart::scene::StyledText> = layer
+        .children
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::StyledText(text) => Some(text.as_ref()),
+            _ => None,
+        })
+        .collect();
+    let order: Vec<&str> = texts.iter().map(|text| text.content.as_str()).collect();
+    assert_eq!(order, ["A", "B", "C", "A", "B", "C"]);
+    let black = fulgur_chart::color::parse_color("black").unwrap();
+    for outline in &texts[..3] {
+        let stroke = outline.stroke.as_deref().expect("an outline");
+        assert_eq!((stroke.color, stroke.width), (black, 2.0));
+        assert_eq!(outline.fill.a, 0.0);
+    }
+    let (a, b, c) = (texts[3], texts[4], texts[5]);
+    for (outline, fill) in texts[..3].iter().zip(&texts[3..]) {
+        assert!(fill.stroke.is_none());
+        assert_eq!(
+            (outline.x, outline.y, outline.size),
+            (fill.x, fill.y, fill.size)
+        );
+    }
     assert_eq!((a.size, b.size, c.size), (20.0, 10.0, 10.0));
     assert_eq!(b.font_style.as_deref(), Some("italic"));
     assert_eq!(c.font_style.as_deref(), Some("italic"));
     let red = fulgur_chart::color::parse_color("red").unwrap();
     let blue = fulgur_chart::color::parse_color("blue").unwrap();
     assert_eq!((a.fill, b.fill, c.fill), (red, blue, blue));
-    let black = fulgur_chart::color::parse_color("black").unwrap();
-    for line in [a, b, c] {
-        let stroke = line.stroke.as_deref().expect("an outline");
-        assert_eq!((stroke.color, stroke.width), (black, 2.0));
-    }
     assert_close(b.y - a.y, 15.0, 1e-9);
     assert_close(c.y - b.y, 10.0, 1e-9);
     // The block (2 + 20 + 10 + 10 = 42 high) is centred on the point; line A is centred
@@ -1347,4 +1367,20 @@ fn label_lines_take_their_own_font_and_color_and_an_outline() {
     );
     // A font entry still takes the line label's bold default.
     assert_eq!(x.font_weight.as_deref(), Some("bold"));
+}
+
+#[test]
+fn each_label_line_counts_only_its_own_font_against_the_text_budget() {
+    use fulgur_chart::guard::{InputLimits, validate_spec};
+    // 1,500 lines with 1,500 identical fonts cost what one font would.
+    let lines = vec!["\"x\""; 1500].join(",");
+    let fonts = vec![r#"{"family":"sans-serif"}"#; 1500].join(",");
+    let json = bar_with(
+        &format!(
+            r#"{{"annotations":[{{"type":"label","xValue":1,"yValue":2,"content":[{lines}],"font":[{fonts}]}}]}}"#
+        ),
+        "",
+    );
+    let spec = chartjs::parse(&json, true).unwrap();
+    validate_spec(&spec, &InputLimits::default()).unwrap();
 }

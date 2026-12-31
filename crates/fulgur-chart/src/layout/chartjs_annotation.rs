@@ -1164,11 +1164,12 @@ fn label_prims(
         .text_stroke
         .map(|(color, width)| Box::new(TextStroke { color, width }));
     let mut y = top + stroke.as_ref().map_or(0.0, |stroke| stroke.width / 2.0);
+    let mut lines = Vec::with_capacity(label.content.len());
     for (i, line) in label.content.iter().enumerate() {
         let font = line_font(label, i);
         let (px, py) = place(c, rotation, x, y + font.line_height / 2.0);
         y += font.line_height;
-        prims.push(Prim::StyledText(Box::new(StyledText {
+        lines.push(StyledText {
             x: px,
             y: py,
             size: font.size,
@@ -1182,8 +1183,30 @@ fn label_prims(
             font_style: font.style.clone(),
             stroke: stroke.clone(),
             shadow: None,
-        })));
+        });
     }
+    // `drawLabel` strokes every line before it fills any, so a later outline never covers
+    // an earlier line's glyphs: with more than one line, the outlines go first on their
+    // own (no fill), then the fills.
+    if stroke.is_some() && lines.len() > 1 {
+        for line in &lines {
+            prims.push(Prim::StyledText(Box::new(StyledText {
+                fill: Color {
+                    a: 0.0,
+                    ..line.fill
+                },
+                ..line.clone()
+            })));
+        }
+        for line in &mut lines {
+            line.stroke = None;
+        }
+    }
+    prims.extend(
+        lines
+            .into_iter()
+            .map(|line| Prim::StyledText(Box::new(line))),
+    );
     prims
 }
 
