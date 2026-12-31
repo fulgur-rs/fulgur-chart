@@ -1650,9 +1650,41 @@ impl Uses {
                 && !is_given("bin")
                 && axis.get("stack").is_none_or(|_| is_given("stack"))
         };
+        let field_of = |definition: &Value| -> Option<String> {
+            let field = definition.get("field").and_then(Value::as_str);
+            field.map(str::to_owned)
+        };
+        let is_position = |channel: &str| {
+            matches!(
+                channel,
+                "x" | "y" | "xOffset" | "yOffset" | "tooltip" | "order"
+            )
+        };
+        // With an aggregate, only parts within a category stack.
+        let is_aggregated = effective.iter().any(|(_, definition)| {
+            let mut definitions = definitions(definition).iter();
+            definitions.any(|definition| definition.get("aggregate").is_some())
+        });
+        let has_parts = effective.iter().any(|(channel, definition)| {
+            !is_position(channel)
+                && definitions(definition).iter().any(|part| {
+                    let field = field_of(part);
+                    let is_place = |place: &str| {
+                        effective
+                            .get(place)
+                            .is_some_and(|place| field_of(place) == field)
+                    };
+                    field.is_some()
+                        && part.get("aggregate").is_none()
+                        && !["x", "y", "xOffset", "yOffset"].into_iter().any(is_place)
+                })
+        });
         let stacks = matches!(read_mark_name(object), Some("bar" | "area"))
             && !effective.contains_key("x2")
-            && !effective.contains_key("y2");
+            && !effective.contains_key("y2")
+            && (has_parts || !is_aggregated)
+            // Of two measures, it is not known here which one is stacked.
+            && !["x", "y"].iter().all(&is_stacked);
         let axes = ["x", "y"]
             .into_iter()
             .filter(|axis| stacks && is_stacked(axis));

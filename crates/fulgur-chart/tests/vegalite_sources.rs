@@ -204,6 +204,11 @@ fn numbers_read_as_texts_or_booleans_are_drawn_as_numbers() {
         let is_category = |text: &&str| ["a", "b", "c"].contains(text);
         texts.filter(is_category).map(str::to_owned).collect()
     };
+    // Nothing stacks where each category has one sum.
+    let mut sums = bars(text, "w", json!({"field": "t"}));
+    sums["encoding"]["x"]["aggregate"] = json!("sum");
+    sums["encoding"].as_object_mut().unwrap().remove("color");
+    assert!(vegalite::parse(&sums.to_string(), false).is_err());
     let sorted = bars(text, "t", json!("color"));
     assert_eq!(categories(&sorted), ["a", "c", "b"]);
 
