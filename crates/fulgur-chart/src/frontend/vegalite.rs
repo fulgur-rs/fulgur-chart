@@ -80,7 +80,7 @@ pub(super) mod fields;
 #[path = "vegalite_format_config.rs"]
 pub(super) mod format_config;
 #[path = "vegalite_free_path.rs"]
-mod free_path;
+pub(in crate::frontend) mod free_path;
 #[path = "vegalite_grid.rs"]
 mod grid;
 #[path = "vegalite_guides.rs"]
@@ -721,6 +721,7 @@ fn parse_unit_value_without_arc_geometry(
             steps: scale_overrides.steps.unwrap_or((20.0, 20.0)),
             composed: !leaf.is_empty(),
             clamp: color_time_keys.scales.clamp(),
+            sizes_are_widths: free_path.is_some(),
         };
         records = channels::take_channels(top, strict, &context)?;
         // The aggregates have read them by now, and some marks accept only what they draw.
@@ -4528,9 +4529,13 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
                     &["field", "type"]
                 };
                 // encoding.<channel>.sort は離散スケールの並び順(vegalite_sort.rs)。
-                // The temporal x of an area / trail is continuous, so only its color sorts.
+                // The temporal x of an area / trail is continuous, so only its color sorts,
+                // and the names on the y of a trail.
                 let mut channel_allowed = channel_allowed.to_vec();
-                if (*channel == "color" || !(temporal_area || temporal_trail))
+                let is_discrete = !(temporal_area || temporal_trail)
+                    || *channel == "color"
+                    || *channel == "y" && free_path::is_free(encoding);
+                if is_discrete
                     && matches!(
                         *channel,
                         "x" | "y" | "color" | "xOffset" | "yOffset" | "theta"

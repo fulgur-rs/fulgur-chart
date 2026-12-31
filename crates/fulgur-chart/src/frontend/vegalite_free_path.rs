@@ -26,6 +26,8 @@ pub(super) struct FreePath {
 struct Place {
     /// The path of the point, and where it comes in it.
     path: (usize, usize),
+    /// Its color is missing, so it belongs to no path.
+    is_undrawn: bool,
     /// Its x is missing.
     is_gap: bool,
     /// The width of a trail without a size: NaN where it breaks.
@@ -84,6 +86,30 @@ pub(super) fn mark_orient(top: &Map<String, Value>) -> Result<Option<bool>, Stri
     }
 }
 
+/// Take the size out of a trail that is drawn through points, for the strict checks: only
+/// these trails have more than its field.
+pub(in crate::frontend) fn strip_trail_size(value: &mut Value) -> Result<(), String> {
+    let is_trail = |top: &&mut Map<String, Value>| super::read_mark_name(top) == Some("trail");
+    let Some(encoding) = value
+        .as_object_mut()
+        .filter(is_trail)
+        .and_then(|top| top.get_mut("encoding"))
+        .and_then(Value::as_object_mut)
+        .filter(|encoding| is_free_trail(encoding))
+    else {
+        return Ok(());
+    };
+    if let Some(Value::Object(size)) = encoding.remove("size") {
+        let allowed: &[&str] = if size.contains_key("value") {
+            &["value"]
+        } else {
+            &["field", "type", "scale", "legend", "title"]
+        };
+        super::check_object(&size, allowed, "encoding.size")?;
+    }
+    Ok(())
+}
+
 /// Turn such a line into points. Its records are aggregated, and the channels of a line
 /// read. Those of a trail are read afterwards, as those of the points.
 pub(super) fn take_free_path(
@@ -115,9 +141,7 @@ pub(super) fn take_free_path(
             // The bins are read together with the axes, and sizes with those of points.
             let mut plain = value.clone();
             super::point_scale::strip_places(&mut plain)?;
-            if is_trail && let Some(Value::Object(encoding)) = plain.get_mut("encoding") {
-                encoding.remove("size");
-            }
+            strip_trail_size(&mut plain)?;
             super::check_unknown_value(&plain)?;
         } else {
             super::check_unknown_value(value)?;
@@ -190,16 +214,41 @@ pub(super) fn take_free_path(
         .flatten();
     // Without a scale, nothing tells that a size is invalid.
     let is_unscaled = sizes.is_some() && encoding["size"].get("scale") == Some(&Value::Null);
+    // Records without a number for their color are not drawn, but have their place on the
+    // axes. The parser of points wants a color, so they take one of the others.
+    let colored = color.as_deref().filter(|_| is_trail).and_then(|field| {
+        let has_color = |record: &&Map<String, Value>| has_value(record, field);
+        records
+            .iter()
+            .find(has_color)
+            .filter(|_| super::channel_type(encoding, "color") == Some("quantitative"))
+    });
+    let is_uncolored = |record: &Map<String, Value>| {
+        colored.is_some()
+            && color
+                .as_deref()
+                .is_some_and(|field| !has_value(record, field))
+    };
     let unsized_width = |record: &Map<String, Value>| {
+        if is_uncolored(record) {
+            return Some(f64::NAN);
+        }
         let size = record.get(sizes.as_deref()?);
         let is_missing = size.is_none_or(Value::is_null);
         is_missing.then_some(if is_unscaled { NO_WIDTH } else { f64::NAN })
     };
+    let fillings = [sizes.as_deref(), colored.and(color.as_deref())]
+        .into_iter()
+        .flatten()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
     let mut places = HashMap::<String, Vec<_>>::new();
     for (index, record) in records.iter().enumerate() {
-        let name = super::field_category(record, color.as_deref());
+        let colored = colored.filter(|_| is_uncolored(record)).unwrap_or(record);
+        let name = super::field_category(colored, color.as_deref());
         places.entry(name).or_default().push(Place {
             path: plan.place(index),
+            is_undrawn: is_uncolored(record),
             is_gap: gaps.as_ref().is_some_and(|(_, gaps)| gaps[index]),
             unsized_width: unsized_width(record),
         });
@@ -217,8 +266,11 @@ pub(super) fn take_free_path(
             for channel in ["shape", "angle", "strokeWidth", "strokeDash"] {
                 encoding.remove(channel);
             }
-            set_trail_sizes(top)?;
+            set_trail_sizes(top);
         }
+    }
+    for field in fillings {
+        fill_missing(top, &field);
     }
     Ok(Some(FreePath {
         places,
@@ -229,51 +281,53 @@ pub(super) fn take_free_path(
     }))
 }
 
-/// Give the size of a trail its own default widths, and its gaps a value: the reader of
-/// sizes wants one. [`FreePath::apply`] leaves the gaps open.
-fn set_trail_sizes(top: &mut Map<String, Value>) -> Result<(), String> {
-    let Some(size) = top
+/// Give the size of a trail its own default widths.
+fn set_trail_sizes(top: &mut Map<String, Value>) {
+    let size = top
         .get_mut("encoding")
         .and_then(|encoding| encoding.get_mut("size"))
         .and_then(Value::as_object_mut)
+        .filter(|size| size.contains_key("field"));
+    let Some(Value::Object(scale)) =
+        size.map(|size| size.entry("scale").or_insert_with(|| Map::new().into()))
     else {
-        return Ok(());
+        return;
     };
-    let Some(field) = size.get("field").and_then(Value::as_str).map(str::to_owned) else {
-        return Ok(());
-    };
-    match size.entry("scale").or_insert_with(|| Map::new().into()) {
-        Value::Object(scale) if scale.get("range").is_none_or(Value::is_null) => {
-            for (end, width) in TRAIL_WIDTHS {
-                let given = scale.entry(end).or_insert(Value::Null);
-                if given.is_null() {
-                    *given = width.into();
-                }
-            }
-        }
-        _ => {}
+    if scale.get("range").is_some_and(|range| !range.is_null()) {
+        return;
     }
+    for (end, width) in TRAIL_WIDTHS {
+        let given = scale.entry(end).or_insert(Value::Null);
+        if given.is_null() {
+            *given = width.into();
+        }
+    }
+}
+
+fn has_value(record: &Map<String, Value>, field: &str) -> bool {
+    record.get(field).is_some_and(|value| !value.is_null())
+}
+
+/// Give the records without a value of `field` the first one of the others, which leaves
+/// the domain as it is: the parser of points wants one. [`FreePath::apply`] does not draw
+/// them.
+fn fill_missing(top: &mut Map<String, Value>, field: &str) {
     let Some(rows) = top
         .get_mut("data")
         .and_then(|data| data.get_mut("values"))
         .and_then(Value::as_array_mut)
     else {
-        return Ok(());
+        return;
     };
-    let known = rows
-        .iter()
-        .filter_map(|row| row.get(&field))
-        .find(|size| !size.is_null())
-        .cloned();
-    let Some(known) = known else {
-        return Ok(());
+    let mut known = rows.iter().filter_map(|row| row.get(field));
+    let Some(known) = known.find(|value| !value.is_null()).cloned() else {
+        return;
     };
     for row in rows.iter_mut().filter_map(Value::as_object_mut) {
-        if row.get(&field).is_none_or(Value::is_null) {
-            row.insert(field.clone(), known.clone());
+        if !has_value(row, field) {
+            row.insert(field.to_owned(), known.clone());
         }
     }
-    Ok(())
 }
 
 /// x without its gaps, in a column of its own: the parser of points wants a value, which
@@ -381,14 +435,21 @@ impl FreePath {
                         0.0 => NO_WIDTH,
                         width => width,
                     });
+                    if !width.is_nan() && !(0.0..=crate::guard::MAX_TRAIL_WIDTH_PX).contains(&width) {
+                        return Err(format!(
+                            "encoding.size: the width of a trail must be from 0 to {} pixels, got {width}",
+                            crate::guard::MAX_TRAIL_WIDTH_PX
+                        ));
+                    }
                     if place.is_gap {
                         point.x = f64::NAN;
                     }
                     let (group, rank) = place.path;
                     let next = known.len();
-                    ((*known.entry(group).or_insert(next), rank), (point, width))
+                    let group = *known.entry((place.is_undrawn, group)).or_insert(next);
+                    Ok(((group, rank), (point, width)))
                 })
-                .collect();
+                .collect::<Result<_, String>>()?;
             // Stable: records of one rank keep the data order.
             points.sort_by_key(|(place, _)| *place);
             let groups = points.iter().map(|((group, _), _)| *group).collect();

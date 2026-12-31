@@ -325,7 +325,7 @@ fn drop_missing_values(top: &mut Map<String, Value>, max_records: usize) -> Resu
                 required.push(field.to_owned());
             } else if (is_path && channel == "y")
                 || (is_free_path && channel == "x")
-                || (is_trail && channel == "size")
+                || (is_trail && matches!(channel.as_str(), "size" | "color"))
                 || (ranged_path
                     && matches!(channel.as_str(), "x" | "y")
                     && has_range(channel)

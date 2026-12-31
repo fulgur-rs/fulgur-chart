@@ -94,7 +94,7 @@ pub const DEFAULT_MAX_DIMENSION_PX: f64 = 32_768.0;
 /// backend-neutral な IR 契約として scene 寸法上限に揃える。
 pub const MAX_MARKER_RADIUS_PX: f64 = DEFAULT_MAX_DIMENSION_PX;
 /// The widest place of a trail drawn through points, like the largest point.
-const MAX_TRAIL_WIDTH_PX: f64 = 2.0 * MAX_MARKER_RADIUS_PX;
+pub(crate) const MAX_TRAIL_WIDTH_PX: f64 = 2.0 * MAX_MARKER_RADIUS_PX;
 
 /// Dataset `borderDash` の要素数上限。
 /// gap ごとの線分に dash を複製する際のメモリ・出力サイズ増幅を定数倍に制限する。

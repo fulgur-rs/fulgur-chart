@@ -244,3 +244,71 @@ fn what_trails_cannot_do_is_an_error() {
         assert!(serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&json).is_err());
     }
 }
+
+#[test]
+fn a_record_without_a_color_keeps_its_place_on_the_scales() {
+    let axes = |color: &str| {
+        let rows = format!(
+            r#"[{{"day":1,"team":"a","n":5,"s":1}},{{"day":2,"team":"b","n":5,"s":2}},
+                {{"day":10,"team":"c","n":{color},"s":40}}]"#
+        );
+        let rest = r#","color":{"field":"n","type":"quantitative"},
+            "size":{"field":"s","type":"quantitative"}"#;
+        drawn(&trail_of(&rows, DAYS, TEAM, rest))
+    };
+    // The record is a trail of its own, or none.
+    let colored = axes("6");
+    let uncolored = axes("null");
+    assert_eq!(uncolored.len(), 1);
+    assert_eq!(uncolored[0].1, colored[0].1);
+}
+
+#[test]
+fn composed_trails_share_the_scale_of_their_size() {
+    let trail = |size: &str| {
+        format!(r#"{{"mark":"trail","encoding":{{"x":{DAY},"y":{TEAM},"size":{size}}}}}"#)
+    };
+    let ranged = trail(r#"{"field":"n","type":"quantitative","scale":{"range":[2,12]}}"#);
+    for operator in ["layer", "hconcat"] {
+        let trails = drawn(&format!(
+            r#"{{"data":{{"values":{ROWS}}},"{operator}":[{ranged},{}]}}"#,
+            trail(NUMBER)
+        ));
+        assert_eq!(trails.len(), 2);
+        assert!(trails.iter().all(|(_, d)| radii(d) == [6.0, 1.0, 3.5, 6.0]));
+        let constant = drawn(&format!(
+            r#"{{"data":{{"values":{ROWS}}},"{operator}":[{}]}}"#,
+            trail(r#"{"value":6}"#)
+        ));
+        assert_eq!(radii(&constant[0].1), [3.0; 4]);
+    }
+}
+
+#[test]
+fn trails_take_sorted_names_and_constant_colors_over_bins() {
+    let sorted = r#"{"field":"team","type":"nominal","sort":"descending"}"#;
+    assert_eq!(drawn(&trail_of(ROWS, DAYS, sorted, "")).len(), 1);
+    let bins = r#"{"field":"day","type":"quantitative","bin":true}"#;
+    let red = r#","color":{"value":"red"}"#;
+    assert_eq!(drawn(&trail_of(ROWS, bins, TEAM, red))[0].0, "#ff0000");
+}
+
+#[test]
+fn widths_out_of_range_and_unknown_members_are_errors() {
+    for (size, message) in [
+        (r#"{"value":-4}"#, "encoding.size: the width"),
+        (r#"{"value":1000000}"#, "encoding.size: the width"),
+        (
+            r#"{"field":"n","type":"quantitative","scale":{"range":[-5,20]}}"#,
+            "encoding.size: the width",
+        ),
+        (
+            r#"{"field":"n","type":"quantitative","scale":null,"other":1}"#,
+            "encoding.size.other",
+        ),
+    ] {
+        let json = trail_of(ROWS, DAY, TEAM, &format!(r#","size":{size}"#));
+        let error = vegalite::parse(&json, true).unwrap_err();
+        assert!(error.contains(message), "{error}");
+    }
+}

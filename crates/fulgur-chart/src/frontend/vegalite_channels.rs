@@ -842,6 +842,8 @@ pub(super) struct ScaleContext {
     pub(super) composed: bool,
     /// `config.scale.clamp`.
     pub(super) clamp: bool,
+    /// The sizes are widths of a trail, which checks them itself.
+    pub(super) sizes_are_widths: bool,
 }
 
 /// Take the channels out of a unit whose records are the drawn ones, and evaluate them.
@@ -902,12 +904,16 @@ pub(super) fn take_channels(
         }
     }
     for (channel, definition) in &definitions.numbers {
+        let limit = |value: f64| match channel {
+            Number::Size if context.sizes_are_widths => value,
+            _ => channel.limit(value),
+        };
         let number = |value: &Value, key: &str| match value {
             Value::String(text) if text == MARK_DEFAULT => Ok(None),
             value => value
                 .as_f64()
                 .filter(|value| value.is_finite())
-                .map(|value| Some(channel.limit(value)))
+                .map(|value| Some(limit(value)))
                 .ok_or_else(|| format!("{}.{key} must be a number", definition.path)),
         };
         let switched = definition
@@ -971,10 +977,7 @@ pub(super) fn take_channels(
             }
         }
         for (row, style) in styles.rows.iter_mut().enumerate() {
-            let base = values
-                .get(row)
-                .map(|value| channel.limit(*value))
-                .or(constant);
+            let base = values.get(row).map(|value| limit(*value)).or(constant);
             let met = first_match(row, definition).map(|index| switched[index]);
             style.numbers[*channel as usize] = met.unwrap_or(base);
             style.defaults[*channel as usize] = met == Some(None);
