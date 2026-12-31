@@ -299,7 +299,7 @@ fn temporal_colors_stack_by_timestamp_whatever_their_sort() {
             );
         assert_eq!(
             stack(&parse_both(&json)),
-            ["2020-01-15", "2020-02-15", "2020-03-15"],
+            ["1579046400000", "1581724800000", "1584230400000"],
             "{json}"
         );
     }
@@ -420,12 +420,15 @@ fn an_order_may_name_a_temporal_time_unit_color_by_its_field() {
         );
     for strict in [false, true] {
         let parsed = vegalite::parse(&json, strict).unwrap_or_else(|e| panic!("{json}: {e}"));
-        let names = stack(&parsed);
-        assert_eq!(names.len(), 3, "{json}");
-        let mut sorted = names.clone();
-        sorted.sort_unstable();
-        sorted.reverse();
-        assert_eq!(names, sorted, "{json}");
+        let svg = render_chart(&parsed);
+        let left = |fill: &str| {
+            let bar = svg.split("<rect x=\"").find(|bar| bar.contains(fill));
+            let bar = bar.unwrap_or_else(|| panic!("no bar {fill}: {svg}"));
+            bar.split('"').next().unwrap().parse::<f64>().unwrap()
+        };
+        // March, the darkest, is at the start of the stack and January at its end.
+        assert!(left("#4690c5") < left("#60a1ce"), "{svg}");
+        assert!(left("#60a1ce") < left("#79b3d7"), "{svg}");
     }
 }
 

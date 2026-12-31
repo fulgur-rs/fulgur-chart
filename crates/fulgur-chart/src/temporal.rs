@@ -795,6 +795,14 @@ pub(crate) fn vega_time_ticks(
     })
 }
 
+/// About `count` dates that Vega labels on a time scale without a length, in milliseconds.
+pub(crate) fn vega_dates(min: f64, max: f64, count: f64) -> Vec<f64> {
+    const TICK_WIDTH: f64 = 40.0;
+    let (min, max) = (min.ceil() as i64, max.floor() as i64);
+    let ticks = vega_time_ticks(min, max, count * TICK_WIDTH, false);
+    ticks.iter().map(|tick| tick.unix_millis as f64).collect()
+}
+
 /// The ticks of a Vega time scale at every `step`th `unit`. `None` if an axis cannot hold them.
 pub(crate) fn vega_interval_ticks(
     min_ms: i64,

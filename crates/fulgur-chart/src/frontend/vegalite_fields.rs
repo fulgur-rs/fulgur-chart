@@ -58,9 +58,14 @@ pub(in crate::frontend) fn is_constant(field: &str) -> bool {
     field.starts_with(CONSTANT_PREFIX)
 }
 
+/// Whether `field` is a column that a view adds to its data for itself.
+fn is_hidden(field: &str) -> bool {
+    is_constant(field) || super::color_dates::is_dates(field)
+}
+
 /// Write the constants in an error as `datum "a"`.
 pub(super) fn name_constants(error: String) -> String {
-    error.replace(CONSTANT_PREFIX, "datum ")
+    super::color_dates::name_fields(error.replace(CONSTANT_PREFIX, "datum "))
 }
 
 /// A copy of the `data` for a view with this `encoding`, without the constants and the ends of
@@ -98,7 +103,7 @@ fn without_constants(record: &Value, kept: &[&str]) -> Value {
     record
         .iter()
         .filter(|(name, _)| {
-            !is_constant(name) && !super::time_bars::is_end(name) || kept.contains(&name.as_str())
+            !is_hidden(name) && !super::time_bars::is_end(name) || kept.contains(&name.as_str())
         })
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect()
@@ -109,7 +114,7 @@ fn plain_records(data: &Value) -> Option<impl Iterator<Item = Vec<(&String, &Val
     let records = data.get("values")?.as_array()?;
     Some(records.iter().map(|record| {
         let cells = record.as_object().into_iter().flatten();
-        cells.filter(|(name, _)| !is_constant(name)).collect()
+        cells.filter(|(name, _)| !is_hidden(name)).collect()
     }))
 }
 

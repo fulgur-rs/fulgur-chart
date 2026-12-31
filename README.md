@@ -936,8 +936,14 @@ A Vega-Lite `temporal` field takes epoch milliseconds or a date string. Strings 
 `Date.parse` in Chrome and Node.js: ISO 8601, and also forms such as `2001/01/14 21:55`,
 `Jun 12 1998`, `01/31/2015` (month first) or a bare year `"1933"`. A date with no time zone is
 UTC, never the time zone of the machine, so the output is the same everywhere. A string that is
-not a date is an error. A `color` channel still treats a `temporal` field as text categories
-unless it has a `timeUnit`.
+not a date is an error.
+
+A `temporal` `color` is on a continuous scale between two colors, as in Vega, which takes only two
+samples of a scheme and the first two colors of a `range` for dates. With a `timeUnit`, bars and
+cells take the color of the middle of the unit and the other marks that of its start. The legend is
+a gradient labelled with dates (symbols for a lone `month`, `day` or `quarter`); its `format` is one
+of dates, and `legend.values`, `scale.domain`, `domainMin` and `domainMax` take date strings,
+milliseconds or `DateTime` objects. `line`, `area`, `rule` and `tick` do not take such colors yet.
 
 A bar on a `temporal` axis stands on a time scale, as in Vega-Lite. With a `timeUnit` it covers the
 unit from its start to the start of the next one, less `mark.binSpacing` (1 px); `bandPosition: 0`
@@ -951,7 +957,7 @@ unit the bar is 5 px wide, or as wide as `mark.size`. For one band per date, mak
 way Vega-Lite does. Units are `year`, `quarter`, `month`, `dayofyear`, `date`, `day`,
 `hours`, `minutes`, `seconds`, `milliseconds`, and the combinations Vega-Lite defines
 (`yearmonth`, `monthdate`, `dayhours`, `hoursminutes`, ...), with an optional `utc` prefix, or
-`{"unit": ..., "utc": ...}`. A channel that cannot be temporal (a ranged bar's `color`, a
+`{"unit": ..., "utc": ...}`. A channel that cannot be temporal (a line's `color`, a
 point's `size`, an image's `x` / `y`, ...) needs an explicit `type` with a time unit. Parts the
 unit leaves out come from 2012-01-01, so `month` folds every year together. A temporal channel
 encodes the truncated timestamp, a quantitative one its epoch milliseconds; a nominal or ordinal channel encodes its label (`Jan`,

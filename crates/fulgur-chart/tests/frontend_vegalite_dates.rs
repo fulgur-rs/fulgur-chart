@@ -167,9 +167,9 @@ fn temporal_colors_stack_by_date_whatever_the_spelling() {
     // "Feb" sorts before "Jan" as text; 2001 ms is long before 1999 the year.
     assert_eq!(
         stack(json!("Feb 1 2000"), json!("Jan 1 2000")),
-        ["Jan 1 2000", "Feb 1 2000"]
+        ["946684800000", "949363200000"]
     );
-    assert_eq!(stack(json!("1999"), json!(2001)), ["2001", "1999"]);
+    assert_eq!(stack(json!("1999"), json!(2001)), ["2001", "915148800000"]);
 }
 
 #[test]

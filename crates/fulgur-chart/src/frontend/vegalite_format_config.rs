@@ -62,6 +62,10 @@ impl FormatConfig {
         NumberFormat::parse(self.number.as_deref()?).ok()
     }
 
+    pub(super) fn time_format(&self) -> Option<String> {
+        self.time.clone()
+    }
+
     /// The format of a field definition whose text is not on an axis or a legend.
     pub(super) fn of_text(
         &self,

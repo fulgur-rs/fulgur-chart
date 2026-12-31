@@ -376,7 +376,7 @@ pub(super) fn parse_legend(raw: &Value, path: &str) -> Result<LegendProperties, 
         _ => return Err(format!("{path} must be an object or null")),
     };
     for key in legend.keys() {
-        if !SUPPORTED_KEYS.contains(&key.as_str()) {
+        if !SUPPORTED_KEYS.contains(&key.as_str()) && key != super::color_dates::FORMAT_KEY {
             return Err(format!(
                 "{path}.{} is not supported yet",
                 crate::temporal::bounded_error_fragment(key)
@@ -537,6 +537,9 @@ pub(super) fn parse_legend(raw: &Value, path: &str) -> Result<LegendProperties, 
             entries.format = Some(format);
         }
         Some(_) => return Err(format!("{path}.format must be a string")),
+    }
+    if let Some(Value::String(format)) = legend.get(super::color_dates::FORMAT_KEY) {
+        entries.time_format = Some(format.clone());
     }
     match legend.get("direction") {
         None | Some(Value::Null) => {}

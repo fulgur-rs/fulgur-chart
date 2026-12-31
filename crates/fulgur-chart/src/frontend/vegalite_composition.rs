@@ -281,6 +281,23 @@ fn resolve_raw_node(
                 let range = scales.color_range.for_numbers();
                 scales.color_range = range.map_err(|error| prefix_path(&unit.path, error))?;
             }
+            // The scale of dates may go farther than the numbers of the data.
+            match &mut scales.domains.color {
+                Some(crate::ir::VegaScaleDomain::Numeric { min, max }) => {
+                    (*min, *max) = scales.color_range.ends((*min, *max));
+                }
+                Some(crate::ir::VegaScaleDomain::Categories(values))
+                    if scales.color_range.has_dates() =>
+                {
+                    if let Some(data) = super::vegalite::color_range::numeric_extent(values) {
+                        let (min, max) = scales.color_range.ends(data);
+                        let ends = [(min, data.0), (max, data.1)].into_iter();
+                        let ends = ends.filter(|(end, value)| end != value);
+                        values.extend(ends.map(|(end, _)| end.to_string()));
+                    }
+                }
+                _ => {}
+            }
             Ok(ResolvedRawNode::Unit {
                 path: unit.path.clone(),
                 scales: Box::new(scales),
@@ -320,11 +337,8 @@ fn resolve_raw_container(
             collect_color_ranges(child, &mut ranges);
         }
         ColorRange::check_shared(&ranges).map_err(|error| prefix_path(&container.path, error))?;
-        // Vega-Lite does not share a scale between numbers and categories.
-        if ranges
-            .windows(2)
-            .any(|pair| pair[0].is_continuous() != pair[1].is_continuous())
-        {
+        // Vega-Lite does not share a scale between numbers, dates and categories.
+        if ranges.windows(2).any(|pair| !pair[0].is_like(&pair[1])) {
             resolve.color_scale = crate::ir::VegaResolutionMode::Independent;
             resolve.color_legend = crate::ir::VegaResolutionMode::Independent;
         }

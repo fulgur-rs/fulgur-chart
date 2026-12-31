@@ -4838,11 +4838,16 @@
         },
         {
           "type": "string"
+        },
+        {
+          "description": "A `DateTime` object, for a color field of dates.",
+          "type": "object",
+          "additionalProperties": true
         }
       ]
     },
     "VlColorScale": {
-      "description": "The `scale` of a color field. A field of numbers takes a `domain` of two numbers, or three\nwith a middle point; the other fields list their values. Values that a listed domain leaves\nout are not painted. The `domain` of a `threshold` scale lists where its classes begin, and\nthat of a `quantile` scale the numbers it is made of.",
+      "description": "The `scale` of a color field. A field of numbers takes a `domain` of two numbers, or three\nwith a middle point, and a field of dates one of two dates; the other fields list their values. Values that a listed domain leaves\nout are not painted. The `domain` of a `threshold` scale lists where its classes begin, and\nthat of a `quantile` scale the numbers it is made of.",
       "type": "object",
       "properties": {
         "type": {
@@ -4889,18 +4894,24 @@
           "maxItems": 10000
         },
         "domainMin": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlScaleDate"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "domainMax": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlScaleDate"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "domainMid": {
           "description": "The number at the middle of the colors, which are diverging ones by default then.",
@@ -4942,12 +4953,14 @@
       "additionalProperties": false
     },
     "VlColorScaleType": {
-      "description": "The type of a color scale: `linear` for numbers and `ordinal` for the other fields, which\nis also the default. Numbers can also be sorted into classes of one color each.",
+      "description": "The type of a color scale: `linear` for numbers, `time` or `utc` for dates and `ordinal` for\nthe other fields, which is also the default. Numbers can also be sorted into classes of one\ncolor each.",
       "oneOf": [
         {
           "type": "string",
           "enum": [
             "linear",
+            "time",
+            "utc",
             "ordinal"
           ]
         },
@@ -5025,6 +5038,11 @@
         },
         {
           "type": "boolean"
+        },
+        {
+          "description": "A `DateTime` object, for a field of dates.",
+          "type": "object",
+          "additionalProperties": true
         }
       ]
     },
@@ -13053,6 +13071,17 @@
         "field": {
           "type": "string"
         },
+        "timeUnit": {
+          "description": "Time unit that truncates a temporal field (see [`VlTimeUnit`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTimeUnit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "type": {
           "anyOf": [
             {
@@ -14216,7 +14245,7 @@
       ]
     },
     "VlTrailColorChannel": {
-      "description": "The color of a trail. The records of one color make one trail, also for numbers.",
+      "description": "The color of a trail. The records of one color make one trail, also for numbers and dates.",
       "anyOf": [
         {
           "$ref": "#/$defs/VlTemporalColorChannel"
@@ -14328,8 +14357,26 @@
         "field": {
           "type": "string"
         },
+        "timeUnit": {
+          "description": "Time unit that truncates a temporal field (see [`VlTimeUnit`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTimeUnit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "type": {
-          "$ref": "#/$defs/VlQuantitativeType"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlContinuousColorType"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "sort": {
           "description": "Which end of the scale takes the largest number.",
@@ -14374,8 +14421,27 @@
       },
       "additionalProperties": false,
       "required": [
-        "field",
-        "type"
+        "field"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "required": [
+            "timeUnit"
+          ]
+        }
+      ]
+    },
+    "VlContinuousColorType": {
+      "description": "The type of a color on a continuous scale: numbers, or dates.",
+      "type": "string",
+      "enum": [
+        "quantitative",
+        "temporal"
       ]
     },
     "VlFieldOrValue9": {
@@ -15146,7 +15212,7 @@
       ]
     },
     "VlTrailColorChannel2": {
-      "description": "The color of a trail. The records of one color make one trail, also for numbers.",
+      "description": "The color of a trail. The records of one color make one trail, also for numbers and dates.",
       "anyOf": [
         {
           "$ref": "#/$defs/VlCategoricalColorChannel"
@@ -19498,7 +19564,7 @@
         "type": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlQuantitativeType"
+              "$ref": "#/$defs/VlContinuousColorType"
             },
             {
               "type": "null"
@@ -22452,7 +22518,7 @@
       ]
     },
     "VlRectColorQuantitativeChannel": {
-      "description": "rect の color チャネル (quantitative variant)。\n`type` は省略可能 (省略時は infer)。",
+      "description": "A color field on a continuous scale. Without a `type`, a time unit makes it a date.",
       "type": "object",
       "properties": {
         "field": {
@@ -22472,7 +22538,7 @@
         "type": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlRectColorQuantitativeType"
+              "$ref": "#/$defs/VlContinuousColorType"
             },
             {
               "type": "null"
@@ -22534,37 +22600,6 @@
       "additionalProperties": false,
       "required": [
         "field"
-      ],
-      "if": {
-        "properties": {
-          "timeUnit": {
-            "not": {
-              "type": "null"
-            }
-          }
-        },
-        "required": [
-          "timeUnit"
-        ]
-      },
-      "then": {
-        "properties": {
-          "type": {
-            "not": {
-              "type": "null"
-            }
-          }
-        },
-        "required": [
-          "type"
-        ]
-      }
-    },
-    "VlRectColorQuantitativeType": {
-      "description": "rect の color チャネルのうち quantitative variant が受理する type。\n`Option` と組合わせて `type` 省略も許容する (省略時は infer に委ねる)。",
-      "type": "string",
-      "enum": [
-        "quantitative"
       ]
     },
     "VlRectColorCategoricalChannel": {
@@ -23221,7 +23256,7 @@
       ]
     },
     "VlRangedBarColorChannel": {
-      "description": "Color of a ranged bar: names, constants, or a field of numbers on a continuous scale.",
+      "description": "Color of a ranged bar: names, constants, or a field of numbers or dates on a continuous scale.",
       "anyOf": [
         {
           "$ref": "#/$defs/VlRangedColorChannel"
@@ -23319,7 +23354,7 @@
       ]
     },
     "VlRangedTimeUnitColorFieldChannel": {
-      "description": "A ranged bar / rect color on a time unit. The color stays categorical, so `type`\nis required: without it a time unit defaults to a temporal (continuous) color.",
+      "description": "A ranged bar / rect color on a time unit. The color stays categorical, so `type`\nis required: without it a time unit defaults to a temporal color, on a continuous scale.",
       "type": "object",
       "properties": {
         "field": {
@@ -24309,7 +24344,7 @@
       ]
     },
     "VlRangedRectColorChannel": {
-      "description": "Color of a ranged rect: names, constants, or numbers.",
+      "description": "Color of a ranged rect: names, constants, numbers or dates.",
       "anyOf": [
         {
           "$ref": "#/$defs/VlRangedColorChannel"
@@ -24320,13 +24355,24 @@
       ]
     },
     "VlRangedColorNumberChannel": {
-      "description": "A ranged rect color on a continuous scale: a field of numbers, or an aggregate of the\nrecords in the rect (a 2-D histogram).",
+      "description": "A ranged rect color on a continuous scale: a field of numbers or dates, or an aggregate of the\nrecords in the rect (a 2-D histogram).",
       "type": "object",
       "properties": {
         "field": {
           "type": [
             "string",
             "null"
+          ]
+        },
+        "timeUnit": {
+          "description": "Time unit that truncates a temporal field (see [`VlTimeUnit`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTimeUnit"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "aggregate": {
@@ -24342,7 +24388,7 @@
         "type": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlRectColorQuantitativeType"
+              "$ref": "#/$defs/VlContinuousColorType"
             },
             {
               "type": "null"
@@ -24401,6 +24447,12 @@
           "required": [
             "field",
             "type"
+          ]
+        },
+        {
+          "required": [
+            "field",
+            "timeUnit"
           ]
         }
       ]

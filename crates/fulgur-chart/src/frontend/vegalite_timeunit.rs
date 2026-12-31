@@ -382,6 +382,11 @@ impl TimeUnit {
         )
     }
 
+    /// Whether a legend of its colors has symbols and no color bar.
+    pub(super) fn has_symbol_legend(&self) -> bool {
+        matches!(self.0[..], [Part::Month | Part::Day | Part::Quarter])
+    }
+
     /// Discrete label of a truncated timestamp in Vega-Lite's default format.
     fn label(&self, value: PrimitiveDateTime) -> String {
         let millis = (value.assume_utc().unix_timestamp_nanos() / 1_000_000) as i64;
@@ -1211,7 +1216,7 @@ pub(super) fn record_dates(
     records.iter().map(date).collect()
 }
 
-fn parse_time_unit_param(raw: &Value, path: &str) -> Result<TimeUnit, String> {
+pub(super) fn parse_time_unit_param(raw: &Value, path: &str) -> Result<TimeUnit, String> {
     match raw {
         Value::String(unit) => TimeUnit::parse(unit, path),
         Value::Object(params) => {
@@ -1283,7 +1288,7 @@ fn add_derived_field(records: &mut [Value], derivation: &Derivation) -> Result<(
 
 /// A record's timestamp: a date string or epoch milliseconds. Missing, null and empty
 /// values yield no derived value.
-fn read_timestamp(
+pub(super) fn read_timestamp(
     record: &Map<String, Value>,
     field: &str,
 ) -> Result<Option<OffsetDateTime>, String> {

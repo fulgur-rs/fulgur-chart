@@ -5,8 +5,9 @@
 //! numbers a continuous ramp, `yellowgreenblue` on heatmaps and maps and `blues` elsewhere.
 
 use super::classes::ClassRule;
+use super::color_dates::ColorDates;
 use super::color_schemes::{CONTINUOUS, DISCRETE};
-use crate::ir::{ChartKind, ChartSpec, Color, VegaClasses, VegaColorRamp};
+use crate::ir::{ChartKind, ChartSpec, Color, VegaClasses, VegaColorRamp, VegaRampDates};
 use crate::palette::VEGALITE_PALETTE;
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
@@ -66,6 +67,8 @@ pub(in crate::frontend) struct ColorRange {
     is_nominal: bool,
     /// The classes of a scale that gives each of them one color.
     classes: Option<ClassRule>,
+    /// Set for a scale of dates.
+    dates: Option<ColorDates>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -337,6 +340,7 @@ impl ColorRange {
     pub(super) fn of(mark: &str, channel: &Value) -> Self {
         Self::parse(mark, channel).unwrap_or_else(|_| Self {
             scheme: Self::default_scheme(mark, channel),
+            dates: ColorDates::of(channel),
             ..Self::default()
         })
     }
@@ -421,6 +425,7 @@ impl ColorRange {
                 channel.get("type").and_then(Value::as_str),
                 None | Some("nominal")
             ) && !holds_numbers(channel),
+            dates: ColorDates::of(channel),
             ..Self::default()
         };
         if channel.get("scale").is_some_and(Value::is_null) {
@@ -472,6 +477,9 @@ impl ColorRange {
                 return Err(format!("{PATH}.{key} needs a field of numbers"));
             }
         }
+        if range.dates.is_some() && given("domainMid").is_some() {
+            return Err(format!("{PATH}.domainMid is not supported on dates yet"));
+        }
         range.reverse = flag("reverse")?;
         range.clamp = flag("clamp")?.unwrap_or(false);
         let space = match given("interpolate").map(|space| (space, space.as_str())) {
@@ -489,6 +497,12 @@ impl ColorRange {
             && !scheme.is_ramp
         {
             scheme.colors.truncate(classes.color_count(scheme.count));
+        }
+        // Vega takes two colors for dates, before it turns them around.
+        if let Some(scheme) = scheme.as_mut().filter(|scheme| !scheme.is_ramp)
+            && range.dates.is_some()
+        {
+            scheme.colors.truncate(2);
         }
         // The range wins.
         let named = match (given("range"), scheme) {
@@ -546,7 +560,9 @@ impl ColorRange {
                 match ends.as_deref() {
                     Some([min, max]) => range.domain.ends = Some((*min, *max)),
                     Some([min, mid, max])
-                        if range.domain.mid.is_none() && sorted(&[*min, *mid, *max]) =>
+                        if range.dates.is_none()
+                            && range.domain.mid.is_none()
+                            && sorted(&[*min, *mid, *max]) =>
                     {
                         range.domain.ends = Some((*min, *max));
                         range.domain.between = Some(*mid);
@@ -589,6 +605,21 @@ impl ColorRange {
     /// Whether the field is one of numbers.
     pub(in crate::frontend) fn is_continuous(&self) -> bool {
         self.scheme.is_continuous()
+    }
+
+    /// Whether the numbers are dates.
+    pub(in crate::frontend) fn has_dates(&self) -> bool {
+        self.dates.is_some()
+    }
+
+    /// Whether Vega-Lite gives the two fields scales of the same kind, which views can share.
+    pub(in crate::frontend) fn is_like(&self, other: &Self) -> bool {
+        self.is_continuous() == other.is_continuous() && self.has_dates() == other.has_dates()
+    }
+
+    /// The numbers from which the scale starts and at which it ends, over those of the data.
+    pub(in crate::frontend) fn ends(&self, data: (f64, f64)) -> (f64, f64) {
+        self.dates.as_ref().map_or(data, |dates| dates.domain(data))
     }
 
     /// The values that the spec lists as the domain of a discrete scale.
@@ -680,6 +711,7 @@ impl ColorRange {
             },
             is_nominal: ranges.iter().all(|range| range.is_nominal),
             classes: ranges.iter().find_map(|range| range.classes.clone()),
+            dates: ColorDates::joined(ranges.iter().filter_map(|range| range.dates.as_ref())),
         })
     }
 
@@ -737,6 +769,8 @@ impl ColorRange {
 
     /// The continuous scale over `domain`, for a field of numbers.
     pub(super) fn scale(&self, domain: (f64, f64)) -> Option<ColorScale> {
+        let dates = self.dates.as_ref();
+        let domain = self.ends(domain);
         if let Some(rule) = self.classes.as_ref().filter(|_| self.is_continuous()) {
             let colors = self.class_colors(rule);
             let (first, last) = self.domain.ends.unwrap_or(domain);
@@ -753,6 +787,7 @@ impl ColorRange {
                 colors: Colors::Classes(classes, colors),
                 extent: (0.0, 1.0),
                 clamp: false,
+                dates: None,
             });
         }
         let ramp = |colors: &[Color]| Colors::Even(colors.to_vec());
@@ -772,7 +807,34 @@ impl ColorRange {
                 (Colors::Listed(parts.collect(), named.space), (0.0, 1.0))
             }
         };
-        if self.reverse.unwrap_or(self.descending) {
+        let is_reversed = self.reverse.unwrap_or(self.descending);
+        if dates.is_some() {
+            // Vega does not take the colors of a time scale from a whole ramp: it has two of
+            // them, which leave out the ends of a scheme, and what lies between.
+            let space = match &self.scheme {
+                Scheme::Continuous(named) => named.space,
+                _ => Space::Hcl,
+            };
+            let mut pair = match &colors {
+                Colors::Listed(listed, _) => {
+                    let mut listed = listed.clone();
+                    if is_reversed {
+                        listed.reverse();
+                    }
+                    listed
+                }
+                Colors::Even(ramp) | Colors::Classes(_, ramp) => {
+                    let mut ends = steps(ramp, 2, extent);
+                    if is_reversed {
+                        ends.reverse();
+                    }
+                    ends.into_iter().map(|color| space.parts(color)).collect()
+                }
+            };
+            pair.truncate(2);
+            colors = Colors::Listed(pair, space);
+            extent = (0.0, 1.0);
+        } else if is_reversed {
             match &mut colors {
                 Colors::Even(_) => extent = (extent.1, extent.0),
                 // Which of two colors gives what a grey between them lacks changes too.
@@ -785,6 +847,7 @@ impl ColorRange {
             colors,
             extent,
             clamp: self.clamp,
+            dates: dates.map(ColorDates::labels),
         })
     }
 
@@ -937,7 +1000,7 @@ fn steps(colors: &[Color], count: usize, (from, to): (f64, f64)) -> Vec<Color> {
         .collect()
 }
 
-pub(super) fn numeric_extent(values: &[String]) -> Option<(f64, f64)> {
+pub(in crate::frontend) fn numeric_extent(values: &[String]) -> Option<(f64, f64)> {
     values
         .iter()
         .filter_map(|value| value.parse::<f64>().ok())
@@ -954,6 +1017,7 @@ pub(super) struct ColorScale {
     /// The places of the ends on the way through the colors, from 0 to 1.
     extent: (f64, f64),
     clamp: bool,
+    dates: Option<VegaRampDates>,
 }
 
 /// Evenly spaced colors, and how to go from one to the next.
@@ -1048,6 +1112,7 @@ impl ColorScale {
                 colors: colors.clone(),
                 descending: false,
                 classes: Some(classes.clone()),
+                dates: None,
             };
         }
         let min = self.points.iter().copied().fold(f64::INFINITY, f64::min);
@@ -1080,6 +1145,7 @@ impl ColorScale {
             colors,
             descending: self.points[0] > self.points[self.points.len() - 1],
             classes: None,
+            dates: self.dates.clone(),
         }
     }
 }

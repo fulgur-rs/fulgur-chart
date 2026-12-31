@@ -299,15 +299,10 @@ fn gradient_opacity_fades_the_bar() {
 
 #[test]
 fn unusable_values_are_rejected_in_both_modes() {
-    let dates = r#""color":{"field":"c","type":"temporal","legend":{"values":["2024-01-01"]}}"#;
     for (channels, message) in [
         (
             ramp(r#","legend":{"values":["x"]}"#),
             "encoding.color.legend.values must be numbers",
-        ),
-        (
-            dates.to_string(),
-            "encoding.color.legend.values is not supported yet on dates and bins",
         ),
         (
             color(r#","legend":{"values":3}"#),

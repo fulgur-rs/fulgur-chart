@@ -131,6 +131,9 @@ impl<'a> Source<'a> {
             binned,
             unit,
         };
+        if let Some((field, unit)) = field.and_then(super::color_dates::source) {
+            return given(false, unit, Some(field));
+        }
         // Derived time units have a type. Other views may hold a number of the same name.
         let is_dated = matches!(
             definition.get("type").and_then(Value::as_str),

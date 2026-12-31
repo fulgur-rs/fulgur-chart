@@ -175,11 +175,11 @@ fn typed_schema_accepts_time_units_on_ranged_bar_color() {
     assert_eq!(round_trip["encoding"]["color"]["timeUnit"], "month");
     vegalite::parse(&json, true).unwrap_or_else(|error| panic!("{error}"));
 
-    // Without `type` the time unit would make the color temporal, which a ranged bar
-    // cannot draw, so the typed schema asks for a discrete type.
+    // Without `type` the time unit makes the color temporal.
     let untyped = json.replace(r#""type":"ordinal","timeUnit""#, r#""timeUnit""#);
     assert_ne!(untyped, json);
-    assert!(serde_json::from_str::<VegaLiteSpec>(&untyped).is_err());
+    serde_json::from_str::<VegaLiteSpec>(&untyped).unwrap_or_else(|error| panic!("{error}"));
+    vegalite::parse(&untyped, true).unwrap_or_else(|error| panic!("{error}"));
 }
 
 #[test]

@@ -194,10 +194,6 @@ fn unusable_formats_are_errors_where_they_are_used() {
     assert!(error.contains("format"), "{error}");
     for (channel, expected) in [
         (
-            r#"{"field":"d","type":"temporal","legend":{"format":"%Y"}}"#,
-            "format is not supported yet on dates and bins",
-        ),
-        (
             r#"{"field":"k","type":"nominal","legend":{"format":3}}"#,
             "legend.format must be a string",
         ),

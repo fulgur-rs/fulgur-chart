@@ -16,6 +16,7 @@ use crate::ir::{
 };
 use crate::scale::D3Ticks;
 use crate::scene::{Anchor, ClipRect, GradientRect, Prim, Scene, StyledText};
+use crate::temporal::vega_dates;
 use crate::text::TextMeasurer;
 
 /// Distance between the chart and a legend (`config.legend.layout.offset`).
@@ -220,6 +221,28 @@ fn measure_gradient<'a>(
             .map(|(index, (start, _, value, _))| {
                 let label = (index > 0).then(|| classes.label(*value, format));
                 (start / length, label.unwrap_or_default())
+            })
+            .collect()
+    } else if let Some(format) = &gradient.time_format {
+        let dates = gradient.values.clone().unwrap_or_else(|| {
+            let dates = vega_dates(min, max, gradient.tick_count.unwrap_or(fitted));
+            // With fewer than three ticks Vega labels the ends of the scale.
+            if dates.len() < 3 && min != max {
+                vec![min, max]
+            } else {
+                dates
+            }
+        });
+        dates
+            .iter()
+            .map(|&date| {
+                let label = format.format(date as i64).unwrap_or_default();
+                let place = if min == max {
+                    0.5
+                } else {
+                    fraction(date, min, max)
+                };
+                (place, label)
             })
             .collect()
     } else if let Some(values) = &gradient.values {
