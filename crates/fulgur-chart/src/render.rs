@@ -127,7 +127,11 @@ fn render_with(
     limits: &crate::guard::InputLimits,
 ) -> Result<String, String> {
     let scene = crate::layout::build_scene_checked_with_limits(spec, m, limits)?;
-    Ok(crate::svg::render_svg(&scene, font_family))
+    Ok(crate::svg::render_svg_with_miter_limit(
+        &scene,
+        font_family,
+        crate::layout::common::stroke_miter_limit(spec),
+    ))
 }
 
 #[cfg(test)]

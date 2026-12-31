@@ -9,6 +9,16 @@ use std::fmt::Write;
 type ClipKey = (u64, u64, u64, u64);
 
 pub fn render_svg(scene: &Scene, font_family: &str) -> String {
+    render_svg_with_miter_limit(scene, font_family, SVG_MITER_LIMIT)
+}
+
+/// The SVG default `stroke-miterlimit`.
+const SVG_MITER_LIMIT: f64 = 4.0;
+
+/// [`render_svg`] for a chart whose strokes use `miter_limit` (Chart.js keeps the canvas
+/// 10). A stroke gets a `stroke-miterlimit` only when one of its miter joins would turn
+/// out differently under the SVG default 4, so every other stroke stays byte-identical.
+pub fn render_svg_with_miter_limit(scene: &Scene, font_family: &str, miter_limit: f64) -> String {
     let mut s = String::new();
     let w = fmt_num(scene.width);
     let h = fmt_num(scene.height);
@@ -66,6 +76,7 @@ pub fn render_svg(scene: &Scene, font_family: &str) -> String {
             &mut grad_idx,
             &clip_ids,
             &mut filter_idx,
+            miter_limit,
         );
     }
     s.push_str("</svg>\n");
@@ -147,6 +158,7 @@ fn write_prim(
     grad_idx: &mut usize,
     clip_ids: &HashMap<ClipKey, usize>,
     filter_idx: &mut usize,
+    miter_limit: f64,
 ) {
     match prim {
         Prim::Rect { x, y, w, h, fill } => {
@@ -230,9 +242,14 @@ fn write_prim(
             let hex = color_hex(stroke);
             let sw = fmt_num(*stroke_width);
             let op = opacity_attr("stroke-opacity", stroke.a);
+            let ml = miter_limit_attr(
+                miter_limit,
+                *stroke_width,
+                polyline_joins(points.iter().copied()),
+            );
             write!(
                 s,
-                r#"<polyline points="{pts}" fill="none" stroke="{hex}" stroke-width="{sw}"{op}/>"#
+                r#"<polyline points="{pts}" fill="none" stroke="{hex}" stroke-width="{sw}"{op}{ml}/>"#
             )
             .unwrap();
         }
@@ -263,9 +280,14 @@ fn write_prim(
             } else {
                 format!(r#" stroke-dashoffset="{}""#, fmt_num(*dash_offset))
             };
+            let ml = miter_limit_attr(
+                miter_limit,
+                *stroke_width,
+                polyline_joins(points.iter().copied()),
+            );
             write!(
                 s,
-                r#"<polyline points="{pts}" fill="none" stroke="{hex}" stroke-width="{sw}"{op} stroke-dasharray="{joined}"{offset}/>"#
+                r#"<polyline points="{pts}" fill="none" stroke="{hex}" stroke-width="{sw}"{op} stroke-dasharray="{joined}"{offset}{ml}/>"#
             )
             .unwrap();
         }
@@ -293,6 +315,7 @@ fn write_prim(
             }
             if let Some(c) = stroke {
                 tail.push_str(&opacity_attr("stroke-opacity", c.a));
+                tail.push_str(&miter_limit_attr(miter_limit, *stroke_width, path_joins(d)));
             }
             let d = xml_escape_attr_cow(d);
             write!(
@@ -327,6 +350,7 @@ fn write_prim(
             }
             if let Some(color) = stroke {
                 tail.push_str(&opacity_attr("stroke-opacity", color.a));
+                tail.push_str(&miter_limit_attr(miter_limit, *stroke_width, path_joins(d)));
             }
             let d = xml_escape_attr_cow(d);
             write!(
@@ -360,10 +384,11 @@ fn write_prim(
             } else {
                 format!(r#" stroke-dashoffset="{}""#, fmt_num(*dash_offset))
             };
+            let ml = miter_limit_attr(miter_limit, *stroke_width, path_joins(d));
             let d = xml_escape_attr_cow(d);
             write!(
                 s,
-                r#"<path d="{d}" fill="none" stroke="{hex}" stroke-width="{sw}"{op}{dasharray}{offset}/>"#
+                r#"<path d="{d}" fill="none" stroke="{hex}" stroke-width="{sw}"{op}{dasharray}{offset}{ml}/>"#
             )
             .unwrap();
         }
@@ -607,7 +632,15 @@ fn write_prim(
             }
             s.push('>');
             for child in children {
-                write_prim(s, child, font_family, grad_idx, clip_ids, filter_idx);
+                write_prim(
+                    s,
+                    child,
+                    font_family,
+                    grad_idx,
+                    clip_ids,
+                    filter_idx,
+                    miter_limit,
+                );
             }
             s.push_str("</g>");
         }
@@ -628,10 +661,274 @@ fn write_prim(
             };
             write!(s, r#"<g stroke-linecap="{cap}" stroke-linejoin="{join}">"#).unwrap();
             for child in children {
-                write_prim(s, child, font_family, grad_idx, clip_ids, filter_idx);
+                write_prim(
+                    s,
+                    child,
+                    font_family,
+                    grad_idx,
+                    clip_ids,
+                    filter_idx,
+                    miter_limit,
+                );
             }
             s.push_str("</g>");
         }
+    }
+}
+
+/// ` stroke-miterlimit="…"` when a stroke of `stroke_width` with these joins (each the
+/// unit-free directions into and out of a corner) would draw some miter join differently
+/// under `miter_limit` than under the SVG default, else nothing.
+fn miter_limit_attr(
+    miter_limit: f64,
+    stroke_width: f64,
+    joins: impl IntoIterator<Item = ((f64, f64), (f64, f64))>,
+) -> String {
+    if miter_limit <= SVG_MITER_LIMIT || stroke_width.is_nan() || stroke_width <= 0.0 {
+        return String::new();
+    }
+    // A miter join of turn angle θ between the segments is ratio 1/sin(θ/2) long, so it
+    // stays a miter under limit L when cos θ ≤ 1 − 2/L², with cos θ = −a·b/(|a||b|).
+    let keeps = |limit: f64, cos: f64| cos <= 1.0 - 2.0 / (limit * limit);
+    let differs = joins.into_iter().any(|(a, b)| {
+        let lengths = a.0.hypot(a.1) * b.0.hypot(b.1);
+        if !lengths.is_finite() || lengths <= 0.0 {
+            return false;
+        }
+        let cos = -(a.0 * b.0 + a.1 * b.1) / lengths;
+        keeps(miter_limit, cos) != keeps(SVG_MITER_LIMIT, cos)
+    });
+    if differs {
+        format!(r#" stroke-miterlimit="{}""#, fmt_num(miter_limit))
+    } else {
+        String::new()
+    }
+}
+
+/// The corners of an open polyline, as (direction in, direction out) pairs. Repeated
+/// points draw nothing, so they are skipped.
+fn polyline_joins(
+    points: impl Iterator<Item = (f64, f64)>,
+) -> impl Iterator<Item = ((f64, f64), (f64, f64))> {
+    let mut previous: Option<(f64, f64)> = None;
+    let mut incoming: Option<(f64, f64)> = None;
+    points.filter_map(move |point| {
+        let last = previous.replace(point)?;
+        let direction = (point.0 - last.0, point.1 - last.1);
+        if direction == (0.0, 0.0) {
+            previous = Some(last);
+            return None;
+        }
+        incoming.replace(direction).map(|into| (into, direction))
+    })
+}
+
+/// The corners of the subpaths of SVG path data, as (direction in, direction out) pairs,
+/// counting the corners a `Z` closes. Curves join along their end tangents; an elliptical
+/// arc ends the run of joins on both sides, and unreadable data yields what came before.
+fn path_joins(d: &str) -> Vec<((f64, f64), (f64, f64))> {
+    let mut joins = Vec::new();
+    let mut tokens = PathTokens { rest: d };
+    let mut command = None;
+    let mut current = (0.0, 0.0);
+    let mut start = (0.0, 0.0);
+    // Direction leaving the subpath start, and the last direction drawn.
+    let mut first: Option<(f64, f64)> = None;
+    let mut last: Option<(f64, f64)> = None;
+    let push = |joins: &mut Vec<_>,
+                first: &mut Option<(f64, f64)>,
+                last: &mut Option<(f64, f64)>,
+                into: (f64, f64),
+                out: (f64, f64)| {
+        if into == (0.0, 0.0) {
+            return;
+        }
+        match *last {
+            Some(previous) => joins.push((previous, into)),
+            None => {
+                if first.is_none() {
+                    *first = Some(into);
+                }
+            }
+        }
+        *last = Some(out);
+    };
+    let nonzero = |candidates: &[(f64, f64)]| {
+        candidates
+            .iter()
+            .copied()
+            .find(|v| *v != (0.0, 0.0))
+            .unwrap_or((0.0, 0.0))
+    };
+    loop {
+        if let Some(letter) = tokens.command() {
+            command = Some(letter);
+        }
+        let Some(letter) = command else { break };
+        let relative = letter.is_ascii_lowercase();
+        let base = if relative { current } else { (0.0, 0.0) };
+        let point = |tokens: &mut PathTokens| -> Option<(f64, f64)> {
+            Some((tokens.number()? + base.0, tokens.number()? + base.1))
+        };
+        match letter.to_ascii_uppercase() {
+            'M' => {
+                let Some(to) = point(&mut tokens) else { break };
+                current = to;
+                start = to;
+                first = None;
+                last = None;
+                // Coordinates after a moveto are linetos.
+                command = Some(if relative { 'l' } else { 'L' });
+            }
+            'L' | 'H' | 'V' => {
+                let to = match letter.to_ascii_uppercase() {
+                    'L' => point(&mut tokens),
+                    'H' => tokens.number().map(|x| (x + base.0, current.1)),
+                    _ => tokens.number().map(|y| (current.0, y + base.1)),
+                };
+                let Some(to) = to else { break };
+                let direction = (to.0 - current.0, to.1 - current.1);
+                push(&mut joins, &mut first, &mut last, direction, direction);
+                current = to;
+            }
+            'C' | 'S' | 'Q' | 'T' => {
+                // Smooth curves reflect the previous control point, which only makes
+                // their start tangent continue the last direction: no corner there.
+                let upper = letter.to_ascii_uppercase();
+                let controls = match upper {
+                    'C' => 2,
+                    'S' | 'Q' => 1,
+                    _ => 0,
+                };
+                let mut points = Vec::with_capacity(3);
+                for _ in 0..=controls {
+                    match point(&mut tokens) {
+                        Some(p) => points.push(p),
+                        None => break,
+                    }
+                }
+                if points.len() != controls + 1 {
+                    break;
+                }
+                let to = points[controls];
+                let relative_to = |p: (f64, f64)| (p.0 - current.0, p.1 - current.1);
+                let into = match upper {
+                    'C' | 'Q' => nonzero(&[
+                        relative_to(points[0]),
+                        relative_to(points[controls.saturating_sub(1)]),
+                        relative_to(to),
+                    ]),
+                    _ => last.unwrap_or_else(|| relative_to(to)),
+                };
+                let out = match upper {
+                    'T' => into,
+                    _ => {
+                        let from = |p: (f64, f64)| (to.0 - p.0, to.1 - p.1);
+                        nonzero(&[from(points[controls - 1]), from(points[0]), from(current)])
+                    }
+                };
+                push(&mut joins, &mut first, &mut last, into, out);
+                current = to;
+            }
+            'A' => {
+                let mut ok = true;
+                for _ in 0..3 {
+                    ok &= tokens.number().is_some();
+                }
+                ok &= tokens.flag().is_some() && tokens.flag().is_some();
+                let to = if ok { point(&mut tokens) } else { None };
+                let Some(to) = to else { break };
+                if to != current {
+                    first = first.or(Some((0.0, 0.0)));
+                    last = None;
+                }
+                current = to;
+            }
+            'Z' => {
+                let closing = (start.0 - current.0, start.1 - current.1);
+                push(&mut joins, &mut first, &mut last, closing, closing);
+                if let (Some(previous), Some(out)) = (last, first)
+                    && out != (0.0, 0.0)
+                {
+                    joins.push((previous, out));
+                }
+                current = start;
+                first = None;
+                last = None;
+                command = None;
+                continue;
+            }
+            _ => break,
+        }
+    }
+    joins
+}
+
+/// A cursor over SVG path data.
+struct PathTokens<'a> {
+    rest: &'a str,
+}
+
+impl PathTokens<'_> {
+    fn skip_separators(&mut self) {
+        self.rest = self
+            .rest
+            .trim_start_matches(|c: char| c.is_ascii_whitespace() || c == ',');
+    }
+
+    /// The next command letter, if one comes next.
+    fn command(&mut self) -> Option<char> {
+        self.skip_separators();
+        let letter = self.rest.chars().next().filter(char::is_ascii_alphabetic)?;
+        if matches!(letter, 'e' | 'E') {
+            return None;
+        }
+        self.rest = &self.rest[1..];
+        Some(letter)
+    }
+
+    fn number(&mut self) -> Option<f64> {
+        self.skip_separators();
+        let bytes = self.rest.as_bytes();
+        let mut end = 0;
+        if matches!(bytes.first(), Some(b'+' | b'-')) {
+            end += 1;
+        }
+        let mut dot = false;
+        while let Some(&b) = bytes.get(end) {
+            if b.is_ascii_digit() || (b == b'.' && !dot) {
+                dot |= b == b'.';
+                end += 1;
+            } else {
+                break;
+            }
+        }
+        if matches!(bytes.get(end), Some(b'e' | b'E')) {
+            let mut exp = end + 1;
+            if matches!(bytes.get(exp), Some(b'+' | b'-')) {
+                exp += 1;
+            }
+            if bytes.get(exp).is_some_and(u8::is_ascii_digit) {
+                end = exp;
+                while bytes.get(end).is_some_and(u8::is_ascii_digit) {
+                    end += 1;
+                }
+            }
+        }
+        let value = self.rest[..end].parse::<f64>().ok()?;
+        self.rest = &self.rest[end..];
+        Some(value)
+    }
+
+    fn flag(&mut self) -> Option<bool> {
+        self.skip_separators();
+        let flag = match self.rest.as_bytes().first()? {
+            b'0' => false,
+            b'1' => true,
+            _ => return None,
+        };
+        self.rest = &self.rest[1..];
+        Some(flag)
     }
 }
 
@@ -673,6 +970,57 @@ pub(crate) fn xml_escape_attr_len(s: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn path_joins_follow_lines_curves_and_closed_corners() {
+        // Lines: the corner at (10,0) and the two a Z closes.
+        let joins = path_joins("M0 0 L10 0 L10 10 Z");
+        assert_eq!(
+            joins,
+            vec![
+                ((10.0, 0.0), (0.0, 10.0)),
+                ((0.0, 10.0), (-10.0, -10.0)),
+                ((-10.0, -10.0), (10.0, 0.0)),
+            ]
+        );
+        // Relative and implicit linetos, H/V, and a curve joining along its tangents.
+        assert_eq!(
+            path_joins("m0,0 10,0 v10 C10 20 0 20 0 30"),
+            vec![((10.0, 0.0), (0.0, 10.0)), ((0.0, 10.0), (0.0, 10.0))]
+        );
+        // Repeated points draw nothing; an arc breaks the run of joins.
+        assert_eq!(
+            path_joins("M0 0 L0 0 L5 0 L5 5"),
+            vec![((5.0, 0.0), (0.0, 5.0))]
+        );
+        assert!(path_joins("M0 0 L5 0 A5 5 0 0 1 10 5 L10 10").is_empty());
+        assert_eq!(
+            polyline_joins([(0.0, 0.0), (1.0, 0.0), (1.0, 0.0), (1.0, 1.0)].into_iter())
+                .collect::<Vec<_>>(),
+            vec![((1.0, 0.0), (0.0, 1.0))]
+        );
+    }
+
+    #[test]
+    fn miter_limits_are_written_only_where_a_join_changes() {
+        // A 20° corner: its miter (ratio ≈ 5.76) bevels under 4 but not under 10.
+        let angle = 20f64.to_radians();
+        let sharp = [((1.0, 0.0), (-angle.cos(), angle.sin()))];
+        assert_eq!(
+            miter_limit_attr(10.0, 2.0, sharp),
+            r#" stroke-miterlimit="10""#
+        );
+        assert_eq!(miter_limit_attr(4.0, 2.0, sharp), "");
+        assert_eq!(miter_limit_attr(10.0, 0.0, sharp), "");
+        // A right angle is a miter under both, a 5° corner (ratio ≈ 23) a bevel under both.
+        assert_eq!(miter_limit_attr(10.0, 2.0, [((1.0, 0.0), (0.0, 1.0))]), "");
+        let needle = 5f64.to_radians();
+        assert_eq!(
+            miter_limit_attr(10.0, 2.0, [((1.0, 0.0), (-needle.cos(), needle.sin()))]),
+            ""
+        );
+    }
+
     use super::*;
     use crate::ir::Color;
     use crate::scene::*;
