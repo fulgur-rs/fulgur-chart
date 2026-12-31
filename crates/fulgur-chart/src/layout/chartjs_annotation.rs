@@ -6,12 +6,12 @@
 
 use crate::ir::{
     AnnotationArrowHead, AnnotationArrows, AnnotationAxis, AnnotationCallout, AnnotationDrawTime,
-    AnnotationFont, AnnotationLabel, AnnotationPosition, AnnotationShape, AnnotationSize,
-    CalloutSide, ChartJsAnnotation, ChartSpec, Color, DatasetPointStyle, LegendTextAlign,
-    TextBaseline,
+    AnnotationFont, AnnotationLabel, AnnotationPosition, AnnotationShadow, AnnotationShape,
+    AnnotationSize, CalloutSide, ChartJsAnnotation, ChartSpec, Color, DatasetPointStyle,
+    LegendTextAlign, TextBaseline,
 };
 use crate::num::fmt_num;
-use crate::scene::{Anchor, ClipRect, Prim, StyledText, TextStroke};
+use crate::scene::{Anchor, ClipRect, Prim, Shadow, StyledText, TextStroke};
 use crate::text::TextMeasurer;
 
 use super::datalabels::{frame_path, place};
@@ -219,7 +219,7 @@ fn element_drawables(
                 out,
                 annotation.z,
                 annotation.draw_time,
-                box_prims(annotation, rect, *rotation),
+                shadowed(box_prims(annotation, rect, *rotation), &annotation.shadow),
             );
             if let Some(label) = label {
                 push(
@@ -278,7 +278,10 @@ fn element_drawables(
                 out,
                 annotation.z,
                 annotation.draw_time,
-                point_prims(annotation, center, r, style.clone(), *rotation),
+                shadowed(
+                    point_prims(annotation, center, r, style.clone(), *rotation),
+                    &annotation.shadow,
+                ),
             );
         }
         AnnotationShape::Ellipse { rotation, label } => {
@@ -289,7 +292,10 @@ fn element_drawables(
                 out,
                 annotation.z,
                 annotation.draw_time,
-                ellipse_prims(annotation, rect, *rotation),
+                shadowed(
+                    ellipse_prims(annotation, rect, *rotation),
+                    &annotation.shadow,
+                ),
             );
             if let Some(label) = label {
                 push(
@@ -313,7 +319,10 @@ fn element_drawables(
                 out,
                 annotation.z,
                 annotation.draw_time,
-                polygon_prims(annotation, center, r, *sides, *rotation),
+                shadowed(
+                    polygon_prims(annotation, center, r, *sides, *rotation),
+                    &annotation.shadow,
+                ),
             );
         }
     }
@@ -745,35 +754,44 @@ fn line_prims(
     let start = arrows.and_then(|arrows| arrows.start.as_ref());
     let end = arrows.and_then(|arrows| arrows.end.as_ref());
     if start.is_none() && end.is_none() && control.is_none() {
+        let line_shadow = border_only(annotation.shadow);
         if annotation.border_dash.is_empty() {
-            return vec![Prim::Line {
-                x1: line.x,
-                y1: line.y,
-                x2: line.x2,
-                y2: line.y2,
+            return shadowed(
+                vec![Prim::Line {
+                    x1: line.x,
+                    y1: line.y,
+                    x2: line.x2,
+                    y2: line.y2,
+                    stroke: color,
+                    stroke_width: annotation.border_width,
+                    dash: Vec::new(),
+                }],
+                &line_shadow,
+            );
+        }
+        return shadowed(
+            vec![Prim::StyledPath {
+                d: format!(
+                    "M {} {} L {} {}",
+                    fmt_num(line.x),
+                    fmt_num(line.y),
+                    fmt_num(line.x2),
+                    fmt_num(line.y2)
+                ),
                 stroke: color,
                 stroke_width: annotation.border_width,
-                dash: Vec::new(),
-            }];
-        }
-        return vec![Prim::StyledPath {
-            d: format!(
-                "M {} {} L {} {}",
-                fmt_num(line.x),
-                fmt_num(line.y),
-                fmt_num(line.x2),
-                fmt_num(line.y2)
-            ),
-            stroke: color,
-            stroke_width: annotation.border_width,
-            dash: annotation.border_dash.clone(),
-            dash_offset: annotation.border_dash_offset,
-        }];
+                dash: annotation.border_dash.clone(),
+                dash_offset: annotation.border_dash_offset,
+            }],
+            &line_shadow,
+        );
     }
     let length = (line.x2 - line.x).hypot(line.y2 - line.y);
     let start_adjust = arrow_adjust(annotation, start);
     let end_adjust = arrow_adjust(annotation, end);
     let mut prims = Vec::new();
+    // Where each head's prims start, with its shadows; the line's own come first.
+    let mut heads: Vec<(usize, AnnotationShadow)> = Vec::new();
     let stroke = |d: String, prims: &mut Vec<Prim>| {
         prims.push(Prim::StyledPath {
             d,
@@ -870,6 +888,7 @@ fn line_prims(
             // strokes with what the start head set.
             let mut state = line_stroke(annotation);
             if let Some(head) = start {
+                heads.push((prims.len(), head_shadow(head)));
                 state = arrow_prims(
                     annotation,
                     head,
@@ -882,6 +901,7 @@ fn line_prims(
                 );
             }
             if let Some(head) = end {
+                heads.push((prims.len(), head_shadow(head)));
                 arrow_prims(
                     annotation,
                     head,
@@ -895,7 +915,225 @@ fn line_prims(
             }
         }
     }
-    prims
+    let mut out = Vec::new();
+    let mut parts = Vec::new();
+    for (at, shadow) in heads.into_iter().rev() {
+        parts.push((prims.split_off(at), shadow));
+    }
+    out.extend(shadowed(prims, &border_only(annotation.shadow)));
+    for (part, shadow) in parts.into_iter().rev() {
+        out.extend(shadowed(part, &shadow));
+    }
+    out
+}
+
+/// A line's stroke casts its `borderShadowColor` only.
+fn border_only(shadow: AnnotationShadow) -> AnnotationShadow {
+    AnnotationShadow {
+        background: None,
+        ..shadow
+    }
+}
+
+/// `drawArrowHead`: a filled head's fill casts the background shadow and its stroke none;
+/// an open head's stroke casts the border shadow.
+fn head_shadow(head: &AnnotationArrowHead) -> AnnotationShadow {
+    if head.fill {
+        AnnotationShadow {
+            border: None,
+            ..head.shadow
+        }
+    } else {
+        border_only(head.shadow)
+    }
+}
+
+/// `prims` drawn with their shadows (canvas order: the fill's shadow, the fill, the
+/// border's shadow, the border). Unchanged when no shadow shows.
+fn shadowed(prims: Vec<Prim>, shadow: &AnnotationShadow) -> Vec<Prim> {
+    if !shadow.is_drawn() || prims.is_empty() {
+        return prims;
+    }
+    let mut fills = Vec::new();
+    let mut strokes = Vec::new();
+    for prim in prims {
+        match prim {
+            Prim::Path {
+                d,
+                fill,
+                stroke,
+                stroke_width,
+            } => {
+                if fill.is_some() {
+                    fills.push(Prim::Path {
+                        d: d.clone(),
+                        fill,
+                        stroke: None,
+                        stroke_width: 0.0,
+                    });
+                }
+                if stroke.is_some() && stroke_width > 0.0 {
+                    strokes.push(Prim::Path {
+                        d,
+                        fill: None,
+                        stroke,
+                        stroke_width,
+                    });
+                }
+            }
+            Prim::Circle {
+                cx,
+                cy,
+                r,
+                fill,
+                stroke,
+                stroke_width,
+            } => {
+                let clear = Color { a: 0.0, ..fill };
+                if fill.a > 0.0 {
+                    fills.push(Prim::Circle {
+                        cx,
+                        cy,
+                        r,
+                        fill,
+                        stroke: clear,
+                        stroke_width: 0.0,
+                    });
+                }
+                if stroke.a > 0.0 && stroke_width > 0.0 {
+                    strokes.push(Prim::Circle {
+                        cx,
+                        cy,
+                        r,
+                        fill: clear,
+                        stroke,
+                        stroke_width,
+                    });
+                }
+            }
+            other => strokes.push(other),
+        }
+    }
+    let mut out = Vec::new();
+    for (color, part) in [(shadow.background, fills), (shadow.border, strokes)] {
+        if part.is_empty() {
+            continue;
+        }
+        if let Some(color) = color.filter(|color| color.a > 0.0)
+            && let Some(bounds) = prims_bounds(&part)
+        {
+            out.push(Prim::Shadow(Box::new(Shadow {
+                color,
+                blur: shadow.blur,
+                offset: shadow.offset,
+                bounds,
+                children: part.clone(),
+            })));
+        }
+        out.extend(part);
+    }
+    out
+}
+
+/// A box holding everything `prims` paint: path points (control points and arc ends
+/// grown by twice the radius included), grown by the widest stroke with room for miters.
+fn prims_bounds(prims: &[Prim]) -> Option<(f64, f64, f64, f64)> {
+    let mut bounds: Option<(f64, f64, f64, f64)> = None;
+    let mut add = |x: f64, y: f64, grow: f64| {
+        if !(x.is_finite() && y.is_finite() && grow.is_finite()) {
+            return;
+        }
+        let (l, t, r, b) = bounds.unwrap_or((x, y, x, y));
+        bounds = Some((
+            l.min(x - grow),
+            t.min(y - grow),
+            r.max(x + grow),
+            b.max(y + grow),
+        ));
+    };
+    let path_points = |d: &str, grow: f64, add: &mut dyn FnMut(f64, f64, f64)| {
+        let tokens: Vec<&str> = d.split_whitespace().collect();
+        let number = |i: usize| tokens.get(i).and_then(|t| t.parse::<f64>().ok());
+        let mut i = 0;
+        let mut command = 'M';
+        while i < tokens.len() {
+            if let Some(c) = tokens[i].chars().next().filter(char::is_ascii_alphabetic) {
+                command = c;
+                i += 1;
+                if c == 'Z' || c == 'z' {
+                    continue;
+                }
+            }
+            let count = match command {
+                'A' => 7,
+                'C' => 6,
+                'Q' => 4,
+                _ => 2,
+            };
+            if command == 'A' {
+                let radius = number(i)
+                    .unwrap_or(0.0)
+                    .abs()
+                    .max(number(i + 1).unwrap_or(0.0).abs());
+                if let (Some(x), Some(y)) = (number(i + 5), number(i + 6)) {
+                    add(x, y, grow + 2.0 * radius);
+                }
+            } else {
+                for k in (0..count).step_by(2) {
+                    if let (Some(x), Some(y)) = (number(i + k), number(i + k + 1)) {
+                        add(x, y, grow);
+                    }
+                }
+            }
+            i += count;
+        }
+    };
+    // Room for a miter join under the canvas limit of 10.
+    let stroke_grow = |width: f64| 5.0 * width.max(0.0);
+    for prim in prims {
+        match prim {
+            Prim::Path {
+                d,
+                stroke,
+                stroke_width,
+                ..
+            } => {
+                let grow = if stroke.is_some() {
+                    stroke_grow(*stroke_width)
+                } else {
+                    0.0
+                };
+                path_points(d, grow, &mut add);
+            }
+            Prim::StyledPath {
+                d, stroke_width, ..
+            } => {
+                path_points(d, stroke_grow(*stroke_width), &mut add);
+            }
+            Prim::Line {
+                x1,
+                y1,
+                x2,
+                y2,
+                stroke_width,
+                ..
+            } => {
+                add(*x1, *y1, stroke_width / 2.0);
+                add(*x2, *y2, stroke_width / 2.0);
+            }
+            Prim::Circle {
+                cx,
+                cy,
+                r,
+                stroke_width,
+                ..
+            } => {
+                add(*cx, *cy, r.abs() + stroke_width.max(0.0) / 2.0);
+            }
+            _ => {}
+        }
+    }
+    bounds
 }
 
 /// `getLineAdjust`: how far the line stops short of a head's tip, so its border does not
@@ -1135,8 +1373,9 @@ fn label_prims(
     degrees: f64,
     background: Option<Color>,
     border_color: Option<Color>,
+    shadow: &AnnotationShadow,
 ) -> Vec<Prim> {
-    let mut prims = Vec::new();
+    let mut frame = Vec::new();
     let rotation = degrees.to_radians().sin_cos();
     rounded_box(
         c,
@@ -1146,8 +1385,10 @@ fn label_prims(
         label.border_radius,
         background,
         border_color.map(|color| (color, label.border_width, label.border_dash.as_slice(), 0.0)),
-        &mut prims,
+        &mut frame,
     );
+    // `drawBox` casts the shadows; the text casts none.
+    let mut prims = shadowed(frame, shadow);
     // `getLabelSize`: the text rectangle inside the padding and half the border.
     let [pad_top, _, _, pad_left] = label.padding;
     let half_border = label.border_width / 2.0;
@@ -1258,6 +1499,7 @@ fn box_label_prims(
         label.rotation.unwrap_or(0.0),
         None,
         label.border_color,
+        &label.shadow,
     )
 }
 
@@ -1360,6 +1602,7 @@ fn line_label_prims(
         rotation.to_degrees(),
         label.background_color,
         label.border_color,
+        &label.shadow,
     )
 }
 
@@ -1416,6 +1659,7 @@ fn label_annotation_prims(
         rotation,
         annotation.background_color,
         Some(annotation.border_color.unwrap_or(DEFAULT_COLOR)),
+        &annotation.shadow,
     ));
     prims
 }

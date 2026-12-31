@@ -503,6 +503,15 @@ fn transform_primitive(
                 transform_primitive(child, scale_x, scale_y, offset_x, offset_y, apply_offset)?;
             }
         }
+        Prim::Shadow(shadow) => {
+            let (left, top, right, bottom) = shadow.bounds;
+            shadow.bounds = (x(left), y(top), x(right), y(bottom));
+            shadow.offset = (shadow.offset.0 * scale_x, shadow.offset.1 * scale_y);
+            shadow.blur *= scale_x.abs().max(scale_y.abs());
+            for child in &mut shadow.children {
+                transform_primitive(child, scale_x, scale_y, offset_x, offset_y, apply_offset)?;
+            }
+        }
     }
     Ok(())
 }

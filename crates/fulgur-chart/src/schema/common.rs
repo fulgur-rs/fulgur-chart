@@ -634,6 +634,21 @@ pub struct AnnotationLabelOptions {
     pub y_adjust: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rotation: Option<AnnotationRotation>,
+    /// Shadow of the fill (default transparent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_shadow_color: Option<ColorString>,
+    /// Shadow of the border (default transparent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_shadow_color: Option<ColorString>,
+    /// Blur of the shadows (default 0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub shadow_blur: Option<f64>,
+    /// Offsets of the shadows (default 0); a shadow shows only with a blur or an offset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow_offset_x: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow_offset_y: Option<f64>,
 }
 
 /// One annotation. `type` picks what it draws (default `line`): a `line` (across the chart at `value` of
@@ -751,6 +766,21 @@ pub struct AnnotationOptions {
     /// (`y`) it, in pixels or percent of its length (default `{y: "-50%"}`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub control_point: Option<AnnotationControlPoint>,
+    /// Shadow of the fill (default transparent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_shadow_color: Option<ColorString>,
+    /// Shadow of the border (default transparent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_shadow_color: Option<ColorString>,
+    /// Blur of the shadows (default 0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub shadow_blur: Option<f64>,
+    /// Offsets of the shadows (default 0); a shadow shows only with a blur or an offset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow_offset_x: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow_offset_y: Option<f64>,
     /// A label annotation's callout: a line from the box to `xValue` / `yValue`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub callout: Option<AnnotationCallout>,
@@ -838,6 +868,21 @@ pub struct AnnotationArrowHeads {
     pub start: Option<AnnotationArrowHead>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end: Option<AnnotationArrowHead>,
+    /// Shadow of the fill (default transparent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_shadow_color: Option<ColorString>,
+    /// Shadow of the border (default transparent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_shadow_color: Option<ColorString>,
+    /// Blur of the shadows (default 0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub shadow_blur: Option<f64>,
+    /// Offsets of the shadows (default 0); a shadow shows only with a blur or an offset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow_offset_x: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow_offset_y: Option<f64>,
 }
 
 /// One arrow head's options.
@@ -867,6 +912,21 @@ pub struct AnnotationArrowHead {
     pub border_dash: Option<Vec<f64>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub border_dash_offset: Option<f64>,
+    /// Shadow of the fill (default transparent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_shadow_color: Option<ColorString>,
+    /// Shadow of the border (default transparent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_shadow_color: Option<ColorString>,
+    /// Blur of the shadows (default 0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub shadow_blur: Option<f64>,
+    /// Offsets of the shadows (default 0); a shadow shows only with a blur or an offset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow_offset_x: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow_offset_y: Option<f64>,
 }
 
 /// A control point: one offset for both directions, or `x` / `y`.

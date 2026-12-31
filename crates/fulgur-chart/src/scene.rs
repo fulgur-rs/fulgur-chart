@@ -155,6 +155,22 @@ pub enum Prim {
         join: LineJoin,
         children: Vec<Prim>,
     },
+    /// The shadow the children cast (canvas `shadowColor` / `shadowBlur` /
+    /// `shadowOffsetX/Y`), not the children themselves: their coverage, times their alpha,
+    /// in `color`, blurred with a standard deviation of `blur / 2` and moved by `offset`.
+    /// `bounds` (left, top, right, bottom, local coordinates) holds everything the children
+    /// paint, strokes included.
+    Shadow(Box<Shadow>),
+}
+
+/// See [`Prim::Shadow`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shadow {
+    pub color: Color,
+    pub blur: f64,
+    pub offset: (f64, f64),
+    pub bounds: (f64, f64, f64, f64),
+    pub children: Vec<Prim>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -263,6 +279,9 @@ pub(crate) fn visit_prims<'a>(
         visitor(prim, translate_x, translate_y);
         if let Prim::Group { children, .. } | Prim::StrokeStyle { children, .. } = prim {
             visit_prims(children, translate_x, translate_y, visitor);
+        }
+        if let Prim::Shadow(shadow) = prim {
+            visit_prims(&shadow.children, translate_x, translate_y, visitor);
         }
     }
 }

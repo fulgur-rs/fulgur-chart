@@ -615,8 +615,8 @@ fn strict_mode_rejects_what_is_not_drawn() {
             "sides",
         ),
         (
-            r#"{"annotations":[{"type":"line","shadowBlur":4}]}"#,
-            "shadowBlur",
+            r#"{"annotations":[{"type":"line","hitTolerance":4}]}"#,
+            "hitTolerance",
         ),
         (r#"{"annotations":[{"type":"box","xMin":"zz"}]}"#, "zz"),
         (
@@ -1098,8 +1098,8 @@ fn strict_mode_checks_arrow_heads_and_control_points() {
     chartjs::parse(&ok, true).unwrap();
     for (annotation, needle) in [
         (
-            r#"{"annotations":[{"type":"line","arrowHeads":{"shadowBlur":2}}]}"#,
-            "shadowBlur",
+            r#"{"annotations":[{"type":"line","arrowHeads":{"hitTolerance":2}}]}"#,
+            "hitTolerance",
         ),
         (
             r#"{"annotations":[{"type":"line","arrowHeads":{"end":{"length":"x"}}}]}"#,
@@ -1623,4 +1623,174 @@ fn a_callout_dash_is_bounded_like_the_label_dash() {
     let spec = chartjs::parse(&json, false).unwrap();
     let error = validate_spec(&spec, &InputLimits::default()).unwrap_err();
     assert!(error.contains("borderDash"), "{error}");
+}
+
+/// The shadows in a layer's children (inside stroke styles too): color, blur, offset and
+/// the kinds of their children.
+fn shadows(layer: &Layer) -> Vec<(fulgur_chart::ir::Color, f64, (f64, f64), usize)> {
+    fn walk(items: &[Prim], out: &mut Vec<(fulgur_chart::ir::Color, f64, (f64, f64), usize)>) {
+        for item in items {
+            match item {
+                Prim::Shadow(shadow) => out.push((
+                    shadow.color,
+                    shadow.blur,
+                    shadow.offset,
+                    shadow.children.len(),
+                )),
+                Prim::StrokeStyle { children, .. } => walk(children, out),
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&layer.children, &mut out);
+    out
+}
+
+#[test]
+fn annotations_cast_their_fill_and_border_shadows() {
+    // `drawBox`: the fill's shadow, the fill, the border's shadow, the border.
+    let json = bar_with(
+        r#"{"annotations":[{"type":"box","xMin":0,"xMax":1,"yMin":1,"yMax":2,"backgroundColor":"lightblue","borderWidth":3,
+"backgroundShadowColor":"red","borderShadowColor":"lime","shadowBlur":6,"shadowOffsetX":8,"shadowOffsetY":-4}]}"#,
+        "",
+    );
+    assert!(chartjs::parse(&json, true).is_ok());
+    let scene = render(&json);
+    let layer = &layers(&scene)[0];
+    let red = fulgur_chart::color::parse_color("red").unwrap();
+    let lime = fulgur_chart::color::parse_color("lime").unwrap();
+    assert_eq!(
+        shadows(layer),
+        vec![(red, 6.0, (8.0, -4.0), 1), (lime, 6.0, (8.0, -4.0), 1)]
+    );
+    let kinds: Vec<&str> = layer
+        .children
+        .iter()
+        .map(|prim| match prim {
+            Prim::Shadow(_) => "shadow",
+            Prim::Path {
+                fill: Some(_),
+                stroke: None,
+                ..
+            } => "fill",
+            Prim::Path {
+                fill: None,
+                stroke: Some(_),
+                ..
+            } => "stroke",
+            _ => "other",
+        })
+        .collect();
+    assert_eq!(kinds, ["shadow", "fill", "shadow", "stroke"]);
+    let svg = fulgur_chart::svg::render_svg(&scene, "sans-serif");
+    assert!(svg.contains(r#"<feOffset in="b" dx="8" dy="-4""#), "{svg}");
+    assert!(svg.contains(r#"stdDeviation="3""#));
+
+    // Without a blur or an offset, or with transparent colors, nothing changes.
+    for quiet in [
+        r#""backgroundShadowColor":"red""#,
+        r#""shadowOffsetX":4,"backgroundShadowColor":"transparent""#,
+    ] {
+        let json = bar_with(
+            &format!(
+                r#"{{"annotations":[{{"type":"box","xMin":0,"xMax":1,"yMin":1,"yMax":2,"backgroundColor":"blue",{quiet}}}]}}"#
+            ),
+            "",
+        );
+        let scene = render(&json);
+        assert!(shadows(&layers(&scene)[0]).is_empty(), "{quiet}");
+    }
+}
+
+#[test]
+fn lines_heads_and_labels_cast_the_plugins_shadows() {
+    // A line's stroke casts its border shadow; a filled head its fill's (falling back to the
+    // line's options) and no border shadow.
+    let json = bar_with(
+        r#"{"annotations":[{"type":"line","scaleID":"y","value":2,"borderShadowColor":"blue","backgroundShadowColor":"red","shadowOffsetY":5,
+"arrowHeads":{"end":{"display":true,"fill":true}}}]}"#,
+        "",
+    );
+    assert!(chartjs::parse(&json, true).is_ok());
+    let scene = render(&json);
+    let blue = fulgur_chart::color::parse_color("blue").unwrap();
+    let red = fulgur_chart::color::parse_color("red").unwrap();
+    let found: Vec<_> = shadows(&layers(&scene)[0])
+        .into_iter()
+        .map(|(color, _, offset, _)| (color, offset))
+        .collect();
+    assert_eq!(found, vec![(blue, (0.0, 5.0)), (red, (0.0, 5.0))]);
+
+    // A label annotation: the callout, then the box with its shadow, then the text, which
+    // casts none.
+    let json = bar_with(
+        r##"{"annotations":[{"type":"label","xValue":1,"yValue":2,"xAdjust":-80,"content":"Hi","backgroundColor":"#eee",
+"backgroundShadowColor":"black","shadowBlur":4,"callout":{"display":true}}]}"##,
+        "",
+    );
+    let scene = render(&json);
+    let layer = &layers(&scene)[0];
+    let kinds: Vec<&str> = layer
+        .children
+        .iter()
+        .map(|prim| match prim {
+            Prim::Shadow(_) => "shadow",
+            Prim::StyledPath { .. } => "callout",
+            Prim::StyledText(_) => "text",
+            _ => "box",
+        })
+        .collect();
+    assert_eq!(kinds, ["callout", "shadow", "box", "text"]);
+
+    // A line's label box casts its own label's shadows.
+    let json = bar_with(
+        r#"{"annotations":[{"type":"line","scaleID":"y","value":2,"label":{"display":true,"content":"x","backgroundShadowColor":"red","shadowOffsetX":3}}]}"#,
+        "",
+    );
+    assert!(chartjs::parse(&json, true).is_ok());
+    let scene = render(&json);
+    assert_eq!(shadows(&layers(&scene)[0]).len(), 1);
+
+    // Strict mode checks the values.
+    for bad in [
+        r#""shadowBlur":-1"#,
+        r#""shadowOffsetX":"4""#,
+        r#""borderShadowColor":"nope""#,
+    ] {
+        let spec = bar_with(
+            &format!(r#"{{"annotations":[{{"type":"box",{bad}}}]}}"#),
+            "",
+        );
+        assert!(chartjs::parse(&spec, true).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn png_output_draws_the_shadows() {
+    // A crisp red shadow 10px right of a blue box: red pixels appear only with it.
+    let red_pixels = |shadow: &str| {
+        let json = bar_with(
+            &format!(
+                r#"{{"annotations":[{{"type":"box","xMin":0,"xMax":1,"yMin":1,"yMax":2,"backgroundColor":"blue"{shadow}}}]}}"#
+            ),
+            "",
+        );
+        let spec = chartjs::parse(&json, true).unwrap();
+        let bytes = fulgur_chart::raster_direct::render_chart_to_png_default(&spec, 1.0).unwrap();
+        let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+        let mut reader = decoder.read_info().unwrap();
+        let mut buf = vec![0; reader.output_buffer_size()];
+        let info = reader.next_frame(&mut buf).unwrap();
+        assert_eq!(info.color_type, png::ColorType::Rgba);
+        buf[..info.buffer_size()]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[0] > 200 && p[1] < 40 && p[2] < 40 && p[3] > 200)
+            .count()
+    };
+    assert_eq!(red_pixels(""), 0);
+    let shadowed = red_pixels(r#","backgroundShadowColor":"red","shadowOffsetX":10"#);
+    assert!(shadowed > 100, "{shadowed}");
 }

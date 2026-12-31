@@ -4637,6 +4637,9 @@ pub struct AnnotationLabel {
     pub z: f64,
     /// A label annotation's `callout` (`display: true`); line and box labels have none.
     pub callout: Option<AnnotationCallout>,
+    /// The shadows of a line or box label's box (a label annotation uses its own
+    /// annotation's).
+    pub shadow: AnnotationShadow,
 }
 
 /// A label annotation's callout: a separator along one side of the box, a short side
@@ -4701,6 +4704,8 @@ pub struct AnnotationArrowHead {
     pub border_width: Option<f64>,
     pub border_dash: Option<Vec<f64>>,
     pub border_dash_offset: Option<f64>,
+    /// Resolved over the line's.
+    pub shadow: AnnotationShadow,
 }
 
 /// A size given in pixels or as a share of a length (`getSize` with negative percents
@@ -4805,6 +4810,27 @@ pub struct ChartJsAnnotation {
     /// Clipped to the chart area: the plugin's `clip`, the same on every annotation of a
     /// chart (the layout reads the first one).
     pub clip: bool,
+    pub shadow: AnnotationShadow,
+}
+
+/// An annotation's shadows (`setShadowStyle`): its fill casts one in
+/// `backgroundShadowColor`, its border one in `borderShadowColor` (`None`: transparent),
+/// both blurred by `shadowBlur` and moved by `shadowOffsetX` / `shadowOffsetY`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct AnnotationShadow {
+    pub background: Option<Color>,
+    pub border: Option<Color>,
+    pub blur: f64,
+    pub offset: (f64, f64),
+}
+
+impl AnnotationShadow {
+    /// Whether any shadow is drawn: a visible color, and a blur or an offset (canvas
+    /// draws no shadow without either).
+    pub fn is_drawn(&self) -> bool {
+        (self.background.is_some_and(|c| c.a > 0.0) || self.border.is_some_and(|c| c.a > 0.0))
+            && (self.blur > 0.0 || self.offset != (0.0, 0.0))
+    }
 }
 
 /// How a Chart.js chart sizes its canvas inside its container (`getMaximumSize`): the

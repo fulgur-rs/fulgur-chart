@@ -662,6 +662,7 @@ fn validate_raster_supported_prims(items: &[Prim]) -> Result<(), String> {
             Prim::Group { children, .. } | Prim::StrokeStyle { children, .. } => {
                 validate_raster_supported_prims(children)?
             }
+            Prim::Shadow(shadow) => validate_raster_supported_prims(&shadow.children)?,
             _ => {}
         }
     }
@@ -684,6 +685,7 @@ fn check_group_clip_mask_budget(
                     max_nested_clipped_group_depth(children).saturating_add(own_mask)
                 }
                 Prim::StrokeStyle { children, .. } => max_nested_clipped_group_depth(children),
+                Prim::Shadow(shadow) => max_nested_clipped_group_depth(&shadow.children),
                 _ => 0,
             })
             .max()
@@ -707,6 +709,11 @@ fn check_group_clip_mask_budget(
                 }
                 Prim::StrokeStyle { children, .. } => {
                     let child = clipped_primitive_masks(children, under_group_clip);
+                    found.0 |= child.0;
+                    found.1 |= child.1;
+                }
+                Prim::Shadow(shadow) => {
+                    let child = clipped_primitive_masks(&shadow.children, under_group_clip);
                     found.0 |= child.0;
                     found.1 |= child.1;
                 }
@@ -879,6 +886,20 @@ fn render_items(
                         cap_join,
                     );
                 }
+                index += 1;
+            }
+            Prim::Shadow(shadow) => {
+                draw_shadow(
+                    pixmap,
+                    shadow,
+                    transform,
+                    inherited_clip,
+                    face,
+                    glyph_cache,
+                    clip_masks,
+                    min_run,
+                    cap_join,
+                );
                 index += 1;
             }
             _ => {
@@ -1820,7 +1841,7 @@ fn render_prim(
                 cache,
             );
         }
-        Prim::Group { .. } | Prim::StrokeStyle { .. } => {
+        Prim::Group { .. } | Prim::StrokeStyle { .. } | Prim::Shadow(_) => {
             unreachable!("groups are traversed by render_items")
         }
     }
@@ -2291,6 +2312,109 @@ fn draw_text_shadow(
         buffer.as_ref(),
         &tiny_skia::PixmapPaint::default(),
         Transform::identity(),
+        clip,
+    );
+}
+
+/// Draws a [`Prim::Shadow`]: the children are painted, unclipped, into a buffer around
+/// their bounds, turned to the shadow color by their alpha, blurred and composited at the
+/// offset under `clip`. The offset and blur scale with the transform, as an SVG filter's
+/// do. Shadows share the text shadows' pixel budget.
+#[allow(clippy::too_many_arguments)]
+fn draw_shadow(
+    pixmap: &mut Pixmap,
+    shadow: &crate::scene::Shadow,
+    transform: Transform,
+    clip: Option<&Mask>,
+    face: &crate::text::TextMeasurer<'_>,
+    cache: &mut GlyphCache,
+    clip_masks: &mut HashMap<ClipMaskKey, Mask>,
+    min_run: usize,
+    cap_join: StrokeCapJoin,
+) {
+    let (left, top, right, bottom) = shadow.bounds;
+    let (dx, dy) = shadow.offset;
+    if shadow.color.a <= 0.0
+        || ![left, top, right, bottom, dx, dy, shadow.blur]
+            .iter()
+            .all(|v| v.is_finite())
+        || right < left
+        || bottom < top
+    {
+        return;
+    }
+    let t = transform;
+    let scale = f64::from((t.sx * t.sy - t.kx * t.ky).abs()).sqrt();
+    let sigma = shadow.blur.max(0.0) / 2.0 * scale;
+    let mut corners = [
+        Point::from_xy(left as f32, top as f32),
+        Point::from_xy(right as f32, top as f32),
+        Point::from_xy(right as f32, bottom as f32),
+        Point::from_xy(left as f32, bottom as f32),
+    ];
+    transform.map_points(&mut corners);
+    let fold = |pick: fn(f32, f32) -> f32, axis: fn(&Point) -> f32| {
+        corners.iter().map(axis).fold(axis(&corners[0]), pick)
+    };
+    let (l, tp) = (fold(f32::min, |p| p.x), fold(f32::min, |p| p.y));
+    let (r, b) = (fold(f32::max, |p| p.x), fold(f32::max, |p| p.y));
+    // The offset in device pixels: the transform without its translation.
+    let ox = f64::from(t.sx) * dx + f64::from(t.kx) * dy;
+    let oy = f64::from(t.ky) * dx + f64::from(t.sy) * dy;
+    let margin = (3.0 * sigma).ceil() + 2.0;
+    let (w, h) = (f64::from(pixmap.width()), f64::from(pixmap.height()));
+    // Only what lands within the blur's reach of the canvas matters.
+    let x0 = (f64::from(l) - margin).max(-margin - ox).floor();
+    let y0 = (f64::from(tp) - margin).max(-margin - oy).floor();
+    let x1 = (f64::from(r) + margin).min(w + margin - ox).ceil();
+    let y1 = (f64::from(b) + margin).min(h + margin - oy).ceil();
+    if !(x0.is_finite() && y0.is_finite() && x1.is_finite() && y1.is_finite())
+        || x1 <= x0
+        || y1 <= y0
+    {
+        return;
+    }
+    let area = (x1 - x0) * (y1 - y0);
+    if area > cache.shadow_pixels as f64 {
+        return;
+    }
+    let Some(mut buffer) = Pixmap::new((x1 - x0) as u32, (y1 - y0) as u32) else {
+        return;
+    };
+    cache.shadow_pixels -= area as u64;
+    render_items(
+        &mut buffer,
+        &shadow.children,
+        transform.post_translate(-x0 as f32, -y0 as f32),
+        None,
+        None,
+        face,
+        cache,
+        clip_masks,
+        min_run,
+        cap_join,
+    );
+    // Premultiplied: each pixel becomes the color at its own alpha times the color's.
+    let color = shadow.color;
+    let alpha = f64::from(color.a.clamp(0.0, 1.0));
+    for pixel in buffer.data_mut().as_chunks_mut::<4>().0 {
+        let a = f64::from(pixel[3]) / 255.0 * alpha;
+        let channel = |c: u8| (f64::from(c) * a).round() as u8;
+        pixel[0] = channel(color.r);
+        pixel[1] = channel(color.g);
+        pixel[2] = channel(color.b);
+        pixel[3] = (a * 255.0).round() as u8;
+    }
+    gaussian_blur(&mut buffer, sigma);
+    pixmap.draw_pixmap(
+        0,
+        0,
+        buffer.as_ref(),
+        &tiny_skia::PixmapPaint {
+            quality: tiny_skia::FilterQuality::Bilinear,
+            ..Default::default()
+        },
+        Transform::from_translate((x0 + ox) as f32, (y0 + oy) as f32),
         clip,
     );
 }

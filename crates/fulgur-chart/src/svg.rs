@@ -724,6 +724,70 @@ fn write_prim(
             }
             s.push_str("</g>");
         }
+        Prim::Shadow(shadow) => {
+            let (left, top, right, bottom) = shadow.bounds;
+            let (dx, dy) = shadow.offset;
+            let blur = shadow.blur.max(0.0);
+            let drawn = shadow.color.a > 0.0
+                && [left, top, right, bottom, dx, dy, blur]
+                    .iter()
+                    .all(|v| v.is_finite())
+                && right >= left
+                && bottom >= top;
+            if !drawn {
+                return;
+            }
+            // The region holds the moved, blurred shape: three standard deviations
+            // (1.5 × blur) and a pixel around it.
+            let reach = 1.5 * blur + 1.0;
+            let x0 = left.min(left + dx) - reach;
+            let y0 = top.min(top + dy) - reach;
+            let x1 = right.max(right + dx) + reach;
+            let y1 = bottom.max(bottom + dy) + reach;
+            let id = *filter_idx;
+            *filter_idx += 1;
+            write!(
+                s,
+                r#"<filter id="ashadow{id}" filterUnits="userSpaceOnUse" x="{}" y="{}" width="{}" height="{}" color-interpolation-filters="sRGB">"#,
+                fmt_num(x0),
+                fmt_num(y0),
+                fmt_num(x1 - x0),
+                fmt_num(y1 - y0),
+            )
+            .unwrap();
+            let source = if blur > 0.0 {
+                write!(
+                    s,
+                    r#"<feGaussianBlur in="SourceAlpha" stdDeviation="{}" result="b"/>"#,
+                    fmt_num(blur / 2.0)
+                )
+                .unwrap();
+                "b"
+            } else {
+                "SourceAlpha"
+            };
+            write!(
+                s,
+                r#"<feOffset in="{source}" dx="{}" dy="{}" result="o"/><feFlood flood-color="{}"{}/><feComposite in2="o" operator="in"/></filter><g filter="url(#ashadow{id})">"#,
+                fmt_num(dx),
+                fmt_num(dy),
+                color_hex(&shadow.color),
+                opacity_attr("flood-opacity", shadow.color.a),
+            )
+            .unwrap();
+            for child in &shadow.children {
+                write_prim(
+                    s,
+                    child,
+                    font_family,
+                    gradients,
+                    clip_ids,
+                    filter_idx,
+                    miter_limit,
+                );
+            }
+            s.push_str("</g>");
+        }
     }
 }
 
