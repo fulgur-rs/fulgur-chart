@@ -77,7 +77,7 @@ fn hidden_entry(entry: &crate::ir::HiddenLegendEntry) -> Entry {
         fill: entry.color,
         stroke: entry.stroke.clone(),
         hidden: true,
-        point_style: entry.point_style,
+        point_style: entry.point_style.clone(),
         rotation: entry.rotation,
     }
 }
@@ -516,7 +516,7 @@ fn draw_box(
                 options
                     .labels_point_style
                     .map(crate::ir::DatasetPointStyle::from)
-                    .or(entry.point_style),
+                    .or_else(|| entry.point_style.clone()),
                 entry.rotation,
             );
             return;
