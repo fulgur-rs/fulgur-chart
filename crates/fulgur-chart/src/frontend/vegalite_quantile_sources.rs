@@ -242,7 +242,7 @@ fn stack(unit: &Map<String, Value>, facet: &[Channel]) -> Value {
         let definition = unit.get("encoding").and_then(|all| all.get(*channel));
         definition.is_some_and(|definition| is_set(definition, "stack"))
     };
-    let measure = super::scale::stacked_from_zero(unit)
+    let measure = super::scale::stacked_from_zero(unit, None)
         .or_else(|| ["x", "y", "theta", "radius"].into_iter().find(asks));
     let Some(measure) = measure else {
         return Value::Null;

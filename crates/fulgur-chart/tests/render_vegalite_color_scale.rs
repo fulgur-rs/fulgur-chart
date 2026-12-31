@@ -589,8 +589,12 @@ fn painted_values_outside_of_the_domain_need_one_order() {
     let mut unset = bars(mixed.clone(), color.clone());
     unset["encoding"]["xOffset"] = json!(null);
     error(&unset);
-    let found = error(&bars(mixed, color));
-    assert!(found.contains("encoding.color.condition"), "{found}");
+    let single = bars(mixed, color);
+    let composed = json!({"hconcat": [single]});
+    for spec in [single, composed] {
+        let found = error(&spec);
+        assert!(found.contains("encoding.color.condition"), "{found}");
+    }
 }
 
 #[test]

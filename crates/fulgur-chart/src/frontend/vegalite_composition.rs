@@ -7,6 +7,7 @@ use super::vegalite::scale::PositionScales;
 use super::vegalite::view_size::ViewDefaults;
 use crate::ir::{ChartJsTitleAlign, VegaTitle};
 use serde_json::Value;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
@@ -16,38 +17,38 @@ const COMPOSITION_OPERATORS: [&str; 4] = ["layer", "hconcat", "vconcat", "concat
 const DEFAULT_SPACING: f64 = 20.0;
 
 #[derive(Debug, PartialEq)]
-enum ExpandedCompositionNode {
-    Unit(Box<ExpandedUnitSpec>),
-    Layer(ExpandedCompositionContainer),
-    Concat(ExpandedCompositionContainer),
+enum ExpandedCompositionNode<'v> {
+    Unit(Box<ExpandedUnitSpec<'v>>),
+    Layer(ExpandedCompositionContainer<'v>),
+    Concat(ExpandedCompositionContainer<'v>),
 }
 
 #[derive(Debug, PartialEq)]
-struct ExpandedCompositionContainer {
+struct ExpandedCompositionContainer<'v> {
     path: String,
     /// The container without its data, with an empty list of views.
     raw_spec: Value,
-    children: Vec<ExpandedCompositionNode>,
+    children: Vec<ExpandedCompositionNode<'v>>,
     /// How the children divide the data of one view.
-    facet: Option<ExpandedFacet>,
+    facet: Option<ExpandedFacet<'v>>,
     effective_width: Option<Value>,
     effective_height: Option<Value>,
 }
 
 #[derive(Debug, PartialEq)]
-struct ExpandedFacet {
+struct ExpandedFacet<'v> {
     facet: crate::ir::VegaFacet,
     /// The view with the whole data, by which the shared scales are ordered.
-    whole: Option<Box<ExpandedCompositionNode>>,
+    whole: Option<Box<ExpandedCompositionNode<'v>>>,
 }
 
 #[derive(Debug, PartialEq)]
-struct ExpandedUnitSpec {
+struct ExpandedUnitSpec<'v> {
     effective_spec: Value,
     /// The spec before `effective_spec` had its encoding aggregates applied and its missing
     /// values dropped, when it has any: a shared scale sorts by the records, not by the
     /// drawn rows, and views of one table must still be recognized as such.
-    raw_spec: Option<Value>,
+    raw_spec: Option<RawUnitSpec<'v>>,
     /// Read before aggregates rename the fields.
     position_axes: PositionAxes,
     position_scales: PositionScales,
@@ -63,7 +64,15 @@ struct ExpandedUnitSpec {
     share_axes: [bool; 2],
 }
 
-impl ExpandedUnitSpec {
+/// A unit spec apart from its data, which may be a large table that many views share.
+#[derive(Debug, PartialEq)]
+struct RawUnitSpec<'v> {
+    /// Has a placeholder for the data.
+    spec: Value,
+    data: Option<Cow<'v, Value>>,
+}
+
+impl ExpandedUnitSpec<'_> {
     /// How the sides of the view are sized. The parts of a facet share the scale of an
     /// offset channel.
     fn sizing(&self, defaults: ViewDefaults, strict: bool) -> Result<UnitSizing, String> {
@@ -89,8 +98,8 @@ struct CompositionBudget {
 }
 
 #[derive(Clone, Debug, Default)]
-struct VegaInheritedSpec {
-    data: Option<Rc<Value>>,
+struct VegaInheritedSpec<'v> {
+    data: Option<&'v Value>,
     encoding: Option<Value>,
     width: Option<Value>,
     height: Option<Value>,
@@ -573,11 +582,15 @@ fn raw_unit_scales(
     } else {
         mark
     };
-    let records = raw_scale_records(object, mark);
+    let records = raw_scale_records(object.get("data"), mark);
     // 横棒は x が値軸・y がカテゴリ軸になる。type 省略時の既定もそれに合わせる。
     let bar_horizontal = mark == "bar"
-        && super::vegalite::bar_is_horizontal(object.get("mark"), &encoding, records.iter())
-            .map_err(|error| format!("{}: {error}", path_or_root(path)))?;
+        && super::vegalite::bar_is_horizontal(
+            object.get("mark"),
+            &encoding,
+            records.iter().map(Cow::as_ref),
+        )
+        .map_err(|error| format!("{}: {error}", path_or_root(path)))?;
     let mut domains = crate::ir::VegaLeafScaleDomains::default();
     let mut kinds = BTreeMap::new();
     let mut category_values = BTreeMap::new();
@@ -713,7 +726,9 @@ fn collect_shared_orders(
     }
 }
 
-fn expanded_children(node: &ExpandedCompositionNode) -> Option<&[ExpandedCompositionNode]> {
+fn expanded_children<'a, 'v>(
+    node: &'a ExpandedCompositionNode<'v>,
+) -> Option<&'a [ExpandedCompositionNode<'v>]> {
     match node {
         ExpandedCompositionNode::Unit(_) => None,
         ExpandedCompositionNode::Layer(container) | ExpandedCompositionNode::Concat(container) => {
@@ -728,7 +743,9 @@ fn has_facet(node: &ExpandedCompositionNode) -> bool {
 }
 
 /// The undivided view of a facet.
-fn whole_view(node: &ExpandedCompositionNode) -> Option<&ExpandedCompositionNode> {
+fn whole_view<'a, 'v>(
+    node: &'a ExpandedCompositionNode<'v>,
+) -> Option<&'a ExpandedCompositionNode<'v>> {
     match node {
         ExpandedCompositionNode::Concat(container) => container.facet.as_ref()?.whole.as_deref(),
         _ => None,
@@ -744,10 +761,10 @@ fn raw_whole_view(node: &ResolvedRawNode) -> Option<&ResolvedRawNode> {
 
 /// The leaves under `node` that draw `channel` on its shared discrete scale.
 fn shared_scale_leaves<'a>(
-    node: &'a ExpandedCompositionNode,
+    node: &'a ExpandedCompositionNode<'a>,
     tree: &'a ResolvedRawNode,
     channel: &str,
-    output: &mut Vec<(&'a ExpandedUnitSpec, &'a RawUnitScales)>,
+    output: &mut Vec<(&'a ExpandedUnitSpec<'a>, &'a RawUnitScales)>,
 ) {
     if let (ExpandedCompositionNode::Unit(unit), ResolvedRawNode::Unit { scales, .. }) =
         (node, tree)
@@ -776,17 +793,17 @@ fn shared_scale_leaves<'a>(
 
 /// What a leaf brings to the shared scale of `channel`.
 fn shared_domain<'a>(
-    unit: &'a ExpandedUnitSpec,
+    unit: &'a ExpandedUnitSpec<'a>,
     scales: &'a RawUnitScales,
     channel: &'static str,
     limits: &crate::guard::InputLimits,
     time_keys: &'a super::vegalite::timeunit::ColorTimeKeys,
 ) -> Option<super::vegalite::sort::shared::SharedDomain<'a>> {
-    let spec = unit
-        .raw_spec
-        .as_ref()
-        .unwrap_or(&unit.effective_spec)
-        .as_object()?;
+    let effective_spec = unit.effective_spec.as_object()?;
+    let (spec, data) = match &unit.raw_spec {
+        Some(raw) => (raw.spec.as_object()?, raw.data.as_deref()),
+        None => (effective_spec, effective_spec.get("data")),
+    };
     // A range area is parsed as an error band, but its rows are the records.
     let mark = if super::vegalite::is_ranged_area(spec) {
         "area"
@@ -802,18 +819,21 @@ fn shared_domain<'a>(
     };
     let field = field_of(channel)?;
     // A mark that summarizes its records does so without the missing values.
-    let effective_spec = unit.effective_spec.as_object()?;
-    let has_aggregate = unit.raw_spec.as_ref().is_some_and(has_encoding_aggregate);
-    let summary = super::vegalite::composite_summary(
-        if has_aggregate { spec } else { effective_spec },
-        channel,
-        limits,
-    );
+    let has_aggregate = unit
+        .raw_spec
+        .as_ref()
+        .is_some_and(|raw| has_encoding_aggregate(&raw.spec));
+    let (summarized, summarized_data) = if has_aggregate {
+        (spec, data)
+    } else {
+        (effective_spec, effective_spec.get("data"))
+    };
+    let summary = super::vegalite::composite_summary(summarized, summarized_data, channel, limits);
     // The leaf's own order of a summary mark ranks its records instead of the summaries,
     // and that of an aggregated view ranks the aggregated rows instead of the records.
     let leaf_order = scales.orders.get(channel).map(Vec::as_slice);
     let leaf_order = leaf_order.filter(|_| summary.is_none());
-    let (own_order, aggregated_order) = match unit.raw_spec {
+    let (own_order, aggregated_order) = match &unit.raw_spec {
         Some(_) => (None, leaf_order),
         None => (leaf_order, None),
     };
@@ -825,7 +845,7 @@ fn shared_domain<'a>(
         summary.is_none()
     };
     if unit.raw_spec.is_some() && resolved {
-        let mut rows = raw_scale_records(effective_spec, mark);
+        let mut rows = raw_scale_records(effective_spec.get("data"), mark);
         // An aggregate such as `argmax` leaves its value under a name of its own.
         let output = effective_spec
             .get("encoding")
@@ -833,13 +853,17 @@ fn shared_domain<'a>(
             .filter(|output| *output != field);
         for row in rows.iter_mut().filter(|_| has_aggregate) {
             if let Some(value) = output.and_then(|output| row.get(output)).cloned() {
-                row.insert(field.to_owned(), value);
+                row.to_mut().insert(field.to_owned(), value);
             }
         }
         drawn_records = Some(rows);
     }
     let (mut records, measure, layers) = match summary {
-        Some(summary) => (summary.rows, Some(summary.measure), summary.layers),
+        Some(summary) => (
+            summary.rows.into_iter().map(Cow::Owned).collect(),
+            Some(summary.measure),
+            summary.layers,
+        ),
         None => {
             // The leaf's scales come from the spec without its aggregates and the stacks of
             // points.
@@ -853,7 +877,7 @@ fn shared_domain<'a>(
                     super::vegalite::draws_one_row_per_group(encoding, measure)
                 })
             });
-            (raw_scale_records(spec, mark), stacked, None)
+            (raw_scale_records(data, mark), stacked, None)
         }
     };
     if unit.raw_spec.is_some() {
@@ -878,6 +902,7 @@ fn shared_domain<'a>(
     let (chronology, dated) = time_keys.chronology(&unit.path, channel).unzip();
     Some(super::vegalite::sort::shared::SharedDomain {
         unit: spec,
+        data,
         mark,
         records,
         drawn_records,
@@ -909,7 +934,7 @@ fn raw_channel_kind(
     mark: &str,
     bar_horizontal: bool,
     binding: &serde_json::Map<String, Value>,
-    records: &[serde_json::Map<String, Value>],
+    records: &[RawRecord<'_>],
     field: &str,
 ) -> Result<RawScaleType, String> {
     use RawScaleType::{Categories, Numeric, Temporal};
@@ -966,12 +991,12 @@ fn raw_channel_kind(
     })
 }
 
-fn raw_scale_records(
-    object: &serde_json::Map<String, Value>,
-    mark: &str,
-) -> Vec<serde_json::Map<String, Value>> {
-    let Some(values) = object
-        .get("data")
+/// A record as the scales read it, borrowed from the data where it can be: the views of a
+/// composition may share one large table.
+type RawRecord<'a> = Cow<'a, serde_json::Map<String, Value>>;
+
+fn raw_scale_records<'a>(data: Option<&'a Value>, mark: &str) -> Vec<RawRecord<'a>> {
+    let Some(values) = data
         .and_then(Value::as_object)
         .and_then(|data| data.get("values"))
     else {
@@ -1003,19 +1028,21 @@ fn raw_scale_records(
     raw_scale_record(values).into_iter().collect()
 }
 
-fn raw_scale_record(value: &Value) -> Option<serde_json::Map<String, Value>> {
-    let mut record = value.as_object()?.clone();
-    if let Some(properties) = record.get("properties").and_then(Value::as_object).cloned() {
-        for (key, value) in properties {
-            record.entry(key.clone()).or_insert_with(|| value.clone());
-        }
+fn raw_scale_record(value: &Value) -> Option<RawRecord<'_>> {
+    let record = value.as_object()?;
+    let Some(properties) = record.get("properties").and_then(Value::as_object) else {
+        return Some(Cow::Borrowed(record));
+    };
+    let mut record = record.clone();
+    for (key, value) in properties {
+        record.entry(key.clone()).or_insert_with(|| value.clone());
     }
-    Some(record)
+    Some(Cow::Owned(record))
 }
 
 fn raw_channel_domain(
     kind: RawScaleType,
-    records: &[serde_json::Map<String, Value>],
+    records: &[RawRecord<'_>],
     field: &str,
 ) -> Option<crate::ir::VegaScaleDomain> {
     use crate::ir::VegaScaleDomain;
@@ -1068,7 +1095,7 @@ fn raw_category_value_type(value: &Value) -> Option<RawCategoryValueType> {
 }
 
 fn raw_category_value_types(
-    records: &[serde_json::Map<String, Value>],
+    records: &[RawRecord<'_>],
     field: &str,
 ) -> Vec<(String, RawCategoryValueType)> {
     let mut label_types = BTreeMap::<String, u8>::new();
@@ -1108,10 +1135,7 @@ fn raw_category_value_types(
         .collect()
 }
 
-fn numeric_field_domain(
-    records: &[serde_json::Map<String, Value>],
-    field: &str,
-) -> Option<(f64, f64)> {
+fn numeric_field_domain(records: &[RawRecord<'_>], field: &str) -> Option<(f64, f64)> {
     let mut values = records
         .iter()
         .filter_map(|record| record.get(field).and_then(Value::as_f64))
@@ -1671,7 +1695,10 @@ pub(super) fn parse_composition_value(
 
 /// Give all views with a `shape` field the scale they share. `resolve.scale.shape` is an error.
 fn share_shape_scale(root: &mut ExpandedCompositionNode) -> Result<(), String> {
-    fn units<'a>(node: &'a mut ExpandedCompositionNode, found: &mut Vec<&'a mut ExpandedUnitSpec>) {
+    fn units<'a, 'v>(
+        node: &'a mut ExpandedCompositionNode<'v>,
+        found: &mut Vec<&'a mut ExpandedUnitSpec<'v>>,
+    ) {
         match node {
             ExpandedCompositionNode::Unit(unit) => found.push(unit),
             ExpandedCompositionNode::Layer(container)
@@ -1706,7 +1733,10 @@ fn share_offset_scales(
     node: &mut ExpandedCompositionNode,
     limits: &crate::guard::InputLimits,
 ) -> Result<(), String> {
-    fn units<'a>(node: &'a mut ExpandedCompositionNode, all: &mut Vec<&'a mut ExpandedUnitSpec>) {
+    fn units<'a, 'v>(
+        node: &'a mut ExpandedCompositionNode<'v>,
+        all: &mut Vec<&'a mut ExpandedUnitSpec<'v>>,
+    ) {
         match node {
             ExpandedCompositionNode::Unit(unit) => all.push(unit),
             ExpandedCompositionNode::Layer(container)
@@ -1866,11 +1896,11 @@ fn share_number_scale<'a>(
 
 /// Give the views below `node` that resolve a scale of quantiles on their own the numbers it
 /// is made of, and collect in `views` those that share it with others above.
-fn share_quantiles<'a>(
-    node: &'a mut ExpandedCompositionNode,
+fn share_quantiles<'a, 'v>(
+    node: &'a mut ExpandedCompositionNode<'v>,
     channel: &str,
     time_keys: &super::vegalite::timeunit::ColorTimeKeys,
-    views: &mut Vec<&'a mut ExpandedUnitSpec>,
+    views: &mut Vec<&'a mut ExpandedUnitSpec<'v>>,
 ) {
     let container = match node {
         ExpandedCompositionNode::Unit(unit) => {
@@ -4179,11 +4209,11 @@ fn prefix_path(path: &str, error: String) -> String {
     }
 }
 
-fn expand_composition(
-    value: &Value,
+fn expand_composition<'v>(
+    value: &'v Value,
     strict: bool,
-    color_time_keys: &super::vegalite::timeunit::ColorTimeKeys,
-) -> Result<ExpandedCompositionNode, String> {
+    color_time_keys: &'v super::vegalite::timeunit::ColorTimeKeys,
+) -> Result<ExpandedCompositionNode<'v>, String> {
     expand_node(
         value,
         &VegaInheritedSpec::default(),
@@ -4220,14 +4250,14 @@ fn preflight_composition(
     Ok(budget)
 }
 
-fn expand_node(
-    value: &Value,
-    inherited: &VegaInheritedSpec,
+fn expand_node<'v>(
+    value: &'v Value,
+    inherited: &VegaInheritedSpec<'v>,
     strict: bool,
-    color_time_keys: &super::vegalite::timeunit::ColorTimeKeys,
+    color_time_keys: &'v super::vegalite::timeunit::ColorTimeKeys,
     path: &str,
     composition_depth: usize,
-) -> Result<ExpandedCompositionNode, String> {
+) -> Result<ExpandedCompositionNode<'v>, String> {
     let object = value
         .as_object()
         .ok_or_else(|| format!("{} must be an object", node_path(path)))?;
@@ -4255,10 +4285,12 @@ fn expand_node(
         }
         let own_encoding = effective_object.get("encoding").cloned();
         let encoding = merge_encoding(inherited.encoding.as_ref(), own_encoding.as_ref(), path)?;
-        let data = object.get("data").or(inherited.data.as_deref());
-        if let Some(data) = data {
-            let data = super::vegalite::fields::data_of(data, encoding.as_ref());
-            effective_object.insert("data".into(), data);
+        // The spec has a placeholder for the data until its own records are known: they are few
+        // in a view that aggregates a large table.
+        let data = object.get("data").or(inherited.data);
+        let data = data.map(|data| super::vegalite::fields::data_of(data, encoding.as_ref()));
+        if data.is_some() {
+            effective_object.insert("data".into(), Value::Null);
         }
         if let Some(encoding) = encoding {
             effective_object.insert("encoding".into(), encoding);
@@ -4282,16 +4314,19 @@ fn expand_node(
         super::vegalite::mark::write_line_size(&mut effective)
             .map_err(|error| prefix_path(path, error))?;
         super::vegalite::aggregate::write_position_types(&mut effective);
-        ColorRange::take_scale(&mut effective).map_err(|error| prefix_path(path, error))?;
-        let position_axes = PositionAxes::take(&mut effective, color_time_keys, strict)
+        ColorRange::take_scale(&mut effective, data.as_deref())
             .map_err(|error| prefix_path(path, error))?;
-        let position_scales = PositionScales::take(&mut effective, &color_time_keys.scales)
-            .map_err(|error| prefix_path(path, error))?;
+        let position_axes =
+            PositionAxes::take(&mut effective, data.as_deref(), color_time_keys, strict)
+                .map_err(|error| prefix_path(path, error))?;
+        let position_scales =
+            PositionScales::take(&mut effective, data.as_deref(), &color_time_keys.scales)
+                .map_err(|error| prefix_path(path, error))?;
         let color_legend = super::vegalite::legend::take_color_legend(&mut effective)
             .map_err(|error| prefix_path(path, error))?;
         let raw_spec = (has_encoding_aggregate(&effective)
             || effective.as_object().is_some_and(|effective| {
-                super::vegalite::missing::has_missing_values(effective)
+                super::vegalite::missing::has_missing_values(effective, data.as_deref())
                     || super::vegalite::point_stack::has_stack(effective)
             }))
         .then(|| effective.clone());
@@ -4299,8 +4334,22 @@ fn expand_node(
         let effective_object = effective.as_object_mut().expect("object checked above");
         super::vegalite::mark::write_aggregate_opacity(effective_object);
         super::vegalite::view_size::write_aggregate_types(effective_object);
-        super::vegalite::apply_encoding_aggregate(effective_object, strict, color_time_keys)
-            .map_err(|error| prefix_path(path, error))?;
+        let raw_spec = match raw_spec {
+            Some(spec) => Some(RawUnitSpec { spec, data }),
+            None => {
+                if let Some(data) = data {
+                    effective_object.insert("data".into(), data.into_owned());
+                }
+                None
+            }
+        };
+        super::vegalite::apply_encoding_aggregate(
+            effective_object,
+            raw_spec.as_ref().and_then(|raw| raw.data.as_deref()),
+            strict,
+            color_time_keys,
+        )
+        .map_err(|error| prefix_path(path, error))?;
         for (key, inherited_value) in [("width", &inherited.width), ("height", &inherited.height)] {
             if !effective_object.contains_key(key)
                 && let Some(value) = inherited_value
@@ -4477,15 +4526,14 @@ fn share_whole_rows(
                 let definition = spec.get("encoding").and_then(|all| all.get(channel));
                 definition.is_some_and(|definition| !definition.is_null())
             };
+            // The aggregates are done in the effective one.
+            let raw_spec = unit.raw_spec.as_ref().map_or(spec, |raw| &raw.spec);
             let needs_rows = match spec.as_object().and_then(super::vegalite::read_mark_name) {
                 Some("bar") => encodes("xOffset") || encodes("yOffset"),
-                Some("area") => {
-                    // The aggregates are done in the effective one.
-                    stacks_before_facet(unit.raw_spec.as_ref().unwrap_or(spec), is_only)
-                }
+                Some("area") => stacks_before_facet(raw_spec, is_only),
                 _ => false,
             };
-            if stacks_before_facet(unit.raw_spec.as_ref().unwrap_or(spec), is_only) {
+            if stacks_before_facet(raw_spec, is_only) {
                 let total = |part: &ExpandedCompositionNode| {
                     let ExpandedCompositionNode::Unit(part) = part else {
                         return None;
@@ -4598,17 +4646,17 @@ fn without_members(object: &serde_json::Map<String, Value>, names: &[&str]) -> V
         .collect()
 }
 
-fn inherited_at_node(
-    object: &serde_json::Map<String, Value>,
-    inherited: &VegaInheritedSpec,
+fn inherited_at_node<'v>(
+    object: &'v serde_json::Map<String, Value>,
+    inherited: &VegaInheritedSpec<'v>,
     operator: &str,
     path: &str,
-) -> Result<VegaInheritedSpec, String> {
+) -> Result<VegaInheritedSpec<'v>, String> {
     let data = match object.get("data") {
-        Some(value) => Some(Rc::new(value.clone())),
-        None => inherited.data.clone(),
+        Some(value) => Some(value),
+        None => inherited.data,
     };
-    if let Some(data) = &data {
+    if let Some(data) = data {
         validate_inline_data(data, &format!("{}.data", path_or_root(path)))?;
     }
     let encoding = if operator == "layer" {
@@ -4741,7 +4789,7 @@ fn preflight_node(
                 node_path(path)
             ));
         }
-        let effective_data = object.get("data").or(inherited.data.as_deref());
+        let effective_data = object.get("data").or(inherited.data);
         if let Some(data) = effective_data {
             validate_inline_data(data, &format!("{}.data", path_or_root(path)))?;
         }
@@ -4896,12 +4944,16 @@ mod tests {
     use super::*;
     use serde_json::{Value, json};
 
-    fn expand(json: Value, strict: bool) -> Result<ExpandedCompositionNode, String> {
-        expand_composition(&json, strict, &Default::default())
+    /// The nodes borrow from the spec, which the tests need not keep.
+    fn expand(json: Value, strict: bool) -> Result<ExpandedCompositionNode<'static>, String> {
+        expand_composition(Box::leak(Box::new(json)), strict, Box::leak(Box::default()))
     }
 
-    fn units(node: &ExpandedCompositionNode) -> Vec<&ExpandedUnitSpec> {
-        fn visit<'a>(node: &'a ExpandedCompositionNode, out: &mut Vec<&'a ExpandedUnitSpec>) {
+    fn units<'a>(node: &'a ExpandedCompositionNode<'a>) -> Vec<&'a ExpandedUnitSpec<'a>> {
+        fn visit<'a>(
+            node: &'a ExpandedCompositionNode<'a>,
+            out: &mut Vec<&'a ExpandedUnitSpec<'a>>,
+        ) {
             match node {
                 ExpandedCompositionNode::Unit(unit) => out.push(unit),
                 ExpandedCompositionNode::Layer(container)
@@ -4943,6 +4995,36 @@ mod tests {
             leaves[1].effective_spec["encoding"]["y"]["field"],
             "current"
         );
+    }
+
+    #[test]
+    fn aggregated_views_borrow_the_records_they_share() {
+        let sum = |field: &str| {
+            json!({"mark": "bar", "encoding": {
+                "x": {"field": "day", "type": "nominal"},
+                "y": {"field": field, "type": "quantitative", "aggregate": "sum"}
+            }})
+        };
+        let value = json!({
+            "data": {"values": [{"day": "Mon", "a": 1, "b": 5}, {"day": "Mon", "a": 2, "b": 6}]},
+            "hconcat": [sum("a"), sum("b")]
+        });
+        let expanded = expand(value, true).unwrap();
+        let tables: Vec<&Value> = units(&expanded)
+            .into_iter()
+            .map(|unit| {
+                let rows = unit.effective_spec["data"]["values"].as_array().unwrap();
+                assert_eq!(rows.len(), 1);
+                let raw = unit.raw_spec.as_ref().unwrap();
+                assert!(raw.spec["data"].is_null());
+                match raw.data.as_ref().unwrap() {
+                    Cow::Borrowed(data) => *data,
+                    Cow::Owned(_) => panic!("the records were copied"),
+                }
+            })
+            .collect();
+        assert!(std::ptr::eq(tables[0], tables[1]));
+        assert_eq!(tables[0]["values"].as_array().unwrap().len(), 2);
     }
 
     #[test]

@@ -197,8 +197,11 @@ impl PositionScales {
 
     /// Take `encoding.x.scale` / `encoding.y.scale` out of a unit spec whose mark this
     /// module handles. Specs with other marks are left alone.
+    ///
+    /// With `data`, that of `value` is only a placeholder and `data` is read in its place.
     pub(in crate::frontend) fn take(
         value: &mut Value,
+        data: Option<&Value>,
         config: &ScaleConfig,
     ) -> Result<Self, String> {
         let mut scales = Self::default();
@@ -210,7 +213,7 @@ impl PositionScales {
         }
         scales.config = *config;
         let map = super::geo::take_map_view(top);
-        scales.stacked = stacked_from_zero(top);
+        scales.stacked = stacked_from_zero(top, data);
         let fills = matches!(super::read_mark_name(top), Some("bar" | "area"));
         let stands_on_zero = fills
             && scales.stacked != Some("y")
@@ -218,7 +221,7 @@ impl PositionScales {
                 || top
                     .get("encoding")
                     .and_then(Value::as_object)
-                    .and_then(|encoding| is_horizontal_bar(top, encoding))
+                    .and_then(|encoding| is_horizontal_bar(top, data, encoding))
                     == Some(false));
         // The other marks can stand on dates as on categories, in this order.
         let is_numeric = matches!(
@@ -618,9 +621,13 @@ fn check_log_ends(
     Ok(())
 }
 
-fn is_horizontal_bar(top: &Map<String, Value>, encoding: &Map<String, Value>) -> Option<bool> {
-    let records = top
-        .get("data")
+fn is_horizontal_bar(
+    top: &Map<String, Value>,
+    data: Option<&Value>,
+    encoding: &Map<String, Value>,
+) -> Option<bool> {
+    let records = data
+        .or_else(|| top.get("data"))
         .and_then(|data| data.get("values"))
         .and_then(Value::as_array)
         .map_or(&[][..], Vec::as_slice)
@@ -646,7 +653,12 @@ fn is_horizontal_bar(top: &Map<String, Value>, encoding: &Map<String, Value>) ->
 
 /// The channel that a bar or area stacks along, as in Vega-Lite's `stack`: by default even
 /// marks without a series, unless they are aggregated.
-pub(super) fn stacked_from_zero(top: &Map<String, Value>) -> Option<&'static str> {
+///
+/// `data` is that of the view where `top` only has a placeholder.
+pub(super) fn stacked_from_zero(
+    top: &Map<String, Value>,
+    data: Option<&Value>,
+) -> Option<&'static str> {
     let mark = super::read_mark_name(top)?;
     let encoding = top.get("encoding")?.as_object()?;
     let set = |channel: &str, key: &str| {
@@ -654,7 +666,7 @@ pub(super) fn stacked_from_zero(top: &Map<String, Value>) -> Option<&'static str
         (!value.is_null()).then_some(value)
     };
     let horizontal = match mark {
-        "bar" => is_horizontal_bar(top, encoding)?,
+        "bar" => is_horizontal_bar(top, data, encoding)?,
         "area" => false,
         _ => return None,
     };

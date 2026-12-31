@@ -707,12 +707,13 @@ fn field_extent(
 }
 
 fn add_bin_fields(records: &mut [Value], field: &str, bins: Bins) -> Result<(), String> {
+    let names = [start_name(field), end_name(field)];
     for record in records.iter_mut().filter_map(Value::as_object_mut) {
-        for name in [start_name(field), end_name(field)] {
-            if record.contains_key(&name) {
+        for name in &names {
+            if record.contains_key(name) {
                 return Err(format!(
                     "data field {} collides with the field bin derives; rename it",
-                    bounded_error_fragment(&name)
+                    bounded_error_fragment(name)
                 ));
             }
         }
@@ -720,8 +721,9 @@ fn add_bin_fields(records: &mut [Value], field: &str, bins: Bins) -> Result<(), 
             Some(start) => (number(start), number(start + bins.step)),
             None => (Value::Null, Value::Null),
         };
-        record.insert(start_name(field), start);
-        record.insert(end_name(field), end);
+        let [start_name, end_name] = names.clone();
+        record.insert(start_name, start);
+        record.insert(end_name, end);
     }
     Ok(())
 }
