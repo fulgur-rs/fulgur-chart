@@ -460,6 +460,8 @@ impl RadialScale {
                     font_family: self.style.point_labels.font_family.clone(),
                     font_weight: self.style.point_labels.font_weight.clone(),
                     font_style: self.style.point_labels.font_style.clone(),
+                    stroke: None,
+                    shadow: None,
                 })));
             }
         }
@@ -569,6 +571,8 @@ impl RadialScale {
                 font_family: self.style.ticks.label_font_family.clone(),
                 font_weight: self.style.ticks.label_font_weight.clone(),
                 font_style: self.style.ticks.label_font_style.clone(),
+                stroke: None,
+                shadow: None,
             })));
         }
     }

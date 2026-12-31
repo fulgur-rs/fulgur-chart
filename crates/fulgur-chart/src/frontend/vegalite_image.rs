@@ -176,6 +176,7 @@ pub(super) fn parse_image_spec(
         height: height_canvas,
         size_mode: SizeMode::Canvas,
         view_frame: None,
+        view_box: None,
         clip_marks: false,
         data_labels: false,
         theme,

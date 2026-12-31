@@ -84,7 +84,6 @@ pub(super) fn parse_tick_spec(
 ) -> Result<ChartSpec, String> {
     check_unknown_keys(top)?;
     preflight_tick_limits(top, limits)?;
-    validate_view_config(top)?;
 
     let mark = top.get("mark").and_then(Value::as_object);
     let encoding = top
@@ -342,6 +341,7 @@ pub(super) fn parse_tick_spec(
         height,
         size_mode: SizeMode::Canvas,
         view_frame: None,
+        view_box: None,
         clip_marks: false,
         data_labels: false,
         theme,
@@ -393,7 +393,7 @@ fn check_unknown_keys(top: &Map<String, Value>) -> Result<(), String> {
     if let Some(config) = top.get("config").and_then(Value::as_object) {
         super::check_object(config, &["view", "axis", "tick"], "config")?;
         if let Some(view) = config.get("view").and_then(Value::as_object) {
-            super::check_object(view, &["stroke"], "config.view")?;
+            super::check_object(view, &[], "config.view")?;
         }
         if let Some(axis) = config.get("axis").and_then(Value::as_object) {
             super::check_object(axis, &["grid", "gridOpacity"], "config.axis")?;
@@ -599,21 +599,6 @@ fn validate_schema(top: &Map<String, Value>) -> Result<(), String> {
     serde_json::from_value::<crate::schema::vegalite::VegaLiteSpec>(Value::Object(validation_top))
         .map(|_| ())
         .map_err(|error| format!("invalid tick mark spec: {error}"))
-}
-
-fn validate_view_config(top: &Map<String, Value>) -> Result<(), String> {
-    if let Some(view) = top
-        .get("config")
-        .and_then(Value::as_object)
-        .and_then(|config| config.get("view"))
-        .and_then(Value::as_object)
-        && view
-            .get("stroke")
-            .is_some_and(|stroke| !super::is_hidden_stroke(stroke))
-    {
-        return Err("config.view.stroke must be null or \"transparent\"".into());
-    }
-    Ok(())
 }
 
 fn position_channel(

@@ -974,6 +974,15 @@ pub struct DataLabelStyle {
     pub text_align: DataLabelTextAlign,
     /// `display: 'auto'`: the label hides where it overlaps a label drawn above it.
     pub display_auto: bool,
+    /// Text outline color (`textStrokeColor`, the text color by default); `None` draws no
+    /// outline.
+    pub text_stroke_color: Option<Color>,
+    /// Text outline width in pixels (`textStrokeWidth`); 0 draws no outline.
+    pub text_stroke_width: f64,
+    /// Text shadow color (`textShadowColor`, the text color by default); `None` casts none.
+    pub text_shadow_color: Option<Color>,
+    /// Text shadow blur in pixels (`textShadowBlur`, canvas `shadowBlur`); 0 casts none.
+    pub text_shadow_blur: f64,
     /// Label text per value, as the plugin's default formatter writes the raw datum; `None`
     /// (a null datum) draws no label.
     pub texts: Vec<Option<String>>,
@@ -1013,6 +1022,20 @@ impl DataLabelStyle {
             opacity: 1.0,
             text_align: DataLabelTextAlign::default(),
             display_auto: false,
+            text_stroke_color: Some(Color {
+                r: 0x66,
+                g: 0x66,
+                b: 0x66,
+                a: 1.0,
+            }),
+            text_stroke_width: 0.0,
+            text_shadow_color: Some(Color {
+                r: 0x66,
+                g: 0x66,
+                b: 0x66,
+                a: 1.0,
+            }),
+            text_shadow_blur: 0.0,
             texts,
             extra: Vec::new(),
         }
@@ -2208,6 +2231,26 @@ pub struct ViewFrame {
     pub padding: ViewPadding,
     pub width: ViewSide,
     pub height: ViewSide,
+}
+
+/// The rectangle behind a Vega-Lite view, with its axes and marks in front.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VegaViewBox {
+    pub fill: Option<Color>,
+    pub stroke: Option<Color>,
+    pub stroke_width: f64,
+    pub dash: Vec<f64>,
+    pub dash_offset: f64,
+    pub cap: LineCap,
+    pub join: LineJoin,
+    pub corner_radius: f64,
+    /// How far right and down of the view it is drawn, to put thin outlines on whole pixels.
+    pub offset: f64,
+    /// The room the outline takes around the view and what is drawn for it, also when it is
+    /// transparent. Vega counts it only for views inside others.
+    pub reach: f64,
+    /// Whether everything outside the view is cut off, axes and titles included.
+    pub clip: bool,
 }
 
 /// d3 `scaleBand` paddings, as fractions of the step between two categories.
@@ -3869,6 +3912,7 @@ pub struct VegaLayerNode {
     pub height: f64,
     pub title: Option<Box<VegaTitle>>,
     pub background: Option<Color>,
+    pub view_box: Option<Box<VegaViewBox>>,
     pub resolve: VegaCompositionResolve,
     pub legends: VegaNodeLegends,
 }
@@ -4093,6 +4137,8 @@ pub struct ChartSpec {
     /// The image around a Vega-Lite unit view: the canvas is fitted to everything drawn and
     /// `padding` is added. `None` keeps the margins of the chart's own layout.
     pub view_frame: Option<ViewFrame>,
+    /// The rectangle behind a Vega-Lite view (`config.view`, `view`).
+    pub view_box: Option<Box<VegaViewBox>>,
     /// Vega-Lite `mark.clip`: cut the marks off at the edges of the view.
     pub clip_marks: bool,
     /// データラベルを描画するか(frontend で解決済み)。
@@ -4750,6 +4796,7 @@ mod radial_axis_tests {
             height: 400.0,
             size_mode: SizeMode::default(),
             view_frame: None,
+            view_box: None,
             clip_marks: false,
             data_labels: false,
             theme: Theme::default(),

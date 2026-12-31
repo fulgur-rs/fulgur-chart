@@ -6678,6 +6678,7 @@ fn parse_chart(
         height: raw.height.unwrap_or(DEFAULT_CHART_HEIGHT),
         size_mode: SizeMode::Canvas,
         view_frame: None,
+        view_box: None,
         clip_marks: false,
         data_labels,
         theme,
@@ -7223,7 +7224,7 @@ fn resolve_data_label(
 }
 
 /// The chartjs-plugin-datalabels options fulgur reads (`labels` aside).
-const DATA_LABEL_OPTION_KEYS: [&str; 16] = [
+const DATA_LABEL_OPTION_KEYS: [&str; 20] = [
     "display",
     "anchor",
     "align",
@@ -7240,6 +7241,10 @@ const DATA_LABEL_OPTION_KEYS: [&str; 16] = [
     "padding",
     "opacity",
     "textAlign",
+    "textStrokeColor",
+    "textStrokeWidth",
+    "textShadowBlur",
+    "textShadowColor",
 ];
 
 /// The datalabels `font` keys fulgur reads.
@@ -7341,6 +7346,12 @@ fn data_label_style(
         Some(Value::String(text)) => parse_color(text),
         _ => None,
     };
+    // `null` hides the text; an unset color is the chart's default text color.
+    let text_color = match options.get("color") {
+        Some(Value::Null) => None,
+        Some(Value::String(text)) => Some(parse_color(text).unwrap_or(theme.text_color)),
+        _ => Some(theme.text_color),
+    };
     Some(DataLabelStyle {
         dataset_index,
         anchor: match get("anchor").and_then(Value::as_str) {
@@ -7368,12 +7379,7 @@ fn data_label_style(
         clamp: flag("clamp").unwrap_or(false),
         clip: flag("clip").unwrap_or(false),
         rotation: number("rotation").unwrap_or(0.0) % 360.0,
-        // `null` hides the text; an unset color is the chart's default text color.
-        color: match options.get("color") {
-            Some(Value::Null) => None,
-            Some(Value::String(text)) => Some(parse_color(text).unwrap_or(theme.text_color)),
-            _ => Some(theme.text_color),
-        },
+        color: text_color,
         font_size,
         font_family: font_field("family")
             .and_then(Value::as_str)
@@ -7395,6 +7401,20 @@ fn data_label_style(
             _ => DataLabelTextAlign::Start,
         },
         display_auto: get("display").and_then(Value::as_str) == Some("auto"),
+        // An unset stroke color is the text color; `null` draws no outline.
+        text_stroke_color: match options.get("textStrokeColor") {
+            None => text_color,
+            Some(Value::String(text)) => parse_color(text),
+            Some(_) => None,
+        },
+        text_stroke_width: number("textStrokeWidth").unwrap_or(0.0).clamp(0.0, maximum),
+        // An unset shadow color is the text color; `null` casts no shadow.
+        text_shadow_color: match options.get("textShadowColor") {
+            None => text_color,
+            Some(Value::String(text)) => parse_color(text),
+            Some(_) => None,
+        },
+        text_shadow_blur: number("textShadowBlur").unwrap_or(0.0).clamp(0.0, maximum),
         texts: Vec::new(),
         extra: Vec::new(),
     })
@@ -8649,6 +8669,7 @@ fn parse_treemap(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         height: raw.height.unwrap_or(DEFAULT_CHART_HEIGHT),
         size_mode: SizeMode::Canvas,
         view_frame: None,
+        view_box: None,
         clip_marks: false,
         data_labels: false,
         theme,
@@ -9190,6 +9211,7 @@ fn parse_matrix(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         height: raw.height.unwrap_or(DEFAULT_CHART_HEIGHT),
         size_mode: SizeMode::Canvas,
         view_frame: None,
+        view_box: None,
         clip_marks: false,
         data_labels: false,
         theme,
@@ -9574,6 +9596,7 @@ fn parse_sankey(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         height: raw.height.unwrap_or(DEFAULT_CHART_HEIGHT),
         size_mode: SizeMode::Canvas,
         view_frame: None,
+        view_box: None,
         clip_marks: false,
         data_labels: false,
         theme,
@@ -9822,6 +9845,7 @@ fn parse_gauge(input: ChartJsInput<'_>, radial: bool) -> Result<ChartSpec, Strin
         height: raw.height.unwrap_or(DEFAULT_CHART_HEIGHT),
         size_mode: SizeMode::Canvas,
         view_frame: None,
+        view_box: None,
         clip_marks: false,
         data_labels: false,
         theme,
@@ -10116,6 +10140,7 @@ fn parse_wordcloud(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         height: raw.height.unwrap_or(300.0),
         size_mode: SizeMode::Canvas,
         view_frame: None,
+        view_box: None,
         clip_marks: false,
         data_labels: false,
         theme,
@@ -10346,9 +10371,11 @@ fn check_data_labels(value: &serde_json::Value, path: &str) -> Result<(), String
                 Some("start" | "center" | "end" | "left" | "right")
             ),
             "offset" | "rotation" => finite(value),
-            "borderWidth" | "borderRadius" => finite(value) && value.as_f64() >= Some(0.0),
+            "borderWidth" | "borderRadius" | "textStrokeWidth" | "textShadowBlur" => {
+                finite(value) && value.as_f64() >= Some(0.0)
+            }
             "opacity" => finite(value) && (0.0..=1.0).contains(&value.as_f64().unwrap_or(-1.0)),
-            "color" | "backgroundColor" | "borderColor" => {
+            "color" | "backgroundColor" | "borderColor" | "textStrokeColor" | "textShadowColor" => {
                 value.is_null()
                     || value
                         .as_str()

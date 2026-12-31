@@ -3787,6 +3787,8 @@ fn validate_data_labels(spec: &ChartSpec, limits: &InputLimits) -> Result<(), St
                 style.border_width,
                 style.border_radius,
                 style.opacity,
+                style.text_stroke_width,
+                style.text_shadow_blur,
             ];
             if numbers
                 .iter()

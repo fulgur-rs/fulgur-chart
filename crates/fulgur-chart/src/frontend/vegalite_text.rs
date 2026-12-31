@@ -490,6 +490,7 @@ pub(super) fn parse_text_spec(
         height,
         size_mode: SizeMode::Canvas,
         view_frame: None,
+        view_box: None,
         clip_marks: false,
         data_labels: false,
         theme,
@@ -1196,23 +1197,10 @@ fn check_text_spec_keys(top: &Map<String, Value>, _strict: bool) -> Result<(), S
         "height",
         "title",
         "background",
-        "view",
     ];
     for key in top.keys() {
         if !top_allowed.contains(&key.as_str()) {
             return Err(format!("text mark does not support top-level {key}"));
-        }
-    }
-
-    // The outline of the view is not drawn, so it can only be turned off.
-    if let Some(view) = top.get("view").filter(|view| !view.is_null()) {
-        let view = view.as_object().ok_or("view must be an object")?;
-        check_channel_keys(view, "view", &["stroke"])?;
-        if view
-            .get("stroke")
-            .is_some_and(|stroke| !super::is_hidden_stroke(stroke))
-        {
-            return Err("view.stroke must be null or \"transparent\" for now".into());
         }
     }
 

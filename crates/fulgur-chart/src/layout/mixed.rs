@@ -792,6 +792,29 @@ fn draw_bar_dataset(
                 frame.plot_bottom,
             )
         };
+        let label_values = match (
+            ser.bar_start(i),
+            ser.bar_geometry.and_then(|geometry| geometry.base),
+        ) {
+            (Some(start), _) => super::bar::floating_bar_span(
+                start,
+                v,
+                if stacked.is_some() { start_v } else { 0.0 },
+            ),
+            (None, Some(base_value)) => (base_value, end_v),
+            (None, None) => (start_v, end_v),
+        };
+        let (label_top, label_bottom) = super::bar::unclipped_bar_ends(
+            (base, head),
+            label_values,
+            ser.bar_geometry
+                .and_then(|geometry| geometry.min_bar_length),
+            &frame.ys,
+            &frame.ticks,
+        )
+        .map_or((base.min(head), base.max(head)), |(base, head)| {
+            (base.min(head), base.max(head))
+        });
         let y_top = base.min(head);
         let h = (head - base).abs();
         let position = stack
@@ -837,9 +860,9 @@ fn draw_bar_dataset(
                 index: i,
                 geometry: LabelGeometry::Bar {
                     left: bx,
-                    top: y_top,
+                    top: label_top,
                     right: bx + bar_w,
-                    bottom: y_top + h,
+                    bottom: label_bottom,
                     horizontal: false,
                 },
             });

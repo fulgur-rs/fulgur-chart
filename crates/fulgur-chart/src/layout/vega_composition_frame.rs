@@ -12,13 +12,14 @@
 use super::common::OUTER_PAD;
 use super::vega_composition::{self, AxisPart, PlotRect, ViewParts};
 use super::vega_frame::{
-    Bounds, CornerRoom, MIN_TITLED_SHARE, Strokes, side, title_items, titles_run_upright,
+    Bounds, CornerRoom, MIN_TITLED_SHARE, Strokes, clipped, side, title_items, titles_run_upright,
+    view_rectangle,
 };
 use super::{ChartSize, vega_axes, vega_facet, vega_frame, vega_grid, vega_legend, vega_view};
 use crate::guard::InputLimits;
 use crate::ir::{
     AxisSpec, ChartJsTitle, ChartKind, ChartSpec, SizeMode, VegaCompositionNode, VegaConcatNode,
-    VegaFacet, VegaLegendOrient, VegaResolutionMode, ViewFrame, ViewPadding, ViewSide,
+    VegaFacet, VegaLegendOrient, VegaResolutionMode, VegaViewBox, ViewFrame, ViewPadding, ViewSide,
 };
 use crate::scene::{ClipRect, Prim, Scene};
 use crate::text::TextMeasurer;
@@ -34,9 +35,6 @@ const DEFAULT_FRAME: ViewFrame = ViewFrame {
     width: ViewSide::Pad,
     height: ViewSide::Pad,
 };
-/// Half the outline (`config.view.stroke`) that Vega counts around each concatenated view
-/// with x or y channels.
-const VIEW_OUTLINE: f64 = 0.5;
 /// Rounds to find the scale that fills a given canvas.
 const FIT_ROUNDS: usize = 12;
 /// The smallest view side a given canvas leaves.
@@ -709,11 +707,31 @@ fn measure(
         let cut = concatenated.then_some(cut_titles);
         add_titles(&mut cell, is_concat(node), title, cut, m);
     }
-    if concatenated && !is_concat(node) && has_positions(node) {
-        // The outline goes around the view, but Vega adds it to everything drawn for it.
-        cell.bounds = cell.bounds.expanded(VIEW_OUTLINE);
-        cell.untitled = cell.untitled.expanded(VIEW_OUTLINE);
-        cell.fitted = cell.fitted.expanded(VIEW_OUTLINE);
+    if let Some(view_box) = view_box(node) {
+        let view = PlotRect {
+            left: 0.0,
+            top: 0.0,
+            right: cell.view.0,
+            bottom: cell.view.1,
+        };
+        if view_box.clip {
+            // Vega draws and measures nothing outside a clipped view.
+            cell.items = vec![clipped(std::mem::take(&mut cell.items), view)];
+            for bounds in [&mut cell.bounds, &mut cell.untitled, &mut cell.fitted] {
+                *bounds = Bounds::from(view);
+            }
+            cell.title_sticks_out = false;
+            cell.inner_titles_stick_out = (false, false);
+        }
+        if let Some(rectangle) = view_rectangle(view_box, view) {
+            cell.items.insert(0, rectangle);
+        }
+        if concatenated {
+            // The outline goes around the view, but Vega adds it to everything drawn for it.
+            for bounds in [&mut cell.bounds, &mut cell.untitled, &mut cell.fitted] {
+                *bounds = bounds.expanded(view_box.reach);
+            }
+        }
     }
     if concatenated && let Some(fill) = vega_composition::background(node) {
         let Bounds {
@@ -958,14 +976,12 @@ impl<'a> AxisTitleNames<'a> {
     }
 }
 
-fn has_positions(node: &VegaCompositionNode) -> bool {
+/// The rectangle behind a view.
+fn view_box(node: &VegaCompositionNode) -> Option<&VegaViewBox> {
     match node {
-        VegaCompositionNode::Unit(leaf) => !matches!(
-            leaf.spec.kind,
-            ChartKind::Pie { .. } | ChartKind::GeoShape { .. }
-        ),
-        VegaCompositionNode::Layer(layer) => layer.children.iter().any(has_positions),
-        VegaCompositionNode::Concat(_) => false,
+        VegaCompositionNode::Unit(leaf) => leaf.spec.view_box.as_deref(),
+        VegaCompositionNode::Layer(layer) => layer.view_box.as_deref(),
+        VegaCompositionNode::Concat(_) => None,
     }
 }
 
@@ -1044,8 +1060,21 @@ fn concat_cell(
                 h: view.1,
                 fill,
             });
-            let items = fill.into_iter().collect();
-            cells[index] = Cell::new(items, view, bounds.expanded(VIEW_OUTLINE));
+            let view_box = concat.children.first().and_then(view_box);
+            let rectangle = view_box.and_then(|view_box| {
+                view_rectangle(
+                    view_box,
+                    PlotRect {
+                        left: 0.0,
+                        top: 0.0,
+                        right: view.0,
+                        bottom: view.1,
+                    },
+                )
+            });
+            let items = fill.into_iter().chain(rectangle).collect();
+            let reach = view_box.map_or(0.0, |view_box| view_box.reach);
+            cells[index] = Cell::new(items, view, bounds.expanded(reach));
         }
     }
     let boxes: Vec<Bounds> = cells
@@ -1116,7 +1145,10 @@ fn concat_cell(
     cell.fitted = fitted;
     cell.inner_titles_stick_out = inner_titles_stick_out;
     if let Some(surroundings) = surroundings {
+        // Vega draws the shared axes and the headers first, so the views cover them.
+        let views = std::mem::take(&mut cell.items);
         cell.surround(surroundings);
+        cell.items.extend(views);
     }
     Ok(cell)
 }

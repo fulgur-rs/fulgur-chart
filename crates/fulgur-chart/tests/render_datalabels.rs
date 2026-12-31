@@ -198,3 +198,140 @@ fn display_auto_and_named_labels_match_the_published_schema() {
         assert!(chartjs::parse(&json, true).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn text_stroke_options_match_the_published_schema() {
+    let ok = r##"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[1]}]},
+      "options":{"plugins":{"datalabels":{"textStrokeColor":"#fff","textStrokeWidth":2}}}}"##;
+    serde_json::from_str::<fulgur_chart::schema::ChartJsSpec>(ok).unwrap();
+    assert!(chartjs::parse(ok, true).is_ok());
+    let svg = render(ok);
+    assert!(svg.contains(r#"stroke-width="2" stroke-linejoin="round" paint-order="stroke""#));
+}
+
+#[test]
+fn text_shadow_options_match_the_published_schema() {
+    let ok = r##"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[1]}]},
+      "options":{"plugins":{"datalabels":{"textShadowColor":"#f00","textShadowBlur":4}}}}"##;
+    serde_json::from_str::<fulgur_chart::schema::ChartJsSpec>(ok).unwrap();
+    assert!(chartjs::parse(ok, true).is_ok());
+    let svg = render(ok);
+    assert!(
+        svg.contains(r#"<feGaussianBlur stdDeviation="2"/>"#),
+        "{svg}"
+    );
+}
+
+/// The `(x, y)` of the data label text `text`.
+fn label_position(svg: &str, text: &str) -> (f64, f64) {
+    let end = svg
+        .find(&format!(">{text}</text>"))
+        .unwrap_or_else(|| panic!("label {text} in {svg}"));
+    let start = svg[..end].rfind("<text").unwrap();
+    let attr = |name: &str| -> f64 {
+        let tag = &svg[start..end];
+        let at = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+        tag[at..at + tag[at..].find('"').unwrap()].parse().unwrap()
+    };
+    (attr("x"), attr("y"))
+}
+
+#[test]
+fn bar_labels_anchor_on_the_real_end_of_a_bar_cut_by_a_hard_bound() {
+    // Chart.js keeps the bar's real pixels (only the drawing is clipped), so the plugin puts
+    // the label of 15 on a 0..10 scale above the chart area, off the canvas.
+    let svg = render(
+        r#"{"type":"bar","data":{"labels":["a","b"],"datasets":[{"data":[5.5,15]}]},
+        "options":{"scales":{"y":{"min":0,"max":10}},
+        "plugins":{"datalabels":{"anchor":"end","align":"start"}}}}"#,
+    );
+    let (_, inside) = label_position(&svg, "5.5");
+    let (_, cut) = label_position(&svg, "15");
+    assert!(inside > 0.0, "{inside}");
+    assert!(cut < 0.0, "{cut}");
+}
+
+#[test]
+fn horizontal_bar_labels_anchor_on_the_real_end_of_a_bar_cut_by_a_hard_bound() {
+    let svg = render(
+        r#"{"type":"bar","data":{"labels":["a","b"],"datasets":[{"data":[5.5,15]}]},
+        "options":{"indexAxis":"y","scales":{"x":{"min":0,"max":10}},
+        "plugins":{"datalabels":{"anchor":"end","align":"start"}}}}"#,
+    );
+    let (inside, _) = label_position(&svg, "5.5");
+    let (cut, _) = label_position(&svg, "15");
+    assert!(inside < 800.0, "{inside}");
+    assert!(cut > 1000.0, "{cut}");
+}
+
+#[test]
+fn stacked_bar_labels_anchor_on_a_base_below_the_hard_minimum() {
+    // The first stacked bar starts at 0, below `min: 2`: its start anchor stays at 0's pixel.
+    let svg = render(
+        r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[5.5]},{"data":[4.5]}]},
+        "options":{"scales":{"x":{"stacked":true},"y":{"stacked":true,"min":2,"max":10}},
+        "plugins":{"datalabels":{"anchor":"start","align":"end"}}}}"#,
+    );
+    let (_, first) = label_position(&svg, "5.5");
+    let (_, second) = label_position(&svg, "4.5");
+    let height: f64 = {
+        let at = svg.find("height=\"").unwrap() + 8;
+        svg[at..at + svg[at..].find('"').unwrap()].parse().unwrap()
+    };
+    assert!(first > height, "{first} {height}");
+    assert!(second < height, "{second} {height}");
+}
+
+#[test]
+fn mixed_bar_labels_anchor_on_the_real_end_of_a_bar_cut_by_a_hard_bound() {
+    let svg = render(
+        r#"{"type":"bar","data":{"labels":["a","b"],"datasets":[{"data":[5,15]},
+        {"type":"line","data":[1,2]}]},
+        "options":{"scales":{"y":{"min":0,"max":10}},
+        "plugins":{"datalabels":{"anchor":"end","align":"start"}}}}"#,
+    );
+    let (_, cut) = label_position(&svg, "15");
+    assert!(cut < 0.0, "{cut}");
+}
+
+#[test]
+fn min_bar_length_labels_follow_the_unclamped_head_past_the_area() {
+    // Chart.js clamps the short segment's base (99) into the area and puts its head 30px
+    // further, above the area; the drawn bar stops at the edge. Pixels of Chart.js 4.6.2.
+    let mut spec = chartjs::parse(
+        r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[99]},
+        {"data":[2],"minBarLength":30}]},
+        "options":{"scales":{"x":{"stacked":true},"y":{"stacked":true,"min":0,"max":100}},
+        "plugins":{"legend":{"display":false},
+        "datalabels":{"anchor":"end","align":"center"}}}}"#,
+        false,
+    )
+    .unwrap();
+    (spec.width, spec.height) = (800.0, 400.0);
+    let svg = render_chart(&spec);
+    let (_, below) = label_position(&svg, "99");
+    let (_, short) = label_position(&svg, "2");
+    assert!((below - 13.81).abs() < 0.05, "{below}");
+    assert!((short - -16.19).abs() < 0.05, "{short}");
+}
+
+#[test]
+fn log_floating_bar_labels_anchor_below_the_hard_minimum() {
+    // A floating bar starting at 2 on a log axis with `min: 10` keeps its real start pixel.
+    // Pixels of Chart.js 4.6.2.
+    let mut spec = chartjs::parse(
+        r#"{"type":"bar","data":{"labels":["a","b","c"],
+        "datasets":[{"data":[[2,1000],[20,1000],[200,1000]]}]},
+        "options":{"scales":{"y":{"type":"logarithmic","min":10,"max":10000}},
+        "plugins":{"legend":{"display":false},
+        "datalabels":{"anchor":"start","align":"center"}}}}"#,
+        false,
+    )
+    .unwrap();
+    (spec.width, spec.height) = (800.0, 400.0);
+    let svg = render_chart(&spec);
+    for (text, y) in [("2,1000", 455.8), ("20,1000", 335.34), ("200,1000", 214.87)] {
+        let (_, at) = label_position(&svg, text);
+        assert!((at - y).abs() < 0.05, "{text}: {at}");
+    }
+}

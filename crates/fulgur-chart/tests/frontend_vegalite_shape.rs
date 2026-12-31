@@ -22,7 +22,7 @@ const SHAPE: &str = r#","shape":{"field":"s","type":"nominal"}"#;
 
 fn spec(mark: &str, extra: &str) -> String {
     format!(
-        r#"{{"data":{{"values":{ROWS}}},"mark":{mark},"encoding":{{
+        r#"{{"data":{{"values":{ROWS}}},"config":{{"view":{{"stroke":null}}}},"mark":{mark},"encoding":{{
             "x":{{"field":"x","type":"quantitative"}},"y":{{"field":"y","type":"quantitative"}}{extra}}}}}"#
     )
 }

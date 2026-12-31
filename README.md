@@ -616,6 +616,13 @@ A view without a `width` or `height` takes the sizes in `config.view`: `continuo
 `continuousHeight` (300), `discreteWidth` / `discreteHeight` (pixels or `{"step": n}`), and `step` (20).
 They also apply to every view of a layered or concatenated spec.
 
+Every unit view and layer with an `x` or `y` channel has a 1px `#ddd` outline, as in Vega; pies and maps have
+none. `config.view` changes it, and `view` on a unit view or a layer does so for one view, pies included:
+`stroke` (`null` for none), `strokeWidth`, `strokeOpacity`, `strokeDash`, `strokeDashOffset`, `strokeCap`,
+`strokeJoin`, `strokeMiterLimit`, `fill` and `fillOpacity` for the background, `opacity`, and `cornerRadius`.
+`clip: true` cuts off everything outside the view, its axes and titles included. `view.style` is `"cell"` for
+the look of `config.view` or `"view"` for none; strict mode rejects other styles. Expressions are rejected.
+
 Unit views and layers also take `autosize` (or `config.autosize`): `"pad"` (default) grows the image around the
 view, `"fit"`, `"fit-x"` and `"fit-y"` shrink the view into the given size, and `"none"` makes no room
 for axes, legends, and titles. `contains: "padding"` counts the padding as part of the size. A `width`

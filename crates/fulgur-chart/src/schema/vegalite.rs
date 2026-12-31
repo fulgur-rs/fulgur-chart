@@ -115,6 +115,9 @@ pub struct VlCompositionUnitSpec {
     pub title: Option<VlUnitTitle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// The rectangle behind the view, over `config.view`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<Box<VlViewBackground>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub projection: Option<VlProjection>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -246,6 +249,9 @@ pub struct VlLayerSpec {
     pub title: Option<VlUnitTitle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// The rectangle behind the view, over `config.view`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<Box<VlViewBackground>>,
     /// Only at the top level.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub padding: Option<VlPadding>,
@@ -658,6 +664,9 @@ pub struct VlFacetedUnitSpec {
     pub title: Option<VlUnitTitle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// The rectangle behind the view, over `config.view`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<Box<VlViewBackground>>,
     /// Only at the top level.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub padding: Option<VlPadding>,
@@ -3414,8 +3423,8 @@ pub struct VlUnitConfig {
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "VlUnitViewConfig")]
-    pub view: Option<VlUnitViewConfig>,
+    #[schemars(with = "VlViewConfig")]
+    pub view: Option<VlViewConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub legend: Option<Box<VlLegendConfig>>,
 }
@@ -3435,8 +3444,8 @@ pub struct VlCompositionConfig {
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "VlUnitViewConfig")]
-    pub view: Option<VlUnitViewConfig>,
+    #[schemars(with = "VlViewConfig")]
+    pub view: Option<VlViewConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub legend: Option<Box<VlLegendConfig>>,
     /// The defaults of the grids of views.
@@ -4815,6 +4824,9 @@ pub struct VlRuleSpec {
     pub description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// The rectangle behind the view, over `config.view`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<Box<VlViewBackground>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub config: Option<VlChartConfig>,
 }
@@ -5538,6 +5550,9 @@ pub struct VlRangedAreaSpec {
     pub description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// The rectangle behind the view, over `config.view`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<Box<VlViewBackground>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub config: Option<VlChartConfig>,
 }
@@ -5626,6 +5641,9 @@ pub struct VlTickSpec {
     pub description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// The rectangle behind the view, over `config.view`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<Box<VlViewBackground>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub config: Option<VlChartConfig>,
 }
@@ -6124,6 +6142,9 @@ pub struct VlErrorBarSpec {
     pub description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// The rectangle behind the view, over `config.view`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<Box<VlViewBackground>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub config: Option<VlChartConfig>,
 }
@@ -6158,6 +6179,9 @@ pub struct VlErrorBandSpec {
     pub description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// The rectangle behind the view, over `config.view`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<Box<VlViewBackground>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub config: Option<VlChartConfig>,
 }
@@ -6496,6 +6520,9 @@ pub struct VlBoxPlotSpec {
     pub description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// The rectangle behind the view, over `config.view`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<Box<VlViewBackground>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub config: Option<VlChartConfig>,
 }
@@ -6526,6 +6553,9 @@ pub struct VlBarSpec {
     pub title: Option<VlUnitTitle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// The rectangle behind the view, over `config.view`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<Box<VlViewBackground>>,
     /// Space around everything drawn, 5 px by default.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub padding: Option<VlPadding>,
@@ -6761,6 +6791,9 @@ pub struct VlTemporalLineSpec {
     pub description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// The rectangle behind the view, over `config.view`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<Box<VlViewBackground>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub config: Option<VlChartConfig>,
 }
@@ -7146,6 +7179,9 @@ pub struct VlCategoricalLineSpec {
     pub title: Option<VlUnitTitle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// The rectangle behind the view, over `config.view`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<Box<VlViewBackground>>,
     /// Space around everything drawn, 5 px by default.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub padding: Option<VlPadding>,
@@ -7234,6 +7270,9 @@ pub struct VlTemporalTrailSpec {
     pub description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// The rectangle behind the view, over `config.view`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<Box<VlViewBackground>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub config: Option<VlChartConfig>,
 }
@@ -7286,6 +7325,9 @@ pub struct VlCategoricalTrailSpec {
     pub title: Option<VlUnitTitle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// The rectangle behind the view, over `config.view`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<Box<VlViewBackground>>,
     /// Space around everything drawn, 5 px by default.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub padding: Option<VlPadding>,
@@ -7512,6 +7554,9 @@ pub struct VlTemporalAreaSpec {
     pub description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// The rectangle behind the view, over `config.view`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<Box<VlViewBackground>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub config: Option<VlChartConfig>,
 }
@@ -7608,6 +7653,9 @@ pub struct VlCategoricalAreaSpec {
     pub title: Option<VlUnitTitle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// The rectangle behind the view, over `config.view`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<Box<VlViewBackground>>,
     /// Space around everything drawn, 5 px by default.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub padding: Option<VlPadding>,
@@ -7746,6 +7794,8 @@ pub enum VlDefaultViewSize {
     Step(VlViewStep),
 }
 
+/// The `config.view` members: the default view sizes and the look of the rectangle behind the
+/// views with an `x` or `y` channel.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct VlViewConfig {
@@ -7767,39 +7817,127 @@ pub struct VlViewConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(extend("exclusiveMinimum" = 0))]
     pub step: Option<f64>,
+    /// Cut off everything outside the view, axes and titles included.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub stroke: Option<VlHiddenStroke>,
+    pub clip: Option<bool>,
+    /// Radius of the corners of the view.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub corner_radius: Option<f64>,
+    /// Accepted and not used.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
+    /// The background of the view, none by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub fill_opacity: Option<f64>,
+    /// Applies to the background and the outline.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub opacity: Option<f64>,
+    /// The outline of the view: `#ddd` by default with an `x` or `y` channel, else none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke_cap: Option<VlViewStrokeCap>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 64), inner(range(min = 0.0)))]
+    pub stroke_dash: Option<Vec<f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke_dash_offset: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke_join: Option<VlViewStrokeJoin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub stroke_miter_limit: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub stroke_opacity: Option<f64>,
+    /// 1 by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub stroke_width: Option<f64>,
 }
 
-/// The outline of a view, which is not drawn.
-#[derive(Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum VlHiddenStroke {
-    Transparent,
-}
-
-/// The `config.view` members every unit mark takes: the default view sizes.
+/// `view`: the rectangle behind a unit view or a layer.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct VlUnitViewConfig {
-    /// View width of a continuous x scale without a `width`.
+pub struct VlViewBackground {
+    /// Cut off everything outside the view, axes and titles included.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(extend("exclusiveMinimum" = 0))]
-    pub continuous_width: Option<f64>,
-    /// View height of a continuous y scale without a `height`.
+    pub clip: Option<bool>,
+    /// Radius of the corners of the view.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(extend("exclusiveMinimum" = 0))]
-    pub continuous_height: Option<f64>,
-    /// View width of a discrete x scale without a `width`: pixels or a step.
+    pub corner_radius: Option<f64>,
+    /// Accepted and not used.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub discrete_width: Option<VlDefaultViewSize>,
-    /// View height of a discrete y scale without a `height`: pixels or a step.
+    pub cursor: Option<String>,
+    /// The background of the view, none by default.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub discrete_height: Option<VlDefaultViewSize>,
-    /// Pixels per category when `discreteWidth` / `discreteHeight` is not set.
+    pub fill: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(extend("exclusiveMinimum" = 0))]
-    pub step: Option<f64>,
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub fill_opacity: Option<f64>,
+    /// Applies to the background and the outline.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub opacity: Option<f64>,
+    /// The outline of the view: `#ddd` by default with an `x` or `y` channel, else none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke_cap: Option<VlViewStrokeCap>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 64), inner(range(min = 0.0)))]
+    pub stroke_dash: Option<Vec<f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke_dash_offset: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke_join: Option<VlViewStrokeJoin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub stroke_miter_limit: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub stroke_opacity: Option<f64>,
+    /// 1 by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub stroke_width: Option<f64>,
+    /// `cell` for the look of `config.view`, `view` for none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<VlViewStyle>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlViewStyle {
+    One(VlViewStyleName),
+    Several(Vec<VlViewStyleName>),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlViewStyleName {
+    Cell,
+    View,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlViewStrokeCap {
+    Butt,
+    Round,
+    Square,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlViewStrokeJoin {
+    Miter,
+    Round,
+    Bevel,
 }
 
 /// `config.scale`: the defaults of position scales, which `encoding.<x|y>.scale` overrides.
@@ -8047,6 +8185,9 @@ pub struct VlPointSpec {
     pub title: Option<VlUnitTitle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// The rectangle behind the view, over `config.view`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<Box<VlViewBackground>>,
     /// Space around everything drawn, 5 px by default.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub padding: Option<VlPadding>,
@@ -8105,6 +8246,9 @@ pub struct VlTextSpec {
     pub description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// The rectangle behind the view, over `config.view`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<Box<VlViewBackground>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -8663,6 +8807,9 @@ pub struct VlCircleSpec {
     pub title: Option<VlUnitTitle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// The rectangle behind the view, over `config.view`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<Box<VlViewBackground>>,
     /// Space around everything drawn, 5 px by default.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub padding: Option<VlPadding>,
@@ -8765,6 +8912,9 @@ pub struct VlSquareSpec {
     pub title: Option<VlUnitTitle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// The rectangle behind the view, over `config.view`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<Box<VlViewBackground>>,
     /// Space around everything drawn, 5 px by default.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub padding: Option<VlPadding>,
@@ -8882,6 +9032,9 @@ pub struct VlImageSpec {
     pub description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// The rectangle behind the view, over `config.view`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<Box<VlViewBackground>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -8973,6 +9126,9 @@ pub struct VlArcSpec {
     pub title: Option<VlUnitTitle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// The rectangle behind the view, over `config.view`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<Box<VlViewBackground>>,
     /// Space around everything drawn, 5 px by default.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub padding: Option<VlPadding>,
@@ -9208,6 +9364,9 @@ pub struct VlArcLayerSpec {
     pub title: Option<VlUnitTitle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// The rectangle behind the view, over `config.view`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<Box<VlViewBackground>>,
     /// Space around everything drawn, 5 px by default.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub padding: Option<VlPadding>,
@@ -9381,6 +9540,9 @@ pub struct VlRectSpec {
     pub title: Option<VlUnitTitle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// The rectangle behind the view, over `config.view`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<Box<VlViewBackground>>,
     /// Space around everything drawn, 5 px by default.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub padding: Option<VlPadding>,
@@ -9768,4 +9930,7 @@ pub struct VlGeoShapeSpec {
     pub description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// The rectangle behind the view, over `config.view`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<Box<VlViewBackground>>,
 }

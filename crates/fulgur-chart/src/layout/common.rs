@@ -285,6 +285,8 @@ pub(crate) fn axis_title_prim(
             font_family: title.font_family.clone(),
             font_weight: title.font_weight.clone(),
             font_style: title.font_style.clone(),
+            stroke: None,
+            shadow: None,
         }))
     };
     match title.chartjs.filter(|metrics| metrics.lines > 1) {
@@ -390,6 +392,8 @@ pub(crate) fn styled_text(
             font_family: family.cloned(),
             font_weight: weight.cloned(),
             font_style: style.cloned(),
+            stroke: None,
+            shadow: None,
         })),
         other => other,
     }
@@ -4047,6 +4051,7 @@ pub(crate) fn x_axis_view(spec: &ChartSpec, axis: &AxisSpec, categories: Vec<Str
         height: spec.height,
         size_mode: spec.size_mode,
         view_frame: spec.view_frame,
+        view_box: spec.view_box.clone(),
         clip_marks: spec.clip_marks,
         data_labels: spec.data_labels,
         theme: spec.theme.clone(),
@@ -5436,6 +5441,8 @@ pub(crate) fn legend_text_prim(
             font_family,
             font_weight,
             font_style,
+            stroke: None,
+            shadow: None,
         }))
     } else {
         Prim::Text {
@@ -7165,6 +7172,7 @@ mod tests {
             height: 400.0,
             size_mode: SizeMode::Canvas,
             view_frame: None,
+            view_box: None,
             clip_marks: false,
             data_labels: false,
             theme: crate::ir::Theme::default(),

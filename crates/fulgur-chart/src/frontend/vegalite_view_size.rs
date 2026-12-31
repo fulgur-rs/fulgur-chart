@@ -123,7 +123,7 @@ pub(in crate::frontend) fn take_view_defaults(
 }
 
 /// Remove a member that sets nothing. `null` stays, for the parsers to reject.
-fn remove_if_empty(object: &mut serde_json::Map<String, Value>, key: &str) {
+pub(super) fn remove_if_empty(object: &mut serde_json::Map<String, Value>, key: &str) {
     if object
         .get(key)
         .and_then(Value::as_object)

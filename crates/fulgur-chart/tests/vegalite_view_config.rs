@@ -325,8 +325,8 @@ fn published_schema_does_not_take_a_null_config() {
         ("VlRepeatSpec", "config", "VlCompositionConfig"),
         ("VlBarSpec", "config", "VlUnitConfig"),
         ("VlPointSpec", "config", "VlUnitConfig"),
-        ("VlCompositionConfig", "view", "VlUnitViewConfig"),
-        ("VlUnitConfig", "view", "VlUnitViewConfig"),
+        ("VlCompositionConfig", "view", "VlViewConfig"),
+        ("VlUnitConfig", "view", "VlViewConfig"),
     ] {
         let definition = &schema["$defs"][definition];
         let property = &definition["properties"][member];

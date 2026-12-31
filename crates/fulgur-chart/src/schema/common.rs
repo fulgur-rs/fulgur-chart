@@ -319,6 +319,20 @@ pub struct DataLabelsOptions {
     /// Alignment of the lines inside the label.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_align: Option<DataLabelTextAlignName>,
+    /// Text outline color (the label color by default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_stroke_color: Option<ColorString>,
+    /// Text outline width in pixels (default 0: no outline).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub text_stroke_width: Option<f64>,
+    /// Text shadow blur in pixels (default 0: no shadow).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub text_shadow_blur: Option<f64>,
+    /// Text shadow color (the label color by default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_shadow_color: Option<ColorString>,
 }
 
 /// A datalabels `display` value.

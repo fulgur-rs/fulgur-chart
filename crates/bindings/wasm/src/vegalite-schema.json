@@ -198,6 +198,17 @@
             "null"
           ]
         },
+        "view": {
+          "description": "The rectangle behind the view, over `config.view`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewBackground"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "config": {
           "anyOf": [
             {
@@ -5267,6 +5278,180 @@
         "padding"
       ]
     },
+    "VlViewBackground": {
+      "description": "`view`: the rectangle behind a unit view or a layer.",
+      "type": "object",
+      "properties": {
+        "clip": {
+          "description": "Cut off everything outside the view, axes and titles included.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "cornerRadius": {
+          "description": "Radius of the corners of the view.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "cursor": {
+          "description": "Accepted and not used.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fill": {
+          "description": "The background of the view, none by default.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fillOpacity": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "opacity": {
+          "description": "Applies to the background and the outline.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "stroke": {
+          "description": "The outline of the view: `#ddd` by default with an `x` or `y` channel, else none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "strokeCap": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewStrokeCap"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "strokeDash": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double",
+            "minimum": 0.0
+          },
+          "maxItems": 64
+        },
+        "strokeDashOffset": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "strokeJoin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewStrokeJoin"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "strokeMiterLimit": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "strokeOpacity": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "strokeWidth": {
+          "description": "1 by default.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "style": {
+          "description": "`cell` for the look of `config.view`, `view` for none.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "VlViewStrokeCap": {
+      "type": "string",
+      "enum": [
+        "butt",
+        "round",
+        "square"
+      ]
+    },
+    "VlViewStrokeJoin": {
+      "type": "string",
+      "enum": [
+        "miter",
+        "round",
+        "bevel"
+      ]
+    },
+    "VlViewStyle": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlViewStyleName"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VlViewStyleName"
+          }
+        }
+      ]
+    },
+    "VlViewStyleName": {
+      "type": "string",
+      "enum": [
+        "cell",
+        "view"
+      ]
+    },
     "VlChartConfig": {
       "description": "The `config` of a whole chart, which also holds the defaults of its legends.",
       "type": "object",
@@ -5594,6 +5779,7 @@
       "additionalProperties": false
     },
     "VlViewConfig": {
+      "description": "The `config.view` members: the default view sizes and the look of the rectangle behind the\nviews with an `x` or `y` channel.",
       "type": "object",
       "properties": {
         "continuousWidth": {
@@ -5645,15 +5831,125 @@
           "format": "double",
           "exclusiveMinimum": 0
         },
+        "clip": {
+          "description": "Cut off everything outside the view, axes and titles included.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "cornerRadius": {
+          "description": "Radius of the corners of the view.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "cursor": {
+          "description": "Accepted and not used.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fill": {
+          "description": "The background of the view, none by default.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fillOpacity": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "opacity": {
+          "description": "Applies to the background and the outline.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
         "stroke": {
+          "description": "The outline of the view: `#ddd` by default with an `x` or `y` channel, else none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "strokeCap": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlHiddenStroke"
+              "$ref": "#/$defs/VlViewStrokeCap"
             },
             {
               "type": "null"
             }
           ]
+        },
+        "strokeDash": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double",
+            "minimum": 0.0
+          },
+          "maxItems": 64
+        },
+        "strokeDashOffset": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "strokeJoin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewStrokeJoin"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "strokeMiterLimit": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "strokeOpacity": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "strokeWidth": {
+          "description": "1 by default.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
         }
       },
       "additionalProperties": false
@@ -5669,13 +5965,6 @@
         {
           "$ref": "#/$defs/VlViewStep"
         }
-      ]
-    },
-    "VlHiddenStroke": {
-      "description": "The outline of a view, which is not drawn.",
-      "type": "string",
-      "enum": [
-        "transparent"
       ]
     },
     "VlTickConfig": {
@@ -6730,6 +7019,17 @@
             "null"
           ]
         },
+        "view": {
+          "description": "The rectangle behind the view, over `config.view`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewBackground"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "config": {
           "anyOf": [
             {
@@ -7036,6 +7336,17 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "view": {
+          "description": "The rectangle behind the view, over `config.view`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewBackground"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "config": {
@@ -7562,6 +7873,17 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "view": {
+          "description": "The rectangle behind the view, over `config.view`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewBackground"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "config": {
@@ -8743,6 +9065,17 @@
             "null"
           ]
         },
+        "view": {
+          "description": "The rectangle behind the view, over `config.view`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewBackground"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "config": {
           "anyOf": [
             {
@@ -9577,6 +9910,17 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "view": {
+          "description": "The rectangle behind the view, over `config.view`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewBackground"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "padding": {
@@ -10579,7 +10923,7 @@
           ]
         },
         "view": {
-          "$ref": "#/$defs/VlUnitViewConfig"
+          "$ref": "#/$defs/VlViewConfig"
         },
         "legend": {
           "anyOf": [
@@ -10863,62 +11207,6 @@
       },
       "additionalProperties": false
     },
-    "VlUnitViewConfig": {
-      "description": "The `config.view` members every unit mark takes: the default view sizes.",
-      "type": "object",
-      "properties": {
-        "continuousWidth": {
-          "description": "View width of a continuous x scale without a `width`.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "exclusiveMinimum": 0
-        },
-        "continuousHeight": {
-          "description": "View height of a continuous y scale without a `height`.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "exclusiveMinimum": 0
-        },
-        "discreteWidth": {
-          "description": "View width of a discrete x scale without a `width`: pixels or a step.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlDefaultViewSize"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "discreteHeight": {
-          "description": "View height of a discrete y scale without a `height`: pixels or a step.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlDefaultViewSize"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "step": {
-          "description": "Pixels per category when `discreteWidth` / `discreteHeight` is not set.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "exclusiveMinimum": 0
-        }
-      },
-      "additionalProperties": false
-    },
     "VlTemporalTrailSpec": {
       "type": "object",
       "properties": {
@@ -11017,6 +11305,17 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "view": {
+          "description": "The rectangle behind the view, over `config.view`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewBackground"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "config": {
@@ -11855,6 +12154,17 @@
             "null"
           ]
         },
+        "view": {
+          "description": "The rectangle behind the view, over `config.view`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewBackground"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "padding": {
           "description": "Space around everything drawn, 5 px by default.",
           "anyOf": [
@@ -12480,6 +12790,17 @@
             "null"
           ]
         },
+        "view": {
+          "description": "The rectangle behind the view, over `config.view`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewBackground"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "config": {
           "anyOf": [
             {
@@ -12951,6 +13272,17 @@
             "null"
           ]
         },
+        "view": {
+          "description": "The rectangle behind the view, over `config.view`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewBackground"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "padding": {
           "description": "Space around everything drawn, 5 px by default.",
           "anyOf": [
@@ -13335,6 +13667,17 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "view": {
+          "description": "The rectangle behind the view, over `config.view`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewBackground"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "config": {
@@ -13821,6 +14164,17 @@
             "null"
           ]
         },
+        "view": {
+          "description": "The rectangle behind the view, over `config.view`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewBackground"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "padding": {
           "description": "Space around everything drawn, 5 px by default.",
           "anyOf": [
@@ -14250,6 +14604,17 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "view": {
+          "description": "The rectangle behind the view, over `config.view`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewBackground"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -15159,6 +15524,17 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "view": {
+          "description": "The rectangle behind the view, over `config.view`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewBackground"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "padding": {
@@ -16609,6 +16985,17 @@
             "null"
           ]
         },
+        "view": {
+          "description": "The rectangle behind the view, over `config.view`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewBackground"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "padding": {
           "description": "Space around everything drawn, 5 px by default.",
           "anyOf": [
@@ -17113,6 +17500,17 @@
             "null"
           ]
         },
+        "view": {
+          "description": "The rectangle behind the view, over `config.view`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewBackground"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "padding": {
           "description": "Space around everything drawn, 5 px by default.",
           "anyOf": [
@@ -17615,6 +18013,17 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "view": {
+          "description": "The rectangle behind the view, over `config.view`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewBackground"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "padding": {
@@ -18260,6 +18669,17 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "view": {
+          "description": "The rectangle behind the view, over `config.view`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewBackground"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "padding": {
@@ -20815,6 +21235,17 @@
             "null"
           ]
         },
+        "view": {
+          "description": "The rectangle behind the view, over `config.view`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewBackground"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "config": {
           "anyOf": [
             {
@@ -21028,6 +21459,17 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "view": {
+          "description": "The rectangle behind the view, over `config.view`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewBackground"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -21329,6 +21771,17 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "view": {
+          "description": "The rectangle behind the view, over `config.view`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewBackground"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -21852,6 +22305,17 @@
             "null"
           ]
         },
+        "view": {
+          "description": "The rectangle behind the view, over `config.view`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewBackground"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "padding": {
           "description": "Space around everything drawn, 5 px by default.",
           "anyOf": [
@@ -22285,6 +22749,17 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "view": {
+          "description": "The rectangle behind the view, over `config.view`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewBackground"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "padding": {
@@ -22860,7 +23335,7 @@
           ]
         },
         "view": {
-          "$ref": "#/$defs/VlUnitViewConfig"
+          "$ref": "#/$defs/VlViewConfig"
         },
         "legend": {
           "anyOf": [
@@ -24476,6 +24951,17 @@
             "null"
           ]
         },
+        "view": {
+          "description": "The rectangle behind the view, over `config.view`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewBackground"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "projection": {
           "anyOf": [
             {
@@ -25064,6 +25550,17 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "view": {
+          "description": "The rectangle behind the view, over `config.view`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewBackground"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "padding": {

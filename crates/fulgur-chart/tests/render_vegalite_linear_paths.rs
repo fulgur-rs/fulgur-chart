@@ -700,7 +700,9 @@ fn a_reversed_axis_turns_the_path_around() {
 
         // Each value holds up to the next one on the right.
         let step = json!({"type": "line", "interpolate": "step-after"});
-        let step = parse(spec(step, scale.clone()));
+        let mut step = spec(step, scale.clone());
+        step["config"] = json!({"view": {"stroke": null}});
+        let step = parse(step);
         let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
         let scene = layout::build_scene_checked(&step, &measurer).unwrap();
         let step: Vec<f64> = flatten(&scene.items)
