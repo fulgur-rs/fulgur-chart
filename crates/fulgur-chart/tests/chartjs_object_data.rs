@@ -637,3 +637,45 @@ fn stacked_filled_or_windowed_lines_keep_one_value_per_category() {
     );
     assert_eq!(target.series[0].row_categories(), None);
 }
+
+#[test]
+fn string_values_are_read_with_plus_raw_on_linear_scales() {
+    // Chart.js `LinearScale.parse` returns `+raw`: numeric text (padded, exponent, hex,
+    // empty) is a number, other text has no value.
+    let bar = parse(
+        r#"{"type":"bar","data":{"labels":["a","b","c","d","e","f","g"],"datasets":[
+          {"data":["10"," 20 ","3e1","0x10","",null,"abc"]}]}}"#,
+    );
+    assert_eq!(
+        values(&bar, 0),
+        [
+            Some(10.0),
+            Some(20.0),
+            Some(30.0),
+            Some(16.0),
+            Some(0.0),
+            None,
+            None
+        ]
+    );
+    let scatter = parse(
+        r#"{"type":"scatter","data":{"datasets":[{"data":[{"x":"1","y":"2"},{"x":"3","y":"0x4"}]}]}}"#,
+    );
+    let points: Vec<(f64, f64)> = scatter.series[0]
+        .points
+        .iter()
+        .map(|point| (point.x, point.y))
+        .collect();
+    assert_eq!(points, [(1.0, 2.0), (3.0, 4.0)]);
+    let pie =
+        parse(r#"{"type":"pie","data":{"labels":["a","b"],"datasets":[{"data":["10","5"]}]}}"#);
+    assert_eq!(values(&pie, 0), [Some(10.0), Some(5.0)]);
+    // Charts that take no null take no text without a number either.
+    assert!(
+        chartjs::parse(
+            r#"{"type":"sparkline","data":{"datasets":[{"data":[1,"abc",3]}]}}"#,
+            false
+        )
+        .is_err()
+    );
+}
