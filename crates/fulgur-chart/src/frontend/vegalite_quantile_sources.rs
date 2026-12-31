@@ -73,6 +73,9 @@ fn has_quantiles(view: &Value, depth: usize) -> bool {
             || children(view).any(|(_, child)| has_quantiles(child, depth + 1)))
 }
 
+/// A channel by its name.
+type Channel<'a> = (&'a String, &'a Value);
+
 /// What a view takes from those around it.
 #[derive(Clone, Default)]
 struct Read<'a> {
@@ -80,8 +83,8 @@ struct Read<'a> {
     /// The place of the data among the different ones of the spec.
     data: Option<usize>,
     transforms: Vec<&'a Value>,
-    /// The fields of the facet, which divide the stacks.
-    facet: Vec<&'a Value>,
+    /// The channels of the facet, whose fields divide the stacks.
+    facet: Vec<Channel<'a>>,
     config: Option<&'a Value>,
 }
 
@@ -114,21 +117,26 @@ fn visit<'a>(
     let own = object.get("transform").and_then(Value::as_array);
     read.transforms.extend(own.into_iter().flatten());
     let channels = object.get("facet").and_then(|facet| facet.get("channels"));
-    for definition in channels.and_then(Value::as_object).into_iter().flatten() {
-        read.facet.extend(definition.1.get("field"));
-    }
+    let channels = channels.and_then(Value::as_object);
+    read.facet.extend(channels.into_iter().flatten());
     if object.contains_key("mark") {
         let mut unit = object.clone();
         unit.shift_remove("data");
         if let Some(encoding) = read.encoding {
             unit.insert("encoding".into(), encoding);
         }
+        // The last time units are gathered with those of the channels.
+        let is_unit = |step: &&Value| is_set(step, "timeUnit");
+        let mut has_unit = false;
+        while read.transforms.pop_if(|step| is_unit(step)).is_some() {
+            has_unit = true;
+        }
         let steps = serde_json::json!([
             read.data,
             read.transforms,
             dropped(&unit, read.config),
             stack(&unit, &read.facet),
-            sorts(&unit)
+            columns(&unit, &read.facet, has_unit)
         ]);
         sources.insert(path.to_owned(), steps);
         return;
@@ -229,7 +237,7 @@ fn shows_domains(unit: &Map<String, Value>, config: Option<&Value>) -> bool {
 }
 
 /// How the marks of a view are stacked, if they are.
-fn stack(unit: &Map<String, Value>, facet: &[&Value]) -> Value {
+fn stack(unit: &Map<String, Value>, facet: &[Channel]) -> Value {
     let asks = |channel: &&str| {
         let definition = unit.get("encoding").and_then(|all| all.get(*channel));
         definition.is_some_and(|definition| is_set(definition, "stack"))
@@ -239,6 +247,10 @@ fn stack(unit: &Map<String, Value>, facet: &[&Value]) -> Value {
     let Some(measure) = measure else {
         return Value::Null;
     };
+    let facet: Vec<_> = facet
+        .iter()
+        .map(|(_, channel)| channel.get("field"))
+        .collect();
     let mut parts = vec![Value::from(measure), serde_json::json!(facet)];
     for (channel, definition) in definitions(unit) {
         parts.push(match channel.as_str() {
@@ -251,14 +263,14 @@ fn stack(unit: &Map<String, Value>, facet: &[&Value]) -> Value {
     Value::Array(parts)
 }
 
-/// Channels that write columns of their own: listed orders and imputed values.
-fn sorts(unit: &Map<String, Value>) -> Value {
-    let writes = |definition: &&Value| {
+/// The columns that channels write: listed orders and imputed values, each in a step of its
+/// own, and time units and bins, which Vega-Lite gathers in one step however they differ.
+fn columns(unit: &Map<String, Value>, facet: &[Channel], has_unit: bool) -> Value {
+    let channels = || definitions(unit).chain(facet.iter().copied());
+    let writes = |(_, definition): &Channel| {
         is_set(definition, "impute") || definition.get("sort").is_some_and(Value::is_array)
     };
-    definitions(unit)
-        .map(|(_, definition)| definition)
-        .filter(writes)
-        .cloned()
-        .collect()
+    let has = |key: &str| channels().any(|(_, definition)| is_set(definition, key));
+    let own: Vec<_> = channels().filter(writes).collect();
+    serde_json::json!([own, has_unit || has("timeUnit"), has("bin")])
 }

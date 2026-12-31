@@ -61,7 +61,7 @@ fn rects(items: &[Prim]) -> Vec<[u8; 3]> {
 fn data(values: &[f64]) -> Value {
     let rows = values.iter().enumerate();
     let rows: Vec<Value> = rows
-        .map(|(a, b)| json!({"a": a, "b": b, "g": a % 2}))
+        .map(|(a, b)| json!({"a": a, "b": b, "g": a % 2, "t": format!("2024-0{}-01", a + 1)}))
         .collect();
     json!({"values": rows})
 }
@@ -345,6 +345,14 @@ fn views_with_different_steps_count_one_table_twice() {
     assert_eq!(bounds([circle.clone(), square]), once);
     let facet = json!({"facet": {"column": {"field": "g", "type": "nominal"}}, "spec": circle});
     assert_eq!(bounds([circle.clone(), facet]), once);
+    // A time unit writes a column, whatever the unit is.
+    let dated = |unit: &str| {
+        let month = json!({"field": "t", "type": "ordinal", "timeUnit": unit});
+        view("circle", json!({"x": month}))
+    };
+    let named = view("circle", json!({"x": {"field": "g", "type": "nominal"}}));
+    assert_eq!(bounds([named, dated("month")]), twice);
+    assert_eq!(bounds([dated("month"), dated("quarter")]), once);
     let mut filtered = circle.clone();
     filtered["transform"] = json!([{"filter": "datum.b > 0"}]);
     assert_eq!(bounds([circle, filtered.clone()]), twice);
