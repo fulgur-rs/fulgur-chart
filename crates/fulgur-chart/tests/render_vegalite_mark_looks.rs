@@ -601,3 +601,22 @@ fn a_painted_over_color_field_leaves_no_colors_and_no_legend() {
         encoding(k, "fill", json!({"value": "red"})),
     ));
 }
+
+#[test]
+fn data_of_a_layer_takes_the_constants_and_nested_fields_around_it() {
+    let own = |rows: Value| json!({"mark": "rule", "data": {"values": rows}});
+    let y = json!({"field": "q", "type": "quantitative"});
+    for x in [
+        json!({"datum": 5}),
+        json!({"field": "r.n", "type": "quantitative"}),
+    ] {
+        let spec = json!({
+            "encoding": {"x": x, "y": y},
+            "layer": [
+                own(json!([{"q": 1, "r": {"n": 2}}])),
+                {"layer": [own(json!([{"q": 5, "r": {"n": 4}}]))]}
+            ]
+        });
+        assert_eq!(lines(&svg(spec), "#000000").len(), 2);
+    }
+}

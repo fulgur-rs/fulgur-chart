@@ -38,6 +38,12 @@ enum Source {
 
 type Columns = BTreeMap<String, Source>;
 
+/// The columns of the encodings around a view.
+struct Inherited<'a> {
+    columns: &'a Columns,
+    outer: Option<&'a Inherited<'a>>,
+}
+
 /// Whether `field` holds the constant of a `datum`.
 pub(in crate::frontend) fn is_constant(field: &str) -> bool {
     field.starts_with(CONSTANT_PREFIX)
@@ -51,14 +57,16 @@ pub(super) fn name_constants(error: String) -> String {
 /// Turn the constants and nested fields of all views into columns of their data.
 pub(super) fn write_columns(spec: &mut Value, strict: bool) -> Result<(), String> {
     let mut budget = MAX_COLUMN_BYTES;
-    write_view(spec, 0, strict, &mut budget).map(|_| ())
+    write_view(spec, 0, strict, None, &mut budget).map(|_| ())
 }
 
-/// Returns the columns that the data around the view has to give.
+/// Returns the columns that the data around the view has to give. `inherited` are the ones of
+/// the encodings around it, which data of its own has to give as well.
 fn write_view(
     view: &mut Value,
     depth: usize,
     strict: bool,
+    inherited: Option<&Inherited<'_>>,
     budget: &mut usize,
 ) -> Result<Columns, String> {
     let mut columns = Columns::new();
@@ -70,19 +78,6 @@ fn write_view(
     let Some(view) = view.as_object_mut() else {
         return Ok(columns);
     };
-    for key in VIEWS {
-        match view.get_mut(key) {
-            Some(Value::Array(children)) => {
-                for child in children {
-                    columns.append(&mut write_view(child, depth + 1, strict, budget)?);
-                }
-            }
-            Some(child @ Value::Object(_)) => {
-                columns.append(&mut write_view(child, depth + 1, strict, budget)?);
-            }
-            _ => {}
-        }
-    }
     let split_color = splits_color(view);
     if let Some(Value::Object(encoding)) = view.get_mut("encoding") {
         for (channel, definition) in encoding.iter_mut() {
@@ -96,6 +91,37 @@ fn write_view(
             take_paths(definition, 0, &mut columns)?;
         }
     }
+    let mut below = Columns::new();
+    let around = Inherited {
+        columns: &columns,
+        outer: inherited,
+    };
+    for key in VIEWS {
+        match view.get_mut(key) {
+            Some(Value::Array(children)) => {
+                for child in children {
+                    below.append(&mut write_view(
+                        child,
+                        depth + 1,
+                        strict,
+                        Some(&around),
+                        budget,
+                    )?);
+                }
+            }
+            Some(child @ Value::Object(_)) => {
+                below.append(&mut write_view(
+                    child,
+                    depth + 1,
+                    strict,
+                    Some(&around),
+                    budget,
+                )?);
+            }
+            _ => {}
+        }
+    }
+    columns.append(&mut below);
     let Some(records) = view
         .get_mut("data")
         .and_then(|data| data.get_mut("values"))
@@ -103,8 +129,14 @@ fn write_view(
     else {
         return Ok(columns);
     };
+    let mut needed: BTreeMap<&String, &Source> = columns.iter().collect();
+    let mut outer = inherited;
+    while let Some(around) = outer {
+        needed.extend(around.columns);
+        outer = around.outer;
+    }
     for record in records.iter_mut().filter_map(Value::as_object_mut) {
-        for (name, source) in &columns {
+        for (&name, &source) in &needed {
             let value = match source {
                 Source::Constant(value) => value.clone(),
                 Source::Path(_) if record.contains_key(name) => continue,
