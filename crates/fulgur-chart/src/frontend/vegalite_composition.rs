@@ -4998,6 +4998,36 @@ mod tests {
     }
 
     #[test]
+    fn aggregated_views_borrow_the_records_they_share() {
+        let sum = |field: &str| {
+            json!({"mark": "bar", "encoding": {
+                "x": {"field": "day", "type": "nominal"},
+                "y": {"field": field, "type": "quantitative", "aggregate": "sum"}
+            }})
+        };
+        let value = json!({
+            "data": {"values": [{"day": "Mon", "a": 1, "b": 5}, {"day": "Mon", "a": 2, "b": 6}]},
+            "hconcat": [sum("a"), sum("b")]
+        });
+        let expanded = expand(value, true).unwrap();
+        let tables: Vec<&Value> = units(&expanded)
+            .into_iter()
+            .map(|unit| {
+                let rows = unit.effective_spec["data"]["values"].as_array().unwrap();
+                assert_eq!(rows.len(), 1);
+                let raw = unit.raw_spec.as_ref().unwrap();
+                assert!(raw.spec["data"].is_null());
+                match raw.data.as_ref().unwrap() {
+                    Cow::Borrowed(data) => *data,
+                    Cow::Owned(_) => panic!("the records were copied"),
+                }
+            })
+            .collect();
+        assert!(std::ptr::eq(tables[0], tables[1]));
+        assert_eq!(tables[0]["values"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
     fn vegalite_composition_child_data_replaces_parent_data() {
         let value = json!({
             "data": {"values": [{"day": "parent", "value": 1}]},

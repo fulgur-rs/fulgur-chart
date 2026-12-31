@@ -385,3 +385,41 @@ fn replace(
     object.insert(key.to_owned(), value);
     Ok(true)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn expanded(mut spec: Value) -> Value {
+        expand_repeats(&mut spec, &InputLimits::default()).unwrap();
+        spec
+    }
+
+    #[test]
+    fn data_keeps_its_place_beside_a_repeat() {
+        let data = json!({"values": [{"a": 1, "b": 2}]});
+        let view = json!({"mark": "bar", "encoding": {"x": {"field": {"repeat": "repeat"}}}});
+        let spec = json!({"title": "t", "data": data, "repeat": ["a", "b"], "spec": view});
+        let spec = expanded(spec);
+        assert_eq!(spec["data"], data);
+        let keys: Vec<_> = spec.as_object().unwrap().keys().collect();
+        assert_eq!(keys, ["title", "data", "align", "concat"]);
+        assert_eq!(spec["concat"][1]["encoding"]["x"]["field"], "b");
+    }
+
+    #[test]
+    fn data_of_the_repeated_view_replaces_that_beside_the_repeat() {
+        let outer = json!({"values": [{"a": 1}]});
+        let inner = json!({"values": [{"a": 2}]});
+        for (own, expected) in [(&inner, &inner), (&Value::Null, &outer)] {
+            let spec =
+                json!({"data": outer, "repeat": ["a"], "spec": {"mark": "bar", "data": own}});
+            assert_eq!(expanded(spec)["data"], *expected);
+        }
+        // Without data beside the repeat, that of the view is all there is.
+        let spec = json!({"repeat": ["a"], "spec": {"mark": "bar", "data": inner}});
+        assert_eq!(expanded(spec)["data"], inner);
+        let spec = json!({"repeat": ["a"], "spec": {"mark": "bar"}});
+        assert_eq!(expanded(spec).get("data"), None);
+    }
+}
