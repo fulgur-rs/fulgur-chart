@@ -152,7 +152,8 @@ fn unset(dataset: &Map<String, Value>, key: &str) -> bool {
     present(dataset.get(key)).is_none_or(|value| value.as_str() == Some(""))
 }
 
-/// A value Chart.js finds in a scope. `null` is treated as unset.
+/// A value Chart.js finds in a scope. `null` is treated as unset here; an element scope's
+/// `null` width or radius resolves to 0 instead ([`NULL_AS_ZERO_KEYS`]).
 fn present(value: Option<&Value>) -> Option<&Value> {
     value.filter(|value| !value.is_null())
 }

@@ -11,6 +11,18 @@ fn svg(json: &str) -> String {
     render_chart(&chartjs::parse(json, false).unwrap())
 }
 
+/// The `stroke-width` of every `<polyline>` (the dataset lines).
+fn polyline_widths(svg: &str) -> Vec<String> {
+    svg.split("<polyline")
+        .skip(1)
+        .map(|rest| {
+            let tag = &rest[..rest.find('>').unwrap()];
+            let at = tag.find("stroke-width=\"").expect("stroke-width") + 14;
+            tag[at..at + tag[at..].find('"').unwrap()].to_string()
+        })
+        .collect()
+}
+
 fn png(json: &str) -> Vec<u8> {
     render_chart_to_png(&chartjs::parse(json, false).unwrap(), 1.0, DEFAULT_FONT).unwrap()
 }
@@ -28,7 +40,7 @@ fn null_border_widths_draw_no_line_and_no_point_outline() {
     let svg = svg(
         r#"{"type":"line","data":{"labels":["a","b","c"],"datasets":[{"data":[2,1,3],"borderWidth":null,"pointBorderWidth":null}]}}"#,
     );
-    assert!(svg.contains(r#"stroke-width="0""#), "{svg}");
+    assert_eq!(polyline_widths(&svg), ["0"], "{svg}");
     // Three points, filled but not outlined.
     assert_eq!(svg.matches("<circle").count(), 3, "{svg}");
     for circle in svg.split("<circle").skip(1) {
@@ -44,7 +56,7 @@ fn null_element_defaults_stop_resolution() {
         "options":{"elements":{"point":{"radius":null},"line":{"borderWidth":null}}}}"#,
     );
     assert_eq!(svg.matches("<circle").count(), 0, "{svg}");
-    assert!(svg.contains(r#"stroke-width="0""#), "{svg}");
+    assert_eq!(polyline_widths(&svg), ["0"], "{svg}");
     let svg = self::svg(
         r#"{"type":"scatter","data":{"datasets":[{"data":[{"x":1,"y":1},{"x":2,"y":3}]}]},
         "options":{"elements":{"point":{"radius":null}}}}"#,
