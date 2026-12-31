@@ -58,7 +58,7 @@ jobs:
       - name: Test (geo feature)
         run: >-
           cargo test -p fulgur-chart --locked --features geo --lib
-          --test render_vegalite_geoshape --test golden_png
+          --test render_vegalite_geoshape --test render_vegalite_maps --test golden_png
           --test frontend_vegalite --test frontend_vegalite_sort
           --test frontend_vegalite_legend --test frontend_vegalite_stack_order
 

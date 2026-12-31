@@ -2681,6 +2681,7 @@ fn validate_layer_children(
                         | crate::ir::ChartKind::ErrorMark(_)
                         | crate::ir::ChartKind::VegaRule(_)
                         | crate::ir::ChartKind::VegaBoxPlot(_)
+                        | crate::ir::ChartKind::GeoShape { .. }
                 ) {
                     Ok(())
                 } else {

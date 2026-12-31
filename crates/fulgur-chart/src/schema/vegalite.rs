@@ -33,6 +33,7 @@ pub enum VegaLiteSpec {
     RangedArea(VlRangedAreaSpec),
     Image(VlImageSpec),
     GeoShape(Box<VlGeoShapeSpec>),
+    Map(Box<VlMapSpec>),
     ArcLayer(Box<VlArcLayerSpec>),
     Layer(Box<VlLayerSpec>),
     HConcat(Box<VlHConcatSpec>),
@@ -178,6 +179,14 @@ pub struct VlCompositionEncoding {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub y: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub longitude: Option<VlMapPlace>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latitude: Option<VlMapPlace>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub longitude2: Option<VlMapPlace>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latitude2: Option<VlMapPlace>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<serde_json::Value>,
@@ -247,6 +256,8 @@ pub struct VlLayerSpec {
     pub transform: Option<Vec<VlTransform>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub encoding: Option<VlCompositionEncoding>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub projection: Option<VlProjection>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolve: Option<VlCompositionResolve>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -717,6 +728,14 @@ pub struct VlFacetedEncoding {
     pub x: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub y: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub longitude: Option<VlMapPlace>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latitude: Option<VlMapPlace>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub longitude2: Option<VlMapPlace>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latitude2: Option<VlMapPlace>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3449,6 +3468,9 @@ macro_rules! config_with_axes {
             pub axis_y_temporal: Option<Box<VlAxisConfig>>,
             #[serde(skip_serializing_if = "Option::is_none")]
             pub scale: Option<Box<VlScaleConfig>>,
+            /// The defaults of all map projections.
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub projection: Option<Box<VlProjection>>,
             /// The defaults of all marks. Those of a type and of a style count before them.
             #[serde(skip_serializing_if = "Option::is_none")]
             pub mark: Option<Box<VlMarkDefaults<VlPaint>>>,
@@ -4822,6 +4844,12 @@ pub struct MarkGeoShapeObject {
     pub stroke: Option<String>,
     #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
     pub stroke_width: Option<f64>,
+    /// Whether colors fill the shapes (the default) or draw their outlines.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filled: Option<bool>,
+    /// Cuts off what lies outside the view.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clip: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -11150,6 +11178,9 @@ pub struct VlGeoShapeSpec {
     /// Data that views read by `data.name`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub datasets: Option<serde_json::Map<String, serde_json::Value>>,
+    /// Applied to the data before everything else.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transform: Option<Vec<VlTransform>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub encoding: Option<VlGeoShapeEncoding>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -11182,4 +11213,88 @@ pub struct VlGeoShapeSpec {
     /// The rectangle behind the view, over `config.view`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub view: Option<Box<VlViewBackground>>,
+}
+
+/// The longitude or latitude of a mark on a map, in degrees: a `field` or a number.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(extend("anyOf" = [
+    {"required": ["field"]},
+    {"required": ["datum"]},
+    {"required": ["value"]}
+]))]
+pub struct VlMapPlace {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datum: Option<f64>,
+    /// The same as `datum`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<f64>,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlQuantitativeType>,
+    /// Accepted and not drawn: a map has no axes.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<VlAxisTitleText>>,
+}
+
+/// Points, lines, texts and other marks placed on a map by `longitude` and `latitude`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlMapSpec {
+    pub mark: VlCompositionMark,
+    pub data: VlCompositionData,
+    #[serde(deserialize_with = "deserialize_map_encoding")]
+    #[schemars(extend("required" = ["longitude", "latitude"]))]
+    pub encoding: VlCompositionEncoding,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub projection: Option<VlProjection>,
+    /// Data that views read by `data.name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<serde_json::Map<String, serde_json::Value>>,
+    /// Applied to the data before everything else.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transform: Option<Vec<VlTransform>>,
+    #[serde(rename = "$schema", skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<VlViewSize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<VlViewSize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<VlUnitTitle>,
+    /// Space around everything drawn, 5 px by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub padding: Option<VlPadding>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub autosize: Option<VlAutosize>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "VlUnitConfig")]
+    pub config: Option<VlUnitConfig>,
+    /// Accessibility description. Accepted and not drawn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background: Option<String>,
+    /// The rectangle behind the view, over `config.view`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<Box<VlViewBackground>>,
+}
+
+fn deserialize_map_encoding<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<VlCompositionEncoding, D::Error> {
+    let encoding = VlCompositionEncoding::deserialize(deserializer)?;
+    if encoding.longitude.is_none() || encoding.latitude.is_none() {
+        return Err(serde::de::Error::custom("no longitude and latitude"));
+    }
+    Ok(encoding)
 }

@@ -231,9 +231,10 @@ nominal/ordinal `y` draws horizontal bars. Horizontal bars read the stack from `
 bars; its field must match `color.field` when both are set, and without `color` all groups share one color. Geoshape accepts Feature arrays and
 single Feature/FeatureCollection values directly; ordinary records put a GeoJSON Geometry,
 Feature, or FeatureCollection in `encoding.shape.field`. It supports all 16 Vega-Lite v6
-projections with automatic fitting. URL data and TopoJSON are not supported for geoshape.
-Geoshape rendering needs the optional `geo` Cargo feature (`cargo install fulgur-chart-cli --features geo`,
-or `features = ["geo"]` on the `fulgur-chart` dependency); without it, geoshape specs return an error. The Tableau10 color
+projections with automatic fitting, and other marks can stand on the same map (see [Maps](#maps)).
+URL data and TopoJSON are not supported for geoshape.
+Maps need the optional `geo` Cargo feature (`cargo install fulgur-chart-cli --features geo`,
+or `features = ["geo"]` on the `fulgur-chart` dependency); without it, specs with maps return an error. The Tableau10 color
 palette is applied automatically to categorical Vega-Lite encodings without a [color scale](#color-scales). Input is converted to a
 shared intermediate representation, so output determinism and Fulgur integration are identical
 to chart.js input.
@@ -358,8 +359,9 @@ independent `x` and `y` scales and axes by default, with shared color/size scale
 `resolve` can select supported shared or independent scale, axis, and legend behavior; incompatible
 shared domains and unsupported resolution combinations return path-qualified errors. As in
 Vega-Lite, nested compositions do not inherit a `resolve`, and a concatenation has no `width` or
-`height` to pass on. `arc` and `geoshape` can be used
-in concat views, but cannot share a Cartesian layer frame. Composition uses the same Scene renderer
+`height` to pass on. `arc` can be used
+in concat views, but cannot share a Cartesian layer frame; `geoshape` can share a layer
+with other marks (see [Maps](#maps)). Composition uses the same Scene renderer
 in native and WASM builds. SVG keeps image references; PNG and WebP report the existing image-mark
 unsupported error if any composed view contains an image.
 
@@ -1065,6 +1067,44 @@ For example, a quantitative choropleth can provide GeoJSON features directly in 
 
 The [geoshape fixture](examples/specs/vegalite_geoshape.json) demonstrates a choropleth with a
 polygon hole and native/WASM rendering coverage.
+
+### Maps
+
+`encoding.longitude` and `encoding.latitude` place `circle`, `image`, `line`, `point`, `rule`, `square`,
+`text`, `tick` and `trail` marks on a map, in degrees, as a `field`, a `datum` or a `value`. A `rule`
+ends at `longitude2` and `latitude2`. They need the `geo` Cargo feature, like `geoshape`.
+
+```json
+{
+  "width": 500, "height": 300,
+  "projection": { "type": "albersUsa" },
+  "layer": [
+    { "data": { "values": [ ... ] }, "mark": { "type": "geoshape", "fill": "lightgray", "stroke": "white" } },
+    {
+      "data": { "values": [{ "lon": -122.4, "lat": 37.8 }, { "lon": -74, "lat": 40.7 }] },
+      "mark": "circle",
+      "encoding": {
+        "longitude": { "field": "lon", "type": "quantitative" },
+        "latitude": { "field": "lat", "type": "quantitative" }
+      }
+    }
+  ]
+}
+```
+
+- **Projection:** a view or a layer around it can set `projection`, and the inner one replaces the
+  outer one. The map fits the view, with all shapes and places of the layers that share it. With a
+  `scale` or a `translate` it is not fitted: it stands in the middle of the view and is cut off at its
+  edges. `config.projection` has the defaults; its `scale` and `translate` do not count for fitted maps.
+  As in Vega-Lite, the default is `equalEarth`, but `mercator` in layers and other views that share one map.
+- **Marks:** lines join their places in the order of the data unless `order` says otherwise, and
+  straight, not along the globe. Places outside of the United States stand in the top left corner with
+  `albersUsa`, as in Vega; a `filter` leaves them out.
+  So does a single place on a fitted map, which has no scale: set one.
+  An `x` or `y` in the same `encoding` counts instead of the longitude or the latitude.
+- **Shapes:** `"filled": false` draws the outlines of `geoshape` in the color, and `clip` cuts it off at the view.
+- **Not supported:** `bar`, `area`, `rect` and `arc` at places, `aggregate`, `bin` and `timeUnit` on
+  the longitude and the latitude, parameters in `projection`, and `sphere` and `graticule` data.
 
 Render the categorical trail example with the CLI:
 

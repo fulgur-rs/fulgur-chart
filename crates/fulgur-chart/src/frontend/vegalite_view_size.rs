@@ -425,7 +425,8 @@ pub(in crate::frontend) fn axis_sizing(
     defaults: ViewDefaults,
     strict: bool,
 ) -> Result<(AxisSizing, AxisSizing), String> {
-    let continuous_without_scale = matches!(mark_type(value), Some("arc" | "geoshape"));
+    let continuous_without_scale =
+        matches!(mark_type(value), Some("arc" | "geoshape")) || super::geo::has_places(value);
     let sizing = |name: &str,
                   channel: &str,
                   offset: &str,

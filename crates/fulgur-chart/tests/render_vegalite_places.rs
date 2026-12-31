@@ -310,14 +310,6 @@ fn places_and_stacks_that_mean_nothing_are_errors() {
             "encoding.x.bandPosition is only supported on numbers",
         ),
         (
-            json!("circle"),
-            json!({
-                "longitude": {"field": "n", "type": "quantitative"},
-                "latitude": {"field": "v", "type": "quantitative"}
-            }),
-            "encoding.longitude is not supported on circle marks",
-        ),
-        (
             json!("point"),
             json!({"y": {"field": "v", "stack": "zero"}}),
             "encoding.y.stack needs \"type\": \"quantitative\"",

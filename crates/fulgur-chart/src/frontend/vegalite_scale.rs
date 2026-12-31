@@ -209,6 +209,7 @@ impl PositionScales {
             return Ok(scales);
         }
         scales.config = *config;
+        let map = super::geo::take_map_view(top);
         scales.stacked = stacked_from_zero(top);
         let fills = matches!(super::read_mark_name(top), Some("bar" | "area"));
         let stands_on_zero = fills
@@ -284,6 +285,7 @@ impl PositionScales {
                     nice: Some(VegaNice::Off),
                     range: Some(VegaScaleRange::Both(0.0, 1.0)),
                     pixels: true,
+                    map,
                     ..Default::default()
                 }));
                 continue;
@@ -956,6 +958,7 @@ pub(in crate::frontend) fn merge(first: &VegaScaleSpec, second: &VegaScaleSpec) 
         clamp: first.clamp.or(second.clamp),
         range: first.range.or(second.range),
         pixels: first.pixels,
+        map: first.map,
         implicit: VegaImplicitScale {
             padding: first.implicit.padding.or(second.implicit.padding),
             clamp: first.implicit.clamp.or(second.implicit.clamp),

@@ -103,7 +103,9 @@ fn without_constants(record: &Value, kept: &[&str]) -> Value {
     record
         .iter()
         .filter(|(name, _)| {
-            !is_hidden(name) && !super::time_bars::is_end(name) || kept.contains(&name.as_str())
+            let is_added =
+                is_hidden(name) || super::time_bars::is_end(name) || super::geo::is_place(name);
+            !is_added || kept.contains(&name.as_str())
         })
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect()
@@ -114,7 +116,9 @@ fn plain_records(data: &Value) -> Option<impl Iterator<Item = Vec<(&String, &Val
     let records = data.get("values")?.as_array()?;
     Some(records.iter().map(|record| {
         let cells = record.as_object().into_iter().flatten();
-        cells.filter(|(name, _)| !is_hidden(name)).collect()
+        cells
+            .filter(|(name, _)| !is_hidden(name) && !super::geo::is_place(name))
+            .collect()
     }))
 }
 
