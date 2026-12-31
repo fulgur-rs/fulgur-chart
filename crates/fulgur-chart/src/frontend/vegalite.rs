@@ -39,7 +39,7 @@ pub(super) mod axis_defaults;
 #[path = "vegalite_axis_titles.rs"]
 mod axis_titles;
 #[path = "vegalite_bar_look.rs"]
-mod bar_look;
+pub(super) mod bar_look;
 #[path = "vegalite_bin.rs"]
 pub(super) mod bin;
 #[path = "vegalite_channels.rs"]
@@ -198,7 +198,7 @@ pub fn parse_value_with_limits(
     // A facet is one view until its data is divided (vegalite_facet.rs).
     let facets = facet::prepare(&mut value, strict)?;
     parse_prepared_value(value, strict, limits, &facets)
-        .map_err(|error| facets.rename_places(error))
+        .map_err(|error| fields::name_constants(facets.rename_places(error)))
 }
 
 fn parse_prepared_value(
@@ -218,7 +218,7 @@ fn parse_prepared_value(
     // A `fill` or `stroke` field that colors the mark is its `color` (vegalite_channels.rs).
     channels::merge_paint_fields(&mut value);
     // Constants (`datum`) and nested fields become columns of the data (vegalite_fields.rs).
-    fields::write_columns(&mut value)?;
+    fields::write_columns(&mut value, strict)?;
     if strict {
         // strict mode names the other ones among the unknown keys.
         ignored::reject_undrawn_paths(&value)?;
@@ -242,6 +242,7 @@ fn parse_prepared_value(
     // The time-unit rewrite would turn the field into display labels, which the dash and
     // shape domains could only rank lexically.
     stroke_dash::reject_time_unit(&value)?;
+    bar_look::reject_time_spacing(&value, [false; 2])?;
     // encoding.<channel>.timeUnit becomes a channel on a derived field (vegalite_timeunit.rs).
     let mut color_time_keys = timeunit::apply_time_units(&mut value, limits)?;
     color_time_keys.axes = axis_config;
@@ -279,6 +280,7 @@ fn parse_prepared_value(
     // An explicit fill / stroke value replaces the color encoding (vegalite_mark.rs).
     mark::drop_overridden_color(&mut value);
     fields::drop_empty_positions(&mut value);
+    bar_look::write_range_orientation(&mut value);
     aggregate::write_position_types(&mut value);
     color_range::ColorRange::take_scale(&mut value)?;
     // The view size and the shape and stroke domains read the drawn records
@@ -2625,6 +2627,9 @@ fn bar_offset_field(
         None => Ok(None),
         Some(channel) => match channel.as_object().and_then(|c| c.get("field")) {
             Some(Value::String(field)) => Ok(Some(field.clone())),
+            None if channel.get("datum").is_some() => Err(format!(
+                "encoding.{offset_channel}.datum is supported only for text and booleans of type \"nominal\""
+            )),
             _ => Err(format!("encoding.{offset_channel}.field must be a string")),
         },
     }
@@ -3174,7 +3179,7 @@ pub(super) fn composite_summary(
     }
 }
 
-fn category_value(value: &Value) -> String {
+pub(super) fn category_value(value: &Value) -> String {
     match value {
         Value::String(value) => value.clone(),
         Value::Number(value) => number_category(value),

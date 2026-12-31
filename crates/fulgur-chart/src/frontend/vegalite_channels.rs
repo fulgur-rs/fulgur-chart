@@ -276,7 +276,7 @@ fn merge_paints(node: &mut Value, depth: usize) -> Option<ColoredSide> {
     };
     let reads_field = |encoding: &Map<String, Value>, channel: &str| {
         encoding.get(channel).is_some_and(|definition| {
-            ["field", "aggregate"]
+            ["field", "aggregate", "datum"]
                 .iter()
                 .any(|key| definition.get(*key).is_some_and(|value| !value.is_null()))
         })
@@ -318,6 +318,7 @@ fn colored_side(object: &Map<String, Value>) -> Option<ColoredSide> {
         "point" => Some(ColoredSide::Stroke),
         "circle" | "square" if filled == Some(false) => Some(ColoredSide::Stroke),
         "line" if filled != Some(true) => Some(ColoredSide::Stroke),
+        "rule" => Some(ColoredSide::Stroke),
         "bar" | "area" | "rect" | "arc" | "trail" | "circle" | "square"
             if filled != Some(false) =>
         {

@@ -114,7 +114,7 @@ fn data_driven_channels_without_a_reader_are_rejected() {
             for (definition, read) in [
                 (field.clone(), reads_field),
                 (json!({"aggregate": "count"}), reads_field),
-                (json!({"datum": 3}), false),
+                (json!({"datum": 3}), reads_field),
                 (
                     test.clone(),
                     reads_test || (mark == "bar" && channel == "fill"),

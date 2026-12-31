@@ -160,18 +160,26 @@ pub(super) fn parse_rule_spec(
         validate_endpoint_kind(&records, encoding, "y2", field, kind)?;
     }
 
-    // A bar ranged on one axis spans its quantitative other axis from the zero
-    // baseline, as Vega-Lite does (histograms: x / x2 bins with a y count).
+    // A bar over bins, or one with an aggregate on its other axis, spans that axis from the
+    // zero baseline (histograms: x / x2 bins with a y count). Others mark a place on it.
+    // `write_range_orientation` turned the aggregate into an orientation.
+    let orient = mark
+        .and_then(|mark| mark.get("orient"))
+        .and_then(Value::as_str);
+    let from_base =
+        |ranged: &str, along: &str| is_binned(encoding, ranged) || orient == Some(along);
     let x_baseline = mark_name == "bar"
         && has_y2
         && !has_x2
         && y_field.is_some()
-        && x_kind == Some(PositionKind::Quantitative);
+        && x_kind == Some(PositionKind::Quantitative)
+        && from_base("y", "horizontal");
     let y_baseline = mark_name == "bar"
         && has_x2
         && !has_y2
         && x_field.is_some()
-        && y_kind == Some(PositionKind::Quantitative);
+        && y_kind == Some(PositionKind::Quantitative)
+        && from_base("x", "vertical");
     check_bar_orient(mark, has_x2, has_y2, x_baseline, y_baseline)?;
     // A rule with both positions and no range runs along its orientation, from the baseline
     // of a number or the start of any other axis.
@@ -1356,11 +1364,12 @@ fn stack_baseline_bars(
 ) -> Result<(), String> {
     let is_share = mode == super::StackMode::Normalize;
     let by_magnitude = is_share || mode == super::StackMode::Center;
+    // Vega-Lite stacks by the first field of a range alone.
     let range_key = |segment: &VegaRuleSegment| {
         if vertical {
-            format!("{:?}", (&segment.x1, &segment.x2))
+            format!("{:?}", segment.x1)
         } else {
-            format!("{:?}", (&segment.y1, &segment.y2))
+            format!("{:?}", segment.y1)
         }
     };
     let value_of = |segment: &VegaRuleSegment| match if vertical { segment.y1 } else { segment.x1 }

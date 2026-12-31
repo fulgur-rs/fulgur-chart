@@ -610,9 +610,10 @@ views. `bar`, `area`, and `trail` take `color`, `fill`, `opacity`, and `fillOpac
 `color`, `stroke`, `opacity`, `strokeOpacity`, and `strokeWidth`. `point`, `circle`, and `square`
 take all of these, `size` (square pixels), `angle` (degrees) and `filled` (`filled: false` moves `color` to the outline; an explicit `fill` still draws). `fill` and `stroke` win over `color`, opacities multiply, and a
 `color` encoding field wins over `mark.color` but not over `mark.fill` (or `mark.stroke` on lines, hollow symbols and rules). The same channels also take a constant
-`{"value": ...}` in `encoding`, which wins over the mark property as in Vega-Lite (an encoding
-`color` value replaces the mark's `fill`, or the `stroke` of lines, and an encoding `fill` (filled
-marks) or `stroke` (lines and hollow symbols) value drops a `color` field, as Vega-Lite does). `tooltip` is accepted and
+`{"value": ...}` in `encoding`, which wins over the mark property of the same name as in Vega-Lite
+(a `fill` of the mark, or the `stroke` of lines, still wins over an encoding `color`, and an encoding `fill` (filled
+marks) or `stroke` (lines and hollow symbols) value drops a `color` field). `fill: null` on filled marks and
+`stroke: null` on lines and hollow symbols draw nothing there. `tooltip` is accepted and
 ignored. Other
 mark properties (`shape`, `strokeDash` on bars, ...) are rejected in strict mode for
 now.
@@ -620,7 +621,8 @@ now.
 Bars, ranged or not, and ranged rects also take:
 
 - `size` (bars, in pixels), and `width` (of vertical marks) or `height` (of horizontal ones): pixels, or
-  `{"band": 0.7}` as a share of the band. `binSpacing` is the gap between the bars of bins.
+  `{"band": 0.7}` as a share of the band. `binSpacing` is the gap between the bars of bins
+  (an error on bars over time units for now).
 - `cornerRadius`, `cornerRadiusTopLeft`, `cornerRadiusTopRight`, `cornerRadiusBottomRight`,
   `cornerRadiusBottomLeft`, and on bars `cornerRadiusEnd` for the end that shows the value. A stack
   is rounded as a whole.
@@ -630,13 +632,18 @@ Bars, ranged or not, and ranged rects also take:
 `encoding` takes constants (`{"value": ...}`) for `size`, `stroke`, `strokeWidth` and `strokeOpacity`
 of these marks, too.
 
+A bar with `y2` (or `x2`) and numbers or times on its other axis stands across them, 5 px wide unless
+`size` or `width` is given. Over bins, with an aggregate on that axis or with the matching `orient` it
+runs along that axis from zero instead.
+
 ### Constants and nested fields
 
 `{"datum": 300}` puts a `rule`, `text`, `tick`, `point`, `circle` or `square` at a value of the scale, and
 `"color": {"datum": "Average"}` (or a `fill`, `stroke`, `xOffset` or `yOffset`) gives a view a place on
-the scale it shares with others. Numbers are quantitative and other constants nominal unless `type` says
-otherwise. A field such as `"record.low"` or `"values[0]"` reads into nested records, unless a column
-has that very name.
+the scale it shares with others: layered bars with different offsets stand side by side. Numbers are
+quantitative and other constants nominal unless `type` says otherwise; an offset has to be nominal text.
+A field such as `"record.low"` or `"values[0]"` reads into nested records, unless a column
+has that very name. The fields of `facet`, `row` and `column` have to be plain columns.
 
 ### Looks from the data
 
@@ -649,7 +656,7 @@ or `pow` with `exponent`), `domain`, `domainMin`, `domainMax`, `range`, `rangeMi
 `opacity` have a legend, which channels on the same field share. In layered or concatenated views,
 the channels other than `size` and `opacity` need a `scale.domain`.
 
-A `fill` field on filled marks and a `stroke` field on lines and hollow points work like `color`, and
+A `fill` field on filled marks and a `stroke` field on lines, rules and hollow points work like `color`, and
 a `fill` field on a hollow point keeps the default outline. Binned `x` and `y` draw points in the
 middle of their bins.
 

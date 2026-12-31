@@ -319,3 +319,260 @@ fn every_mark_takes_the_color_of_a_constant() {
         assert!(!svg.contains("datum"), "{mark}");
     }
 }
+
+fn measures() -> Value {
+    json!([
+        {"k": "a", "n": 0, "q": 4, "s": "u", "t": "2024-01-05"},
+        {"k": "b", "n": 6, "q": 9, "s": "v", "t": "2024-02-05"}
+    ])
+}
+
+/// Layers of bars of `n` and `q`, each at its own offset.
+fn side_by_side(first: Value, second: Value) -> Value {
+    let layer = |field: &str, offset: Value| {
+        json!({"mark": "bar", "encoding": {
+            "x": {"field": "k", "type": "nominal"},
+            "y": {"field": field, "type": "quantitative"},
+            "xOffset": offset
+        }})
+    };
+    json!({
+        "width": 200, "height": 100, "padding": 8, "autosize": {"type": "none"},
+        "data": {"values": measures()}, "layer": [layer("n", first), layer("q", second)]
+    })
+}
+
+fn left_and_width(svg: &str) -> Vec<Vec<String>> {
+    drawn(svg, "rect", "#4c78a8", &["x", "width"])
+}
+
+#[test]
+fn layers_share_the_places_of_their_offsets() {
+    // Constants keep the order of the layers.
+    let constants = svg(side_by_side(json!({"datum": "z"}), json!({"datum": "b"})));
+    assert_eq!(
+        left_and_width(&constants),
+        [
+            ["26.18", "36.36"],
+            ["117.09", "36.36"],
+            ["62.55", "36.36"],
+            ["153.45", "36.36"]
+        ]
+    );
+    // Next to a field they are sorted among its values: q, u, v.
+    let mixed = svg(side_by_side(json!({"field": "s"}), json!({"datum": "q"})));
+    let left: Vec<_> = left_and_width(&mixed)
+        .into_iter()
+        .map(|bar| bar[0].clone())
+        .collect();
+    assert_eq!(
+        left,
+        ["50.42", "165.58", "26.18", "117.09"].map(String::from)
+    );
+
+    let sorted = side_by_side(
+        json!({"field": "s", "sort": "descending"}),
+        json!({"datum": "q"}),
+    );
+    assert!(error(sorted).contains("encoding.xOffset.sort is not supported where layers"));
+    let number = side_by_side(json!({"datum": 1}), json!({"datum": 2}));
+    assert!(error(number).contains("encoding.xOffset.datum is supported only for text"));
+}
+
+#[test]
+fn constant_colors_come_in_the_order_of_the_layers() {
+    let layer = |field: &str, name: &str| {
+        json!({"mark": "bar", "encoding": {
+            "x": {"field": "k", "type": "nominal"},
+            "y": {"field": field, "type": "quantitative"},
+            "color": {"datum": name}
+        }})
+    };
+    let spec =
+        json!({"data": {"values": measures()}, "layer": [layer("q", "zz"), layer("n", "bb")]});
+    let drawn = svg(spec);
+    let first = drawn.find("#4c78a8").unwrap();
+    assert!(first < drawn.find("#f58518").unwrap());
+    assert!(drawn.find(">zz<").unwrap() < drawn.find(">bb<").unwrap());
+}
+
+#[test]
+fn bins_on_a_reversed_scale_keep_their_gaps() {
+    let encoding = json!({
+        "x": {"field": "n", "type": "quantitative", "bin": true, "scale": {"reverse": true}},
+        "y": {"aggregate": "count"}
+    });
+    let data = json!([{"n": 3}, {"n": 9}, {"n": 14}]);
+    let bars = svg(unit(data.clone(), json!("bar"), encoding.clone()));
+    assert_eq!(
+        left_and_width(&bars),
+        [["175.67", "32.33"], ["75.67", "32.33"], ["9", "32.33"]]
+    );
+    // Spacing larger than a bin turns it around, as in Vega.
+    let mut encoding = encoding;
+    encoding["x"].as_object_mut().unwrap().remove("scale");
+    let wide = json!({"type": "bar", "binSpacing": 50});
+    assert_eq!(
+        left_and_width(&svg(unit(data, wide, encoding))),
+        [["16.83", "16.67"], ["116.83", "16.67"], ["183.5", "16.67"]]
+    );
+}
+
+#[test]
+fn a_null_paint_draws_nothing() {
+    for color in [Value::Null, json!({"value": "red"})] {
+        let encoding = json!({
+            "x": {"field": "k", "type": "nominal"},
+            "y": {"field": "q", "type": "quantitative"}
+        });
+        let mut encoding = encoding;
+        if !color.is_null() {
+            encoding["color"] = color;
+        }
+        let mark = json!({"type": "bar", "fill": null, "stroke": "blue"});
+        let outlined = svg(unit(measures(), mark, encoding.clone()));
+        assert!(outlined.contains("#0000ff"));
+        assert!(!outlined.contains("#4c78a8") && !outlined.contains("#ff0000"));
+        // `fill` wins over the color channel.
+        let mark = json!({"type": "bar", "fill": "green"});
+        assert!(svg(unit(measures(), mark, encoding)).contains("#008000"));
+    }
+}
+
+#[test]
+fn outlines_work_in_every_part_of_a_facet_and_on_flat_bars() {
+    let encoding = json!({
+        "x": {"field": "k", "type": "nominal"},
+        "y": {"field": "n", "type": "quantitative"}
+    });
+    let mark = json!({"type": "bar", "stroke": "red", "strokeWidth": 4});
+    let flat = svg(unit(measures(), mark.clone(), encoding.clone()));
+    assert_eq!(drawn(&flat, "path", "#ff0000", &["d"]).len(), 2);
+
+    // Two records of one category, in two parts.
+    let data = json!([{"k": "a", "s": "u", "n": 5}, {"k": "a", "s": "v", "n": 9}]);
+    let faceted = json!({
+        "data": {"values": data},
+        "facet": {"column": {"field": "s", "type": "nominal"}},
+        "spec": {"mark": mark, "encoding": encoding}
+    });
+    assert_eq!(drawn(&svg(faceted), "path", "#ff0000", &["d"]).len(), 2);
+}
+
+#[test]
+fn rounded_outlines_take_no_more_room_than_square_ones() {
+    let size = |radius: f64, end: Value| {
+        let mut view = json!({
+            "width": 70, "height": 70,
+            "mark": {"type": "bar", "stroke": "black", "strokeWidth": 8, "cornerRadius": radius},
+            "encoding": {
+                "x": {"field": "k", "type": "nominal"},
+                "y": {"field": "q", "type": "quantitative"}
+            }
+        });
+        if !end.is_null() {
+            view["encoding"]["y2"] = end;
+        }
+        let svg = svg(json!({"data": {"values": measures()}, "hconcat": [view, view]}));
+        drawn(&svg, "svg", "", &["width", "height"])
+    };
+    for end in [Value::Null, json!({"field": "n"})] {
+        assert_eq!(size(0.0, end.clone()), size(4.0, end));
+    }
+}
+
+#[test]
+fn a_ranged_bar_stands_across_its_values() {
+    let mut small = unit(
+        measures(),
+        json!("bar"),
+        json!({
+            "x": {"field": "q", "type": "quantitative"},
+            "y": {"field": "n", "type": "quantitative"},
+            "y2": {"field": "q"}
+        }),
+    );
+    small["width"] = json!(100);
+    small["height"] = json!(100);
+    assert_eq!(
+        rects(&svg(small.clone()), "#4c78a8"),
+        [
+            ["13.83", "63.56", "5", "44.44"],
+            ["97.17", "8", "5", "33.33"]
+        ]
+    );
+    // An aggregate points the bar along it.
+    small["encoding"] = json!({
+        "x": {"field": "n", "type": "quantitative"},
+        "x2": {"field": "q"},
+        "y": {"aggregate": "count"}
+    });
+    assert_eq!(
+        rects(&svg(small), "#4c78a8"),
+        [
+            ["17.09", "8", "36.36", "100"],
+            ["71.64", "8", "27.27", "100"]
+        ]
+    );
+}
+
+#[test]
+fn undrawn_options_are_errors_that_name_them() {
+    let y = json!({"field": "n", "type": "quantitative"});
+    let time = json!({"field": "t", "type": "temporal", "timeUnit": "yearmonth"});
+    let spaced = unit(
+        measures(),
+        json!({"type": "bar", "binSpacing": 6}),
+        json!({"x": time, "y": y}),
+    );
+    assert!(error(spaced).contains("mark.binSpacing is not supported on bars over time units"));
+    let wide = unit(
+        measures(),
+        json!({"type": "rect", "width": 50}),
+        json!({"y": y, "y2": {"field": "q"}}),
+    );
+    assert!(error(wide).contains("mark.width on a rect without encoding.x"));
+    // The constant is named, not its internal column.
+    let text = unit(
+        measures(),
+        json!("rule"),
+        json!({"y": y, "y2": {"datum": "a"}}),
+    );
+    let message = error(text);
+    assert!(
+        message.contains("datum \"a\"") && !message.contains('\u{1}'),
+        "{message}"
+    );
+    let titled = unit(
+        measures(),
+        json!("rule"),
+        json!({"y": y, "y2": {"datum": 5, "title": "t"}}),
+    );
+    let message = vegalite::parse_value(titled, true).unwrap_err();
+    assert!(message.contains("encoding.y2.title"), "{message}");
+}
+
+#[test]
+fn fill_and_stroke_constants_and_rule_strokes_are_colors() {
+    let encoding = |channel: &str, color: Value| {
+        let mut encoding = json!({
+            "x": {"field": "k", "type": "nominal"},
+            "y": {"field": "q", "type": "quantitative"}
+        });
+        encoding[channel] = color;
+        encoding
+    };
+    for (mark, channel) in [
+        ("bar", "fill"),
+        ("area", "fill"),
+        ("line", "stroke"),
+        ("rule", "stroke"),
+    ] {
+        let constant = encoding(channel, json!({"datum": "one"}));
+        let svg = svg(unit(measures(), json!(mark), constant));
+        assert!(svg.contains("#4c78a8"), "{mark}");
+    }
+    let field = encoding("stroke", json!({"field": "k", "type": "nominal"}));
+    let svg = svg(unit(measures(), json!("rule"), field));
+    assert!(svg.contains("#4c78a8") && svg.contains("#f58518"));
+}

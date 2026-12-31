@@ -43,14 +43,24 @@ pub(in crate::frontend) fn is_constant(field: &str) -> bool {
     field.starts_with(CONSTANT_PREFIX)
 }
 
+/// Write the constants in an error as `datum "a"`.
+pub(super) fn name_constants(error: String) -> String {
+    error.replace(CONSTANT_PREFIX, "datum ")
+}
+
 /// Turn the constants and nested fields of all views into columns of their data.
-pub(super) fn write_columns(spec: &mut Value) -> Result<(), String> {
+pub(super) fn write_columns(spec: &mut Value, strict: bool) -> Result<(), String> {
     let mut budget = MAX_COLUMN_BYTES;
-    write_view(spec, 0, &mut budget).map(|_| ())
+    write_view(spec, 0, strict, &mut budget).map(|_| ())
 }
 
 /// Returns the columns that the data around the view has to give.
-fn write_view(view: &mut Value, depth: usize, budget: &mut usize) -> Result<Columns, String> {
+fn write_view(
+    view: &mut Value,
+    depth: usize,
+    strict: bool,
+    budget: &mut usize,
+) -> Result<Columns, String> {
     let mut columns = Columns::new();
     // Deeper compositions are errors of their own.
     if depth > MAX_DEPTH {
@@ -64,11 +74,11 @@ fn write_view(view: &mut Value, depth: usize, budget: &mut usize) -> Result<Colu
         match view.get_mut(key) {
             Some(Value::Array(children)) => {
                 for child in children {
-                    columns.append(&mut write_view(child, depth + 1, budget)?);
+                    columns.append(&mut write_view(child, depth + 1, strict, budget)?);
                 }
             }
             Some(child @ Value::Object(_)) => {
-                columns.append(&mut write_view(child, depth + 1, budget)?);
+                columns.append(&mut write_view(child, depth + 1, strict, budget)?);
             }
             _ => {}
         }
@@ -81,7 +91,7 @@ fn write_view(view: &mut Value, depth: usize, budget: &mut usize) -> Result<Colu
                 && (is_placed || !POSITIONS.contains(&channel.as_str()))
                 && let Value::Object(definition) = definition
             {
-                take_constant(channel, definition, &mut columns);
+                take_constant(channel, definition, strict, &mut columns)?;
             }
             take_paths(definition, 0, &mut columns)?;
         }
@@ -174,13 +184,25 @@ fn only_placed_marks(view: &Value, depth: usize) -> bool {
         })
 }
 
-fn take_constant(channel: &str, definition: &mut Map<String, Value>, columns: &mut Columns) {
+fn take_constant(
+    channel: &str,
+    definition: &mut Map<String, Value>,
+    strict: bool,
+    columns: &mut Columns,
+) -> Result<(), String> {
     let kind = match definition.get("datum") {
         Some(Value::Number(_)) => "quantitative",
         Some(Value::String(_) | Value::Bool(_)) => "nominal",
         // Others (a date object) are errors of the mark.
-        _ => return,
+        _ => return Ok(()),
     };
+    // Vega-Lite gives an offset channel no room between bars for a number.
+    let is_offset = matches!(channel, "xOffset" | "yOffset");
+    let is_nominal = matches!(definition.get("type"), None | Some(Value::Null))
+        || definition.get("type").and_then(Value::as_str) == Some("nominal");
+    if is_offset && (kind != "nominal" || !is_nominal) {
+        return Ok(());
+    }
     let is_plain = [
         "field",
         "aggregate",
@@ -192,15 +214,32 @@ fn take_constant(channel: &str, definition: &mut Map<String, Value>, columns: &m
     .iter()
     .all(|key| !definition.contains_key(*key));
     let Some(value) = is_plain.then(|| definition.remove("datum")).flatten() else {
-        return;
+        return Ok(());
     };
+    let known: &[&str] = match channel {
+        "x" | "y" => &["type", "title", "axis", "scale"],
+        "x2" | "y2" => &[],
+        "xOffset" | "yOffset" => &["type"],
+        _ => &["type", "title", "legend", "scale"],
+    };
+    let unknown = definition.keys().find(|key| !known.contains(&key.as_str()));
+    if strict && let Some(key) = unknown {
+        return Err(format!(
+            "strict violation: unknown key: encoding.{channel}.{key} beside datum"
+        ));
+    }
     let name = format!("{CONSTANT_PREFIX}{value}");
     // The ends of a range have the type of its start.
     if !matches!(channel, "x2" | "y2") && definition.get("type").is_none_or(Value::is_null) {
         definition.insert("type".into(), kind.into());
     }
+    // A scale of constants alone lists them as they come, whatever `sort` says.
+    if matches!(channel, "color" | "xOffset" | "yOffset") {
+        definition.insert("sort".into(), Value::Null);
+    }
     definition.insert("field".into(), name.clone().into());
     columns.insert(name, Source::Constant(value));
+    Ok(())
 }
 
 /// Collect the nested fields of a channel, its conditions and its sort.

@@ -397,20 +397,20 @@ fn constant_encoding_values_style_the_mark() {
 
 #[test]
 fn encoding_values_win_over_mark_properties() {
-    // Vega-Lite: an encoding `color` value replaces the mark's fill on filled marks ...
+    // Vega-Lite: the `fill` of a filled mark still wins over an encoding `color` value ...
     let parsed = parse_both(&encoded(
         "bar",
         r#","fill":"green","opacity":0.2"#,
         r#","color":{"value":"red"},"opacity":{"value":1}"#,
     ));
-    assert_eq!(parsed.series[0].fill, vec![RED]);
-    // ... and the stroke of lines, while an encoding `fill` beats an encoding `color`.
+    assert_eq!(parsed.series[0].fill, vec![GREEN]);
+    // ... and so does the stroke of lines, while an encoding `fill` beats an encoding `color`.
     let parsed = parse_both(&encoded(
         "line",
         r#","stroke":"green""#,
         r#","color":{"value":"red"}"#,
     ));
-    assert_eq!(parsed.series[0].stroke, vec![RED]);
+    assert_eq!(parsed.series[0].stroke, vec![GREEN]);
     let parsed = parse_both(&encoded(
         "point",
         "",
@@ -578,19 +578,16 @@ fn an_overridden_color_field_leaves_no_legend_or_grouping() {
 }
 
 #[test]
-fn explicit_null_fill_and_stroke_ignore_the_mark_color() {
-    // Vega-Lite: `fill: null` makes the fill fall back to the default color, not `color`.
-    let plain = parse_both(&encoded("circle", "", ""));
+fn explicit_null_paints_draw_nothing() {
+    // Vega-Lite: neither the default color nor `color` takes the place of a `null`.
     let parsed = parse_both(&encoded(
         "circle",
         r#","color":"red","fill":null,"stroke":"black""#,
         "",
     ));
-    assert_eq!(parsed.series[0].fill, plain.series[0].fill);
-    assert_ne!(parsed.series[0].fill, vec![RED]);
-    let line_plain = parse_both(&encoded("line", "", ""));
+    assert_eq!(parsed.series[0].fill[0].a, 0.0);
     let line = parse_both(&encoded("line", r#","color":"red","stroke":null"#, ""));
-    assert_eq!(line.series[0].stroke, line_plain.series[0].stroke);
+    assert_eq!(line.series[0].stroke[0].a, 0.0);
 }
 
 #[test]
@@ -625,19 +622,19 @@ fn an_inherited_null_color_legend_hides_the_legend_of_each_leaf() {
 }
 
 #[test]
-fn an_encoding_color_value_beats_a_null_mark_channel() {
+fn a_null_mark_channel_beats_an_encoding_color_value() {
     let bar = parse_both(&encoded(
         "bar",
         r#","fill":null"#,
         r#","color":{"value":"red"}"#,
     ));
-    assert_eq!(bar.series[0].fill, vec![RED]);
+    assert_eq!(bar.series[0].fill[0].a, 0.0);
     let line = parse_both(&encoded(
         "line",
         r#","stroke":null"#,
         r#","color":{"value":"red"}"#,
     ));
-    assert_eq!(line.series[0].stroke, vec![RED]);
+    assert_eq!(line.series[0].stroke[0].a, 0.0);
 }
 
 #[test]

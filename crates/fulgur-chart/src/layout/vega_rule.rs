@@ -194,6 +194,9 @@ fn bar_shape(x: (f64, f64), y: (f64, f64), look: &VegaBarLook) -> StackShape {
     StackShape::of(bounds, base)
 }
 
+/// Vega-Lite's `minBandSize`.
+const MIN_BIN_SIZE: f64 = 0.25;
+
 /// One axis of a [`VegaRuleShape::Rect`] segment.
 struct RectAxis<'a> {
     axis: ErrorAxis,
@@ -256,16 +259,18 @@ impl RectAxis<'_> {
                     };
                     let trim = (high - low) * (1.0 - share) / 2.0;
                     // Vega draws `x2` on the first edge of a bin and `x` on the second. Half
-                    // a pixel puts them on the pixels of the ticks.
-                    let away = if self.axis == ErrorAxis::X { 1.0 } else { -1.0 };
-                    let gap = away * spacing / 2.0;
-                    let (first, second) = (low + trim, high - trim);
-                    let (first, second) = if spacing.abs() > (second - first).abs() {
-                        (second, second)
+                    // a pixel puts them on the pixels of the ticks. A reversed scale swaps
+                    // the sides that face each other.
+                    let gap = (high - low).signum() * spacing / 2.0;
+                    let (first, second) = (low + trim + 0.5, high - trim + 0.5);
+                    // Spacing larger than a bin turns it around. Bins that are hardly wide
+                    // get a width instead.
+                    let gap = if (high - low).abs() < MIN_BIN_SIZE {
+                        ((high - low).abs() - MIN_BIN_SIZE) / 2.0 * (high - low).signum()
                     } else {
-                        (first + 0.5 + gap, second + 0.5 - gap)
+                        gap
                     };
-                    (first + offset2, second + offset)
+                    (first + gap + offset2, second - gap + offset)
                 }
             });
         }

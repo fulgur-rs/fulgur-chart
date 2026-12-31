@@ -150,7 +150,9 @@ pub(crate) fn primitive(
         stack.cut(bounds)
     };
     let is_whole = same(bounds, stack.bounds);
-    if bounds.w <= 0.0 || bounds.h <= 0.0 {
+    // The outline of a bar without a height is still a line.
+    let is_flat = bounds.w <= 0.0 || bounds.h <= 0.0;
+    if is_flat && (outline.is_none() || bounds.w < 0.0 || bounds.h < 0.0) {
         let BarBounds { x, y, w, h } = bounds;
         return Prim::Rect { x, y, w, h, fill };
     }

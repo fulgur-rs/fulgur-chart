@@ -1590,6 +1590,7 @@ pub(super) fn parse_composition_value(
         _ => Vec::new(),
     };
     preflight_composition_allocation_limits(&expanded, limits)?;
+    share_offset_scales(&mut expanded, limits)?;
     let resolved_scales =
         resolve_raw_color_size_scales_with_limits(&expanded, limits, color_time_keys)?;
     let node = parse_resolved_composition(
@@ -1623,6 +1624,125 @@ pub(super) fn parse_composition_value(
     root.theme.background = background.or(crate::palette::vegalite_theme().background);
     crate::guard::validate_vega_composition(&root, limits)?;
     Ok(root)
+}
+
+/// Give the bars that the layers of one view put side by side the offsets of all of them,
+/// so that each takes its own place.
+fn share_offset_scales(
+    node: &mut ExpandedCompositionNode,
+    limits: &crate::guard::InputLimits,
+) -> Result<(), String> {
+    fn units<'a>(node: &'a mut ExpandedCompositionNode, all: &mut Vec<&'a mut ExpandedUnitSpec>) {
+        match node {
+            ExpandedCompositionNode::Unit(unit) => all.push(unit),
+            ExpandedCompositionNode::Layer(container)
+            | ExpandedCompositionNode::Concat(container) => container
+                .children
+                .iter_mut()
+                .for_each(|child| units(child, all)),
+        }
+    }
+    match node {
+        ExpandedCompositionNode::Unit(_) => Ok(()),
+        ExpandedCompositionNode::Concat(container) => container
+            .children
+            .iter_mut()
+            .try_for_each(|child| share_offset_scales(child, limits)),
+        ExpandedCompositionNode::Layer(_) => {
+            let mut layers = Vec::new();
+            units(node, &mut layers);
+            let mut points = 0;
+            ["xOffset", "yOffset"]
+                .iter()
+                .try_for_each(|channel| share_offsets(&mut layers, channel, limits, &mut points))
+        }
+    }
+}
+
+fn share_offsets(
+    layers: &mut [&mut ExpandedUnitSpec],
+    channel: &str,
+    limits: &crate::guard::InputLimits,
+    points: &mut usize,
+) -> Result<(), String> {
+    use super::vegalite::{category_value, fields::is_constant};
+    let field_of = |unit: &ExpandedUnitSpec| {
+        let encoding = unit.effective_spec.get("encoding")?;
+        Some(encoding.get(channel)?.get("field")?.as_str()?.to_string())
+    };
+    let mut members: Vec<_> = layers
+        .iter_mut()
+        .filter_map(|unit| Some((field_of(unit)?, unit)))
+        .collect();
+    let mut labels = HashSet::new();
+    let mut shared = Vec::new();
+    let mut counts = Vec::with_capacity(members.len());
+    for (field, unit) in &members {
+        let drawn = unit.effective_spec.pointer("/data/values");
+        let drawn = drawn.and_then(Value::as_array).into_iter().flatten();
+        let whole = unit.whole_rows.iter().flat_map(|rows| rows.iter());
+        let mut own = HashSet::new();
+        for value in whole
+            .chain(drawn.filter_map(Value::as_object))
+            .filter_map(|row| row.get(field))
+        {
+            let label = category_value(value);
+            if own.contains(&label) {
+                continue;
+            }
+            if labels.insert(label.clone()) {
+                shared.push(value.clone());
+            }
+            own.insert(label);
+        }
+        counts.push(own.len());
+    }
+    if counts.iter().all(|count| *count == shared.len()) {
+        return Ok(());
+    }
+    let only_constants = members.iter().all(|(field, _)| is_constant(field));
+    for (field, unit) in &mut members {
+        *points = points.saturating_add(shared.len());
+        if *points > limits.max_total_data_points {
+            return Err(prefix_path(
+                &unit.path,
+                format!(
+                    "the shared offsets exceed max_total_data_points limit {}",
+                    limits.max_total_data_points
+                ),
+            ));
+        }
+        let encoding = unit
+            .effective_spec
+            .get_mut("encoding")
+            .and_then(Value::as_object_mut);
+        let has_sort = encoding
+            .as_ref()
+            .and_then(|encoding| encoding.get(channel)?.get("sort"))
+            .is_some();
+        if is_constant(field) {
+            // Next to a field, constants are sorted with its values.
+            if !only_constants && let Some(encoding) = encoding {
+                for channel in [channel, "color"] {
+                    if let Some(Value::Object(definition)) = encoding.get_mut(channel) {
+                        definition.remove("sort");
+                    }
+                }
+            }
+        } else if has_sort {
+            return Err(prefix_path(
+                &unit.path,
+                format!(
+                    "encoding.{channel}.sort is not supported where layers have different offsets"
+                ),
+            ));
+        }
+        let rows = shared
+            .iter()
+            .map(|value| serde_json::Map::from_iter([(field.clone(), value.clone())]));
+        unit.whole_rows = Some(Rc::new(rows.collect()));
+    }
+    Ok(())
 }
 
 /// Share the options of the scale of `channel` among the symbols below `node`, where its
@@ -3894,6 +4014,7 @@ fn expand_node(
             effective_object.insert("encoding".into(), encoding);
         }
         super::vegalite::fields::drop_empty_positions(&mut effective);
+        super::vegalite::bar_look::write_range_orientation(&mut effective);
         let legends = LegendContext::capture(
             &effective,
             &Default::default(),
@@ -3950,8 +4071,15 @@ fn expand_node(
             if let Some(checked) = checked.as_object_mut() {
                 checked.remove("title");
             }
+            // A view that a facet divides has the records of all its parts here.
+            let data = checked
+                .as_object_mut()
+                .and_then(|checked| checked.remove("data"));
             super::vegalite::mark::take_mark_style(&mut checked)
                 .map_err(|error| prefix_path(path, error))?;
+            if let (Some(data), Some(checked)) = (data, checked.as_object_mut()) {
+                checked.insert("data".into(), data);
+            }
             super::vegalite::take_arc_geometry(&mut checked)
                 .map_err(|error| prefix_path(path, error))?;
             super::vegalite::take_interpolation(&mut checked)

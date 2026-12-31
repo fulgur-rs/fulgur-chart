@@ -422,13 +422,14 @@ fn histograms_accept_a_matching_bar_orient() {
             r##"{{"mark":{{"type":"bar","orient":{orient}}},"data":{{"values":[{{"v":1}},{{"v":7}}]}},"encoding":{encoding}}}"##
         ));
     }
-    let error = vegalite::parse(
-        r##"{"mark":{"type":"bar","orient":"horizontal"},"data":{"values":[{"v":1}]},
-          "encoding":{"x":{"field":"v","bin":true},"y":{"aggregate":"count"}}}"##,
-        false,
-    )
-    .unwrap_err();
-    assert!(error.contains("orient"), "{error}");
+    // Vega-Lite looks at the bins and the aggregate first, whatever `orient` says.
+    let bars = |orient: &str| {
+        parse_both(&format!(
+            r##"{{"mark":{{"type":"bar"{orient}}},"data":{{"values":[{{"v":1}}]}},
+                "encoding":{{"x":{{"field":"v","bin":true}},"y":{{"aggregate":"count"}}}}}}"##
+        ))
+    };
+    assert_eq!(bars(r#","orient":"horizontal""#), bars(""));
 }
 
 #[test]

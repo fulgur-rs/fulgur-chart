@@ -73,6 +73,128 @@ pub(super) struct BarLook {
     ends: [End; 2],
 }
 
+/// Vega-Lite's `continuousBandSize`.
+const CONTINUOUS_BAND: f64 = 5.0;
+
+/// Write what the orientation of a bar with `x2` or `y2` decides, before the aggregates and
+/// scales are taken out of the unit: an aggregate on one axis points the bar along it, and
+/// the numbers or times across the bar leave it room at the ends of their scale.
+pub(in crate::frontend) fn write_range_orientation(view: &mut Value) {
+    let Some(view) = view.as_object_mut() else {
+        return;
+    };
+    if super::read_mark_name(view) != Some("bar") {
+        return;
+    }
+    let Some(Value::Object(encoding)) = view.get("encoding") else {
+        return;
+    };
+    let set = |channel: &str, key: &str| {
+        let value = encoding.get(channel).and_then(|all| all.get(key));
+        value.is_some_and(|value| !matches!(value, Value::Null | Value::Bool(false)))
+    };
+    let reads_field = |channel: &str| set(channel, "field");
+    let (has_x2, has_y2) = (reads_field("x2"), reads_field("y2"));
+    if !has_x2 && !has_y2 {
+        return;
+    }
+    let measures = |own: &str, other: &str| set(own, "aggregate") && !set(other, "aggregate");
+    let specified = view
+        .get("mark")
+        .and_then(|mark| mark.get("orient"))
+        .and_then(Value::as_str);
+    let is_number = |channel: &str| {
+        encoding
+            .get(channel)
+            .and_then(|definition| definition.get("type"))
+            .and_then(Value::as_str)
+            == Some("quantitative")
+    };
+    let by_aggregate = if reads_field("x") && measures("y", "x") {
+        Some("vertical")
+    } else if reads_field("y") && measures("x", "y") {
+        Some("horizontal")
+    } else {
+        None
+    };
+    let orient = if reads_field("x") && set("x", "bin") {
+        "vertical"
+    } else if by_aggregate.is_none() && reads_field("y") && set("y", "bin") {
+        "horizontal"
+    } else if let Some(orient) = by_aggregate.or(specified) {
+        orient
+    } else if has_x2 && has_y2 {
+        return;
+    } else if has_y2 {
+        "vertical"
+    } else {
+        "horizontal"
+    };
+    let across = if orient == "vertical" { "x" } else { "y" };
+    let is_time = encoding
+        .get(across)
+        .and_then(|definition| definition.get("type"))
+        .and_then(Value::as_str)
+        == Some("temporal");
+    let is_padded =
+        (is_number(across) || is_time) && !set(across, "bin") && !set(across, "timeUnit");
+    let by_aggregate = by_aggregate.map(Value::from);
+    if is_padded
+        && let Some(Value::Object(definition)) = view
+            .get_mut("encoding")
+            .and_then(|encoding| encoding.get_mut(across))
+        && let Value::Object(scale) = definition
+            .entry("scale")
+            .or_insert_with(|| Value::Object(Map::new()))
+    {
+        scale.entry("padding").or_insert(CONTINUOUS_BAND.into());
+        if !is_time && !scale.contains_key("domain") {
+            scale.entry("zero").or_insert(false.into());
+        }
+    }
+    if let Some(orient) = by_aggregate
+        && let Some(mark) = view.get_mut("mark")
+    {
+        if let Value::String(name) = mark {
+            *mark = serde_json::json!({"type": std::mem::take(name)});
+        }
+        if let Value::Object(mark) = mark {
+            mark.insert("orient".into(), orient);
+        }
+    }
+}
+
+/// Bars over time units take equal shares of the axis here, without a gap to set. `inherited`
+/// tells whether `x` and `y` of the views around have a time unit.
+pub(super) fn reject_time_spacing(view: &Value, inherited: [bool; 2]) -> Result<(), String> {
+    let mut has_unit = inherited;
+    for (has_unit, channel) in has_unit.iter_mut().zip(["x", "y"]) {
+        let definition = view
+            .get("encoding")
+            .and_then(|encoding| encoding.get(channel));
+        if let Some(definition) = definition {
+            let is_discrete = matches!(
+                definition.get("type").and_then(Value::as_str),
+                Some("ordinal" | "nominal")
+            );
+            *has_unit = !is_discrete && definition.get("timeUnit").is_some_and(|it| !it.is_null());
+        }
+    }
+    let spacing = view.get("mark").and_then(|mark| mark.get("binSpacing"));
+    if spacing.is_some_and(|spacing| !spacing.is_null()) && has_unit != [false; 2] {
+        return Err("mark.binSpacing is not supported on bars over time units yet".into());
+    }
+    // The JSON parser bounds the depth of a spec.
+    for operator in ["layer", "hconcat", "vconcat", "concat"] {
+        let children = view.get(operator).and_then(Value::as_array);
+        for child in children.into_iter().flatten() {
+            reject_time_spacing(child, has_unit)?;
+        }
+    }
+    view.get("spec")
+        .map_or(Ok(()), |spec| reject_time_spacing(spec, has_unit))
+}
+
 /// Take the properties out of the mark of a unit.
 pub(super) fn take_bar_look(top: &mut Map<String, Value>) -> Result<Option<BarLook>, String> {
     let is_ranged = super::is_ranged_bar_or_rect(top);
@@ -90,7 +212,23 @@ pub(super) fn take_bar_look(top: &mut Map<String, Value>) -> Result<Option<BarLo
         *end = end_of(top, channel);
     }
     let own_colors = is_ranged || is_rule;
-    let mut encoded = take_values(top, own_colors)?;
+    let channels: &[&str] = if is_rule {
+        // A line has no fill.
+        &["size", "stroke", "strokeWidth", "strokeOpacity", "opacity"]
+    } else if is_ranged {
+        &[
+            "size",
+            "stroke",
+            "strokeWidth",
+            "strokeOpacity",
+            "fill",
+            "opacity",
+            "fillOpacity",
+        ]
+    } else {
+        &["size", "stroke", "strokeWidth", "strokeOpacity"]
+    };
+    let mut encoded = take_values(top, channels)?;
     let has_color = top
         .get("encoding")
         .and_then(|encoding| encoding.get("color"))
@@ -108,6 +246,30 @@ pub(super) fn take_bar_look(top: &mut Map<String, Value>) -> Result<Option<BarLo
         definition.is_some_and(|definition| !definition.is_null())
     });
     let result = look.read(&mut mark, &mut encoded, own_colors, has_color);
+    // A share of a bin does not count where the data lists both of its ends, and neither
+    // does one of the whole view.
+    let is_rect = !is_bar && is_ranged;
+    for (channel, extent, name) in [
+        ("x", &mut look.width, "width"),
+        ("y", &mut look.height, "height"),
+    ] {
+        let definition = top.get("encoding").and_then(|all| all.get(channel));
+        let definition = definition.filter(|definition| !definition.is_null());
+        // Bins made here are named after the field.
+        let field = definition.and_then(|definition| definition.get("field")?.as_str());
+        let is_binned = look.ends[usize::from(channel == "y")] == End::Bin
+            && field.is_none_or(|field| super::bin::binned_source(field).is_none());
+        let is_whole = is_rect && definition.is_none();
+        match extent {
+            Some(VegaBarSize::Band(_)) if is_binned || is_whole => *extent = None,
+            Some(VegaBarSize::Pixels(_)) if is_whole => {
+                return Err(format!(
+                    "mark.{name} on a rect without encoding.{channel} is not supported yet"
+                ));
+            }
+            _ => {}
+        }
+    }
     for (offset, _) in look
         .offsets
         .iter_mut()
@@ -180,26 +342,10 @@ fn end_of(top: &Map<String, Value>, channel: &str) -> End {
 }
 
 /// Take the `{"value": ...}` channels that the parsers of the marks do not read.
-fn take_values(
-    top: &mut Map<String, Value>,
-    own_colors: bool,
-) -> Result<Map<String, Value>, String> {
+fn take_values(top: &mut Map<String, Value>, names: &[&str]) -> Result<Map<String, Value>, String> {
     let mut values = Map::new();
     let Some(Value::Object(encoding)) = top.get_mut("encoding") else {
         return Ok(values);
-    };
-    let names: &[&str] = if own_colors {
-        &[
-            "size",
-            "stroke",
-            "strokeWidth",
-            "strokeOpacity",
-            "fill",
-            "opacity",
-            "fillOpacity",
-        ]
-    } else {
-        &["size", "stroke", "strokeWidth", "strokeOpacity"]
     };
     for name in names {
         let is_value = encoding
@@ -263,7 +409,7 @@ impl BarLook {
         let width = number(mark, "strokeWidth", 0.0)?;
         self.stroke_width = encoded_number(encoded, "strokeWidth")?.or(width);
         if own_colors {
-            let fill = mark.remove("fill").filter(|fill| !fill.is_null());
+            let fill = mark.remove("fill").map(none_if_null);
             if let Some(fill) = encoded.remove("fill") {
                 encoded.insert("color".into(), fill);
             } else if has_color {
@@ -288,7 +434,7 @@ impl BarLook {
         encoded: &mut Map<String, Value>,
         has_color: bool,
     ) -> Result<(), String> {
-        let stroke = mark.remove("stroke").filter(|stroke| !stroke.is_null());
+        let stroke = mark.remove("stroke").map(none_if_null);
         if let Some(stroke) = encoded.remove("stroke") {
             encoded.insert("color".into(), stroke);
         } else if has_color {
@@ -522,6 +668,15 @@ fn starts_at_base(position: VegaRulePosition) -> bool {
         position,
         VegaRulePosition::Baseline | VegaRulePosition::DomainStart
     )
+}
+
+/// A `null` paint draws nothing.
+fn none_if_null(paint: Value) -> Value {
+    if paint.is_null() {
+        "transparent".into()
+    } else {
+        paint
+    }
 }
 
 fn checked_number(value: &Value, least: f64, path: &str) -> Result<f64, String> {

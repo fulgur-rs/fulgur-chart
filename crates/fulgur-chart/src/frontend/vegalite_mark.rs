@@ -134,8 +134,8 @@ pub(in crate::frontend) struct MarkStyle {
     /// (Vega-Lite drops the color encoding then), unlike the mark property.
     fill_encoded: bool,
     stroke_encoded: bool,
-    /// An explicit `fill: null` / `stroke: null` on the mark: as in Vega-Lite, the channel
-    /// then ignores `color` and falls back to the default.
+    /// An explicit `fill: null` / `stroke: null` on the mark: as in Vega-Lite, the one that
+    /// `color` would paint is then not drawn.
     fill_null: bool,
     stroke_null: bool,
     /// An area with a `point` or `line` overlay: Vega-Lite then draws the area itself at
@@ -377,15 +377,6 @@ fn take_encoding_values(
     if let Some(color) = color(&values, "encoding", "color")? {
         style.color = Some(color);
         style.encoding_color = Some(color);
-        let filled = style.is_filled();
-        // An encoding value beats the mark property, `null` included.
-        if filled {
-            style.fill = None;
-            style.fill_null = false;
-        } else {
-            style.stroke = None;
-            style.stroke_null = false;
-        }
     }
     if let Some(fill) = color(&values, "encoding", "fill")? {
         style.fill = Some(fill);
@@ -394,6 +385,21 @@ fn take_encoding_values(
     if let Some(stroke) = color(&values, "encoding", "stroke")? {
         style.stroke = Some(stroke);
         style.stroke_encoded = true;
+    }
+    // Neither falls back to a color.
+    let none = Color {
+        r: 0,
+        g: 0,
+        b: 0,
+        a: 0.0,
+    };
+    let (own, is_null) = if style.is_filled() {
+        (&mut style.fill, style.fill_null)
+    } else {
+        (&mut style.stroke, style.stroke_null)
+    };
+    if is_null {
+        own.get_or_insert(none);
     }
     for (key, slot) in [
         ("opacity", &mut style.opacity),
@@ -474,9 +480,8 @@ fn apply_paint(
     // of `fill` and `stroke`.
     let filled = style.is_filled();
     let color = (!style.has_color_field).then_some(style.color).flatten();
-    let painted = |value: Option<Color>, null: bool| value.or(if null { None } else { color });
     let fill = if filled {
-        painted(style.fill, style.fill_null)
+        style.fill.or(color)
     } else if line {
         // A line has no fill; an encoded one is for its point overlay only.
         None
@@ -491,7 +496,7 @@ fn apply_paint(
             None
         })
     } else {
-        painted(style.stroke, style.stroke_null)
+        style.stroke.or(color)
     };
     // Vega-Lite's pathoverlay normalizer reduces the area only when neither mark opacity is set.
     let default_opacity = if style.area_overlay && !style.mark_fill_opacity {
