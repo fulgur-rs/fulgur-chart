@@ -1666,6 +1666,31 @@ fn arcs_take_their_looks_from_the_mark_the_encoding_and_the_config() {
 }
 
 #[test]
+fn the_legend_of_hollow_arcs_is_outlined() {
+    let color = r#","color":{"field":"c","type":"nominal"}"#;
+    let symbols = |mark: &str, config: &str| {
+        let svg = render_chart(&parse_both(&looking(mark, color, config)));
+        let symbols: Vec<String> = svg
+            .split("<circle ")
+            .skip(1)
+            .map(|part| part[..part.find("/>").unwrap()].to_owned())
+            .collect();
+        assert_eq!(symbols.len(), 2, "{svg}");
+        symbols
+    };
+    let hollow = symbols(r#","filled":false"#, "");
+    assert!(
+        hollow[0].contains(r##"stroke="#4c78a8" stroke-width="1.5" fill-opacity="0""##),
+        "{hollow:?}"
+    );
+    let solid = symbols("", "");
+    assert!(
+        solid[0].contains(r##"fill="#4c78a8""##) && !solid[0].contains("fill-opacity"),
+        "{solid:?}"
+    );
+}
+
+#[test]
 fn an_outline_makes_room_for_its_miters() {
     let size = |mark: &str| {
         let svg = render_chart(&parse_both(&looking(
