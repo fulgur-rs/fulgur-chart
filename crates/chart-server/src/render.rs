@@ -160,7 +160,7 @@ impl RenderError {
 pub fn parse_and_validate(json: &str, dsl: &str, strict: bool) -> Result<ChartSpec, RenderError> {
     let spec = match dsl {
         "vegalite" => frontend::vegalite::parse(json, strict),
-        _ => frontend::chartjs::parse(json, strict).map(quickchart_canvas),
+        _ => parse_quickchart_json(json, strict),
     }
     .map_err(RenderError::Parse)?;
 
@@ -175,10 +175,36 @@ pub fn parse_and_validate_value(
 ) -> Result<ChartSpec, RenderError> {
     let spec = match dsl {
         "vegalite" => frontend::vegalite::parse_value(value, strict),
-        _ => frontend::chartjs::parse_value(value, strict).map(quickchart_canvas),
+        _ => parse_quickchart_value(value, strict),
     }
     .map_err(RenderError::Parse)?;
     validate_parsed_spec(spec)
+}
+
+/// Parses a Chart.js config as QuickChart draws it ([`quickchart_canvas`]).
+fn parse_quickchart_json(json: &str, strict: bool) -> Result<ChartSpec, String> {
+    // A key may also be written with escapes.
+    if !json.contains("responsive") && !json.contains("\\u") {
+        return frontend::chartjs::parse(json, strict).map(quickchart_canvas);
+    }
+    match serde_json::from_str(json) {
+        Ok(value) => parse_quickchart_value(value, strict),
+        // Let the parser report invalid JSON.
+        Err(_) => frontend::chartjs::parse(json, strict).map(quickchart_canvas),
+    }
+}
+
+/// [`parse_quickchart_json`] for a decoded config.
+fn parse_quickchart_value(mut value: serde_json::Value, strict: bool) -> Result<ChartSpec, String> {
+    // QuickChart's canvas is the requested size whatever the config's `responsive` says;
+    // fulgur would otherwise size a non-responsive chart from its canvas attributes.
+    if let Some(options) = value
+        .get_mut("options")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        options.remove("responsive");
+    }
+    frontend::chartjs::parse_value(value, strict).map(quickchart_canvas)
 }
 
 /// QuickChart draws Chart.js charts with `responsive: false`, on a canvas of exactly the
@@ -238,7 +264,7 @@ pub fn parse_and_validate_value_for_render_sized(
     // Validate the image the request asks for, not the size it replaces.
     let mut spec = match dsl {
         "vegalite" => frontend::vegalite::parse_value(value, strict),
-        _ => frontend::chartjs::parse_value(value, strict).map(quickchart_canvas),
+        _ => parse_quickchart_value(value, strict),
     }
     .map_err(RenderError::Parse)?;
     if dsl != "vegalite" {

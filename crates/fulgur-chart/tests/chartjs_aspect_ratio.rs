@@ -317,6 +317,16 @@ fn responsive_false_keeps_the_canvas_attribute_size() {
         ),
         ("line", json!({}), Some(640.0), Some(480.0), (640.0, 480.0)),
         ("radar", json!({}), None, Some(120.0), (300.0, 120.0)),
+        (
+            "pie",
+            json!({"aspectRatio": null}),
+            None,
+            None,
+            (300.0, 150.0),
+        ),
+        ("matrix", json!({}), None, None, (300.0, 150.0)),
+        ("treemap", json!({}), Some(500.0), None, (500.0, 250.0)),
+        ("gauge", json!({}), None, None, (300.0, 300.0)),
     ] {
         let mut options = options;
         options["responsive"] = json!(false);
