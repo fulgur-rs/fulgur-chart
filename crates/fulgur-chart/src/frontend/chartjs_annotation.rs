@@ -3,16 +3,17 @@
 //!
 //! Each annotation is resolved against the defaults of its type, then `common` (the plugin's
 //! last option fallback, so it only fills keys the type leaves undefined), and parsed
-//! against the scales it names. Events, animations,
-//! callouts, arrow heads and scriptable options are not drawn; strict mode rejects them.
+//! against the scales it names. Events, animations and scriptable options are not
+//! drawn; strict mode rejects them.
 
 use serde_json::Value;
 
 use crate::color::parse_color;
 use crate::ir::{
-    AnnotationArrowHead, AnnotationArrows, AnnotationAxis, AnnotationDrawTime, AnnotationFont,
-    AnnotationLabel, AnnotationPosition, AnnotationShape, AnnotationSize, ChartJsAnnotation,
-    ChartSpec, Color, DatasetPointStyle, LegendTextAlign, LineCap, LineJoin, Theme, TimeOptions,
+    AnnotationArrowHead, AnnotationArrows, AnnotationAxis, AnnotationCallout, AnnotationDrawTime,
+    AnnotationFont, AnnotationLabel, AnnotationPosition, AnnotationShape, AnnotationSize,
+    CalloutSide, ChartJsAnnotation, ChartSpec, Color, DatasetPointStyle, LegendTextAlign, LineCap,
+    LineJoin, Theme, TimeOptions,
 };
 use crate::schema::common::ScaleBound;
 
@@ -797,6 +798,72 @@ fn label(
         },
         draw_time: draw_time(options.get("drawTime")).unwrap_or(draw_time_default),
         z: number(options, "z").unwrap_or(z_default),
+        callout: None,
+    })
+}
+
+/// A label annotation's `callout`, drawn only with `display: true` and a positive
+/// `borderWidth` (`setBorderStyle`). Its options do not fall back to the label's: an
+/// unset `borderColor` resolves to Chart.js's default color, `null` leaves the canvas's
+/// black.
+fn callout(options: &Value) -> Option<AnnotationCallout> {
+    let callout = options
+        .get("callout")
+        .filter(|callout| callout.is_object())?;
+    if callout.get("display").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    let maximum = crate::guard::DEFAULT_MAX_DIMENSION_PX;
+    let border_width = number(callout, "borderWidth").unwrap_or(1.0);
+    if border_width <= 0.0 {
+        return None;
+    }
+    let clamp = |value: f64| value.clamp(-maximum, maximum);
+    Some(AnnotationCallout {
+        border_color: match callout.get("borderColor") {
+            None => DEFAULT_COLOR,
+            Some(Value::String(text)) => parse_color(text).unwrap_or(BLACK),
+            Some(_) => BLACK,
+        },
+        border_width: border_width.min(maximum),
+        border_dash: dash(callout),
+        border_dash_offset: clamp(number(callout, "borderDashOffset").unwrap_or(0.0)),
+        border_cap: match callout.get("borderCapStyle").and_then(Value::as_str) {
+            Some("round") => LineCap::Round,
+            Some("square") => LineCap::Square,
+            _ => LineCap::Butt,
+        },
+        border_join: match callout.get("borderJoinStyle").and_then(Value::as_str) {
+            Some("round") => LineJoin::Round,
+            Some("bevel") => LineJoin::Bevel,
+            _ => LineJoin::Miter,
+        },
+        margin: clamp(number(callout, "margin").unwrap_or(5.0)),
+        position: match callout.get("position").and_then(Value::as_str) {
+            Some("left") => Some(CalloutSide::Left),
+            Some("bottom") => Some(CalloutSide::Bottom),
+            Some("top") => Some(CalloutSide::Top),
+            Some("right") => Some(CalloutSide::Right),
+            _ => None,
+        },
+        side: clamp(number(callout, "side").unwrap_or(5.0)),
+        // `getSize(size, start)` with positive percents; a percentage that does not start
+        // with a number puts the side line nowhere, which fulgur leaves out whole.
+        start: match callout.get("start") {
+            None => AnnotationSize::Percent(50.0),
+            Some(Value::Number(n)) => n
+                .as_f64()
+                .filter(|n| n.is_finite())
+                .map_or(AnnotationSize::Whole, |n| AnnotationSize::Pixels(clamp(n))),
+            Some(Value::String(text)) if text.ends_with('%') => {
+                let percent = parse_float(text);
+                if percent.is_nan() {
+                    return None;
+                }
+                AnnotationSize::Percent(percent.clamp(0.0, 100.0))
+            }
+            Some(_) => AnnotationSize::Whole,
+        },
     })
 }
 
@@ -1019,6 +1086,10 @@ fn resolve(
             ) else {
                 return Ok(None);
             };
+            let label = AnnotationLabel {
+                callout: callout(options),
+                ..label
+            };
             (
                 AnnotationShape::Label(Box::new(label)),
                 0.0,
@@ -1175,8 +1246,23 @@ const LABEL_KEYS: &[&str] = &[
     "rotation",
     "textStrokeColor",
     "textStrokeWidth",
+    "callout",
 ];
-/// Keys of the `label` of a line or box.
+/// Keys of a label annotation's `callout`.
+const CALLOUT_KEYS: &[&str] = &[
+    "display",
+    "borderCapStyle",
+    "borderColor",
+    "borderDash",
+    "borderDashOffset",
+    "borderJoinStyle",
+    "borderWidth",
+    "margin",
+    "position",
+    "side",
+    "start",
+];
+/// Keys of the `label` of a line or box (the plugin turns their callouts off).
 const SUB_LABEL_KEYS: &[&str] = &[
     "display",
     "drawTime",
@@ -1309,6 +1395,9 @@ pub(super) fn check(plugin: &Value, path: &str) -> Result<(), String> {
                 check_values(head, &format!("{heads_path}.{side}"))?;
             }
         }
+        if let Some(callout) = merged.get("callout").filter(|callout| !callout.is_null()) {
+            check_callout(callout, &format!("{item_path}.callout"))?;
+        }
         if let Some(label) = merged.get("label").filter(|label| !label.is_null()) {
             let Some(label_map) = label.as_object() else {
                 return Err(format!("{item_path}.label: expected an object"));
@@ -1325,6 +1414,46 @@ pub(super) fn check(plugin: &Value, path: &str) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Strict mode: a label annotation's `callout`.
+fn check_callout(callout: &Value, path: &str) -> Result<(), String> {
+    let Some(map) = callout.as_object() else {
+        return Err(format!("{path}: expected an object"));
+    };
+    check_object(map, CALLOUT_KEYS, path)?;
+    let finite = |value: &Value| value.as_f64().is_some_and(f64::is_finite);
+    let mut rest = map.clone();
+    for key in ["display", "margin", "position", "side", "start"] {
+        let Some(value) = rest.remove(key).filter(|value| !value.is_null()) else {
+            continue;
+        };
+        let ok = match key {
+            "display" => value.is_boolean(),
+            "margin" | "side" => finite(&value),
+            "position" => matches!(
+                value.as_str(),
+                Some("auto" | "left" | "bottom" | "top" | "right")
+            ),
+            _ => {
+                finite(&value)
+                    || value.as_str().is_some_and(|text| {
+                        text.strip_suffix('%')
+                            .is_some_and(|p| p.trim().parse::<f64>().is_ok_and(f64::is_finite))
+                    })
+            }
+        };
+        if !ok {
+            let expected = match key {
+                "display" => "a boolean",
+                "margin" | "side" => "a number",
+                "position" => "\"auto\", \"left\", \"bottom\", \"top\" or \"right\"",
+                _ => "a number or a percentage",
+            };
+            return Err(format!("{path}.{key}: expected {expected}"));
+        }
+    }
+    check_values(&Value::Object(rest), path)
 }
 
 /// Types of the options [`parse`] reads.

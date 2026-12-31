@@ -2928,7 +2928,7 @@
       "additionalProperties": false
     },
     "AnnotationPlugin": {
-      "description": "chartjs-plugin-annotation options (`options.plugins.annotation`) for bar, line and mixed\ncharts: line, box, label, point, ellipse and polygon annotations. Events, animations, callouts, arrow heads and\nscriptable options are not supported.",
+      "description": "chartjs-plugin-annotation options (`options.plugins.annotation`) for bar, line and mixed\ncharts: line, box, label, point, ellipse and polygon annotations. Events, animations and\nscriptable options are not supported.",
       "type": "object",
       "properties": {
         "annotations": {
@@ -3358,6 +3358,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/AnnotationControlPoint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "callout": {
+          "description": "A label annotation's callout: a line from the box to `xValue` / `yValue`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationCallout"
             },
             {
               "type": "null"
@@ -3935,6 +3946,122 @@
         {
           "type": "string"
         }
+      ]
+    },
+    "AnnotationCallout": {
+      "description": "A label annotation's `callout`. It is drawn only when the point lies outside the box\n(`margin` away from the chosen side).",
+      "type": "object",
+      "properties": {
+        "display": {
+          "description": "Shows the callout (default false).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "borderColor": {
+          "description": "Defaults to Chart.js's default color (`#666`), not the label's.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "borderWidth": {
+          "description": "Default 1; 0 hides the callout.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "borderDash": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "borderDashOffset": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "borderCapStyle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BorderCapStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "borderJoinStyle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BorderJoinStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "margin": {
+          "description": "Gap between the box and the separator line along its side (default 5; 0 draws no\nseparator unless the label has no border).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "position": {
+          "description": "The side the callout leaves from (default `auto`: the side nearest the point).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationCalloutPosition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "side": {
+          "description": "Length of the short line out of the separator (default 5).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "start": {
+          "description": "Where that line leaves the separator, from the box's top or left edge, in pixels or\npercent (0–100) of the side (default `\"50%\"`).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnnotationOffset"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnnotationCalloutPosition": {
+      "description": "A callout's side.",
+      "type": "string",
+      "enum": [
+        "auto",
+        "left",
+        "bottom",
+        "top",
+        "right"
       ]
     },
     "AnnotationCommonOptions": {
