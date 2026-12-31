@@ -369,7 +369,7 @@ pub(super) fn parse_rule_spec(
             if encoding["color"].get("sort").and_then(Value::as_str) != Some("descending") {
                 super::sort::check_continuous_sort(encoding, "color")?;
             }
-            let domain = scale_overrides.color_numeric_domain;
+            let domain = scale_overrides.color_extent();
             continuous_colors(&records, field, &scale_overrides.color_range, domain)?
         }
         None => (Vec::new(), None),
@@ -1272,9 +1272,10 @@ fn position(
     }
 }
 
-/// Whether a rect takes its color from a continuous scale.
+/// Whether a rect or a rule takes its color from a continuous scale.
 pub(in crate::frontend) fn has_continuous_color(mark: &str, encoding: &Map<String, Value>) -> bool {
-    mark == "rect" && super::channel_type(encoding, "color") == Some("quantitative")
+    matches!(mark, "rect" | "rule")
+        && super::channel_type(encoding, "color") == Some("quantitative")
 }
 
 /// The color of each record on a continuous scale over `domain`, or over their own extent.

@@ -197,7 +197,7 @@ const OPTIONS: &[&str] = &[
 ];
 
 /// The color of a value that has none, as outside of a listed domain.
-const INVISIBLE: Color = Color {
+pub(super) const INVISIBLE: Color = Color {
     r: 0,
     g: 0,
     b: 0,
@@ -859,11 +859,11 @@ impl ColorRange {
                 .or_else(|| numeric_extent(values))
                 .and_then(|domain| self.scale(domain));
             let Some(scale) = scale else {
-                return VEGALITE_PALETTE.to_vec();
+                return vec![INVISIBLE; values.len()];
             };
             return values
                 .iter()
-                .map(|value| scale.color(value.parse().unwrap_or(f64::NAN)))
+                .map(|value| number(value).map_or(INVISIBLE, |value| scale.color(value)))
                 .collect();
         }
         if self.is_unscaled() {
@@ -1000,11 +1000,15 @@ fn steps(colors: &[Color], count: usize, (from, to): (f64, f64)) -> Vec<Color> {
         .collect()
 }
 
+/// The number that names a series.
+fn number(name: &str) -> Option<f64> {
+    super::numbers::number(name)?.as_f64()
+}
+
 pub(in crate::frontend) fn numeric_extent(values: &[String]) -> Option<(f64, f64)> {
     values
         .iter()
-        .filter_map(|value| value.parse::<f64>().ok())
-        .filter(|value| value.is_finite())
+        .filter_map(|value| number(value))
         .map(|value| (value, value))
         .reduce(|(min, max), (value, _)| (min.min(value), max.max(value)))
 }

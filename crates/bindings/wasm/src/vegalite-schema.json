@@ -14424,21 +14424,21 @@
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
-          "$ref": "#/$defs/VlTrailColorChannel"
+          "$ref": "#/$defs/VlPathColorChannel"
         },
         {
           "$ref": "#/$defs/VlFieldOrValue9"
         }
       ]
     },
-    "VlTrailColorChannel": {
-      "description": "The color of a trail. The records of one color make one trail, also for numbers and dates.",
+    "VlPathColorChannel": {
+      "description": "The color of a line, an area or a trail. The records of one color make one path, also for numbers and dates.",
       "anyOf": [
         {
           "$ref": "#/$defs/VlTemporalColorChannel"
         },
         {
-          "$ref": "#/$defs/VlTrailNumericColorChannel"
+          "$ref": "#/$defs/VlPathNumericColorChannel"
         }
       ]
     },
@@ -14538,7 +14538,7 @@
         ]
       }
     },
-    "VlTrailNumericColorChannel": {
+    "VlPathNumericColorChannel": {
       "type": "object",
       "properties": {
         "field": {
@@ -15391,21 +15391,21 @@
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
-          "$ref": "#/$defs/VlTrailColorChannel2"
+          "$ref": "#/$defs/VlPathColorChannel2"
         },
         {
           "$ref": "#/$defs/VlFieldOrValue9"
         }
       ]
     },
-    "VlTrailColorChannel2": {
-      "description": "The color of a trail. The records of one color make one trail, also for numbers and dates.",
+    "VlPathColorChannel2": {
+      "description": "The color of a line, an area or a trail. The records of one color make one path, also for numbers and dates.",
       "anyOf": [
         {
           "$ref": "#/$defs/VlCategoricalColorChannel"
         },
         {
-          "$ref": "#/$defs/VlTrailNumericColorChannel"
+          "$ref": "#/$defs/VlPathNumericColorChannel"
         }
       ]
     },
@@ -16296,7 +16296,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue11"
+              "$ref": "#/$defs/VlFieldOrValue8"
             },
             {
               "type": "null"
@@ -16306,7 +16306,7 @@
         "stroke": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue11"
+              "$ref": "#/$defs/VlFieldOrValue8"
             },
             {
               "type": "null"
@@ -16359,7 +16359,7 @@
           "description": "Stroke width: a discrete field spreads the lines over 1 to 4 px, with a legend.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue12"
+              "$ref": "#/$defs/VlFieldOrValue11"
             },
             {
               "type": "null"
@@ -16392,7 +16392,7 @@
           "description": "Dash pattern: a field gives each line a dash from the default range, with a\nlegend; a value dashes every line.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue13"
+              "$ref": "#/$defs/VlFieldOrValue12"
             },
             {
               "type": "null"
@@ -16418,17 +16418,6 @@
       ]
     },
     "VlFieldOrValue11": {
-      "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
-      "anyOf": [
-        {
-          "$ref": "#/$defs/VlTemporalColorChannel"
-        },
-        {
-          "$ref": "#/$defs/VlFieldOrValue9"
-        }
-      ]
-    },
-    "VlFieldOrValue12": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
@@ -16495,7 +16484,7 @@
         "value"
       ]
     },
-    "VlFieldOrValue13": {
+    "VlFieldOrValue12": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
@@ -16836,7 +16825,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue14"
+              "$ref": "#/$defs/VlFieldOrValue10"
             },
             {
               "type": "null"
@@ -16846,7 +16835,7 @@
         "stroke": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue14"
+              "$ref": "#/$defs/VlFieldOrValue10"
             },
             {
               "type": "null"
@@ -16899,7 +16888,7 @@
           "description": "Stroke width: a discrete field spreads the lines over 1 to 4 px, with a legend.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue12"
+              "$ref": "#/$defs/VlFieldOrValue11"
             },
             {
               "type": "null"
@@ -16932,7 +16921,7 @@
           "description": "Dash pattern: a field gives each line a dash from the default range, with a\nlegend; a value dashes every line.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue13"
+              "$ref": "#/$defs/VlFieldOrValue12"
             },
             {
               "type": "null"
@@ -16955,17 +16944,6 @@
       "required": [
         "x",
         "y"
-      ]
-    },
-    "VlFieldOrValue14": {
-      "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
-      "anyOf": [
-        {
-          "$ref": "#/$defs/VlCategoricalColorChannel"
-        },
-        {
-          "$ref": "#/$defs/VlFieldOrValue9"
-        }
       ]
     },
     "VlFreeLineSpec": {
@@ -17121,7 +17099,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue11"
+              "$ref": "#/$defs/VlFieldOrValue8"
             },
             {
               "type": "null"
@@ -17131,7 +17109,7 @@
         "stroke": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue11"
+              "$ref": "#/$defs/VlFieldOrValue8"
             },
             {
               "type": "null"
@@ -17184,7 +17162,7 @@
           "description": "Stroke width: a discrete field spreads the lines over 1 to 4 px, with a legend.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue12"
+              "$ref": "#/$defs/VlFieldOrValue11"
             },
             {
               "type": "null"
@@ -17217,7 +17195,7 @@
           "description": "Dash pattern: a field gives each line a dash from the default range, with a\nlegend; a value dashes every line.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue13"
+              "$ref": "#/$defs/VlFieldOrValue12"
             },
             {
               "type": "null"
@@ -17525,7 +17503,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue11"
+              "$ref": "#/$defs/VlFieldOrValue8"
             },
             {
               "type": "null"
@@ -17535,7 +17513,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue11"
+              "$ref": "#/$defs/VlFieldOrValue8"
             },
             {
               "type": "null"
@@ -17926,7 +17904,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue14"
+              "$ref": "#/$defs/VlFieldOrValue10"
             },
             {
               "type": "null"
@@ -17936,7 +17914,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue14"
+              "$ref": "#/$defs/VlFieldOrValue10"
             },
             {
               "type": "null"
@@ -18627,7 +18605,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue15"
+              "$ref": "#/$defs/VlFieldOrValue13"
             },
             {
               "type": "null"
@@ -18960,7 +18938,7 @@
       },
       "additionalProperties": false
     },
-    "VlFieldOrValue15": {
+    "VlFieldOrValue13": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
@@ -19494,7 +19472,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue16"
+              "$ref": "#/$defs/VlFieldOrValue14"
             },
             {
               "type": "null"
@@ -19514,7 +19492,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue16"
+              "$ref": "#/$defs/VlFieldOrValue14"
             },
             {
               "type": "null"
@@ -19524,7 +19502,7 @@
         "stroke": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue16"
+              "$ref": "#/$defs/VlFieldOrValue14"
             },
             {
               "type": "null"
@@ -19724,7 +19702,7 @@
         }
       ]
     },
-    "VlFieldOrValue16": {
+    "VlFieldOrValue14": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
@@ -20844,7 +20822,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue16"
+              "$ref": "#/$defs/VlFieldOrValue14"
             },
             {
               "type": "null"
@@ -20864,7 +20842,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue16"
+              "$ref": "#/$defs/VlFieldOrValue14"
             },
             {
               "type": "null"
@@ -20874,7 +20852,7 @@
         "stroke": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue16"
+              "$ref": "#/$defs/VlFieldOrValue14"
             },
             {
               "type": "null"
@@ -21381,7 +21359,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue16"
+              "$ref": "#/$defs/VlFieldOrValue14"
             },
             {
               "type": "null"
@@ -21401,7 +21379,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue16"
+              "$ref": "#/$defs/VlFieldOrValue14"
             },
             {
               "type": "null"
@@ -21411,7 +21389,7 @@
         "stroke": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue16"
+              "$ref": "#/$defs/VlFieldOrValue14"
             },
             {
               "type": "null"
@@ -21918,7 +21896,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue17"
+              "$ref": "#/$defs/VlFieldOrValue15"
             },
             {
               "type": "null"
@@ -21929,7 +21907,7 @@
           "description": "The same as `color`.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue17"
+              "$ref": "#/$defs/VlFieldOrValue15"
             },
             {
               "type": "null"
@@ -22345,7 +22323,7 @@
         "field"
       ]
     },
-    "VlFieldOrValue17": {
+    "VlFieldOrValue15": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
@@ -22529,7 +22507,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue18"
+              "$ref": "#/$defs/VlFieldOrValue16"
             },
             {
               "type": "null"
@@ -22540,7 +22518,7 @@
           "description": "The same as `color`, over it.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue18"
+              "$ref": "#/$defs/VlFieldOrValue16"
             },
             {
               "type": "null"
@@ -22676,7 +22654,7 @@
         "ordinal"
       ]
     },
-    "VlFieldOrValue18": {
+    "VlFieldOrValue16": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
@@ -26624,7 +26602,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue17"
+              "$ref": "#/$defs/VlFieldOrValue15"
             },
             {
               "type": "null"
@@ -26717,7 +26695,7 @@
           "description": "The same as `color`.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue17"
+              "$ref": "#/$defs/VlFieldOrValue15"
             },
             {
               "type": "null"
@@ -26941,7 +26919,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue17"
+              "$ref": "#/$defs/VlFieldOrValue15"
             },
             {
               "type": "null"

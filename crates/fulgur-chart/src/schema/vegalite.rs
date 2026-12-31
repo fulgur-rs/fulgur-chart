@@ -7445,9 +7445,9 @@ pub struct VlTemporalLineEncoding {
     pub x2: Option<VlErrorAxisChannel>,
     pub y: VlMeasure<VlTemporalYChannel, VlTemporalCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlFieldOrValue<VlTemporalColorChannel, VlConstantColor>>,
+    pub color: Option<VlFieldOrValue<VlPathColorChannel<VlTemporalColorChannel>, VlConstantColor>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub stroke: Option<VlFieldOrValue<VlTemporalColorChannel, VlConstantColor>>,
+    pub stroke: Option<VlFieldOrValue<VlPathColorChannel<VlTemporalColorChannel>, VlConstantColor>>,
     /// Fill of the `point` overlay (a line itself has none).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fill: Option<VlColorValueDef>,
@@ -7751,9 +7751,11 @@ pub struct VlCategoricalLineEncoding {
     pub x: VlCategoricalXChannel,
     pub y: VlMeasure<VlCategoricalYChannel, VlPositionCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlFieldOrValue<VlCategoricalColorChannel, VlConstantColor>>,
+    pub color:
+        Option<VlFieldOrValue<VlPathColorChannel<VlCategoricalColorChannel>, VlConstantColor>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub stroke: Option<VlFieldOrValue<VlCategoricalColorChannel, VlConstantColor>>,
+    pub stroke:
+        Option<VlFieldOrValue<VlPathColorChannel<VlCategoricalColorChannel>, VlConstantColor>>,
     /// Fill of the `point` overlay (a line itself has none).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fill: Option<VlColorValueDef>,
@@ -7829,9 +7831,9 @@ pub struct VlFreeLineEncoding {
     pub x2: Option<VlErrorAxisChannel>,
     pub y: VlFreeLineYChannel,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlFieldOrValue<VlTemporalColorChannel, VlConstantColor>>,
+    pub color: Option<VlFieldOrValue<VlPathColorChannel<VlTemporalColorChannel>, VlConstantColor>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub stroke: Option<VlFieldOrValue<VlTemporalColorChannel, VlConstantColor>>,
+    pub stroke: Option<VlFieldOrValue<VlPathColorChannel<VlTemporalColorChannel>, VlConstantColor>>,
     /// Fill of the `point` overlay (a line itself has none).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fill: Option<VlColorValueDef>,
@@ -7955,11 +7957,11 @@ pub struct VlTemporalTrailEncoding {
     pub x2: Option<VlErrorAxisChannel>,
     pub y: VlMeasure<VlTemporalYChannel, VlTemporalCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlFieldOrValue<VlTrailColorChannel<VlTemporalColorChannel>, VlConstantColor>>,
+    pub color: Option<VlFieldOrValue<VlPathColorChannel<VlTemporalColorChannel>, VlConstantColor>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<VlTrailSize>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub fill: Option<VlFieldOrValue<VlTrailColorChannel<VlTemporalColorChannel>, VlConstantColor>>,
+    pub fill: Option<VlFieldOrValue<VlPathColorChannel<VlTemporalColorChannel>, VlConstantColor>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opacity: Option<VlUnitValueDef>,
     #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
@@ -8021,12 +8023,12 @@ pub struct VlCategoricalTrailEncoding {
     pub y: VlMeasure<VlCategoricalYChannel, VlPositionCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color:
-        Option<VlFieldOrValue<VlTrailColorChannel<VlCategoricalColorChannel>, VlConstantColor>>,
+        Option<VlFieldOrValue<VlPathColorChannel<VlCategoricalColorChannel>, VlConstantColor>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<VlTrailSize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fill:
-        Option<VlFieldOrValue<VlTrailColorChannel<VlCategoricalColorChannel>, VlConstantColor>>,
+        Option<VlFieldOrValue<VlPathColorChannel<VlCategoricalColorChannel>, VlConstantColor>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opacity: Option<VlUnitValueDef>,
     #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
@@ -8086,11 +8088,11 @@ pub struct VlFreeTrailEncoding {
     pub x2: Option<VlErrorAxisChannel>,
     pub y: VlFreeLineYChannel,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlFieldOrValue<VlTrailColorChannel<VlTemporalColorChannel>, VlConstantColor>>,
+    pub color: Option<VlFieldOrValue<VlPathColorChannel<VlTemporalColorChannel>, VlConstantColor>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<VlTrailSize>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub fill: Option<VlFieldOrValue<VlTrailColorChannel<VlTemporalColorChannel>, VlConstantColor>>,
+    pub fill: Option<VlFieldOrValue<VlPathColorChannel<VlTemporalColorChannel>, VlConstantColor>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opacity: Option<VlUnitValueDef>,
     #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
@@ -8103,18 +8105,18 @@ pub struct VlFreeTrailEncoding {
     pub order: Option<VlPathOrder>,
 }
 
-/// The color of a trail. The records of one color make one trail, also for numbers and dates.
+/// The color of a line, an area or a trail. The records of one color make one path, also for numbers and dates.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
-pub enum VlTrailColorChannel<C> {
+pub enum VlPathColorChannel<C> {
     Category(C),
-    Number(VlTrailNumericColorChannel),
+    Number(VlPathNumericColorChannel),
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(extend("anyOf" = [{"required": ["type"]}, {"required": ["timeUnit"]}]))]
-pub struct VlTrailNumericColorChannel {
+pub struct VlPathNumericColorChannel {
     pub field: String,
     /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
     #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
@@ -8416,9 +8418,9 @@ pub struct VlTemporalAreaEncoding {
     pub x2: Option<VlErrorAxisChannel>,
     pub y: VlMeasure<VlTemporalAreaYChannel, VlTemporalAreaCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlFieldOrValue<VlTemporalColorChannel, VlConstantColor>>,
+    pub color: Option<VlFieldOrValue<VlPathColorChannel<VlTemporalColorChannel>, VlConstantColor>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub fill: Option<VlFieldOrValue<VlTemporalColorChannel, VlConstantColor>>,
+    pub fill: Option<VlFieldOrValue<VlPathColorChannel<VlTemporalColorChannel>, VlConstantColor>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opacity: Option<VlUnitValueDef>,
     #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
@@ -8525,9 +8527,11 @@ pub struct VlCategoricalAreaEncoding {
     pub x: VlCategoricalXChannel,
     pub y: VlMeasure<VlCategoricalAreaYChannel, VlCategoricalAreaCountChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlFieldOrValue<VlCategoricalColorChannel, VlConstantColor>>,
+    pub color:
+        Option<VlFieldOrValue<VlPathColorChannel<VlCategoricalColorChannel>, VlConstantColor>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub fill: Option<VlFieldOrValue<VlCategoricalColorChannel, VlConstantColor>>,
+    pub fill:
+        Option<VlFieldOrValue<VlPathColorChannel<VlCategoricalColorChannel>, VlConstantColor>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opacity: Option<VlUnitValueDef>,
     #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]

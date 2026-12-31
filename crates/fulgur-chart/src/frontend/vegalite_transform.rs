@@ -916,7 +916,9 @@ impl Context {
                             V::Num(f64::from(u8::from(value)))
                         }
                         V::Str(ref text)
-                            if uses.is_only_scaled(&field) && !text.trim().is_empty() =>
+                            if uses.is_only_scaled(&field)
+                                && !uses.paths.contains(&*field)
+                                && !text.trim().is_empty() =>
                         {
                             let number = value.to_number(&self.meter)?;
                             if number.is_finite() {
@@ -1551,6 +1553,9 @@ struct Uses {
     bounded: BTreeSet<String>,
     /// What compares texts as texts, such as the largest of them.
     compared: BTreeSet<String>,
+    /// The colors of lines and areas, which are split and stacked by their texts
+    /// (vegalite_numbers.rs).
+    paths: BTreeSet<String>,
     /// The tests of conditions, which tell a text from a number.
     tests: String,
     /// The other ways to write a field, such as `n['x']` for `n.x`. The chart parsers look
@@ -1762,6 +1767,11 @@ impl Uses {
                 }
                 if *channel == "order" {
                     self.compared.insert(field.into());
+                }
+                if matches!(*channel, "color" | "fill" | "stroke")
+                    && matches!(read_mark_name(object), Some("line" | "area"))
+                {
+                    self.paths.insert(field.into());
                 }
                 if summarizes {
                     self.bounded.insert(field.into());

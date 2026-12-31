@@ -1127,7 +1127,7 @@ fn typed_line_schema_constrains_channel_types() {
     for json in [
         DOGFOOD_SHAPE.replace("\"temporal\"", "\"temporl\""),
         DOGFOOD_SHAPE.replace("\"quantitative\"", "\"nominl\""),
-        DOGFOOD_SHAPE.replace("\"nominal\"", "\"quantitative\""),
+        DOGFOOD_SHAPE.replace("\"nominal\"", "\"nominl\""),
     ] {
         assert!(
             serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&json).is_err(),
@@ -1594,7 +1594,7 @@ fn line_rejects_unsupported_channel_types_with_exact_cross_mode_errors() {
     for (channel, value, supported) in [
         ("x", "temporl", "temporal, quantitative, nominal, ordinal"),
         ("y", "nominl", "quantitative"),
-        ("color", "quantitative", "nominal, ordinal"),
+        ("color", "nominl", "nominal, ordinal, quantitative"),
     ] {
         let json = line_with_field(
             DOGFOOD_SHAPE,
