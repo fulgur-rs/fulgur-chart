@@ -9815,6 +9815,58 @@
           "if": {
             "properties": {
               "bin": {
+                "not": {
+                  "enum": [
+                    null,
+                    false
+                  ]
+                }
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "quantitative",
+                  null
+                ]
+              },
+              "timeUnit": {
+                "type": "null"
+              },
+              "aggregate": {
+                "type": "null"
+              },
+              "bin": {
+                "if": {
+                  "type": "object",
+                  "properties": {
+                    "binned": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "binned"
+                  ]
+                },
+                "then": {
+                  "maxProperties": 1
+                }
+              }
+            },
+            "required": [
+              "field"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
                 "anyOf": [
                   {
                     "const": true
@@ -9841,18 +9893,6 @@
           },
           "then": {
             "properties": {
-              "type": {
-                "enum": [
-                  "quantitative",
-                  null
-                ]
-              },
-              "timeUnit": {
-                "type": "null"
-              },
-              "aggregate": {
-                "type": "null"
-              },
               "scale": {
                 "type": "object",
                 "properties": {
@@ -9882,10 +9922,7 @@
                   }
                 }
               }
-            },
-            "required": [
-              "field"
-            ]
+            }
           },
           "else": {
             "properties": {
@@ -10834,6 +10871,58 @@
           "if": {
             "properties": {
               "bin": {
+                "not": {
+                  "enum": [
+                    null,
+                    false
+                  ]
+                }
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "quantitative",
+                  null
+                ]
+              },
+              "timeUnit": {
+                "type": "null"
+              },
+              "aggregate": {
+                "type": "null"
+              },
+              "bin": {
+                "if": {
+                  "type": "object",
+                  "properties": {
+                    "binned": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "binned"
+                  ]
+                },
+                "then": {
+                  "maxProperties": 1
+                }
+              }
+            },
+            "required": [
+              "field"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
                 "anyOf": [
                   {
                     "const": true
@@ -10860,18 +10949,6 @@
           },
           "then": {
             "properties": {
-              "type": {
-                "enum": [
-                  "quantitative",
-                  null
-                ]
-              },
-              "timeUnit": {
-                "type": "null"
-              },
-              "aggregate": {
-                "type": "null"
-              },
               "scale": {
                 "type": "object",
                 "properties": {
@@ -10901,10 +10978,7 @@
                   }
                 }
               }
-            },
-            "required": [
-              "field"
-            ]
+            }
           },
           "else": {
             "properties": {
@@ -11062,6 +11136,58 @@
           "if": {
             "properties": {
               "bin": {
+                "not": {
+                  "enum": [
+                    null,
+                    false
+                  ]
+                }
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "quantitative",
+                  null
+                ]
+              },
+              "timeUnit": {
+                "type": "null"
+              },
+              "aggregate": {
+                "type": "null"
+              },
+              "bin": {
+                "if": {
+                  "type": "object",
+                  "properties": {
+                    "binned": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "binned"
+                  ]
+                },
+                "then": {
+                  "maxProperties": 1
+                }
+              }
+            },
+            "required": [
+              "field"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
                 "anyOf": [
                   {
                     "const": true
@@ -11088,18 +11214,6 @@
           },
           "then": {
             "properties": {
-              "type": {
-                "enum": [
-                  "quantitative",
-                  null
-                ]
-              },
-              "timeUnit": {
-                "type": "null"
-              },
-              "aggregate": {
-                "type": "null"
-              },
               "scale": {
                 "type": "object",
                 "properties": {
@@ -11129,10 +11243,7 @@
                   }
                 }
               }
-            },
-            "required": [
-              "field"
-            ]
+            }
           },
           "else": {
             "properties": {
@@ -11273,6 +11384,58 @@
           "if": {
             "properties": {
               "bin": {
+                "not": {
+                  "enum": [
+                    null,
+                    false
+                  ]
+                }
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "quantitative",
+                  null
+                ]
+              },
+              "timeUnit": {
+                "type": "null"
+              },
+              "aggregate": {
+                "type": "null"
+              },
+              "bin": {
+                "if": {
+                  "type": "object",
+                  "properties": {
+                    "binned": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "binned"
+                  ]
+                },
+                "then": {
+                  "maxProperties": 1
+                }
+              }
+            },
+            "required": [
+              "field"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
                 "anyOf": [
                   {
                     "const": true
@@ -11299,18 +11462,6 @@
           },
           "then": {
             "properties": {
-              "type": {
-                "enum": [
-                  "quantitative",
-                  null
-                ]
-              },
-              "timeUnit": {
-                "type": "null"
-              },
-              "aggregate": {
-                "type": "null"
-              },
               "scale": {
                 "type": "object",
                 "properties": {
@@ -11340,10 +11491,7 @@
                   }
                 }
               }
-            },
-            "required": [
-              "field"
-            ]
+            }
           },
           "else": {
             "properties": {
@@ -15172,24 +15320,12 @@
         {
           "properties": {
             "bin": {
-              "anyOf": [
-                {
-                  "const": true
-                },
-                {
-                  "type": "object",
-                  "not": {
-                    "properties": {
-                      "binned": {
-                        "const": true
-                      }
-                    },
-                    "required": [
-                      "binned"
-                    ]
-                  }
-                }
-              ]
+              "not": {
+                "enum": [
+                  null,
+                  false
+                ]
+              }
             }
           },
           "required": [
@@ -15198,6 +15334,58 @@
         }
       ],
       "allOf": [
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "not": {
+                  "enum": [
+                    null,
+                    false
+                  ]
+                }
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "quantitative",
+                  null
+                ]
+              },
+              "timeUnit": {
+                "type": "null"
+              },
+              "aggregate": {
+                "type": "null"
+              },
+              "bin": {
+                "if": {
+                  "type": "object",
+                  "properties": {
+                    "binned": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "binned"
+                  ]
+                },
+                "then": {
+                  "maxProperties": 1
+                }
+              }
+            },
+            "required": [
+              "field"
+            ]
+          }
+        },
         {
           "if": {
             "properties": {
@@ -15228,18 +15416,6 @@
           },
           "then": {
             "properties": {
-              "type": {
-                "enum": [
-                  "quantitative",
-                  null
-                ]
-              },
-              "timeUnit": {
-                "type": "null"
-              },
-              "aggregate": {
-                "type": "null"
-              },
               "scale": {
                 "type": "object",
                 "properties": {
@@ -15269,10 +15445,7 @@
                   }
                 }
               }
-            },
-            "required": [
-              "field"
-            ]
+            }
           },
           "else": {
             "properties": {
@@ -19731,6 +19904,58 @@
           "if": {
             "properties": {
               "bin": {
+                "not": {
+                  "enum": [
+                    null,
+                    false
+                  ]
+                }
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "quantitative",
+                  null
+                ]
+              },
+              "timeUnit": {
+                "type": "null"
+              },
+              "aggregate": {
+                "type": "null"
+              },
+              "bin": {
+                "if": {
+                  "type": "object",
+                  "properties": {
+                    "binned": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "binned"
+                  ]
+                },
+                "then": {
+                  "maxProperties": 1
+                }
+              }
+            },
+            "required": [
+              "field"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
                 "anyOf": [
                   {
                     "const": true
@@ -19757,18 +19982,6 @@
           },
           "then": {
             "properties": {
-              "type": {
-                "enum": [
-                  "quantitative",
-                  null
-                ]
-              },
-              "timeUnit": {
-                "type": "null"
-              },
-              "aggregate": {
-                "type": "null"
-              },
               "scale": {
                 "type": "object",
                 "properties": {
@@ -19798,10 +20011,7 @@
                   }
                 }
               }
-            },
-            "required": [
-              "field"
-            ]
+            }
           },
           "else": {
             "properties": {
@@ -23672,6 +23882,58 @@
           "if": {
             "properties": {
               "bin": {
+                "not": {
+                  "enum": [
+                    null,
+                    false
+                  ]
+                }
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "quantitative",
+                  null
+                ]
+              },
+              "timeUnit": {
+                "type": "null"
+              },
+              "aggregate": {
+                "type": "null"
+              },
+              "bin": {
+                "if": {
+                  "type": "object",
+                  "properties": {
+                    "binned": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "binned"
+                  ]
+                },
+                "then": {
+                  "maxProperties": 1
+                }
+              }
+            },
+            "required": [
+              "field"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
                 "anyOf": [
                   {
                     "const": true
@@ -23698,18 +23960,6 @@
           },
           "then": {
             "properties": {
-              "type": {
-                "enum": [
-                  "quantitative",
-                  null
-                ]
-              },
-              "timeUnit": {
-                "type": "null"
-              },
-              "aggregate": {
-                "type": "null"
-              },
               "scale": {
                 "type": "object",
                 "properties": {
@@ -23739,10 +23989,7 @@
                   }
                 }
               }
-            },
-            "required": [
-              "field"
-            ]
+            }
           },
           "else": {
             "properties": {
@@ -25627,24 +25874,12 @@
         {
           "properties": {
             "bin": {
-              "anyOf": [
-                {
-                  "const": true
-                },
-                {
-                  "type": "object",
-                  "not": {
-                    "properties": {
-                      "binned": {
-                        "const": true
-                      }
-                    },
-                    "required": [
-                      "binned"
-                    ]
-                  }
-                }
-              ]
+              "not": {
+                "enum": [
+                  null,
+                  false
+                ]
+              }
             }
           },
           "required": [
@@ -25654,6 +25889,58 @@
         }
       ],
       "allOf": [
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "not": {
+                  "enum": [
+                    null,
+                    false
+                  ]
+                }
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "quantitative",
+                  null
+                ]
+              },
+              "timeUnit": {
+                "type": "null"
+              },
+              "aggregate": {
+                "type": "null"
+              },
+              "bin": {
+                "if": {
+                  "type": "object",
+                  "properties": {
+                    "binned": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "binned"
+                  ]
+                },
+                "then": {
+                  "maxProperties": 1
+                }
+              }
+            },
+            "required": [
+              "field"
+            ]
+          }
+        },
         {
           "if": {
             "properties": {
@@ -25684,18 +25971,6 @@
           },
           "then": {
             "properties": {
-              "type": {
-                "enum": [
-                  "quantitative",
-                  null
-                ]
-              },
-              "timeUnit": {
-                "type": "null"
-              },
-              "aggregate": {
-                "type": "null"
-              },
               "scale": {
                 "type": "object",
                 "properties": {
@@ -25725,10 +26000,7 @@
                   }
                 }
               }
-            },
-            "required": [
-              "field"
-            ]
+            }
           },
           "else": {
             "properties": {

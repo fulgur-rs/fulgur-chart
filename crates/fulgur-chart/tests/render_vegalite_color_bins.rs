@@ -167,10 +167,83 @@ fn what_bins_do_not_take_is_an_error() {
         (json!({"scale": {"domain": [0, 100]}}), "scale.domain"),
         (json!({"scale": {"type": "linear"}}), "scale.type"),
         (json!({"aggregate": "mean"}), "aggregate"),
+        (
+            json!({"bin": {"binned": true, "step": 10}}),
+            "encoding.color.bin.step",
+        ),
+        (
+            json!({"bin": "binned", "type": "nominal"}),
+            "encoding.color.type",
+        ),
     ] {
         let error = error(&circles(json!(true), extra));
         assert!(error.contains(name), "{error}");
     }
     let error = error(&circles(json!({"step": 1e-9}), json!({})));
-    assert!(error.contains("more than 10000 bins"), "{error}");
+    assert!(error.contains("more than 1000 bins"), "{error}");
+}
+
+/// Records without a number have no color, but keep their place.
+#[test]
+fn missing_numbers_stay_without_a_color() {
+    let mut spec = circles(json!(true), json!({}));
+    spec["data"]["values"][3]["n"] = Value::Null;
+    let colors = marks(&spec);
+    assert_eq!(colors.len(), 5);
+    assert_eq!(
+        colors
+            .iter()
+            .filter(|c| BLUES.contains(&c.as_str()))
+            .count(),
+        4
+    );
+    spec["encoding"]["color"]["condition"] = json!({"test": "datum.n == null", "value": "#ff0000"});
+    assert!(marks(&spec).contains(&"ff0000".to_owned()));
+
+    // The bar of the null reaches as high as another one.
+    let mut spec = chart(json!("bar"), json!(true), json!({}));
+    spec["data"]["values"] = json!([{"n": 1, "k": "a"}, {"n": null, "k": "b"}, {"k": "b"}]);
+    spec["encoding"]["x"] = json!({"field": "k", "type": "nominal"});
+    spec["encoding"]["y"] = json!({"aggregate": "count"});
+    let labels = texts(&spec);
+    assert!(labels.contains(&"b".to_owned()) && labels.contains(&"2.0".to_owned()));
+}
+
+/// Numbers that come in bins have a continuous scale, whatever their type.
+#[test]
+fn binned_data_has_a_gradient() {
+    let number = render(&circles(json!(null), json!({})));
+    for bin in [json!("binned"), json!({"binned": true})] {
+        let mut spec = circles(bin, json!({}));
+        assert_eq!(render(&spec), number);
+        let color = spec["encoding"]["color"].as_object_mut().unwrap();
+        color.remove("type");
+        assert_eq!(render(&spec), number);
+    }
+}
+
+/// The layers make their bins together only of data that they share.
+#[test]
+fn layers_with_other_data_have_other_bins() {
+    let spec = circles(json!(true), json!({}));
+    let layers = |changed: Value| {
+        let mut changed = changed;
+        changed["mark"] = json!("square");
+        json!({
+            "data": spec["data"], "encoding": spec["encoding"],
+            "layer": [{"mark": "circle"}, changed]
+        })
+    };
+    let filtered = render(&layers(json!({"transform": [{"filter": "datum.n < 20"}]})));
+    assert!(filtered.contains(">40<"));
+    for changed in [
+        json!({"transform": [{"calculate": "datum.n * 3", "as": "n"}]}),
+        json!({"data": {"values": [{"n": 100, "x": 1, "y": 1}]}}),
+    ] {
+        let error = error(&layers(changed));
+        assert!(
+            error.contains("makes different bins in the layers"),
+            "{error}"
+        );
+    }
 }

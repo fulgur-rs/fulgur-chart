@@ -214,12 +214,13 @@ fn measure_gradient<'a>(
     let mut blocks = Vec::new();
     let values = if let Some(classes) = classes {
         blocks = class_blocks(classes, gradient, length);
+        let text = classes.labels(format, gradient.tick_count);
         // The first block has a label without text.
         blocks
             .iter()
             .enumerate()
             .map(|(index, (start, _, value, _))| {
-                let label = (index > 0).then(|| classes.label(*value, format, gradient.tick_count));
+                let label = (index > 0).then(|| text(*value));
                 (start / length, label.unwrap_or_default())
             })
             .collect()

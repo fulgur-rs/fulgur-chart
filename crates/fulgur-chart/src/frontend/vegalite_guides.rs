@@ -358,11 +358,8 @@ impl EntryOptions {
             values.len()
         };
         let format = self.scale_format();
-        let text = |value: f64| {
-            value
-                .is_finite()
-                .then(|| classes.label(value, format, self.tick_count))
-        };
+        let labels = classes.labels(format, self.tick_count);
+        let text = |value: f64| value.is_finite().then(|| labels(value));
         // Only the whole list tells where the last bin ends.
         let is_whole = self.values.is_none() && named == values.len();
         let end = classes.span.1;

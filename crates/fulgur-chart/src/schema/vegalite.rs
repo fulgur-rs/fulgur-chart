@@ -6475,7 +6475,7 @@ pub enum VlRangedRectColorChannel {
     {"required": ["aggregate"]},
     {"required": ["field", "type"]},
     {"required": ["field", "timeUnit"]},
-    {"required": ["field", "bin"], "properties": {"bin": is_binning()}}
+    {"required": ["field", "bin"], "properties": {"bin": has_bins()}}
 ]))]
 #[schemars(extend("allOf" = color_bin_rules()))]
 pub struct VlRangedColorNumberChannel {
@@ -7601,35 +7601,53 @@ pub enum VlColorScaleType {
 }
 
 /// What a color channel with a `bin` takes: a field of numbers without another transform, and
-/// a scale without a domain.
+/// for bins to make a scale without a domain.
 fn color_bin_rules() -> serde_json::Value {
     let nothing = || serde_json::json!({"type": "null"});
-    serde_json::json!([{
-        "if": {"required": ["bin"], "properties": {"bin": is_binning()}},
-        "then": {
-            "required": ["field"],
-            "properties": {
-                "type": {"enum": ["quantitative", null]},
-                "timeUnit": nothing(),
-                "aggregate": nothing(),
-                "scale": {
-                    "type": "object",
-                    "properties": {
-                        "type": {"enum": ["bin-ordinal", null]},
-                        "domain": nothing(),
-                        "domainMin": nothing(),
-                        "domainMax": nothing(),
-                        "domainMid": nothing(),
-                        "zero": nothing(),
-                        "clamp": nothing()
+    serde_json::json!([
+        {
+            "if": {"required": ["bin"], "properties": {"bin": has_bins()}},
+            "then": {
+                "required": ["field"],
+                "properties": {
+                    "type": {"enum": ["quantitative", null]},
+                    "timeUnit": nothing(),
+                    "aggregate": nothing(),
+                    "bin": {
+                        "if": {
+                            "type": "object",
+                            "required": ["binned"],
+                            "properties": {"binned": {"const": true}}
+                        },
+                        "then": {"maxProperties": 1}
                     }
                 }
             }
         },
-        "else": {
-            "properties": {"scale": {"properties": {"type": {"not": {"const": "bin-ordinal"}}}}}
+        {
+            "if": {"required": ["bin"], "properties": {"bin": is_binning()}},
+            "then": {"properties": {"scale": {
+                "type": "object",
+                "properties": {
+                    "type": {"enum": ["bin-ordinal", null]},
+                    "domain": nothing(),
+                    "domainMin": nothing(),
+                    "domainMax": nothing(),
+                    "domainMid": nothing(),
+                    "zero": nothing(),
+                    "clamp": nothing()
+                }
+            }}},
+            "else": {
+                "properties": {"scale": {"properties": {"type": {"not": {"const": "bin-ordinal"}}}}}
+            }
         }
-    }])
+    ])
+}
+
+/// A `bin` other than `null` and `false`.
+fn has_bins() -> serde_json::Value {
+    serde_json::json!({"not": {"enum": [null, false]}})
 }
 
 /// A `bin` that sorts the values into bins, unlike `null`, `false` and that of binned data.
@@ -8189,7 +8207,7 @@ pub enum VlPathColorChannel<C> {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(extend("anyOf" = [{"required": ["type"]}, {"required": ["timeUnit"]},
-    {"required": ["bin"], "properties": {"bin": is_binning()}}]))]
+    {"required": ["bin"], "properties": {"bin": has_bins()}}]))]
 #[schemars(extend("allOf" = color_bin_rules()))]
 pub struct VlPathNumericColorChannel {
     pub field: String,

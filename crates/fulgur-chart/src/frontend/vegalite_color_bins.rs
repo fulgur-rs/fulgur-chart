@@ -20,7 +20,7 @@ pub(super) const EDGES_KEY: &str = "\u{0}bins";
 const DEFAULT_MAXBINS: f64 = 6.0;
 
 /// The most bins that a legend can show.
-const MAX_BINS: usize = 10_000;
+const MAX_BINS: usize = 1_000;
 
 /// Compositions nested deeper are errors of their own.
 const MAX_DEPTH: usize = 64;
@@ -96,13 +96,21 @@ fn collect(view: &Value, path: &mut Vec<String>, found: &mut Vec<Vec<String>>) {
     }
 }
 
-/// The parameters of `bin`. Without any, the channel has no bins: Vega-Lite takes a color for
-/// data that comes in bins like any other number.
+/// The parameters of `bin`. Without any, the channel has no bins to make: Vega-Lite takes a
+/// color for data that comes in bins like any other number.
 fn read_params(bin: &Value, path: &str) -> Result<Option<BinParams>, String> {
     match bin {
         Value::Null | Value::Bool(false) => Ok(None),
         Value::String(binned) if binned == "binned" => Ok(None),
-        Value::Object(params) if params.get("binned") == Some(&Value::Bool(true)) => Ok(None),
+        Value::Object(params) if params.get("binned") == Some(&Value::Bool(true)) => {
+            match params.keys().find(|key| *key != "binned") {
+                None => Ok(None),
+                Some(key) => Err(format!(
+                    "{path}.bin.{} is not supported with binned: true",
+                    bounded_error_fragment(key)
+                )),
+            }
+        }
         Value::Bool(true) => BinParams::parse(&Map::new(), path, DEFAULT_MAXBINS).map(Some),
         Value::Object(params) => BinParams::parse(params, path, DEFAULT_MAXBINS).map(Some),
         _ => Err(format!(
@@ -128,9 +136,10 @@ fn write_view(
         return Ok(());
     };
     let bin = color.remove("bin").unwrap_or_default();
-    let Some(params) = read_params(&bin, PATH)? else {
+    let params = read_params(&bin, PATH)?;
+    if matches!(bin, Value::Null | Value::Bool(false)) {
         return Ok(());
-    };
+    }
     if is_map {
         return Err(format!("{PATH}.bin is not supported on geoshape marks yet"));
     }
@@ -149,13 +158,18 @@ fn write_view(
             ));
         }
     }
+    let Some(params) = params else {
+        color.insert("type".to_owned(), "quantitative".into());
+        write_color(spec, path, color);
+        return Ok(());
+    };
     let field = color
         .get("field")
         .and_then(Value::as_str)
         .ok_or_else(|| format!("{PATH}.bin requires a field"))?
         .to_owned();
     let tables = super::bin::view_tables(spec, path, "color");
-    let bins = params.over(spec, &tables, &field, PATH)?;
+    let bins = bins_of(spec, &tables, &params, &field, meter)?;
     let edges = edges(bins).ok_or_else(|| format!("{PATH}.bin makes more than {MAX_BINS} bins"))?;
     let name = format!("{PREFIX}{}/{}/{}:{field}", bins.start, bins.stop, bins.step);
     write_scale(&mut color, edges, PATH)?;
@@ -164,6 +178,11 @@ fn write_view(
     // The colors of bins do not turn around with it.
     color.remove("sort");
 
+    // Vega has no color for what is below the bins or is missing, but keeps the records. They
+    // come first, as numbers without a bin.
+    let below = (bins.start - bins.step).min(bins.start.next_down());
+    let below = below.max(f64::MIN);
+    let missing = (below - bins.step).min(below.next_down()).max(f64::MIN);
     for owner in tables {
         let column = (owner, name.clone());
         if written.contains(&column) {
@@ -172,29 +191,114 @@ fn write_view(
         if let Some(records) = super::bin::table_at(spec, &column.0) {
             meter.charge(records.len().saturating_mul(RECORD_WORK + name.len() / 16))?;
             meter.allocate(records.len().saturating_mul(JSON_FIELD_BYTES + name.len()))?;
+            // The parser of the mark reports a field that no record has.
+            let has_field = records.iter().any(|record| record.get(&field).is_some());
             for record in records.iter_mut().filter_map(Value::as_object_mut) {
-                // The parser of the mark reports a field that no record has.
-                if record.contains_key(&field) {
+                if has_field {
                     let value = super::bin::bin_value(record, &field)?;
-                    let start = value.map(|value| match bins.bin_start(value) {
-                        Some(start) => start,
-                        // Vega has no color for what is below the bins, and gives what is
-                        // above them that of the first one.
-                        None if value < bins.start => bins.start - bins.step,
-                        None => bins.stop,
-                    });
-                    record.insert(name.clone(), start.map_or(Value::Null, Value::from));
+                    let start = match value {
+                        Some(value) => match bins.bin_start(value) {
+                            Some(start) => start,
+                            None if value < bins.start => below,
+                            // Vega gives these the color of the first bin.
+                            None => bins.stop,
+                        },
+                        None => missing,
+                    };
+                    record.insert(name.clone(), start.into());
                 }
             }
         }
         written.insert(column);
     }
+    write_color(spec, path, color);
+    Ok(())
+}
+
+fn write_color(spec: &mut Value, path: &[String], color: Map<String, Value>) {
     let encoding = super::bin::object_at_path_mut(spec, path)
         .and_then(|view| view.get_mut("encoding")?.as_object_mut());
     if let Some(encoding) = encoding {
         encoding.insert("color".to_owned(), Value::Object(color));
     }
-    Ok(())
+}
+
+/// The bins of `field` in the `tables` of the layers below a view. Vega-Lite makes them of the
+/// data that the layers share, before their own filters. Without such data, each layer has bins
+/// of its own.
+fn bins_of(
+    spec: &mut Value,
+    tables: &[Vec<String>],
+    params: &BinParams,
+    field: &str,
+    meter: &Meter,
+) -> Result<Bins, String> {
+    const PATH: &str = "encoding.color";
+    let all = params.over(spec, tables, field, PATH)?;
+    let mut whole = Vec::new();
+    for table in tables {
+        if params.over(spec, std::slice::from_ref(table), field, PATH)? == all {
+            whole.push(table.clone());
+        }
+    }
+    if whole.len() == tables.len() {
+        return Ok(all);
+    }
+    let mut data = Vec::with_capacity(tables.len());
+    for table in tables {
+        data.push(super::bin::table_at(spec, table).map(std::mem::take));
+    }
+    let of = |table: &Vec<String>| {
+        let index = tables.iter().position(|other| other == table)?;
+        data[index].as_deref()
+    };
+    let mut is_shared = Ok(false);
+    if let Some(source) = whole.first().and_then(of) {
+        is_shared = holds_all(source, data.iter().flatten(), meter);
+    }
+    for (table, records) in tables.iter().zip(data) {
+        if let (Some(place), Some(records)) = (super::bin::table_at(spec, table), records) {
+            *place = records;
+        }
+    }
+    match is_shared? {
+        true => Ok(all),
+        false => Err(format!(
+            "{PATH}.bin makes different bins in the layers: give it a step and an extent"
+        )),
+    }
+}
+
+/// Whether the records of all `tables` come from `source`, as after a filter.
+fn holds_all<'a>(
+    source: &[Value],
+    tables: impl Iterator<Item = &'a Vec<Value>>,
+    meter: &Meter,
+) -> Result<bool, String> {
+    let names = |records: &[Value]| -> HashSet<String> {
+        let records = records.iter().filter_map(Value::as_object);
+        records.flat_map(|record| record.keys().cloned()).collect()
+    };
+    let own = names(source);
+    for records in tables {
+        // Each layer has only the columns that it reads.
+        let mut shared: Vec<String> = names(records).intersection(&own).cloned().collect();
+        shared.retain(|name| !name.starts_with('\u{1}'));
+        let key = |record: &Value| -> Result<String, String> {
+            let values: Vec<_> = shared.iter().map(|name| record.get(name)).collect();
+            let key = serde_json::to_string(&values).map_err(|error| error.to_string())?;
+            meter.charge(RECORD_WORK + key.len() / 8)?;
+            meter.allocate(key.len())?;
+            Ok(key)
+        };
+        let known = source.iter().map(key).collect::<Result<HashSet<_>, _>>()?;
+        for record in records {
+            if !known.contains(&key(record)?) {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
 }
 
 /// Where the bins begin, and the end of the last one.

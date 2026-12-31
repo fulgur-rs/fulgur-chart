@@ -3180,28 +3180,30 @@ impl VegaClasses {
         }
     }
 
-    /// The label of a bound. `tick_count` is that of the legend.
-    pub(crate) fn label(
+    /// What labels the bounds. `tick_count` is that of the legend.
+    pub(crate) fn labels(
         &self,
-        value: f64,
         format: Option<&crate::d3format::NumberFormat>,
         tick_count: Option<f64>,
-    ) -> String {
-        if self.is_binned {
-            let count = tick_count
-                .unwrap_or(5.0)
-                .max(self.bounds.len() as f64 + 2.0);
-            return crate::scale::D3Ticks::new(self.span.0, self.span.1, count)
-                .with_format(format)
-                .label(value);
-        }
-        match (self.distance, format) {
-            (Some(distance), format) if distance > 0.0 => {
-                crate::scale::D3Ticks::new(0.0, distance, 30.0)
-                    .with_format(format)
-                    .label(value)
+    ) -> impl Fn(f64) -> String {
+        let ticks = if self.is_binned {
+            let count = tick_count.unwrap_or(5.0);
+            let count = count.max(self.bounds.len() as f64 + 2.0);
+            Some((self.span.0, self.span.1, count))
+        } else {
+            let distance = self.distance.filter(|distance| *distance > 0.0);
+            distance.map(|distance| (0.0, distance, 30.0))
+        };
+        let ticks = ticks.map(|(first, last, count)| {
+            crate::scale::D3Ticks::new(first, last, count).with_format(format)
+        });
+        let format = format.cloned();
+        let has_distance = self.distance.is_some();
+        move |value| match (&ticks, format.as_ref()) {
+            (Some(ticks), _) => ticks.label(value),
+            (None, format) if has_distance => {
+                crate::layout::vega_legend::single_value_label(value, format)
             }
-            (Some(_), format) => crate::layout::vega_legend::single_value_label(value, format),
             (None, Some(format)) => format.format(value),
             (None, None) => crate::d3format::js_to_string(value),
         }
