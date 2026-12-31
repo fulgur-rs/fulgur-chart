@@ -276,7 +276,9 @@ fn layers_inherit_the_categories_of_a_position_without_a_type() {
             "layer": [
                 {"mark": "point"},
                 {"mark": "text", "encoding": {"text": {"field": "a", "type": "nominal"}}},
-                {"mark": "point", "encoding": {"x": {"value": 5}}}
+                {"mark": "point", "encoding": {"x": {"value": 5}}},
+                {"encoding": {"x": {"value": 30}}, "layer": [{"mark": "point"}]},
+                {"encoding": {"x": null}, "layer": [{"mark": "point"}]}
             ]
         })
     };

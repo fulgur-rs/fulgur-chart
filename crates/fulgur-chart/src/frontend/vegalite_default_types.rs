@@ -36,7 +36,8 @@ impl<'a> Around<'a> {
         match self.encoding.and_then(|encoding| encoding.get(channel)) {
             Some(Value::Object(own)) => own.get("field").is_none_or(Value::is_null),
             Some(Value::Null) => true,
-            _ => false,
+            Some(_) => false,
+            None => self.outer.is_some_and(|outer| outer.lacks_field(channel)),
         }
     }
 }
