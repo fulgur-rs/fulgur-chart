@@ -209,7 +209,8 @@ fn keeps_apart(views: &[&[Value]], reads: &HashMap<&str, bool>) -> bool {
     for records in views {
         by_length.entry(records.len()).or_default().push(records);
     }
-    by_length.values().all(|alike| {
+    // Some comparisons of data read the columns in their order, others in any.
+    let compare = |alike: &Vec<&[Value]>, is_sorted: bool| {
         let hash = |records: &[Value], only_read: bool| {
             let mut hasher = DefaultHasher::new();
             for record in records {
@@ -219,8 +220,9 @@ fn keeps_apart(views: &[&[Value]], reads: &HashMap<&str, bool>) -> bool {
                         let mut cells: Vec<_> = cells
                             .filter(|(name, _)| !only_read || reads[name.as_str()])
                             .collect();
-                        // Records are the same in any order of their columns.
-                        cells.sort_unstable_by_key(|(name, _)| name.as_str());
+                        if is_sorted {
+                            cells.sort_unstable_by_key(|(name, _)| name.as_str());
+                        }
                         cells.hash(&mut hasher);
                     }
                     None => record.hash(&mut hasher),
@@ -235,7 +237,10 @@ fn keeps_apart(views: &[&[Value]], reads: &HashMap<&str, bool>) -> bool {
                 let whole = hash(records, false);
                 *pairs.entry(hash(records, true)).or_insert(whole) == whole
             })
-    })
+    };
+    by_length
+        .values()
+        .all(|alike| compare(alike, false) && compare(alike, true))
 }
 
 fn drop_columns(node: &mut Value, depth: usize, reads: &HashMap<String, bool>) {
@@ -360,6 +365,9 @@ mod tests {
         assert_eq!(left(json!({"layer": [layer(1, 1), layer(1, 2)]})), 1);
         let mut views = json!({"layer": [layer(1, 1), layer(2, 1)]});
         views["layer"][1]["data"]["values"][0] = json!({"unread": 2, "a": 1});
+        assert_eq!(left(views.clone()), 2);
+        // Only the order of the columns is different.
+        views["layer"][1]["data"]["values"][0] = json!({"unread": 1, "a": 1});
         assert_eq!(left(views), 2);
     }
 
