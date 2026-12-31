@@ -356,3 +356,29 @@ fn colors_that_are_no_numbers_are_an_error() {
     spec["encoding"]["y"]["stack"] = Value::Null;
     render(&spec);
 }
+
+/// Text that spells one number in two ways stays a number for the other channels.
+#[test]
+fn text_colors_are_numbers_for_other_channels() {
+    let mut spec = chart(json!("trail"), number());
+    let texts = ["5", "5.0", "9"];
+    let records = spec["data"]["values"].as_array_mut().unwrap();
+    for (index, record) in records.iter_mut().enumerate() {
+        record["n"] = json!(texts[index / 2]);
+    }
+    for channel in ["x", "y", "size"] {
+        let mut spec = spec.clone();
+        spec["encoding"][channel] = number();
+        render(&spec);
+    }
+    let mean = json!({"aggregate": "mean", "field": "n", "type": "quantitative"});
+    for encoding in [
+        json!({ "y": mean }),
+        json!({"y": number(), "color": number()}),
+    ] {
+        let mut line = spec.clone();
+        let data = line.as_object_mut().unwrap().remove("data").unwrap();
+        line["mark"] = json!("line");
+        render(&json!({"data": data, "layer": [line, {"mark": "rule", "encoding": encoding}]}));
+    }
+}

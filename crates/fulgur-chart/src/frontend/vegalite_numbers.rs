@@ -18,6 +18,9 @@ const MAX_SEARCH: usize = 64 * 1024 * 1024;
 /// The keys that hold the views of a composition.
 const VIEWS: [&str; 5] = ["layer", "hconcat", "vconcat", "concat", "spec"];
 
+/// The channels of colors.
+const PAINTS: [&str; 3] = ["color", "fill", "stroke"];
+
 /// How the views below some data read its fields.
 #[derive(Default)]
 struct Uses {
@@ -29,6 +32,8 @@ struct Uses {
     /// The colors of paths, and those of areas among them.
     paths: BTreeSet<String>,
     areas: BTreeSet<String>,
+    /// What must be numbers for more than the colors of paths.
+    values: BTreeSet<String>,
     /// The expressions, which may name any field.
     expressions: Vec<String>,
 }
@@ -41,6 +46,7 @@ impl Uses {
         self.sorts.append(&mut other.sorts);
         self.paths.append(&mut other.paths);
         self.areas.append(&mut other.areas);
+        self.values.append(&mut other.values);
         self.expressions.append(&mut other.expressions);
     }
 
@@ -94,8 +100,12 @@ impl Uses {
         match field {
             Some(field) if is_number => {
                 // An aggregate is a number whatever it reads.
-                if definition.get("aggregate").is_none_or(Value::is_null) {
+                let is_aggregate = definition.get("aggregate").is_some_and(|op| !op.is_null());
+                if !is_aggregate {
                     self.fields.insert((channel.to_owned(), field.to_owned()));
+                }
+                if is_aggregate || !PAINTS.contains(&channel) {
+                    self.values.insert(field.to_owned());
                 }
                 self.numbers.insert(field.to_owned());
             }
@@ -168,13 +178,15 @@ fn read_view(view: &mut Value, outer: Option<&Around<'_>>, depth: usize) -> Uses
             .or_else(|| main.and_then(|main| around.kind(main)));
         uses.add_channel(channel, definition, kind);
     }
-    if let Some(mark @ ("line" | "area" | "trail")) = super::read_mark_name(view) {
-        for channel in ["color", "fill", "stroke"] {
-            if let Some(field) = around.field(channel) {
-                uses.paths.insert(field.to_owned());
-                if mark == "area" {
-                    uses.areas.insert(field.to_owned());
-                }
+    if let Some(mark @ ("line" | "area" | "trail" | "rule")) = super::read_mark_name(view) {
+        for field in PAINTS.iter().filter_map(|channel| around.field(channel)) {
+            let read = match mark {
+                "rule" => &mut uses.values,
+                _ => &mut uses.paths,
+            };
+            read.insert(field.to_owned());
+            if mark == "area" {
+                uses.areas.insert(field.to_owned());
             }
         }
     }
@@ -281,7 +293,10 @@ fn convert(records: &mut [Value], uses: &Uses) {
             }
         }
     }
-    fields.retain(|field| !uses.paths.contains(*field) || !shows_text(records, field, uses));
+    fields.retain(|field| {
+        let colors_paths = uses.paths.contains(*field) && !uses.values.contains(*field);
+        !colors_paths || !shows_text(records, field, uses)
+    });
     let sorts = |field: &str| {
         let mut channels = uses.fields.iter().filter(|(_, name)| name == field);
         channels.any(|(channel, _)| uses.sorts.contains(channel))
