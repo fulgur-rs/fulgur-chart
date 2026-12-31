@@ -479,7 +479,8 @@ fn build_chart_scene(
         let scene = build_chart_scene(&frame.inner, m, limits)?;
         return Ok(frame.placement.wrap(scene));
     }
-    let mut scene = build_marks_scene(spec, m, limits)?;
+    let mut scene =
+        chartjs_legend::refit_to_chart_area(spec, |spec| build_marks_scene(spec, m, limits))?;
     let axes = vega_axes::unit_axes(spec, m);
     crate::guard::validate_axis_dashes(axes.dashes)?;
     scene.items = axes.around(scene.items);

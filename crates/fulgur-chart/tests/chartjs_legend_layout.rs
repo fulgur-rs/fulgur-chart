@@ -490,3 +490,62 @@ fn point_style_legends_draw_each_datasets_first_point() {
             if d.matches('M').count() == 4 && *stroke == rgb(0, 128, 0) && *stroke_width == 3.0
     )));
 }
+
+/// The distinct rounded values of `values`, sorted.
+fn distinct(values: impl Iterator<Item = f64>) -> Vec<f64> {
+    let mut out: Vec<f64> = values.map(|v| (v * 100.0).round() / 100.0).collect();
+    out.sort_by(f64::total_cmp);
+    out.dedup();
+    out
+}
+
+#[test]
+fn a_chart_area_legend_takes_the_rows_it_needs_across_the_chart_area() {
+    // Chart.js refits a fullSize:false legend against the chart area: across the
+    // 640px left beside the huge y title, 15 entries take 4 rows (98px), where the
+    // whole 800px canvas would take 3.
+    let json = bar(
+        15,
+        r#"{"scales":{"y":{"title":{"display":true,"text":"Y","font":{"size":100}}}},"plugins":{"legend":{"fullSize":false}}}"#,
+    );
+    let json = json.replacen('{', r#"{"width":800,"height":400,"#, 1);
+    let (_, _, flat) = scene(&json);
+    let rows = distinct(flat.boxes.iter().map(|b| b.y));
+    assert_eq!(rows.len(), 4, "{rows:?}");
+    // The chart area starts below the four rows: Chart.js's chartArea.top is 98.
+    let top_tick = flat
+        .texts
+        .iter()
+        .find(|t| t.0 == "2.0")
+        .expect("the 2.0 tick label");
+    assert!(
+        top_tick.2 > rows[3] + 12.0,
+        "tick at {}, last row at {}",
+        top_tick.2,
+        rows[3]
+    );
+}
+
+#[test]
+fn a_chart_area_side_legend_widens_to_the_columns_the_chart_area_needs() {
+    // Fitted against the canvas below the title, 30 entries take two columns; refitted
+    // against the chart area above the x title they need three, so the box takes the
+    // whole vBoxMaxWidth (200px here) and the chart area starts at x = 229 in Chart.js.
+    let datasets: Vec<String> = (0..30)
+        .map(|i| format!(r#"{{"label":"DS {i}","data":[{i},{}]}}"#, i + 1))
+        .collect();
+    let json = format!(
+        r#"{{"width":800,"height":400,"type":"line","data":{{"labels":["a","b"],"datasets":[{}]}},"options":{{"plugins":{{"legend":{{"position":"left","fullSize":false}},"title":{{"display":true,"text":"Title","font":{{"size":30}}}}}},"scales":{{"x":{{"title":{{"display":true,"text":"X","font":{{"size":30}}}}}}}}}}}}"#,
+        datasets.join(",")
+    );
+    let (_, _, flat) = scene(&json);
+    let columns = distinct(flat.boxes.iter().map(|b| b.x));
+    assert_eq!(columns.len(), 3, "{columns:?}");
+    // The y tick labels end 11px (tick length 8 + padding 3) left of the chart area.
+    let zero = flat
+        .texts
+        .iter()
+        .find(|t| t.0 == "0" && t.3 == Anchor::End)
+        .expect("the 0 tick label");
+    assert!(zero.1 > 210.0, "tick label end at {}", zero.1);
+}
