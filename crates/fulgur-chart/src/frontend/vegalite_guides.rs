@@ -771,7 +771,7 @@ impl LegendContext {
         let filled = mark
             .get("filled")
             .and_then(Value::as_bool)
-            .filter(|_| matches!(name, "point" | "circle" | "square"))
+            .filter(|_| matches!(name, "point" | "circle" | "square" | "arc"))
             .unwrap_or(name != "point");
         let point = mark.get("point");
         let hollow_overlay = point
@@ -945,6 +945,13 @@ impl LegendContext {
                 .and_then(|color| parse_legend(color.get("legend")?, "encoding.color.legend").ok()),
             defaults,
             config: config.clone(),
+        }
+    }
+
+    /// Let the color scale fill the symbols too, as it fills the marks of another layer.
+    pub(super) fn fill_with_colors(&mut self) {
+        if self.paint == SymbolPaint::Outline {
+            self.paint = SymbolPaint::Both;
         }
     }
 

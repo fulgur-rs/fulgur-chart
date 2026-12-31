@@ -23,7 +23,7 @@ use super::channels::{Number, Paint, RecordColor, RecordStyle, RecordStyles};
 use crate::color::parse_color;
 use crate::ir::{
     ChartKind, ChartSpec, Color, DatasetLineStyle, DatasetPointStyle, PointMarkerOptions,
-    VegaGradient,
+    VegaArcLook, VegaGradient,
 };
 use serde_json::{Map, Value};
 use std::sync::Arc;
@@ -112,6 +112,16 @@ fn supported_keys(mark: &str) -> Option<&'static [&'static str]> {
             "filled",
             "size",
             "angle",
+        ],
+        "arc" => &[
+            "color",
+            "fill",
+            "stroke",
+            "opacity",
+            "fillOpacity",
+            "strokeOpacity",
+            "strokeWidth",
+            "filled",
         ],
         _ => return None,
     })
@@ -267,7 +277,7 @@ pub(in crate::frontend) fn color_is_overridden(value: &Value) -> bool {
     let filled = filled.unwrap_or(filled_by_default(name)) && !matches!(name, "line" | "rule");
     let channel = if filled { "fill" } else { "stroke" };
     let is_drawn = match name {
-        "rect" | "arc" => channel == "fill",
+        "rect" => channel == "fill",
         "rule" => channel == "stroke",
         _ => supported_keys(name).is_some_and(|keys| keys.contains(&channel)),
     };
@@ -320,14 +330,16 @@ pub(in crate::frontend) fn take_mark_style(value: &mut Value) -> Result<MarkStyl
     // The ranged forms of the other marks read `clip` themselves.
     let reads_clip = match name {
         "area" => given("y2"),
-        _ => !matches!(name, "tick" | "text" | "image"),
+        _ => !matches!(name, "tick" | "text" | "image" | "arc"),
     };
+    let is_arc = name == "arc";
     if ranged && reads_clip {
         return Ok(style);
     }
     let clip = top
         .get_mut("mark")
         .and_then(Value::as_object_mut)
+        .filter(|_| !is_arc)
         .and_then(|mark| mark.remove("clip"));
     style.clip = match clip {
         None | Some(Value::Null) => false,
@@ -345,6 +357,7 @@ pub(in crate::frontend) fn take_mark_style(value: &mut Value) -> Result<MarkStyl
         "line" => "line",
         "point" => "point",
         "circle" => "circle",
+        "arc" => "arc",
         _ => "square",
     };
     style.area_overlay = name == "area"
@@ -484,7 +497,8 @@ fn take_encoding_values(
     } else {
         (&mut style.stroke, style.stroke_null)
     };
-    if is_null {
+    // Arcs can do without either.
+    if is_null && style.mark != "arc" {
         own.get_or_insert(none);
     }
     for (key, slot) in [
@@ -557,6 +571,10 @@ fn apply_paint(
     parsed_as: Vec<usize>,
 ) -> Result<(), String> {
     if style.mark.is_empty() {
+        return Ok(());
+    }
+    if style.mark == "arc" {
+        paint_arcs(spec, style);
         return Ok(());
     }
     let line = style.mark == "line";
@@ -731,6 +749,33 @@ fn apply_paint(
         );
     }
     Ok(())
+}
+
+/// Paint slices, whose own colors also go to legends and labels and so stay as they are.
+fn paint_arcs(spec: &mut ChartSpec, style: &MarkStyle) {
+    let ChartKind::Pie {
+        vega: Some(geometry),
+        ..
+    } = &mut spec.kind
+    else {
+        return;
+    };
+    let is_filled = style.is_filled();
+    let color = (!style.has_color_field).then_some(style.color).flatten();
+    let opacity = style.opacity.unwrap_or(1.0);
+    let has_outline = style.stroke.is_some() || !is_filled && !style.stroke_null;
+    geometry.look = Some(VegaArcLook {
+        is_filled: style.fill.is_some() || is_filled && !style.fill_null,
+        fill: style.fill.or(color),
+        fill_opacity: opacity * style.fill_opacity.unwrap_or(1.0),
+        stroke_width: if has_outline {
+            style.stroke_width.unwrap_or(1.0)
+        } else {
+            0.0
+        },
+        stroke: style.stroke.or(color),
+        stroke_opacity: opacity * style.stroke_opacity.unwrap_or(1.0),
+    });
 }
 
 /// The look of a mark that its records change.

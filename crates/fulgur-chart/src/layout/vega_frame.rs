@@ -1127,6 +1127,34 @@ fn circular_path_bounds(d: &str) -> Option<Bounds> {
     (!points.is_empty()).then(|| Bounds::of_points(points))
 }
 
+/// The rounded ends of nearly a half circle leave its center open by a pixel or two. Pies have
+/// theirs on a whole or half pixel: take the closest one that fits both ends.
+fn even_center(center: (f64, f64), ends: [(f64, f64); 2], radius: f64) -> (f64, f64) {
+    let near = |value: f64| (value * 2.0).round() / 2.0;
+    let fits = |(x, y): (f64, f64)| {
+        ends.iter()
+            .all(|end| ((end.0 - x).hypot(end.1 - y) - radius).abs() < 0.01)
+    };
+    let steps = || (-4..=4).map(|step| f64::from(step) / 2.0);
+    let distance = |(x, y): (f64, f64)| (x - center.0).hypot(y - center.1);
+    steps()
+        .flat_map(|dx| steps().map(move |dy| (near(center.0) + dx, near(center.1) + dy)))
+        .filter(|candidate| fits(*candidate))
+        .min_by(|a, b| distance(*a).total_cmp(&distance(*b)))
+        .unwrap_or(center)
+}
+
+/// `value`, or the whole or half pixel next to it: the ends of an arc are rounded to two
+/// digits, which moves its extremes a bit more than that.
+fn steady(value: f64) -> f64 {
+    let near = (value * 2.0).round() / 2.0;
+    if (value - near).abs() < 0.03 {
+        near
+    } else {
+        value
+    }
+}
+
 /// The topmost, rightmost, lowest and leftmost points of a circle that an SVG arc passes.
 fn arc_extremes(
     start: (f64, f64),
@@ -1149,6 +1177,11 @@ fn arc_extremes(
         (start.0 + end.0) / 2.0 - side * height * dy / chord,
         (start.1 + end.1) / 2.0 + side * height * dx / chord,
     );
+    let center = if height < radius / 4.0 {
+        even_center(center, [start, end], radius)
+    } else {
+        center
+    };
     let angle = |point: (f64, f64)| (point.1 - center.1).atan2(point.0 - center.0);
     let (from, to) = if sweep {
         (angle(start), angle(end))
@@ -1161,8 +1194,8 @@ fn arc_extremes(
         .filter(|quarter| (quarter - from).rem_euclid(TAU) <= span)
         .map(|quarter| {
             (
-                center.0 + radius * quarter.cos(),
-                center.1 + radius * quarter.sin(),
+                steady(center.0 + radius * quarter.cos()),
+                steady(center.1 + radius * quarter.sin()),
             )
         })
         .collect()

@@ -1003,6 +1003,7 @@ impl Division<'_> {
                 }
             }
         }
+        super::arc::share_radius(&mut views);
         if !channels.contains_key("facet") {
             object.insert("columns".to_owned(), column_count.into());
         }
