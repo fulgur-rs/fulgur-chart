@@ -577,4 +577,27 @@ fn a_dashed_radar_dataset_outlines_its_box_with_its_dash_caps_and_joins() {
     let solid = spec.series[1].legend_stroke.as_ref().unwrap();
     assert_eq!(solid.width, 2.0);
     assert!(solid.dash.is_empty());
+
+    // `elements.line` defaults reach a radar dataset's legend box too.
+    let spec = chartjs::parse(
+        r#"{"type":"radar","data":{"labels":["a","b","c"],"datasets":[{"label":"A","data":[1,2,3],"borderWidth":2}]},"options":{"elements":{"line":{"borderDash":[3,3]}}}}"#,
+        true,
+    )
+    .unwrap();
+    assert_eq!(
+        spec.series[0].legend_stroke.as_ref().unwrap().dash,
+        [3.0, 3.0]
+    );
+    // A point-style legend takes datum 0's point options, which have no dash.
+    let spec = chartjs::parse(
+        r#"{"type":"radar","data":{"labels":["a","b","c"],"datasets":[{"label":"A","data":[1,2,3],"borderWidth":2,"borderDash":[6,4]}]},"options":{"plugins":{"legend":{"labels":{"usePointStyle":true}}}}}"#,
+        true,
+    )
+    .unwrap();
+    assert!(
+        spec.series[0]
+            .legend_stroke
+            .as_ref()
+            .is_none_or(|s| s.dash.is_empty())
+    );
 }
