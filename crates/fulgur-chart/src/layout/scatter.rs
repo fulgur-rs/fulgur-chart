@@ -819,7 +819,8 @@ pub(crate) fn is_bubble_series(kind: &ChartKind, series: &crate::ir::Series) -> 
 /// マーカーの半径/半辺長を返す。bubble はデータの第3次元 `point.r` を優先し、無ければ
 /// dataset の `pointRadius`、それも無ければ既定値。square は `point.r` に面積から変換した
 /// 半辺長を持つ。scatter は dataset の `pointRadius` を使い、無指定なら既定値。
-/// 非有限/負の値は不正な SVG を避けるためそれぞれの既定値にフォールバックする。
+/// 非有限/負の値は不正な SVG を避けるため、bubble は 0(描かない)、それ以外はそれぞれの
+/// 既定値にフォールバックする。
 pub(crate) fn point_radius(
     kind: &ChartKind,
     bubble: bool,
