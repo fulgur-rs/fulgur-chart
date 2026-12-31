@@ -260,7 +260,7 @@ fn what_config_scale_cannot_do_is_an_error() {
         let error = vegalite::parse(&with_config(&points, config), false).unwrap_err();
         assert!(error.contains(message), "{error}");
     }
-    for config in [r#"{"minSize":10}"#, r#"{"round":true}"#] {
+    for config in [r#"{"quantileCount":3}"#, r#"{"round":true}"#] {
         let spec = with_config(&points, config);
         assert!(vegalite::parse(&spec, false).is_ok());
         let error = vegalite::parse(&spec, true).unwrap_err();
@@ -319,4 +319,72 @@ fn descending_turns_the_scales_of_text() {
         &view("text", &turned(Q), &turned(B), text),
         &view("text", &reversed(Q), &reversed(B), text),
     );
+}
+
+#[test]
+fn config_sets_the_ranges_of_sizes_opacities_and_widths() {
+    for (mark, channel, config, scale) in [
+        (
+            "circle",
+            "opacity",
+            r#"{"minOpacity":0.1,"maxOpacity":1}"#,
+            r#"{"rangeMin":0.1,"rangeMax":1}"#,
+        ),
+        (
+            "point",
+            "size",
+            r#"{"minSize":50,"maxSize":900,"minBandSize":7}"#,
+            r#"{"range":[50,900]}"#,
+        ),
+        ("point", "size", r#"{"maxSize":900}"#, r#"{"rangeMax":900}"#),
+        ("square", "size", r#"{"maxSize":0}"#, "{}"),
+        (
+            "point",
+            "strokeWidth",
+            r#"{"minStrokeWidth":2,"maxStrokeWidth":9}"#,
+            r#"{"range":[2,9]}"#,
+        ),
+        (
+            "trail",
+            "size",
+            r#"{"minStrokeWidth":2,"maxStrokeWidth":9,"minSize":50}"#,
+            r#"{"range":[2,9]}"#,
+        ),
+    ] {
+        let spec = |scale: &str| {
+            let more = format!(r#","{channel}":{{{B},"scale":{scale}}}"#);
+            view(mark, Q, B, &more)
+        };
+        let plain = view(mark, Q, B, &format!(r#","{channel}":{{{B}}}"#));
+        assert_same(&with_config(&plain, config), &spec(scale));
+        // The scale of the channel wins.
+        assert_same(
+            &with_config(&spec(r#"{"range":[1,3]}"#), config),
+            &spec(r#"{"range":[1,3]}"#),
+        );
+    }
+    // The lines of a category take widths from the first to the last one, evenly spaced.
+    let widths = |config: &str| {
+        let lines = view("line", Q, B, &format!(r#","strokeWidth":{{{A}}}"#));
+        let chart = vegalite::parse(&with_config(&lines, config), true).unwrap();
+        let widths: Vec<_> = chart.series.iter().map(|line| line.stroke_width).collect();
+        let legend = chart.legend_options.legend_strokes.unwrap();
+        assert_eq!(
+            widths,
+            legend.iter().map(|line| line.width).collect::<Vec<_>>()
+        );
+        (widths[0], *widths.last().unwrap())
+    };
+    assert_eq!(
+        widths(r#"{"minStrokeWidth":2,"maxStrokeWidth":9}"#),
+        (2.0, 9.0)
+    );
+    assert_eq!(widths(r#"{"minStrokeWidth":2}"#), (2.0, 4.0));
+    let spec = view("tick", A, B, &format!(r#","opacity":{{{B}}}"#));
+    for strict in [false, true] {
+        let error = vegalite::parse(&with_config(&spec, r#"{"minOpacity":0.1}"#), strict);
+        assert!(error.unwrap_err().contains("tick marks"));
+    }
+    let error = vegalite::parse(&with_config(&spec, r#"{"maxOpacity":2}"#), false).unwrap_err();
+    assert!(error.contains("config.scale.maxOpacity"), "{error}");
 }

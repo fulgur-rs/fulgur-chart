@@ -146,9 +146,11 @@ fn fit_image(
     m: &TextMeasurer,
     limits: &InputLimits,
 ) -> Result<FramedView, String> {
+    let check = |framed: &FramedView| check_image_ranges(spec, image, kept, frame, framed);
     // The largest view beside everything but the length of the titles.
     let cut = fit_view(spec, image, kept, frame, None, m, limits)?;
     if !cut.title_sticks_out || along_titles(spec, image).is_none() {
+        check(&cut)?;
         return Ok(cut);
     }
     // The view gives way to a title that is a little too long. One that would leave it less
@@ -158,8 +160,10 @@ fn fit_image(
     let fitted = fit_view(spec, image, kept, frame, start, m, limits)?;
     let length = |view: PlotRect| along_titles(spec, size(view));
     if length(fitted.view) < MIN_TITLED_SHARE * length(cut.view) {
+        check(&cut)?;
         return Ok(cut);
     }
+    check(&fitted)?;
     Ok(fitted)
 }
 
@@ -212,6 +216,38 @@ pub(super) fn check_forced_ranges(
         }
     }
     Ok(())
+}
+
+/// Reject a view that a `range` of its scales does not fit in.
+fn check_image_ranges(
+    spec: &ChartSpec,
+    (width, height): (Option<f64>, Option<f64>),
+    kept: (Option<f64>, Option<f64>),
+    frame: ViewFrame,
+    framed: &FramedView,
+) -> Result<(), String> {
+    let fits = |side| matches!(side, ViewSide::Fit(_));
+    let missing = |image: Option<f64>, framed: f64| image.map_or(0.0, |image| image - framed);
+    let size = (
+        framed.view.right - framed.view.left,
+        framed.view.bottom - framed.view.top,
+    );
+    check_fitted_ranges(spec, (fits(frame.width), fits(frame.height)), size)?;
+    let forced = |side, image: Option<f64>, kept: Option<f64>| {
+        side == ViewSide::Pad && image.is_some() && kept.is_none()
+    };
+    check_forced_ranges(
+        spec,
+        (
+            forced(frame.width, width, kept.0),
+            forced(frame.height, height, kept.1),
+        ),
+        size,
+        (
+            missing(width, framed.needed.0) < -1e-6,
+            missing(height, framed.needed.1) < -1e-6,
+        ),
+    )
 }
 
 /// Shrink the view until it fits the canvas with its titles, starting from the size
@@ -277,26 +313,6 @@ fn fit_view(
     if let Some(inside) = inside.filter(|_| overflows) {
         framed = inside;
     }
-    let size = (
-        framed.view.right - framed.view.left,
-        framed.view.bottom - framed.view.top,
-    );
-    check_fitted_ranges(spec, (fits(frame.width), fits(frame.height)), size)?;
-    let forced = |side, image: Option<f64>, kept: Option<f64>| {
-        side == ViewSide::Pad && image.is_some() && kept.is_none()
-    };
-    check_forced_ranges(
-        spec,
-        (
-            forced(frame.width, width, kept.0),
-            forced(frame.height, height, kept.1),
-        ),
-        size,
-        (
-            missing(width, framed.needed.0) < -1e-6,
-            missing(height, framed.needed.1) < -1e-6,
-        ),
-    )?;
     framed.scene.width = width.unwrap_or(framed.scene.width);
     framed.scene.height = height.unwrap_or(framed.scene.height);
     Ok(framed)

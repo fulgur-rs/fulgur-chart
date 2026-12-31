@@ -61,6 +61,8 @@ struct StrokeSplit {
     recolor: bool,
     /// Each series label's position in Vega-Lite's ascending domain.
     ranks: std::collections::HashMap<String, usize>,
+    /// The first and the last width of a `strokeWidth` split.
+    widths: [f64; 2],
 }
 
 impl LineStroke {
@@ -140,12 +142,15 @@ fn field_channel(
 /// becomes the color legend of a synthesized split, or styles the shared legend of a
 /// same-field color.
 ///
+/// `widths` are the ends of the range of `strokeWidth` in `config.scale`.
+///
 /// Run before `detail` (whose synthesized color of an area it would mistake for a color field), after
 /// the color legend and mark style are taken out, so neither sees the synthesized `color`
 /// field.
 pub(in crate::frontend) fn take_line_stroke(
     value: &mut Value,
     strict: bool,
+    widths: [Option<f64>; 2],
 ) -> Result<(Option<LineStroke>, Option<ChannelLegend>), String> {
     let Some(top) = value.as_object_mut() else {
         return Ok((None, None));
@@ -256,6 +261,10 @@ pub(in crate::frontend) fn take_line_stroke(
         width,
         recolor,
         ranks,
+        widths: [
+            widths[0].unwrap_or(MIN_STROKE_WIDTH),
+            widths[1].unwrap_or(MAX_STROKE_WIDTH),
+        ],
     });
     Ok((Some(stroke), legend))
 }
@@ -454,13 +463,13 @@ pub(in crate::frontend) fn domain_ranks(
         .collect()
 }
 
-/// Vega-Lite's point scale over `[1, 4]` (padding 0): evenly spaced, the middle for one
-/// value.
-fn split_width(rank: usize, count: usize) -> f64 {
+/// Vega-Lite's point scale (padding 0) over the widths, `[1, 4]` by default: evenly spaced,
+/// the middle for one value.
+fn split_width([min, max]: [f64; 2], rank: usize, count: usize) -> f64 {
     if count <= 1 {
-        return (MIN_STROKE_WIDTH + MAX_STROKE_WIDTH) / 2.0;
+        return (min + max) / 2.0;
     }
-    MIN_STROKE_WIDTH + (MAX_STROKE_WIDTH - MIN_STROKE_WIDTH) * rank as f64 / (count - 1) as f64
+    min + (max - min) * rank as f64 / (count - 1) as f64
 }
 
 /// The number of entries in the split's domain.
@@ -513,7 +522,7 @@ pub(in crate::frontend) fn apply_line_stroke(
                 .map(|style| style.border_dash.clone())
                 .unwrap_or_default(),
             width: if split.width {
-                split_width(rank, count)
+                split_width(split.widths, rank, count)
             } else {
                 LEGEND_STROKE_WIDTH
             },
@@ -538,7 +547,7 @@ pub(in crate::frontend) fn apply_line_stroke_width(
     let ranks = domain_ranks(names, &split.ranks);
     let count = domain_len(&split.ranks).max(spec.series.len());
     for (series, rank) in spec.series.iter_mut().zip(ranks) {
-        series.stroke_width = split_width(rank, count);
+        series.stroke_width = split_width(split.widths, rank, count);
     }
 }
 

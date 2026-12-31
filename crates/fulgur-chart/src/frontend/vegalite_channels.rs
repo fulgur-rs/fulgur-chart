@@ -846,6 +846,8 @@ pub(super) struct ScaleContext {
     pub(super) composed: bool,
     /// `config.scale.clamp`.
     pub(super) clamp: bool,
+    /// The ranges that `config.scale` sets.
+    pub(super) ranges: super::scale_config::NumberRanges,
     /// The sizes are widths of a trail, which checks them itself.
     pub(super) sizes_are_widths: bool,
 }
@@ -1288,18 +1290,24 @@ fn class_scale(
 }
 
 fn default_range(top: &Map<String, Value>, channel: Number, context: &ScaleContext) -> (f64, f64) {
+    let ranges = &context.ranges;
+    let configured = |[min, max]: [Option<f64>; 2], default: (f64, f64)| {
+        (min.unwrap_or(default.0), max.unwrap_or(default.1))
+    };
     match channel {
         Number::Size if context.sizes_are_widths => {
             let [(_, min), (_, max)] = super::free_path::TRAIL_WIDTHS;
-            (min, max)
+            configured(ranges.width, (min, max))
         }
         Number::Size => {
             let x = bin_step(top, "x", "x2", "width").unwrap_or(context.steps.0);
             let y = bin_step(top, "y", "y2", "height").unwrap_or(context.steps.1);
-            (4.0, (0.95 * x.min(y)).powi(2))
+            configured(ranges.size, (4.0, (0.95 * x.min(y)).powi(2)))
         }
-        Number::Opacity | Number::FillOpacity | Number::StrokeOpacity => (0.3, 0.8),
-        Number::StrokeWidth => (1.0, 4.0),
+        Number::Opacity | Number::FillOpacity | Number::StrokeOpacity => {
+            configured(ranges.opacity, (0.3, 0.8))
+        }
+        Number::StrokeWidth => configured(ranges.width, (1.0, 4.0)),
         Number::Angle => (0.0, 360.0),
     }
 }

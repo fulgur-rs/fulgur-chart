@@ -7233,7 +7233,7 @@
       "additionalProperties": false
     },
     "VlScaleConfig": {
-      "description": "`config.scale`: the defaults of position scales, which `encoding.<x|y>.scale` overrides.",
+      "description": "`config.scale`: the defaults of scales, which `encoding.<channel>.scale` overrides.",
       "type": "object",
       "properties": {
         "bandPaddingInner": {
@@ -7353,6 +7353,106 @@
             "boolean",
             "null"
           ]
+        },
+        "minOpacity": {
+          "description": "The opacity of the smallest value, 0.3 by default.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "maxOpacity": {
+          "description": "The opacity of the largest value, 0.8 by default.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "minSize": {
+          "description": "The area of the smallest point, 4 by default.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1000000.0
+        },
+        "maxSize": {
+          "description": "The area of the largest point, which otherwise depends on the steps of the view.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1000000.0
+        },
+        "minStrokeWidth": {
+          "description": "The width of the thinnest stroke or trail, 1 by default.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1000000.0
+        },
+        "maxStrokeWidth": {
+          "description": "The width of the widest stroke or trail, 4 by default.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1000000.0
+        },
+        "minBandSize": {
+          "description": "The size of the smallest bar or tick, 2 by default.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1000000.0
+        },
+        "maxBandSize": {
+          "description": "The size of the largest bar or tick.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1000000.0
+        },
+        "minFontSize": {
+          "description": "The size of the smallest text, 8 by default.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1000000.0
+        },
+        "maxFontSize": {
+          "description": "The size of the largest text, 40 by default.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1000000.0
         }
       },
       "additionalProperties": false

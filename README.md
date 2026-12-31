@@ -611,12 +611,15 @@ without a time unit in texts and facet headers. It does not change axes, as in V
 the dates of legends. Strict mode rejects an unusable format, and lenient mode only where something
 is written in it.
 
-`config.scale` sets the defaults of the position scales: `bandPaddingInner` and `bandPaddingOuter`,
+`config.scale` sets the defaults of scales: `bandPaddingInner` and `bandPaddingOuter`,
 `barBandPaddingInner`, `tickBandPaddingInner` and `rectBandPaddingInner` for one kind of mark,
 `bandWithNestedOffsetPaddingInner` and `bandWithNestedOffsetPaddingOuter` for groups of an offset
 channel, `pointPadding`, `continuousPadding`, `zero`, `xReverse`, `clamp`, and `round` on discrete
-scales. `clamp` also counts for the scales of sizes, opacities, and angles. The rest has no effect
-yet and is rejected in strict mode, except `invalid`.
+scales. `clamp` also counts for the scales of sizes, opacities, and angles. The ranges of scales of
+numbers start from `minOpacity` and `maxOpacity`, `minSize` and `maxSize` (point, circle, and square
+marks), and `minStrokeWidth` and `maxStrokeWidth` (also the widths of trails); on text and tick marks
+a changed range is an error. The rest has no effect yet and is rejected in strict mode, except
+`invalid`.
 `sort: "descending"` on a quantitative or temporal `x` or `y` reverses the scale, except for box
 plots, error bars, and error bands, which reject it.
 
