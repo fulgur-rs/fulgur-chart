@@ -166,28 +166,33 @@ mod vegalite_sources;
 mod vegalite_time_bars;
 mod vegalite_view_config;
 
-/// A file with neither a `mod` line here nor a `[[test]]` entry would silently never run.
+/// A test with neither a `mod` line here nor a `[[test]]` entry would silently never run.
+/// Covers both layouts Cargo discovers by itself: `tests/<name>.rs` and `tests/<name>/main.rs`.
 #[test]
 fn every_test_file_is_registered() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let manifest = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
     let modules: Vec<&str> = include_str!("all.rs").lines().collect();
+    let is_target = |file: &str| manifest.contains(&format!("path = \"tests/{file}\""));
     let mut missing = Vec::new();
     for entry in std::fs::read_dir(root.join("tests")).unwrap() {
         let path = entry.unwrap().path();
-        if path.extension().is_none_or(|extension| extension != "rs") {
-            continue;
-        }
         let name = path.file_stem().unwrap().to_str().unwrap();
-        let is_module = modules.contains(&format!("mod {name};").as_str());
-        let is_target = manifest.contains(&format!("path = \"tests/{name}.rs\""));
-        if !is_module && !is_target {
-            missing.push(name.to_owned());
+        let (file, is_module) = if path.join("main.rs").is_file() {
+            (format!("{name}/main.rs"), false)
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            let line = format!("mod {name};");
+            (format!("{name}.rs"), modules.contains(&line.as_str()))
+        } else {
+            continue;
+        };
+        if !is_module && !is_target(&file) {
+            missing.push(file);
         }
     }
     missing.sort();
     assert!(
         missing.is_empty(),
-        "add `mod <name>;` to tests/all.rs for: {missing:?}"
+        "never run; add `mod <name>;` to tests/all.rs or a `[[test]]` entry to Cargo.toml: {missing:?}"
     );
 }

@@ -68,7 +68,9 @@ jobs:
       # (Linux x86_64), so a file missing from this list is still exercised there.
       - name: Test (geo feature)
         shell: bash
+        # The first command builds both targets in parallel; the others only run them.
         run: |
+          cargo test -p fulgur-chart --locked --features geo --lib --test all --no-run
           cargo test -p fulgur-chart --locked --features geo --lib
           cargo test -p fulgur-chart --locked --features geo --test all -- \
             render_vegalite_geoshape:: render_vegalite_maps:: golden_png:: \
