@@ -1615,12 +1615,26 @@ impl Header {
                 .map(str::to_owned)
         };
         let (format, label_expr) = (text("format"), text("labelExpr"));
-        let format = format.or_else(|| Some(config.formats.of_text(definition)?.to_owned()));
-        let is_date = definition
+        let format_type = text("formatType");
+        let format = format.or_else(|| {
+            let format = config.formats.of_text(definition, format_type.as_deref())?;
+            Some(format.to_owned())
+        });
+        let has_unit = definition
             .get("timeUnit")
-            .is_some_and(|unit| !unit.is_null())
+            .is_some_and(|unit| !unit.is_null());
+        let format = format.or_else(|| match format_type.as_deref() {
+            _ if has_unit => None,
+            Some("time") => Some(DATE_FORMAT.to_owned()),
+            // d3's default format, which keeps twelve digits.
+            _ if definition.get("type").and_then(Value::as_str) == Some("quantitative") => {
+                Some(String::new())
+            }
+            _ => None,
+        });
+        let is_date = has_unit
             || definition.get("type").and_then(Value::as_str) == Some("temporal")
-            || properties.get("formatType").and_then(Value::as_str) == Some("time");
+            || format_type.as_deref() == Some("time");
         Self {
             is_removed: definition.get("header").is_some_and(Value::is_null),
             has_default_title: title.is_none_or(|title| match title {

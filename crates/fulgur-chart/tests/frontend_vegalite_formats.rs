@@ -121,6 +121,20 @@ fn texts_and_headers_take_the_formats() {
     assert_labels(config, &text(date), &["2024/02"], &[]);
     let facet = r#""mark":"point","encoding":{"x":{"field":"n","type":"nominal"},"column":{"field":"d","type":"temporal"}}"#;
     assert_labels(config, facet, &["2024/01", "2024/03"], &[]);
+    // Headers of any type are dates with `formatType: "time"`.
+    let day = |options: &str| {
+        format!(
+            r#""mark":"point","encoding":{{"x":{{"field":"n","type":"nominal"}},"column":{{"field":"v","type":"ordinal","header":{{"formatType":"time"{options}}}}}}}"#
+        )
+    };
+    assert_labels("{}", &day(""), &["Jan 01, 1970"], &["2000"]);
+    assert_labels(config, &day(""), &["1970/01"], &["2000.0"]);
+    assert_labels(
+        config,
+        &day(r#","format":"%d.%m.""#),
+        &["01.01."],
+        &["1970/01"],
+    );
     // The axis of dates keeps its own labels.
     let axis = r#""mark":"point","encoding":{"x":{"field":"d","type":"temporal"}}"#;
     assert_labels(config, axis, &["Feb 04"], &["2024/02"]);

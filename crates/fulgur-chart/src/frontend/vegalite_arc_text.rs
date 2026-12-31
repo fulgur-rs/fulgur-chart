@@ -120,6 +120,7 @@ pub(super) fn parse_polar_layer(
     let mut arc_encoding = merged_encoding(top, arc)?;
     // A shared `text` channel is for the text layers; Vega-Lite drops it from the arc.
     arc_encoding.remove("text");
+    share_theta_scale(top, layers, &mut arc_encoding)?;
     let mut unit = Map::new();
     for key in ["$schema", "title", "background", "description", "padding"] {
         if let Some(value) = top.get(key) {
@@ -228,6 +229,54 @@ fn merged_encoding(
     Ok(encoding)
 }
 
+/// The layers draw on one `theta` scale: its options are those that any of them sets, the
+/// first one counting where they differ.
+fn share_theta_scale(
+    top: &Map<String, Value>,
+    layers: &[Value],
+    arc: &mut Map<String, Value>,
+) -> Result<(), String> {
+    let mut shared: Option<Map<String, Value>> = None;
+    for (index, layer) in layers.iter().enumerate() {
+        let Some(layer) = layer.as_object() else {
+            continue;
+        };
+        let encoding = merged_encoding(top, layer)?;
+        let Some(scale) = encoding.get("theta").and_then(|theta| theta.get("scale")) else {
+            continue;
+        };
+        let Some(scale) = scale.as_object() else {
+            // Without a scale, every layer has to do without one.
+            if scale.is_null()
+                && arc.get("theta").and_then(|theta| theta.get("scale")) == Some(scale)
+            {
+                continue;
+            }
+            return Err(format!(
+                "layer[{index}].encoding.theta.scale must be an object like in the other layers"
+            ));
+        };
+        let shared = shared.get_or_insert_default();
+        for (key, value) in scale {
+            if key == "domain" && shared.get(key).is_some_and(|domain| domain != value) {
+                return Err(format!(
+                    "layer[{index}].encoding.theta.scale.domain must be that of the other layers"
+                ));
+            }
+            shared.entry(key.clone()).or_insert_with(|| value.clone());
+        }
+    }
+    if let Some(shared) = shared
+        && let Some(theta) = arc.get_mut("theta").and_then(Value::as_object_mut)
+    {
+        if theta.get("scale").is_some_and(Value::is_null) {
+            return Err("encoding.theta.scale must be null in every layer or in none".into());
+        }
+        theta.insert("scale".into(), Value::Object(shared));
+    }
+    Ok(())
+}
+
 /// What the text layers must share with the arc.
 struct ArcFrame {
     theta: Option<ThetaKey>,
@@ -285,13 +334,17 @@ fn stacked(encoding: &Map<String, Value>) -> bool {
     {
         return false;
     }
-    match encoding.get("theta").and_then(|theta| theta.get("stack")) {
-        Some(Value::Null | Value::Bool(false)) => false,
-        Some(_) => true,
-        None => !encoding
+    theta_stack(encoding).unwrap_or_else(|| {
+        !encoding
             .get("radius")
-            .is_some_and(|radius| !radius.is_null()),
-    }
+            .is_some_and(|radius| !radius.is_null())
+    })
+}
+
+/// What `theta.stack` says.
+fn theta_stack(encoding: &Map<String, Value>) -> Option<bool> {
+    let stack = encoding.get("theta")?.get("stack")?;
+    Some(!matches!(stack, Value::Null | Value::Bool(false)))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -351,7 +404,19 @@ fn text_labels(
     same("order", &frame.order)?;
     same("theta2", &frame.theta2)?;
     same("radius2", &frame.radius2)?;
-    if stacked(encoding) != frame.stacked {
+    // Unlike arcs, texts only stack when `theta.stack` says so.
+    let text_stacked = theta_stack(encoding) == Some(true);
+    if text_stacked
+        && text_radius.is_none()
+        && let Some(radius) = &frame.radius
+        && frame.theta != Some(ThetaKey::Field(radius.clone()))
+    {
+        // Slices of different radii are not stacked on each other, but such texts are.
+        return Err(format!(
+            "{path}.encoding.radius is required to stack text like the arc layer"
+        ));
+    }
+    if text_stacked && !frame.stacked {
         return Err(format!(
             "{path}.encoding.theta must stack like the arc layer"
         ));
@@ -483,10 +548,10 @@ fn text_labels(
                 }
             }
         };
-        let angle = if frame.stacked {
-            (slice.start_angle + slice.end_angle) / 2.0
+        let angle = if text_stacked {
+            slice.middle_angle
         } else {
-            slice.start_angle
+            slice.value_angle
         };
         let radius = match (text_radius.is_some(), slice.outer) {
             (true, Some(t)) => VegaLabelRadius::Scaled(t),

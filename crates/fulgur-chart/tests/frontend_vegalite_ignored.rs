@@ -193,7 +193,6 @@ fn position_options_that_move_the_data_are_rejected() {
         ("line", "y", "stack", json!("zero")),
         ("point", "y", "stack", json!("center")),
         ("rect", "x", "aggregate", json!("max")),
-        ("arc", "theta", "scale", json!({"range": [0, 3]})),
     ] {
         let mut spec = xy(mark);
         spec["encoding"][channel][key] = value;
@@ -286,16 +285,6 @@ fn definitions_that_change_nothing_are_accepted() {
             derived["encoding"]["order"][key] = value;
             assert!(error(derived).starts_with("encoding.order "));
         }
-    }
-    for (scale, accepted) in [
-        (json!({"type": "linear", "zero": true}), true),
-        (json!({"type": "sqrt"}), false),
-        (json!({"zero": false}), false),
-        (Value::Null, false),
-    ] {
-        let mut spec = xy("arc");
-        spec["encoding"]["theta"]["scale"] = scale;
-        assert_eq!(vegalite::parse_value(spec, false).is_ok(), accepted);
     }
 }
 

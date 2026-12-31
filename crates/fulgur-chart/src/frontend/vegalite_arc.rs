@@ -22,6 +22,9 @@ use std::f64::consts::TAU;
 /// Largest radius or corner radius accepted, in pixels.
 const MAX_RADIUS: f64 = 100_000.0;
 
+/// The largest end of a `theta` range, in radians.
+const MAX_ANGLE: f64 = 1000.0;
+
 /// Arc geometry taken from the mark and encoding. Unset fields keep Vega-Lite's defaults.
 #[derive(Debug, Default)]
 pub(super) struct ArcGeometry {
@@ -38,6 +41,7 @@ struct ArcEncoding {
     radius: Option<RadiusChannel>,
     radius2: Option<String>,
     theta_stacked: Option<bool>,
+    theta_scale: PolarScale,
     /// `radius` without `theta`: the values stack along the radius.
     radius_only: bool,
     /// `theta2`: each slice spans `theta` to `theta2`, unstacked.
@@ -57,6 +61,15 @@ struct ArcEncoding {
     records: Vec<Map<String, Value>>,
 }
 
+impl ArcEncoding {
+    /// Whether the slices are stacked around the centre.
+    fn is_stacked(&self) -> bool {
+        !self.radius_only
+            && self.theta2.is_none()
+            && self.theta_stacked.unwrap_or(self.radius.is_none())
+    }
+}
+
 #[derive(Debug)]
 struct OrderChannel {
     field: String,
@@ -67,17 +80,35 @@ struct OrderChannel {
 #[derive(Debug)]
 struct RadiusChannel {
     field: String,
-    scale: RadiusScale,
+    scale: PolarScale,
 }
 
+/// The scale of `theta` or `radius`.
 #[derive(Debug, Default)]
-struct RadiusScale {
+struct PolarScale {
+    /// `scale: null` on `theta`: the values are the angles.
+    is_null: bool,
     sqrt: bool,
     zero: Option<bool>,
     domain: Option<[f64; 2]>,
     range_min: Option<f64>,
     range_max: Option<f64>,
 }
+
+/// A channel whose scale an arc reads, and the ends of the range that it takes.
+struct PolarChannel {
+    name: &'static str,
+    range: [f64; 2],
+}
+
+const THETA: PolarChannel = PolarChannel {
+    name: "theta",
+    range: [-MAX_ANGLE, MAX_ANGLE],
+};
+const RADIUS: PolarChannel = PolarChannel {
+    name: "radius",
+    range: [0.0, MAX_RADIUS],
+};
 
 /// Take the geometry properties out of an `arc` unit spec.
 pub(super) fn take_arc_geometry(
@@ -186,6 +217,16 @@ fn take_arc_encoding(
         },
         _ => None,
     };
+    let theta_scale = match encoding.get_mut("theta") {
+        Some(Value::Object(theta)) => match theta.remove("scale") {
+            Some(Value::Null) => PolarScale {
+                is_null: true,
+                ..PolarScale::default()
+            },
+            scale => polar_scale(scale.as_ref(), &THETA)?,
+        },
+        _ => PolarScale::default(),
+    };
     resolve_radius_sorts(encoding);
     let radius = match encoding.remove("radius") {
         None | Some(Value::Null) => None,
@@ -254,6 +295,7 @@ fn take_arc_encoding(
         radius,
         radius2,
         theta_stacked,
+        theta_scale,
         theta_aggregated,
         radius_only,
         theta2,
@@ -298,11 +340,7 @@ fn quantitative_field(
 fn radius_channel(channel: Value, strict: bool) -> Result<RadiusChannel, String> {
     let channel = quantitative_field(channel, "radius", &["field", "type", "scale"], strict)?;
     let field = channel["field"].as_str().expect("checked").to_string();
-    let scale = match channel.get("scale") {
-        None | Some(Value::Null) => RadiusScale::default(),
-        Some(Value::Object(scale)) => radius_scale(scale)?,
-        Some(_) => return Err("encoding.radius.scale must be an object".into()),
-    };
+    let scale = polar_scale(channel.get("scale"), &RADIUS)?;
     Ok(RadiusChannel { field, scale })
 }
 
@@ -356,66 +394,74 @@ fn order_channel(channel: Value, strict: bool) -> Result<OrderChannel, String> {
     })
 }
 
-fn radius_scale(scale: &Map<String, Value>) -> Result<RadiusScale, String> {
+fn polar_scale(scale: Option<&Value>, channel: &PolarChannel) -> Result<PolarScale, String> {
     const KEYS: [&str; 6] = ["type", "zero", "domain", "range", "rangeMin", "rangeMax"];
+    let path = format!("encoding.{}.scale", channel.name);
+    let scale = match scale {
+        None | Some(Value::Null) => return Ok(PolarScale::default()),
+        Some(Value::Object(scale)) => scale,
+        Some(_) => return Err(format!("{path} must be an object")),
+    };
     if let Some(key) = scale.keys().find(|key| !KEYS.contains(&key.as_str())) {
         return Err(format!(
-            "encoding.radius.scale.{key} is not supported (use {})",
+            "{path}.{key} is not supported (use {})",
             KEYS.join(", ")
         ));
     }
-    let mut parsed = RadiusScale {
-        sqrt: match scale.get("type") {
-            None | Some(Value::Null) => false,
-            Some(Value::String(kind)) if kind == "linear" => false,
-            Some(Value::String(kind)) if kind == "sqrt" => true,
-            Some(_) => {
-                return Err("encoding.radius.scale.type must be \"linear\" or \"sqrt\"".into());
-            }
-        },
-        zero: match scale.get("zero") {
-            None | Some(Value::Null) => None,
-            Some(Value::Bool(zero)) => Some(*zero),
-            Some(_) => return Err("encoding.radius.scale.zero must be a boolean".into()),
-        },
-        ..RadiusScale::default()
+    let sqrt = match scale.get("type") {
+        None | Some(Value::Null) => false,
+        Some(Value::String(kind)) if kind == "linear" => false,
+        Some(Value::String(kind)) if kind == "sqrt" => true,
+        Some(_) => return Err(format!("{path}.type must be \"linear\" or \"sqrt\"")),
     };
-    let pair = |key: &str, max: f64| -> Result<Option<[f64; 2]>, String> {
+    let zero = match scale.get("zero") {
+        None | Some(Value::Null) => None,
+        Some(Value::Bool(zero)) => Some(*zero),
+        Some(_) => return Err(format!("{path}.zero must be a boolean")),
+    };
+    let pair = |key: &str, [min, max]: [f64; 2]| -> Result<Option<[f64; 2]>, String> {
+        let Some(values) = scale.get(key).filter(|value| !value.is_null()) else {
+            return Ok(None);
+        };
+        let number = |value: &Value| value.as_f64().filter(|v| (min..=max).contains(v));
+        match values.as_array().map(Vec::as_slice) {
+            Some([start, end]) => number(start)
+                .zip(number(end))
+                .map(|(start, end)| Some([start, end])),
+            _ => None,
+        }
+        .ok_or_else(|| {
+            let limits = if max < f64::MAX {
+                format!(" from {min} to {max}")
+            } else {
+                String::new()
+            };
+            format!("{path}.{key} must be an array of two numbers{limits}")
+        })
+    };
+    let end = |key: &str| -> Result<Option<f64>, String> {
+        let [min, max] = channel.range;
         match scale.get(key) {
             None | Some(Value::Null) => Ok(None),
-            Some(Value::Array(values)) if values.len() == 2 => {
-                let mut pair = [0.0; 2];
-                for (slot, value) in pair.iter_mut().zip(values) {
-                    *slot = value
-                        .as_f64()
-                        .filter(|number| number.is_finite() && number.abs() <= max)
-                        .ok_or_else(|| {
-                            format!("encoding.radius.scale.{key} must hold two numbers")
-                        })?;
-                }
-                Ok(Some(pair))
-            }
-            Some(_) => Err(format!(
-                "encoding.radius.scale.{key} must be an array of two numbers"
-            )),
+            Some(value) => value
+                .as_f64()
+                .filter(|v| (min..=max).contains(v))
+                .map(Some)
+                .ok_or_else(|| format!("{path}.{key} must be a number from {min} to {max}")),
         }
     };
-    parsed.domain = pair("domain", f64::MAX)?;
-    let range = pair("range", MAX_RADIUS)?;
-    if range.is_some_and(|[start, end]| start < 0.0 || end < 0.0) {
-        return Err(format!(
-            "encoding.radius.scale.range must hold two numbers from 0 to {MAX_RADIUS}"
-        ));
-    }
-    let mut scale = scale.clone();
-    parsed.range_min = take_number(&mut scale, "rangeMin", MAX_RADIUS, "encoding.radius.scale")?
-        .or(range.map(|[start, _]| start));
-    parsed.range_max = take_number(&mut scale, "rangeMax", MAX_RADIUS, "encoding.radius.scale")?
-        .or(range.map(|[_, end]| end));
-    Ok(parsed)
+    let range = pair("range", channel.range)?;
+    Ok(PolarScale {
+        is_null: false,
+        sqrt,
+        zero,
+        domain: pair("domain", [f64::MIN, f64::MAX])?,
+        range_min: end("rangeMin")?.or(range.map(|[start, _]| start)),
+        range_max: end("rangeMax")?.or(range.map(|[_, end]| end)),
+    })
 }
 
-impl RadiusScale {
+impl PolarScale {
     /// The scale domain for the given data extent, with `zero` applied.
     fn domain(&self, extent: [f64; 2]) -> [f64; 2] {
         if let Some(domain) = self.domain {
@@ -433,11 +479,37 @@ impl RadiusScale {
         }
     }
 
+    /// Where slices start: at zero if the domain holds it, else at the start of the domain.
+    /// Vega-Lite does not see the zero of an explicit domain that runs downwards.
+    fn baseline(&self, domain: [f64; 2]) -> f64 {
+        let zero = self.is_null || self.zero == Some(true) || domain[0] <= 0.0 && domain[1] >= 0.0;
+        if zero { 0.0 } else { domain[0] }
+    }
+
     fn transform(&self, value: f64) -> f64 {
         if self.sqrt {
             value.signum() * value.abs().sqrt()
         } else {
             value
+        }
+    }
+
+    /// The angle of `value` on the scale of `theta`, whose range is one turn by default.
+    fn angle(&self, domain: [f64; 2], value: f64) -> Result<f64, String> {
+        let start = self.range_min.unwrap_or(0.0);
+        let end = self.range_max.unwrap_or(TAU);
+        let angle = if self.is_null {
+            value
+        } else if start == 0.0 {
+            self.position(domain, value) * end
+        } else {
+            start + self.position(domain, value) * (end - start)
+        };
+        // Beyond this, an angle does not tell a direction any more.
+        if angle.abs() <= 1e9 {
+            Ok(angle)
+        } else {
+            Err("encoding.theta.scale turns the data into angles that are too large".into())
         }
     }
 
@@ -525,21 +597,25 @@ pub(super) fn apply_arc_geometry(
         Some(encoding) => resolve_slices(spec, encoding, geometry.inner_radius.is_some())?,
         None => (Vec::new(), VegaRadiusRange::default()),
     };
-    // Vega paints the arcs in data order, whatever order the categories take.
-    let paint_order = geometry
-        .encoding
-        .as_ref()
-        .map(|encoding| {
+    // Vega paints the arcs in data order, whatever order the categories take, except that
+    // `order` sorts arcs that are not stacked.
+    let paint_order = match &geometry.encoding {
+        Some(encoding) => {
             let groups = records_by_category(spec, encoding);
-            let mut order: Vec<usize> = (0..groups.len()).collect();
-            order.sort_by_key(|&index| {
-                groups[index]
-                    .first()
-                    .map_or(usize::MAX, |(position, _)| *position)
-            });
-            order
-        })
-        .unwrap_or_default();
+            if encoding.order.is_some() && !encoding.is_stacked() && !encoding.radius_only {
+                stack_order(spec, encoding, &groups)?
+            } else {
+                let mut order: Vec<usize> = (0..groups.len()).collect();
+                order.sort_by_key(|&index| {
+                    groups[index]
+                        .first()
+                        .map_or(usize::MAX, |(position, _)| *position)
+                });
+                order
+            }
+        }
+        None => Vec::new(),
+    };
     if let ChartKind::Pie {
         vega: Some(vega), ..
     } = &mut spec.kind
@@ -690,6 +766,38 @@ fn stack_order(
     Ok(keyed.into_iter().map(|(index, _, _)| index).collect())
 }
 
+/// The angles of a slice, as in [`VegaArcSlice`].
+#[derive(Clone, Copy)]
+struct Angles {
+    start: f64,
+    end: f64,
+    middle: f64,
+    value: f64,
+}
+
+impl Angles {
+    /// A slice that is not stacked: texts stand at its value.
+    fn of_value(value: f64, end: f64) -> Self {
+        Self {
+            start: value,
+            end,
+            middle: value,
+            value,
+        }
+    }
+
+    fn slice(self, inner: Option<f64>, outer: Option<f64>) -> VegaArcSlice {
+        VegaArcSlice {
+            start_angle: self.start,
+            end_angle: self.end,
+            middle_angle: self.middle,
+            value_angle: self.value,
+            inner,
+            outer,
+        }
+    }
+}
+
 fn resolve_slices(
     spec: &ChartSpec,
     encoding: &ArcEncoding,
@@ -713,44 +821,70 @@ fn resolve_slices(
     } else {
         largest
     };
-    let total: f64 = values
-        .iter()
-        .copied()
-        .filter(|value| usable(*value))
-        .map(|value| value / unit)
-        .sum();
     let groups = records_by_category(spec, encoding);
+    let theta = &encoding.theta_scale;
 
     // Angles, before the radii.
-    let stacked = !encoding.radius_only
-        && encoding.theta2.is_none()
-        && encoding.theta_stacked.unwrap_or(encoding.radius.is_none());
-    let mut angles: Vec<Option<(f64, f64)>> = vec![None; values.len()];
+    let stacked = encoding.is_stacked();
+    let mut angles: Vec<Option<Angles>> = vec![None; values.len()];
     // Stacked extent of each value, for stacked theta and radius rings.
     let mut extents: Vec<Option<(f64, f64)>> = vec![None; values.len()];
+    // Slices only stack on those of the same radius, unless it is the stacked value itself.
+    let layered = encoding
+        .radius
+        .as_ref()
+        .filter(|radius| stacked && encoding.theta_field.as_ref() != Some(&radius.field));
+    let mut totals = std::collections::HashMap::new();
     if stacked || encoding.radius_only {
-        let mut cumulative = 0.0;
         for index in stack_order(spec, encoding, &groups)? {
             let Some(&value) = values.get(index) else {
                 continue;
             };
+            let layer = match layered {
+                Some(radius) => {
+                    let record = single_record(&groups, &spec.categories, index, "radius")?;
+                    // `+ 0.0` turns -0 into 0.
+                    (finite_number(record, &radius.field, "radius")? + 0.0).to_bits()
+                }
+                None => 0,
+            };
             // A zero value keeps a zero-width extent at its stack boundary, as in Vega,
             // so that its text label still has a position.
-            if value.is_finite() && value >= 0.0 && total > 0.0 {
+            if value.is_finite() && value >= 0.0 && largest > 0.0 {
                 let value = value / unit;
-                extents[index] = Some((cumulative, cumulative + value));
-                cumulative += value;
+                let cumulative = totals.entry(layer).or_insert(0.0);
+                extents[index] = Some((*cumulative, *cumulative + value));
+                *cumulative += value;
             }
         }
     }
+    let total = totals.into_values().fold(0.0, f64::max);
     if encoding.radius_only {
         for (angle, extent) in angles.iter_mut().zip(&extents) {
-            *angle = extent.map(|_| (TAU, 0.0));
+            *angle = extent.map(|_| Angles::of_value(TAU, 0.0));
         }
     } else if stacked {
-        for (angle, extent) in angles.iter_mut().zip(&extents) {
+        // The stacked extents are in units of `unit`; so must an explicit domain be.
+        let domain = theta.domain([0.0, total]);
+        let domain = if theta.domain.is_some() {
+            domain.map(|end| end / unit)
+        } else {
+            domain
+        };
+        // `scale: null` takes the values as they are.
+        let factor = if theta.is_null { unit } else { 1.0 };
+        let angle = |value: f64| theta.angle(domain, value * factor);
+        for (slot, extent) in angles.iter_mut().zip(&extents) {
             // Vega-Lite maps the stack end to startAngle and the start to endAngle.
-            *angle = extent.map(|(start, end)| (end / total * TAU, start / total * TAU));
+            *slot = match *extent {
+                Some((start, end)) => Some(Angles {
+                    start: angle(end)?,
+                    end: angle(start)?,
+                    middle: angle(0.5 * start + 0.5 * end)?,
+                    value: angle(end - start)?,
+                }),
+                None => None,
+            };
         }
     } else {
         // Unstacked theta: a zero-based linear scale of the theta values onto one turn.
@@ -776,9 +910,12 @@ fn resolve_slices(
             .iter()
             .copied()
             .filter(|value| value.is_finite());
-        let low = finite.clone().fold(0.0_f64, f64::min);
-        let high = finite.fold(0.0_f64, f64::max);
-        let angle = |value: f64| linear_fraction(low, high, value) * TAU;
+        let low = finite.clone().fold(f64::INFINITY, f64::min);
+        let high = finite.fold(f64::NEG_INFINITY, f64::max);
+        let extent = if low <= high { [low, high] } else { [0.0; 2] };
+        let domain = theta.domain(extent);
+        let angle = |value: f64| theta.angle(domain, value);
+        let baseline = theta.baseline(domain);
         for (index, slot) in angles.iter_mut().enumerate() {
             let value = theta_values[index];
             if !value.is_finite() {
@@ -787,25 +924,18 @@ fn resolve_slices(
             let end = match &encoding.theta2 {
                 Some(field) => {
                     let record = single_record(&groups, &spec.categories, index, "theta2")?;
-                    angle(finite_number(record, field, "theta2")?)
+                    angle(finite_number(record, field, "theta2")?)?
                 }
-                None => angle(0.0),
+                None => angle(baseline)?,
             };
-            *slot = Some((angle(value), end));
+            *slot = Some(Angles::of_value(angle(value)?, end));
         }
     }
 
     let Some(radius) = &encoding.radius else {
         let slices = angles
             .into_iter()
-            .map(|angles| {
-                angles.map(|(start_angle, end_angle)| VegaArcSlice {
-                    start_angle,
-                    end_angle,
-                    inner: None,
-                    outer: None,
-                })
-            })
+            .map(|angles| angles.map(|angles| angles.slice(None, None)))
             .collect();
         return Ok((slices, VegaRadiusRange::default()));
     };
@@ -831,14 +961,9 @@ fn resolve_slices(
             .iter()
             .zip(angles)
             .map(|(extent, angles)| {
-                let (start_angle, end_angle) = angles?;
                 let (inner, outer) = (*extent)?;
-                Some(VegaArcSlice {
-                    start_angle,
-                    end_angle,
-                    inner: Some(scale.position(domain, inner)),
-                    outer: Some(scale.position(domain, outer)),
-                })
+                let position = |value| Some(scale.position(domain, value));
+                Some(angles?.slice(position(inner), position(outer)))
             })
             .collect();
         return Ok((slices, range));
@@ -868,29 +993,18 @@ fn resolve_slices(
     } else {
         scale.domain([low, high])
     };
-    // Without radius2 or a mark innerRadius, slices start at the scale's baseline: zero
-    // when the domain holds it, else the domain start.
-    let baseline = if domain[0].min(domain[1]) <= 0.0 && domain[0].max(domain[1]) >= 0.0 {
-        0.0
-    } else {
-        domain[0]
-    };
+    // Without radius2 or a mark innerRadius, slices start at the scale's baseline.
+    let baseline = scale.baseline(domain);
     let slices = angles
         .into_iter()
         .zip(radii)
         .map(|(angles, (outer, inner))| {
-            let (start_angle, end_angle) = angles?;
             let inner = match inner {
                 Some(inner) => Some(scale.position(domain, inner)),
                 None if mark_inner_radius => None,
                 None => Some(scale.position(domain, baseline)),
             };
-            Some(VegaArcSlice {
-                start_angle,
-                end_angle,
-                inner,
-                outer: Some(scale.position(domain, outer)),
-            })
+            Some(angles?.slice(inner, Some(scale.position(domain, outer))))
         })
         .collect();
     Ok((slices, range))
@@ -898,11 +1012,11 @@ fn resolve_slices(
 
 #[cfg(test)]
 mod tests {
-    use super::RadiusScale;
+    use super::PolarScale;
 
     #[test]
     fn positions_stay_exact_for_tiny_and_huge_domains() {
-        let linear = RadiusScale::default();
+        let linear = PolarScale::default();
         let tiny = f64::from_bits(1);
         assert_eq!(linear.position([0.0, tiny], tiny), 1.0);
         assert_eq!(linear.position([0.0, tiny], 2.0 * tiny), 2.0);

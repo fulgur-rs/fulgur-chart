@@ -19,7 +19,10 @@
 //! vegalite_composed_legends.rs.
 
 use super::guides::{EntryOptions, LegendValue, SymbolOverrides};
-use crate::ir::{ChartSpec, LegendPos, VegaLegendOrient, VegaLegendShape, VegaLegendStyle};
+use crate::ir::{
+    ChartJsTitleAlign, ChartSpec, LegendPos, VegaHeaderOrient, VegaLegendOrient, VegaLegendShape,
+    VegaLegendStyle,
+};
 use serde_json::Value;
 
 /// Legend properties accepted on the color and size channels.
@@ -30,6 +33,8 @@ const SUPPORTED_KEYS: &[&str] = &[
     "titleFontSize",
     "titleLimit",
     "titlePadding",
+    "titleOrient",
+    "titleAnchor",
     "labelColor",
     "labelFontSize",
     "labelLimit",
@@ -42,6 +47,7 @@ const SUPPORTED_KEYS: &[&str] = &[
     "padding",
     "gradientLength",
     "gradientThickness",
+    "clipHeight",
     "symbolType",
     "symbolSize",
     "symbolStrokeWidth",
@@ -495,6 +501,7 @@ pub(super) fn parse_legend(raw: &Value, path: &str) -> Result<LegendProperties, 
         ("padding", &mut style.padding),
         ("gradientLength", &mut style.gradient_length),
         ("gradientThickness", &mut style.gradient_thickness),
+        ("clipHeight", &mut style.clip_height),
         ("symbolSize", &mut symbols.size),
         ("symbolStrokeWidth", &mut symbols.stroke_width),
     ] {
@@ -558,6 +565,33 @@ pub(super) fn parse_legend(raw: &Value, path: &str) -> Result<LegendProperties, 
             return Err(format!(
                 "{path}.direction must be \"horizontal\" or \"vertical\""
             ));
+        }
+    }
+    match number("titleOrient") {
+        None => {}
+        Some(orient) => {
+            style.title_orient = Some(match orient.as_str() {
+                Some("top") => VegaHeaderOrient::Top,
+                Some("bottom") => VegaHeaderOrient::Bottom,
+                Some("left") => VegaHeaderOrient::Left,
+                Some("right") => VegaHeaderOrient::Right,
+                _ => {
+                    return Err(format!(
+                        "{path}.titleOrient must be top, bottom, left or right"
+                    ));
+                }
+            });
+        }
+    }
+    match number("titleAnchor") {
+        None => {}
+        Some(anchor) => {
+            style.title_anchor = Some(match anchor.as_str() {
+                Some("start") => ChartJsTitleAlign::Start,
+                Some("middle") => ChartJsTitleAlign::Center,
+                Some("end") => ChartJsTitleAlign::End,
+                _ => return Err(format!("{path}.titleAnchor must be start, middle or end")),
+            });
         }
     }
     match legend.get("symbolType") {

@@ -177,11 +177,88 @@ fn titles_and_labels_can_be_styled() {
 }
 
 #[test]
+fn clip_height_cuts_the_symbols_and_spaces_the_entries_like_vega() {
+    let json = |clip: &str| {
+        format!(
+            r#"{{"data":{{"values":[{{"a":1,"b":100,"k":"x"}},{{"a":2,"b":4000,"k":"y"}},{{"a":3,"b":9000,"k":"z"}}]}},
+            "mark":{{"type":"circle","stroke":"black","strokeWidth":1}},"encoding":{{"x":{{"field":"a","type":"quantitative"}},
+            "y":{{"field":"k","type":"nominal"}},"size":{{"field":"b","type":"quantitative","legend":{{{clip}}},"scale":{{"rangeMax":5000}}}}}}}}"#
+        )
+    };
+    let labels = |svg: &str| -> Vec<f64> {
+        ["0", "2,000", "4,000", "6,000", "8,000"]
+            .iter()
+            .map(|label| {
+                let end = svg.find(&format!(">{label}</text>")).expect(label);
+                let start = svg[..end].rfind(" y=\"").unwrap() + 4;
+                let rest = &svg[start..];
+                rest[..rest.find('"').unwrap()].parse().unwrap()
+            })
+            .collect()
+    };
+    let cut = svg(&json(r#""clipHeight":30"#));
+    let places = labels(&cut);
+    // Entries of 30 pixels, two pixels apart.
+    for pair in places.windows(2) {
+        assert!((pair[1] - pair[0] - 32.0).abs() < 1e-6, "{places:?}");
+    }
+    assert_eq!(cut.matches("height=\"30\"").count(), 5, "{cut}");
+    // Zero is no height.
+    assert_eq!(svg(&json(r#""clipHeight":0"#)), svg(&json("")));
+    let default = labels(&svg(&json("")));
+    assert!(default[4] - default[3] > 60.0, "{default:?}");
+}
+
+#[test]
+fn legend_titles_go_to_any_side() {
+    let title = |options: &str| {
+        let json = colored(
+            "point",
+            &format!(r#","legend":{{"title":"Kind"{options}}}"#),
+        );
+        let svg = svg(&json);
+        let end = svg.find(">Kind</text>").expect("title");
+        svg[svg[..end].rfind("<text").unwrap()..end].to_owned()
+    };
+    let place = |options: &str| -> (f64, f64) {
+        let text = title(options);
+        let number = |key: &str| {
+            let rest = &text[text.find(key).unwrap() + key.len()..];
+            rest[..rest.find('"').unwrap()].parse::<f64>().unwrap()
+        };
+        (number(" x=\""), number(" y=\""))
+    };
+    let top = place("");
+    let bottom = place(r#","titleOrient":"bottom""#);
+    assert!(bottom.0 == top.0 && bottom.1 > top.1 + 20.0, "{bottom:?}");
+    let right = place(r#","titleOrient":"right""#);
+    assert!(right.0 > top.0 + 15.0, "{right:?}");
+    // Beside the entries, a title is in the middle by default.
+    assert_eq!(
+        right,
+        place(r#","titleOrient":"right","titleAnchor":"middle""#)
+    );
+    assert!(place(r#","titleOrient":"left","titleAnchor":"start""#).1 < right.1);
+    assert!(title(r#","titleAnchor":"end""#).contains("text-anchor=\"end\""));
+    for (option, message) in [
+        (r#""titleOrient":"none""#, "titleOrient must be"),
+        (r#""titleAnchor":"center""#, "titleAnchor must be"),
+        (r#""clipHeight":-1"#, "clipHeight must be a number"),
+    ] {
+        let error = reject_both(&colored("point", &format!(r#","legend":{{{option}}}"#)));
+        assert!(error.contains(message), "{error}");
+    }
+    // A title beside a color bar runs along it.
+    let bar = r#"{"mark":"point","data":{"values":[{"a":1,"b":2},{"a":3,"b":4}]},"encoding":{"x":{"field":"a","type":"quantitative"},"color":{"field":"b","type":"quantitative","legend":{"titleOrient":"left"}}}}"#;
+    assert!(svg(bar).contains("rotate(-90"));
+}
+
+#[test]
 fn unsupported_legends_are_rejected_in_both_modes() {
     for (json, message) in [
         (
-            colored("bar", r#","legend":{"clipHeight":10}"#),
-            "encoding.color.legend.clipHeight is not supported yet",
+            colored("bar", r#","legend":{"symbolDash":10}"#),
+            "encoding.color.legend.symbolDash is not supported yet",
         ),
         (
             colored("bar", r#","legend":{"orient":"center"}"#),
@@ -322,7 +399,7 @@ fn typed_schema_accepts_color_legends() {
         );
     }
     for bad in [
-        r#"{"clipHeight":10}"#,
+        r#"{"symbolDash":10}"#,
         r#"{"orient":"center"}"#,
         r#""right""#,
     ] {
@@ -446,8 +523,8 @@ fn size_legends_take_the_same_options() {
                 assert!(hidden.legend_options.vega_legends.is_empty());
             }
             assert_eq!(
-                spec(mark, r#"{"clipHeight":10}"#, strict).unwrap_err(),
-                "encoding.size.legend.clipHeight is not supported yet"
+                spec(mark, r#"{"symbolDash":10}"#, strict).unwrap_err(),
+                "encoding.size.legend.symbolDash is not supported yet"
             );
         }
     }
