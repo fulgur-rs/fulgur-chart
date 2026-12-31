@@ -344,6 +344,9 @@ fn colors_that_are_no_numbers_are_an_error() {
             assert!(error.contains("encoding.color"), "{mark}: {error}");
         }
     }
+    let mut spec = chart(json!("trail"), number());
+    spec["data"]["values"][0]["n"] = json!(" ");
+    assert!(error(&spec).contains("blank text"));
     let mut spec = chart(json!("line"), number());
     spec["data"]["values"][0]["n"] = json!("4");
     assert!(error(&spec).contains("mix numbers and text"));

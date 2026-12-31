@@ -415,6 +415,17 @@ fn check_color_numbers(
     channel: &str,
     field: &str,
 ) -> Result<(), String> {
+    // Vega reads blank text as zero, also for trails, which take other texts as they are.
+    let is_blank = |row: &Value| {
+        let text = row.get(field).and_then(Value::as_str);
+        text.is_some_and(|text| text.trim().is_empty())
+    };
+    if mark == "trail" && rows.iter().any(is_blank) {
+        return Err(format!(
+            "encoding.{channel}.field: a value of {} is blank text, not a number",
+            bounded_error_fragment(field)
+        ));
+    }
     if !matches!(mark, "line" | "area" | "rule" | "tick") {
         return Ok(());
     }
