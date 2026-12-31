@@ -707,7 +707,10 @@ Bars, ranged or not, and ranged rects also take:
 - `cornerRadius`, `cornerRadiusTopLeft`, `cornerRadiusTopRight`, `cornerRadiusBottomRight`,
   `cornerRadiusBottomLeft`, and on bars `cornerRadiusEnd` for the end that shows the value. A stack
   is rounded as a whole.
-- `stroke`, `strokeWidth` and `strokeOpacity` for an outline. Bars that add up several records reject it.
+- `stroke`, `strokeWidth` and `strokeOpacity` for an outline, which each record has on its own.
+- `filled: false`, on bars and on rects with `x2` or `y2`: the outline takes the color, and the inside stays
+  empty without a `fill`. The outline can read a `stroke` field then. Gradients, a `fill` or `fillOpacity`
+  that reads the data, and a `condition` of the color on rounded stacks are errors beside it.
 - `xOffset`, `yOffset`, `x2Offset` and `y2Offset`, which move the ends of the mark in pixels.
 
 `encoding` takes constants (`{"value": ...}`) for `size`, `stroke`, `strokeWidth` and `strokeOpacity`

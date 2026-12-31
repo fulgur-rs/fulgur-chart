@@ -277,7 +277,7 @@ pub(in crate::frontend) fn color_is_overridden(value: &Value) -> bool {
     let filled = filled.unwrap_or(filled_by_default(name)) && !matches!(name, "line" | "rule");
     let channel = if filled { "fill" } else { "stroke" };
     let is_drawn = match name {
-        "rect" => channel == "fill",
+        "bar" | "rect" => true,
         "rule" => channel == "stroke",
         _ => supported_keys(name).is_some_and(|keys| keys.contains(&channel)),
     };
@@ -305,7 +305,16 @@ pub(in crate::frontend) fn take_mark_style(value: &mut Value) -> Result<MarkStyl
         return Ok(style);
     };
     write_aggregate_opacity(top);
+    let is_hollow = super::bar_look::is_hollow(top);
     style.bar = take_bar_look(top)?;
+    if is_hollow
+        && let Some(name) = super::read_mark_name(top)
+        && (matches!(name, "area" | "trail" | "tick") || name == "rect" && style.bar.is_none())
+    {
+        return Err(format!(
+            "mark.filled false is not supported on {name} marks yet"
+        ));
+    }
     let name = match top.get("mark") {
         Some(Value::String(name)) => name.as_str(),
         Some(Value::Object(mark)) => match mark.get("type").and_then(Value::as_str) {
@@ -396,6 +405,9 @@ pub(in crate::frontend) fn take_mark_style(value: &mut Value) -> Result<MarkStyl
     style.stroke_null = taken.get("stroke").is_some_and(Value::is_null);
     (style.color, style.color_gradient) = paint(&taken, "color")?;
     (style.fill, style.fill_gradient) = paint(&taken, "fill")?;
+    if style.color_gradient.is_some() && is_hollow {
+        return Err("a gradient as mark.color is not supported with filled false yet".into());
+    }
     if (style.color_gradient.is_some() || style.fill_gradient.is_some())
         && !matches!(style.mark, "bar" | "area" | "trail")
     {
@@ -560,9 +572,13 @@ pub(in crate::frontend) fn apply_mark_style(
         })
         .collect();
     let places = parsed_as.clone();
+    let scale_alpha = spec
+        .series
+        .first()
+        .map_or(1.0, |series| series.fill_at(0).a);
     apply_paint(spec, &style, records, parsed_as)?;
     match &style.bar {
-        Some(bar) => bar.apply(spec, records, &places),
+        Some(bar) => bar.apply(spec, records, &places, scale_alpha),
         None => Ok(()),
     }
 }

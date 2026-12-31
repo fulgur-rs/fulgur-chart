@@ -508,7 +508,7 @@ fn colored_side(object: &Map<String, Value>) -> Option<ColoredSide> {
     match super::read_mark_name(object)? {
         "point" if filled == Some(true) => Some(ColoredSide::Fill),
         "point" => Some(ColoredSide::Stroke),
-        "circle" | "square" if filled == Some(false) => Some(ColoredSide::Stroke),
+        "circle" | "square" | "bar" | "rect" if filled == Some(false) => Some(ColoredSide::Stroke),
         "line" if filled != Some(true) => Some(ColoredSide::Stroke),
         "rule" => Some(ColoredSide::Stroke),
         "bar" | "area" | "rect" | "arc" | "trail" | "circle" | "square"

@@ -348,7 +348,9 @@ fn shown_rows(
         let channel = given(key).and_then(|channel| channel.get("value"));
         channel.or_else(|| mark?.get(key))
     };
-    let outlined = is_set(own("stroke")) && own("strokeWidth").and_then(Value::as_f64) != Some(0.0);
+    let is_hollow = mark.and_then(|mark| mark.get("filled")) == Some(&Value::Bool(false));
+    let outlined = (is_hollow || is_set(own("stroke")))
+        && own("strokeWidth").and_then(Value::as_f64) != Some(0.0);
     let overlaid = mode == super::StackMode::Overlay;
     let names = [Some(&field), color.as_ref(), beside.as_ref()];
     // Whether each bar starts below zero, if it has a value.
