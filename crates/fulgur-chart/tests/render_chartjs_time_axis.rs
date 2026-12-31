@@ -406,3 +406,46 @@ fn an_unreadable_suggested_bound_names_its_scale() {
     assert!(error.contains("options.scales.y.suggestedMax"), "{error}");
     assert!(chartjs::parse(json, false).is_ok());
 }
+
+#[test]
+fn horizontal_time_labels_are_measured_on_the_ticks_the_plot_height_picks() {
+    // A tall x title leaves a short plot: Chart.js picks month labels over it, and the
+    // y label gutter fits them (nothing starts left of the canvas).
+    let labels: Vec<String> = (0..32)
+        .map(|i| format!("{}", (19_723 + i * 20) * 86_400_000_i64))
+        .collect();
+    let data: Vec<String> = (0..32).map(|i| ((i * 7) % 11 + 1).to_string()).collect();
+    let json = format!(
+        r#"{{"type":"bar","width":800,"height":400,
+            "data":{{"labels":[{}],"datasets":[{{"label":"a","data":[{}]}}]}},
+            "options":{{"indexAxis":"y","plugins":{{"legend":{{"display":false}}}},
+                "scales":{{"x":{{"title":{{"display":true,"text":"value","font":{{"size":100}}}}}},
+                    "y":{{"type":"time"}}}}}}}}"#,
+        labels.join(","),
+        data.join(",")
+    );
+    let scene = scene(&json);
+    let mut labels = y_labels(&scene);
+    labels.reverse();
+    assert_eq!(
+        labels,
+        [
+            "Jan 2024", "Mar 2024", "May 2024", "Jul 2024", "Sep 2024", "Nov 2024", "Jan 2025",
+            "Mar 2025", "May 2025", "Jul 2025", "Sep 2025"
+        ]
+    );
+    let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    for prim in &scene.items {
+        if let Prim::Text {
+            x,
+            size,
+            content,
+            anchor: fulgur_chart::scene::Anchor::End,
+            ..
+        } = prim
+        {
+            let width = f64::from(m.width(content, *size as f32));
+            assert!(x - width >= 0.0, "{content} starts at {}", x - width);
+        }
+    }
+}

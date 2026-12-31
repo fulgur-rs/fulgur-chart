@@ -2584,58 +2584,10 @@ fn lay_out_horizontal(
     let y_temporal_domain = y_temporal_positions.map(|positions| {
         temporal_index_domain(positions, &spec.y_axis, horizontal_index_offset(spec))
     });
-    // A Chart.js time axis builds its ticks the way `TimeScale` does. The labels' width
-    // is measured over the whole height first; the ticks are built again over the plot.
-    let chartjs_y_estimate = crate::layout::common::chartjs_y_time(spec, m, spec.height);
-    let mut y_temporal_ticks = match &chartjs_y_estimate {
-        Some(time) => time.kept_ticks(),
-        None => y_temporal_domain
-            .map(|(min, max)| temporal_axis_ticks(&spec.y_axis, min, max, spec.height))
-            .unwrap_or_default(),
-    };
+    let mut y_temporal_ticks = y_temporal_domain
+        .map(|(min, max)| temporal_axis_ticks(&spec.y_axis, min, max, spec.height))
+        .unwrap_or_default();
 
-    // インデックス軸ラベル幅(左軸): category なら各ラベル、temporal なら表示 tick の最大幅。
-    let mut max_cat_w = 0.0_f64;
-    let index_labels = if y_temporal_positions.is_some() {
-        y_temporal_ticks
-            .iter()
-            .map(|tick| tick.label.as_str())
-            .collect::<Vec<_>>()
-    } else {
-        spec.categories.iter().map(String::as_str).collect()
-    };
-    let y_font = crate::layout::common::tick_label_font(spec, &spec.y_axis);
-    let y_ink = crate::layout::common::tick_label_ink(spec, &spec.y_axis);
-    let y_labels_shown = !spec.y_axis.ticks.hide_labels;
-    match spec.y_axis.ticks.label_layout {
-        // Chart.js `_getLabelSizes` measures a sample of the labels (`sampleSize`,
-        // `maxTicksLimit`).
-        Some(layout)
-            if y_temporal_positions.is_none()
-                && (layout.sample_size.is_some()
-                    || spec.y_axis.ticks.auto_skip_limit.is_some()) =>
-        {
-            let ticks: Vec<usize> = (0..index_labels.len()).collect();
-            max_cat_w = crate::layout::common::chartjs_label_sizes(
-                m,
-                &index_labels,
-                &ticks,
-                y_font,
-                layout,
-                &spec.y_axis,
-            )
-            .widest;
-        }
-        _ => {
-            for c in index_labels {
-                let w = finite_text_width(m, c, y_font);
-                if w > max_cat_w {
-                    max_cat_w = w;
-                }
-            }
-        }
-    }
-    let cat_w = crate::layout::common::y_label_room(&spec.y_axis, max_cat_w);
     let x_font = crate::layout::common::tick_label_font(spec, &spec.x_axis);
     let x_ink = crate::layout::common::tick_label_ink(spec, &spec.x_axis);
     let x_band = crate::layout::common::x_label_band(spec);
@@ -2700,6 +2652,79 @@ fn lay_out_horizontal(
         .map(|title| crate::layout::common::y_axis_title_band(spec, title))
         .unwrap_or(0.0);
     let x_title_h = crate::layout::common::x_axis_title_band(spec);
+    let x_top = spec.x_axis.top;
+    let primary_box = x_band + x_tick_margin + x_title_h;
+    let (plot_top, plot_bottom) = if x_top {
+        crate::layout::common::plot_vertical_edges(
+            spec,
+            outer_pad(spec) + title_band + legend_top + extra_top + primary_box,
+            outer_pad(spec) + legend_bottom + extra_bottom,
+            legend_bottom,
+            0.0,
+        )
+    } else {
+        crate::layout::common::plot_vertical_edges(
+            spec,
+            outer_pad(spec) + title_band + legend_top + extra_top,
+            outer_pad(spec) + x_band + legend_bottom + x_tick_margin + extra_bottom,
+            legend_bottom,
+            x_title_h,
+        )
+    };
+    // A Chart.js time axis builds its ticks the way `TimeScale` does, over the plot's
+    // height, which the y labels' width does not change: the labels are measured on them.
+    let chartjs_y_time = {
+        let (_, top, _, bottom) = crate::layout::common::chartjs_auto_padded_edges(
+            spec,
+            (0.0, plot_top, spec.width, plot_bottom),
+        );
+        crate::layout::common::chartjs_y_time(spec, m, bottom - top)
+    };
+    if let Some(time) = &chartjs_y_time {
+        y_temporal_ticks = time.kept_ticks();
+    }
+    // インデックス軸ラベル幅(左軸): category なら各ラベル、temporal なら表示 tick の最大幅。
+    let mut max_cat_w = 0.0_f64;
+    let index_labels = if y_temporal_positions.is_some() {
+        y_temporal_ticks
+            .iter()
+            .map(|tick| tick.label.as_str())
+            .collect::<Vec<_>>()
+    } else {
+        spec.categories.iter().map(String::as_str).collect()
+    };
+    let y_font = crate::layout::common::tick_label_font(spec, &spec.y_axis);
+    let y_ink = crate::layout::common::tick_label_ink(spec, &spec.y_axis);
+    let y_labels_shown = !spec.y_axis.ticks.hide_labels;
+    match spec.y_axis.ticks.label_layout {
+        // Chart.js `_getLabelSizes` measures a sample of the labels (`sampleSize`,
+        // `maxTicksLimit`).
+        Some(layout)
+            if y_temporal_positions.is_none()
+                && (layout.sample_size.is_some()
+                    || spec.y_axis.ticks.auto_skip_limit.is_some()) =>
+        {
+            let ticks: Vec<usize> = (0..index_labels.len()).collect();
+            max_cat_w = crate::layout::common::chartjs_label_sizes(
+                m,
+                &index_labels,
+                &ticks,
+                y_font,
+                layout,
+                &spec.y_axis,
+            )
+            .widest;
+        }
+        _ => {
+            for c in index_labels {
+                let w = finite_text_width(m, c, y_font);
+                if w > max_cat_w {
+                    max_cat_w = w;
+                }
+            }
+        }
+    }
+    let cat_w = crate::layout::common::y_label_room(&spec.y_axis, max_cat_w);
     let base_left = outer_pad(spec) + cat_w + y_title_w + y_tick_margin + legend_left;
     // Tick label x relative to the plot's left edge, and its anchor.
     let (y_label_dx, y_label_anchor) = crate::layout::common::y_tick_label_anchor(
@@ -2756,25 +2781,6 @@ fn lay_out_horizontal(
     // The category (or temporal) labels nearest the ends stay inside the canvas too.
     // Chart.js `position: "top"` puts the x axis box (labels and title) between the top
     // boxes and the plot.
-    let x_top = spec.x_axis.top;
-    let primary_box = x_band + x_tick_margin + x_title_h;
-    let (plot_top, plot_bottom) = if x_top {
-        crate::layout::common::plot_vertical_edges(
-            spec,
-            outer_pad(spec) + title_band + legend_top + extra_top + primary_box,
-            outer_pad(spec) + legend_bottom + extra_bottom,
-            legend_bottom,
-            0.0,
-        )
-    } else {
-        crate::layout::common::plot_vertical_edges(
-            spec,
-            outer_pad(spec) + title_band + legend_top + extra_top,
-            outer_pad(spec) + x_band + legend_bottom + x_tick_margin + extra_bottom,
-            legend_bottom,
-            x_title_h,
-        )
-    };
     let (plot_left, plot_top, plot_right, plot_bottom) =
         crate::layout::common::chartjs_auto_padded_edges(
             spec,
@@ -2786,11 +2792,6 @@ fn lay_out_horizontal(
     } else {
         (plot_bottom, 1.0)
     };
-    let chartjs_y_time = chartjs_y_estimate
-        .and_then(|_| crate::layout::common::chartjs_y_time(spec, m, plot_bottom - plot_top));
-    if let Some(time) = &chartjs_y_time {
-        y_temporal_ticks = time.kept_ticks();
-    }
     let y_temporal_scale = match &chartjs_y_time {
         Some(time) => Some(time.scale(spec.y_axis.scale_kind, plot_top, plot_bottom)),
         None => y_temporal_positions
