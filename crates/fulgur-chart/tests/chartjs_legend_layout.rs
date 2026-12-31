@@ -756,4 +756,18 @@ fn a_scale_with_every_part_off_still_shares_the_side_box_width() {
         "chart area starts at {}",
         first.1
     );
+    // `display: false` takes the scale out of the count: the legend may take 400px and
+    // is as wide as its labels (Chart.js: chartArea.left 301.7).
+    let hidden = json.replace(
+        r#""y":{"ticks":{"display":false},"grid":{"display":false},"border":{"display":false}}"#,
+        r#""y":{"display":false}"#,
+    );
+    assert_ne!(hidden, json);
+    let (_, _, flat) = scene(&hidden);
+    let first = flat.texts.iter().find(|t| t.0 == "a").unwrap();
+    assert!(
+        (first.1 - 301.7).abs() < 2.0,
+        "chart area starts at {}",
+        first.1
+    );
 }
