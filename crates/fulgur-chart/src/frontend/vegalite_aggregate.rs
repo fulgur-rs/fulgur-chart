@@ -143,7 +143,7 @@ fn aggregate_channels(
         "text" => Some(&["x", "y", "text", "color", "size", "opacity", "detail"]),
         "arc" => Some(&["theta"]),
         "rect" => Some(&["color"]),
-        "rule" => Some(&["x", "y", "x2", "y2"]),
+        "rule" => Some(&["x", "y", "x2", "y2", "detail"]),
         _ => None,
     }
 }
@@ -652,7 +652,8 @@ fn renderer_group_channels(mark: &str, encoding: &Map<String, Value>) -> &'stati
         "bar" if is_horizontal_aggregate(encoding) => &["y", "y2", "color", "yOffset"],
         "bar" => &["x", "x2", "color", "xOffset"],
         // The end of the bins on x.
-        "line" | "area" | "trail" => &["x", "x2", "color"],
+        "line" | "trail" => &["x", "x2", "color", "detail"],
+        "area" => &["x", "x2", "color"],
         "point" | "circle" | "square" => &[
             "x",
             "y",

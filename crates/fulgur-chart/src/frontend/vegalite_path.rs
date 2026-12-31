@@ -6,6 +6,7 @@
 use crate::temporal::bounded_error_fragment;
 use serde_json::{Map, Value};
 use std::cmp::Ordering;
+use std::collections::HashMap;
 
 /// Nested views deeper than this are rejected by the parsers behind this pass.
 const MAX_DEPTH: usize = 64;
@@ -169,6 +170,57 @@ fn prepared_order(encodings: &[Map<String, Value>]) -> Option<Value> {
     })
 }
 
+/// How the records of a chart form paths, next to its colors: `encoding.order` and
+/// `encoding.detail`.
+#[derive(Default)]
+pub(super) struct PathPlan {
+    order: Option<PathOrder>,
+    /// The group of each record by its `detail` fields, or empty without any.
+    groups: Vec<usize>,
+}
+
+impl PathPlan {
+    pub(super) fn of(
+        encoding: &Map<String, Value>,
+        records: &[Map<String, Value>],
+    ) -> Result<Self, String> {
+        let fields = super::detail::fields(encoding.get("detail"))?;
+        for field in &fields {
+            if super::missing::is_unknown_field(records, field) {
+                return Err(format!(
+                    "encoding.detail.field {} is not in the data",
+                    bounded_error_fragment(field)
+                ));
+            }
+        }
+        let mut known = HashMap::<Vec<String>, usize>::new();
+        let groups = records
+            .iter()
+            .filter(|_| !fields.is_empty())
+            .map(|record| {
+                let key = fields
+                    .iter()
+                    .map(|field| super::field_category(record, Some(field)))
+                    .collect();
+                let next = known.len();
+                *known.entry(key).or_insert(next)
+            })
+            .collect();
+        Ok(Self {
+            order: PathOrder::of(encoding, records)?,
+            groups,
+        })
+    }
+
+    /// The group of the record at `index`, and where it comes in its path.
+    pub(super) fn place(&self, index: usize) -> (usize, usize) {
+        (
+            self.groups.get(index).copied().unwrap_or(0),
+            self.order.as_ref().map_or(0, |order| order.ranks[index]),
+        )
+    }
+}
+
 /// The field of an `encoding.order`: a value per record. A missing value comes first.
 enum OrderKeys<'a> {
     Numbers(Vec<Option<f64>>),
@@ -246,11 +298,6 @@ impl PathOrder {
         }
         Ok(Some(Self { ranks }))
     }
-
-    /// Where the record at `index` comes in the path.
-    pub(super) fn rank(order: Option<&Self>, index: usize) -> usize {
-        order.map_or(0, |order| order.ranks[index])
-    }
 }
 
 impl<'a> OrderKeys<'a> {
@@ -323,7 +370,9 @@ impl<'a> OrderKeys<'a> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct PathRow {
     pub category: usize,
-    /// Where it comes in the path, from [`PathOrder::rank`]; 0 to follow the categories.
+    /// The path it belongs to among those of its series.
+    pub group: usize,
+    /// Where it comes in the path, from [`PathPlan::place`]; 0 to follow the categories.
     pub rank: usize,
     pub value: f64,
     pub size: f64,
@@ -340,6 +389,8 @@ pub(super) struct PathVertices {
     pub row_categories: Vec<usize>,
     /// The rows came with an order of their own.
     pub ordered: bool,
+    /// See [`crate::ir::DatasetLineStyle::path_groups`].
+    pub groups: Vec<usize>,
 }
 
 /// Order the records of a path. The categories without a record become zeros if
@@ -348,11 +399,22 @@ pub(super) fn path_vertices(
     mut rows: Vec<PathRow>,
     category_count: usize,
     fill_absent: bool,
-    ordered: bool,
+    plan: &PathPlan,
 ) -> PathVertices {
+    let ordered = plan.order.is_some();
+    let grouped = !plan.groups.is_empty();
+    if grouped {
+        // Paths are drawn in the order of their first records.
+        let mut places = HashMap::new();
+        for row in &mut rows {
+            let next = places.len();
+            row.group = *places.entry(row.group).or_insert(next);
+        }
+    }
     // Stable: records of one category keep the data order.
-    rows.sort_by_key(|row| (row.rank, row.category));
+    rows.sort_by_key(|row| (row.group, row.rank, row.category));
     if !ordered
+        && !grouped
         && rows
             .windows(2)
             .all(|pair| pair[0].category < pair[1].category)
@@ -363,6 +425,7 @@ pub(super) fn path_vertices(
             absent: vec![true; category_count],
             row_categories: Vec::new(),
             ordered,
+            groups: Vec::new(),
         };
         for row in rows {
             vertices.values[row.category] = row.value;
@@ -385,6 +448,7 @@ pub(super) fn path_vertices(
                 .map(|(category, _)| {
                     let row = PathRow {
                         category,
+                        group: 0,
                         rank: 0,
                         value: 0.0,
                         size: f64::NAN,
@@ -400,6 +464,11 @@ pub(super) fn path_vertices(
         absent: rows.iter().map(|(_, absent)| *absent).collect(),
         row_categories: rows.iter().map(|(row, _)| row.category).collect(),
         ordered,
+        groups: if grouped {
+            rows.iter().map(|(row, _)| row.group).collect()
+        } else {
+            Vec::new()
+        },
     }
 }
 
@@ -431,11 +500,18 @@ pub(in crate::frontend) fn follow_axis(spec: &mut crate::ir::ChartSpec) {
     }
 }
 
-/// Record that `series` has several vertices in some category, or an order of its own.
-pub(super) fn set_row_categories(series: &mut crate::ir::Series, rows: Vec<usize>, ordered: bool) {
+/// Record that `series` has several vertices in some category, several paths, or an order of
+/// its own.
+pub(super) fn set_row_categories(
+    series: &mut crate::ir::Series,
+    rows: Vec<usize>,
+    ordered: bool,
+    groups: Vec<usize>,
+) {
     if !rows.is_empty() {
         let style = crate::layout::common::line_style(series);
         style.row_categories = rows;
         style.ordered = ordered;
+        style.path_groups = groups;
     }
 }

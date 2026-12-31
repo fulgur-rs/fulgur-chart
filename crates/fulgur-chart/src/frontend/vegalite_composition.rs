@@ -3057,7 +3057,9 @@ pub(in crate::frontend) fn parsed_leaf_domains(
         }
         ChartKind::VegaTick(data) => {
             let x_values = data.marks.iter().map(|mark| match mark.x {
-                crate::ir::VegaTickPosition::Center => crate::ir::ErrorPosition::FullAxis,
+                crate::ir::VegaTickPosition::Center | crate::ir::VegaTickPosition::Fixed(_) => {
+                    crate::ir::ErrorPosition::FullAxis
+                }
                 crate::ir::VegaTickPosition::Category(index) => {
                     crate::ir::ErrorPosition::Category(index)
                 }
@@ -3069,7 +3071,9 @@ pub(in crate::frontend) fn parsed_leaf_domains(
                 }
             });
             let y_values = data.marks.iter().map(|mark| match mark.y {
-                crate::ir::VegaTickPosition::Center => crate::ir::ErrorPosition::FullAxis,
+                crate::ir::VegaTickPosition::Center | crate::ir::VegaTickPosition::Fixed(_) => {
+                    crate::ir::ErrorPosition::FullAxis
+                }
                 crate::ir::VegaTickPosition::Category(index) => {
                     crate::ir::ErrorPosition::Category(index)
                 }

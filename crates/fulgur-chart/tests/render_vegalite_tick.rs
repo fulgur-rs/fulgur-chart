@@ -327,3 +327,50 @@ fn field_size_color_and_opacity_are_resolved_per_tick() {
     assert!((ticks[0].4.a - 0.3).abs() < f32::EPSILON);
     assert!((ticks[1].4.a - 0.8).abs() < f32::EPSILON);
 }
+
+#[test]
+fn ticks_stand_at_constant_places() {
+    let render = |mark: &str, encoding: &str| {
+        let json = format!(
+            r##"{{"width":100,"height":80,"data":{{"values":[{{"v":2,"g":"A"}}]}},
+            "mark":{{"type":"tick","color":"red","opacity":1{mark}}},"encoding":{{{encoding}}}}}"##
+        );
+        serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&json)
+            .unwrap_or_else(|error| panic!("typed schema rejected {json}: {error}"));
+        let spec = vegalite::parse(&json, true).unwrap_or_else(|error| panic!("{json}: {error}"));
+        let measurer = TextMeasurer::new(DEFAULT_FONT).expect("bundled font must load");
+        let scene = support::build_chart(&spec, &measurer).expect("a tick renders");
+        red_ticks(&scene)[0]
+    };
+    let horizontal = r#","orient":"horizontal","size":8"#;
+    let at = |y: &str| {
+        render(
+            horizontal,
+            &format!(r#""x":{{"value":50}},"y":{{"value":{y}}}"#),
+        )
+    };
+    let (top, bottom) = (at("0"), at("\"height\""));
+    assert_eq!((top.2, top.3), (8.0, 1.0));
+    assert_eq!(bottom.1 - top.1, 80.0);
+    assert_eq!(at("30").1 - top.1, 30.0);
+    // Without a size, a scale or an orientation to go by, as in Vega-Lite.
+    let unsized_tick = render(
+        r#","orient":"vertical""#,
+        r#""x":{"field":"g","type":"nominal"},"y":{"value":40}"#,
+    );
+    assert_eq!(unsized_tick.3, 18.0);
+    let spanning = render("", r#""x":{"value":50},"y":{"value":30}"#);
+    assert_eq!((spanning.2, spanning.3), (1.0, 50.0));
+
+    for (encoding, message) in [
+        (r#""x":{"value":"height"}"#, "encoding.x.value must be"),
+        (r#""x":{"value":3,"type":"nominal"}"#, "encoding.x.type"),
+    ] {
+        let json = format!(
+            r#"{{"data":{{"values":[{{"v":2}}]}},"mark":"tick","encoding":{{{encoding}}}}}"#
+        );
+        assert!(serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&json).is_err());
+        let error = vegalite::parse(&json, true).expect_err(&json);
+        assert!(error.contains(message), "{error}");
+    }
+}

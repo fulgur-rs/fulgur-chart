@@ -296,10 +296,6 @@ fn unsupported_forms_are_rejected() {
             "strokeDash.legend needs a field",
         ),
         (
-            r#","strokeDash":{"field":"s"},"detail":{"field":"s"}"#,
-            "encoding.detail",
-        ),
-        (
             r#","strokeWidth":{"field":"y","type":"quantitative"}"#,
             "strokeWidth.type other than nominal or ordinal",
         ),
@@ -318,10 +314,6 @@ fn unsupported_forms_are_rejected() {
         (
             r#","strokeWidth":{"field":"s","sort":"descending"}"#,
             "strokeWidth.sort",
-        ),
-        (
-            r#","strokeWidth":{"field":"s"},"detail":{"field":"s"}"#,
-            "encoding.strokeWidth with encoding.detail",
         ),
     ];
     for (extra, message) in cases {
