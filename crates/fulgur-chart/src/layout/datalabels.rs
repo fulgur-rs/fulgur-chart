@@ -388,10 +388,11 @@ impl HitBox {
 
     /// The plugin's separating-axis test between two frames.
     fn intersects(&self, other: &HitBox) -> bool {
-        let finite = |b: &[f64; 4]| b.iter().all(|v| v.is_finite());
-        // Frames whose bounds are apart never meet: the shortcut skips the full test.
-        if finite(&self.bounds)
-            && finite(&other.bounds)
+        // Frames whose bounds are apart never meet: the shortcut skips the full test. A
+        // zero-size frame has a NaN axis, which the full test treats as separating nothing.
+        let solid = |b: &[f64; 4]| b.iter().all(|v| v.is_finite()) && b[0] < b[2] && b[1] < b[3];
+        if solid(&self.bounds)
+            && solid(&other.bounds)
             && (self.bounds[2] < other.bounds[0]
                 || other.bounds[2] < self.bounds[0]
                 || self.bounds[3] < other.bounds[1]
@@ -405,11 +406,18 @@ impl HitBox {
             let ln = vx.hypot(vy);
             (vx / ln, vy / ln, p0)
         };
-        let mut axes = vec![axis(r0[0], r0[1]), axis(r0[0], r0[3])];
-        if self.rotation != other.rotation {
-            axes.push(axis(r1[0], r1[1]));
-            axes.push(axis(r1[0], r1[3]));
-        }
+        let axes = [
+            axis(r0[0], r0[1]),
+            axis(r0[0], r0[3]),
+            axis(r1[0], r1[1]),
+            axis(r1[0], r1[3]),
+        ];
+        // The other frame's axes only matter when it is rotated differently.
+        let count = if self.rotation != other.rotation {
+            4
+        } else {
+            2
+        };
         let projected = |points: &[(f64, f64); 4], (vx, vy, origin): (f64, f64, (f64, f64))| {
             // `Math.min` / `Math.max` keep a NaN, unlike `f64::min` / `f64::max`.
             let js = |a: f64, b: f64, pick: fn(f64, f64) -> f64| {
@@ -424,7 +432,7 @@ impl HitBox {
                 (js(lo, dp, f64::min), js(hi, dp, f64::max))
             })
         };
-        axes.into_iter().all(|axis| {
+        axes[..count].iter().all(|&axis| {
             let (min0, max0) = projected(r0, axis);
             let (min1, max1) = projected(r1, axis);
             // A degenerate axis (NaN, from a zero-size frame) separates nothing, as in
@@ -1371,5 +1379,46 @@ mod tests {
         };
         let err = crate::guard::validate_spec(&spec, &limits).unwrap_err();
         assert!(err.contains("data label lines 6"), "{err}");
+    }
+
+    #[test]
+    fn a_later_named_label_hides_an_earlier_auto_label_it_overlaps() {
+        // A value's named labels are drawn in key order, so the later one wins.
+        let spec = parse(&bar_chart(
+            "[10]",
+            r##"{"display":"auto","labels":{"a":{"color":"red"},"b":{"color":"blue"},
+                "c":{"anchor":"end","align":"end","color":"green"}}}"##,
+        ));
+        let scene = scene(&spec);
+        let colors: Vec<u8> = scene
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Prim::StyledText(text) if text.content == "10" => Some(text.fill.b),
+                _ => None,
+            })
+            .collect();
+        let blue = |c: &u8| *c == 255;
+        assert_eq!(colors.len(), 2, "{colors:?}");
+        assert!(colors.iter().any(blue), "b on top of a: {colors:?}");
+    }
+
+    #[test]
+    fn many_named_labels_over_large_options_copy_only_what_labels_read() {
+        let junk = "x".repeat(200_000);
+        let keys: Vec<String> = (0..2_000)
+            .map(|i| format!(r#""k{i}":{{"offset":{i}}}"#))
+            .collect();
+        let json = bar_chart(
+            "[1]",
+            &format!(
+                r#"{{"junk":"{junk}","font":{{"junk":"{junk}"}},"labels":{{{}}}}}"#,
+                keys.join(",")
+            ),
+        );
+        let spec = chartjs::parse(&json, false).unwrap();
+        let style = spec.series[0].data_label.as_deref().unwrap();
+        assert_eq!(style.extra.len(), 1_999);
+        assert_eq!(style.extra[1_998].offset, 1_999.0);
     }
 }

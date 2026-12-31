@@ -7193,41 +7193,81 @@ fn resolve_data_label(
     let labels = options
         .as_object_mut()
         .and_then(|options| options.remove("labels"));
-    let configs: Vec<Value> = match labels {
-        Some(Value::Object(labels)) if !labels.is_empty() => js_key_order(&labels)
-            .into_iter()
-            .filter_map(|key| {
+    // Only the options a label reads are copied, so many named labels over large unknown
+    // options cost no more than the input itself.
+    let options = known_data_label_options(&options);
+    let style = |config: &Value| data_label_style(dataset_index, config, theme);
+    let mut styles = Vec::new();
+    match labels {
+        Some(Value::Object(labels)) if !labels.is_empty() => {
+            for key in js_key_order(&labels) {
                 let label = &labels[key];
-                js_truthy(label).then(|| {
-                    let mut config = options.clone();
-                    if label.is_object() {
-                        merge_json(&mut config, label);
-                    }
-                    config
-                })
-            })
-            .collect(),
-        _ => vec![options],
-    };
-    let mut styles = configs
-        .iter()
-        .filter_map(|config| data_label_style(dataset_index, config, theme));
+                if !json_truthy(label) {
+                    continue;
+                }
+                let mut config = options.clone();
+                if label.is_object() {
+                    merge_json(&mut config, &known_data_label_options(label));
+                }
+                styles.extend(style(&config));
+            }
+        }
+        _ => styles.extend(style(&options)),
+    }
+    let mut styles = styles.into_iter();
     let mut first = styles.next()?;
     first.extra = styles.collect();
     first.texts = texts();
     Some(Box::new(first))
 }
 
-/// JavaScript truthiness of a JSON value.
-fn js_truthy(value: &serde_json::Value) -> bool {
-    use serde_json::Value;
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64().is_some_and(|v| v != 0.0 && !v.is_nan()),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
+/// The chartjs-plugin-datalabels options fulgur reads (`labels` aside).
+const DATA_LABEL_OPTION_KEYS: [&str; 16] = [
+    "display",
+    "anchor",
+    "align",
+    "offset",
+    "clamp",
+    "clip",
+    "rotation",
+    "color",
+    "font",
+    "backgroundColor",
+    "borderColor",
+    "borderWidth",
+    "borderRadius",
+    "padding",
+    "opacity",
+    "textAlign",
+];
+
+/// The datalabels `font` keys fulgur reads.
+const DATA_LABEL_FONT_KEYS: [&str; 5] = ["size", "family", "weight", "style", "lineHeight"];
+
+/// `options` reduced to the keys a label reads, with `font` reduced to its known keys.
+fn known_data_label_options(options: &serde_json::Value) -> serde_json::Value {
+    use serde_json::{Map, Value};
+    let Some(options) = options.as_object() else {
+        return Value::Object(Map::new());
+    };
+    let pick = |map: &Map<String, Value>, keys: &[&str]| -> Map<String, Value> {
+        map.iter()
+            .filter(|(key, _)| keys.contains(&key.as_str()))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect()
+    };
+    let mut known = Map::new();
+    for (key, value) in options {
+        if !DATA_LABEL_OPTION_KEYS.contains(&key.as_str()) {
+            continue;
+        }
+        let value = match (key.as_str(), value) {
+            ("font", Value::Object(font)) => Value::Object(pick(font, &DATA_LABEL_FONT_KEYS)),
+            _ => value.clone(),
+        };
+        known.insert(key.clone(), value);
     }
+    known.into()
 }
 
 /// An object's keys in `Object.keys` order: array-index keys ascending, then the others in
@@ -10288,50 +10328,11 @@ fn check_data_label_options(
             }
         }
     }
-    check_object(
-        options,
-        if named {
-            &[
-                "display",
-                "labels",
-                "anchor",
-                "align",
-                "offset",
-                "clamp",
-                "clip",
-                "rotation",
-                "color",
-                "font",
-                "backgroundColor",
-                "borderColor",
-                "borderWidth",
-                "borderRadius",
-                "padding",
-                "opacity",
-                "textAlign",
-            ]
-        } else {
-            &[
-                "display",
-                "anchor",
-                "align",
-                "offset",
-                "clamp",
-                "clip",
-                "rotation",
-                "color",
-                "font",
-                "backgroundColor",
-                "borderColor",
-                "borderWidth",
-                "borderRadius",
-                "padding",
-                "opacity",
-                "textAlign",
-            ]
-        },
-        path,
-    )?;
+    let mut keys = DATA_LABEL_OPTION_KEYS.to_vec();
+    if named {
+        keys.push("labels");
+    }
+    check_object(options, &keys, path)?;
     let finite = |value: &Value| value.as_f64().is_some_and(f64::is_finite);
     for (key, value) in options {
         // A null option is an unset option, as the renderer reads it.
@@ -10378,11 +10379,7 @@ fn check_data_label_options(
                 let Some(font) = value.as_object() else {
                     return Err(format!("{path}.font: expected an object"));
                 };
-                check_object(
-                    font,
-                    &["size", "family", "weight", "style", "lineHeight"],
-                    &format!("{path}.font"),
-                )?;
+                check_object(font, &DATA_LABEL_FONT_KEYS, &format!("{path}.font"))?;
                 font.iter().all(|(name, value)| {
                     value.is_null()
                         || match name.as_str() {
