@@ -345,3 +345,110 @@ fn default_keys_read_falsy_primitives_as_unpositioned() {
     );
     assert_eq!(values(&spec, 0), [Some(5.0), None]);
 }
+
+fn render_800x400(json: &str) -> String {
+    let mut spec = parse(json);
+    (spec.width, spec.height) = (800.0, 400.0);
+    fulgur_chart::render::render_chart(&spec)
+}
+
+/// The x tick labels of an SVG, in drawing order (centred texts only).
+fn centred_texts(svg: &str) -> Vec<(f64, String)> {
+    svg.split("<text ")
+        .skip(1)
+        .filter(|text| text.contains(r#"text-anchor="middle""#))
+        .map(|text| {
+            let x = text
+                .split(r#"x=""#)
+                .nth(1)
+                .and_then(|rest| rest.split('"').next())
+                .and_then(|x| x.parse().ok())
+                .expect("text x");
+            let content = text.split('>').nth(1).unwrap().split('<').next().unwrap();
+            (x, content.to_owned())
+        })
+        .collect()
+}
+
+fn polylines(svg: &str) -> Vec<&str> {
+    svg.split(r#"<polyline points=""#)
+        .skip(1)
+        .map(|rest| rest.split('"').next().unwrap())
+        .collect()
+}
+
+#[test]
+fn line_charts_on_a_linear_x_scale_place_points_by_their_x_value() {
+    // Chart.js 4.6.2 at 800x400: area 32.07..790.77; points at the tick positions below
+    // (fulgur's y labels measure ~1.4 px narrower, as on category axes).
+    let svg = render_800x400(
+        r#"{"type":"line","data":{"datasets":[
+          {"label":"A","data":[{"x":1,"y":3},{"x":4,"y":1},{"x":10,"y":5}]},
+          {"label":"B","data":[{"x":2,"y":2},{"x":7,"y":4}]}]},
+          "options":{"scales":{"x":{"type":"linear"}}}}"#,
+    );
+    assert_eq!(
+        polylines(&svg),
+        [
+            "30.66,201.8 283.89,371.6 790.34,32",
+            "115.07,286.7 537.11,116.9"
+        ]
+    );
+    let labels = centred_texts(&svg);
+    let texts: Vec<&str> = labels.iter().map(|(_, text)| text.as_str()).collect();
+    assert_eq!(texts, ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]);
+    assert_eq!(labels[0].0, 30.66);
+    assert_eq!(labels[9].0, 790.34);
+    // Grid lines and tick marks stand at every tick.
+    assert!(svg.contains(r#"<line x1="537.11" y1="32" x2="537.11" y2="371.6""#));
+    assert!(svg.contains(r#"<line x1="537.11" y1="371.6" x2="537.11" y2="379.6""#));
+}
+
+#[test]
+fn linear_x_ticks_are_nice_numbers_over_unsorted_string_and_fractional_x() {
+    // Chart.js: ticks -200..1,400 by 200, values parsed from strings too.
+    let svg = render_800x400(
+        r#"{"type":"line","data":{"datasets":[
+          {"label":"A","data":[{"x":-37,"y":3},{"x":120.5,"y":1},{"x":1234,"y":5}]},
+          {"label":"B","data":[{"x":"300","y":2},{"x":905,"y":4}]}]},
+          "options":{"scales":{"x":{"type":"linear","ticks":{"maxRotation":0}}}}}"#,
+    );
+    let texts: Vec<String> = centred_texts(&svg)
+        .into_iter()
+        .map(|(_, text)| text)
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            "-200", "0", "200", "400", "600", "800", "1,000", "1,200", "1,400"
+        ]
+    );
+    assert_eq!(
+        polylines(&svg),
+        [
+            "107.2,201.8 181.16,371.6 704.06,32",
+            "265.46,286.7 549.56,116.9"
+        ]
+    );
+}
+
+#[test]
+fn a_reversed_linear_x_runs_right_to_left_within_its_bounds() {
+    let svg = render_800x400(
+        r#"{"type":"line","data":{"datasets":[
+          {"label":"A","data":[{"x":-37,"y":3},{"x":120.5,"y":1},{"x":1234,"y":5}]},
+          {"label":"B","data":[{"x":"300","y":2},{"x":905,"y":4}]}]},
+          "options":{"scales":{"x":{"type":"linear","reverse":true,"min":0,"max":1000,
+            "ticks":{"maxRotation":0}}}}}"#,
+    );
+    let labels = centred_texts(&svg);
+    assert_eq!(labels.first(), Some(&(793.67, "0".to_owned())));
+    assert_eq!(labels.last(), Some(&(30.66, "1,000".to_owned())));
+    assert_eq!(
+        polylines(&svg),
+        [
+            "821.9,201.8 701.73,371.6 -147.89,32",
+            "564.77,286.7 103.14,116.9"
+        ]
+    );
+}

@@ -4708,7 +4708,7 @@ fn parse_chart(
     // Bar / line datasets read with Chart.js object parsing (point objects, objects named
     // by `parsing` keys, or an object `data`) sit at category positions resolved below.
     let mut rewritten_texts = rewritten_texts.into_iter();
-    let object_datasets: Vec<Option<Vec<ObjectDatum>>> = raw
+    let mut object_datasets: Vec<Option<Vec<ObjectDatum>>> = raw
         .data
         .datasets
         .iter_mut()
@@ -5500,7 +5500,48 @@ fn parse_chart(
             }
         }
     }
-    let x_positions = if x_is_temporal && index_axis_name == Some("x") {
+    // A line chart whose x scale is `linear` places object data at their x values (Chart.js
+    // `LinearScale.parse`: `+raw`, non-finite dropped). The datasets' x values, merged and
+    // sorted, become the categories; each datum then names its category by label.
+    let x_linear_values = if matches!(kind, ChartKind::Line { .. })
+        && index_axis_name == Some("x")
+        && x_opts.and_then(|axis| axis.r#type.as_deref()) == Some("linear")
+        && !object_datasets.is_empty()
+        && object_datasets.iter().all(Option::is_some)
+    {
+        let parse = |value: &RawChartValue| -> Option<f64> {
+            let number = match value {
+                RawChartValue::Number(number) => *number,
+                RawChartValue::String(text) => js_string_to_number(text),
+            };
+            number.is_finite().then_some(number)
+        };
+        let mut values: Vec<f64> = object_datasets
+            .iter()
+            .flatten()
+            .flatten()
+            .filter_map(|datum| parse(&datum.index))
+            .collect();
+        values.sort_by(f64::total_cmp);
+        values.dedup();
+        for datum in object_datasets.iter_mut().flatten().flatten() {
+            datum.index = match parse(&datum.index) {
+                Some(value) => RawChartValue::String(js_number_text(value)),
+                None => RawChartValue::Number(f64::NAN),
+            };
+        }
+        raw.data.labels = values
+            .iter()
+            .map(|&value| RawChartValue::String(js_number_text(value)))
+            .collect();
+        Some(values)
+    } else {
+        None
+    };
+    let x_linear_index = x_linear_values.is_some();
+    let x_positions = if let Some(values) = x_linear_values {
+        XPositions::Linear { values }
+    } else if x_is_temporal && index_axis_name == Some("x") {
         XPositions::Temporal {
             unix_millis: parse_temporal_labels(
                 &raw.data.labels,
@@ -5653,7 +5694,7 @@ fn parse_chart(
             ..
         } | ChartKind::Scatter
             | ChartKind::Bubble
-    );
+    ) || x_linear_index;
     let y_reverse_supported = matches!(
         kind,
         ChartKind::Bar {
@@ -5669,6 +5710,7 @@ fn parse_chart(
     );
     // A category index scale with `reverse` runs its categories right to left.
     let x_index_reverse = !x_is_temporal
+        && !x_linear_index
         && matches!(
             kind,
             ChartKind::Bar {
