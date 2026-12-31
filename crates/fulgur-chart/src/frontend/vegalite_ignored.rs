@@ -418,6 +418,12 @@ fn check_unit(
         };
         if is_ignored(mark, channel, definition)
             && !(channel == "order" && takes_order(encoding, definition))
+            // Where bars have a rectangle for each record, which is not known here yet, they
+            // take a field. The others name it later on.
+            && !(mark == "bar"
+                && matches!(channel, "opacity" | "fillOpacity")
+                && definition.get("field").is_some()
+                && definition.get("aggregate").is_none_or(Value::is_null))
         {
             return Err((
                 format!("encoding.{channel}"),

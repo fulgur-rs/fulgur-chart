@@ -1273,7 +1273,12 @@ fn stacks_sum_any_measure_they_sort_by() {
               "encoding":{{"x":{{"field":"c","type":"nominal","sort":{sort}}},
                 "y":{{"field":"v","type":"quantitative"{y}}}}}}}"#
         );
-        vegalite::parse(&json, true).unwrap().categories.concat()
+        let spec = vegalite::parse(&json, true).unwrap();
+        // Overlaid bars have a rectangle for each record.
+        match spec.kind {
+            ChartKind::VegaRule(rule) => rule.x_categories.concat(),
+            _ => spec.categories.concat(),
+        }
     };
     for mark in ["bar", "area"] {
         // Sums: a = 5, b = 4. Minimums: a = 2, b = 4.

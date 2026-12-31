@@ -132,6 +132,8 @@ pub(super) mod scale_config;
 #[path = "vegalite_shape.rs"]
 pub(super) mod shape;
 pub(crate) use shape::named_symbol;
+#[path = "vegalite_bar_rows.rs"]
+mod bar_rows;
 #[path = "vegalite_sort.rs"]
 pub(in crate::frontend) mod sort;
 #[path = "vegalite_sources.rs"]
@@ -221,6 +223,7 @@ pub fn parse_value_with_limits(
     strict: bool,
     limits: &crate::guard::InputLimits,
 ) -> Result<ChartSpec, String> {
+    take_foreign_keys(&mut value, strict)?;
     // Named, counted and plain data becomes inline records (vegalite_sources.rs).
     sources::inline_sources(&mut value, strict, limits)?;
     // `repeat` is only a short way to write a composition (vegalite_repeat.rs).
@@ -302,6 +305,8 @@ fn parse_prepared_value(
     let mut color_time_keys = timeunit::apply_time_units(&mut value, limits)?;
     // Bars over a time unit end with it (vegalite_time_bars.rs).
     time_bars::write_ends(&mut value, &mut color_time_keys, limits)?;
+    // Bars that share a category show each of their records (vegalite_bar_rows.rs).
+    bar_rows::write_rows(&mut value, &color_time_keys);
     color_time_keys.axes = axis_config;
     color_time_keys.scales = scale_config;
     color_time_keys.quantile_sources = quantile_sources;
@@ -569,10 +574,12 @@ pub(super) fn preflight_composition_unit(
 }
 
 /// `bar` / `rect` with `x2` or `y2` is a ranged mark (gantt, floating bars, arbitrary
-/// rectangles), and so is a bar at a date, which has a width of its own. It shares the rule mark's typed endpoint parsing and is drawn as filled
-/// rectangles.
+/// rectangles), and so is a bar at a date, which has a width of its own, and one that shows
+/// each record of a category. It shares the rule mark's typed endpoint parsing and is drawn
+/// as filled rectangles.
 pub(crate) fn is_ranged_bar_or_rect(object: &Map<String, Value>) -> bool {
     time_bars::date_channel(object).is_some()
+        || bar_rows::channel_of(object).is_some()
         || matches!(read_mark_name(object), Some("bar" | "rect"))
             && object
                 .get("encoding")
@@ -5041,7 +5048,36 @@ pub(super) fn read_mark_name(top: &Map<String, Value>) -> Option<&str> {
 
 /// Whether an earlier step wrote this key, not the spec.
 fn is_internal_key(key: &str) -> bool {
-    key == bin::RANGE_KEY || key == time_bars::UNIT_KEY || mark_config::is_own_key(key)
+    key == bin::RANGE_KEY
+        || key == time_bars::UNIT_KEY
+        || key == bar_rows::ROWS_KEY
+        || key == bar_rows::STACK_KEY
+        || key == point_stack::LISTED_KEY
+        || mark_config::is_own_key(key)
+}
+
+/// Drop keys that look like those of [`is_internal_key`] from a spec, or name them. Records
+/// may have any keys.
+fn take_foreign_keys(node: &mut Value, strict: bool) -> Result<(), String> {
+    match node {
+        Value::Object(object) => {
+            let is_foreign = |key: &str| key.starts_with('\u{0}');
+            if let Some(key) = object.keys().find(|key| is_foreign(key)) {
+                if strict {
+                    return Err(format!("unknown key: {}", bounded_error_fragment(key)));
+                }
+                object.retain(|key, _| !is_foreign(key));
+            }
+            object
+                .iter_mut()
+                .filter(|(key, _)| !matches!(key.as_str(), "values" | "datasets"))
+                .try_for_each(|(_, value)| take_foreign_keys(value, strict))
+        }
+        Value::Array(items) => items
+            .iter_mut()
+            .try_for_each(|item| take_foreign_keys(item, strict)),
+        _ => Ok(()),
+    }
 }
 
 /// `obj` のキーを `allowed` に照らし、最初の未知キーを `Err(パス)` で返す。

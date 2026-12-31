@@ -391,6 +391,9 @@ pub(in crate::frontend) fn forget_ranges(top: &mut Map<String, Value>) {
     for definition in encoding.values_mut() {
         if let Some(definition) = definition.as_object_mut() {
             definition.remove(RANGE_KEY);
+            definition.remove(super::bar_rows::ROWS_KEY);
+            definition.remove(super::bar_rows::STACK_KEY);
+            definition.remove(super::point_stack::LISTED_KEY);
         }
     }
 }

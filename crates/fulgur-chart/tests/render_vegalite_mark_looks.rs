@@ -147,12 +147,19 @@ fn ranged_marks_take_offsets_corners_and_outlines() {
 }
 
 #[test]
-fn outlines_of_added_records_are_errors() {
+fn outlines_surround_each_record() {
     let mut data = stacked();
     data[2]["c"] = json!("p");
     let mark = json!({"type": "bar", "stroke": "red"});
-    let message = error(unit(data.clone(), mark.clone(), vertical()));
-    assert!(message.contains("add up several records"), "{message}");
+    let outlined = svg(unit(data.clone(), mark.clone(), vertical()));
+    assert_eq!(
+        drawn(&outlined, "path", "#4c78a8", &["d"]),
+        [
+            ["M 13 108 L 103 108 L 103 208 L 13 208 Z"],
+            ["M 113 8 L 203 8 L 203 208 L 113 208 Z"],
+            ["M 13 8 L 103 8 L 103 108 L 13 108 Z"],
+        ]
+    );
     // An aggregate is one bar.
     let mut encoding = vertical();
     encoding["y"]["aggregate"] = json!("sum");

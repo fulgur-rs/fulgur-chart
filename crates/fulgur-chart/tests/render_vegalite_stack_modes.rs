@@ -273,7 +273,7 @@ fn records_of_one_bar_beyond_the_largest_number_are_an_error() {
     for stack in ["center", "normalize"] {
         let mut spec = stacked("bar", stack, false);
         spec["data"]["values"] = json!([
-            {"k": "P", "s": "a", "v": 1e308}, {"k": "P", "s": "a", "v": -1e308},
+            {"k": "P", "s": "a", "v": 1e308}, {"k": "P", "s": "a", "v": 1e308},
             {"k": "Q", "s": "a", "v": 4}
         ]);
         assert!(error(spec).contains("too large to stack"), "{stack}");

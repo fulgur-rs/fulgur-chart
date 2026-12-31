@@ -322,6 +322,15 @@ fn is_binned(channel: &Value) -> bool {
         .is_some_and(|bin| !matches!(bin, Value::Null | Value::Bool(false)))
 }
 
+/// Whether the listed values of the color scale order the offsets, as
+/// [`ColorRange::take_scale`] found it, and not the stacks.
+pub(in crate::frontend) fn orders_offset(encoding: &Map<String, Value>) -> bool {
+    let is_marked = |channel: &Value| channel.get(super::point_stack::LISTED_KEY).is_some();
+    ["xOffset", "yOffset"]
+        .iter()
+        .any(|channel| encoding.get(*channel).is_some_and(is_marked))
+}
+
 impl ColorRange {
     /// The range of `channel`, the color channel of a `mark`. [`Self::take_scale`] reports
     /// what is wrong with it.
@@ -370,19 +379,19 @@ impl ColorRange {
             return Ok(());
         };
         // Grouped and stacked marks follow the listed values, as in Vega-Lite.
-        let given =
-            |channel: &Value, key: &str| channel.get(key).is_some_and(|value| !value.is_null());
         let is_offset = |channel: &&str| {
-            let channel = encoding.get(*channel);
-            channel.is_some_and(|channel| given(channel, "field"))
+            // A constant has no order to take.
+            let field = super::channel_field(encoding, channel);
+            field.is_some_and(|field| !super::fields::is_constant(&field))
         };
         let offset = ["xOffset", "yOffset"].into_iter().find(is_offset);
         if let Some(offset) = offset
-            && !encoding.contains_key("order")
+            && encoding.get("order").is_none_or(Value::is_null)
             && let Some(Value::Object(offset)) = encoding.get_mut(offset)
         {
             if offset.get("sort").is_none_or(Value::is_null) {
                 offset.insert("sort".into(), listed.clone());
+                offset.insert(super::point_stack::LISTED_KEY.into(), true.into());
                 // The scale ignores this sort, which the offsets must share.
                 if let Some(Value::Object(color)) = encoding.get_mut("color") {
                     color.insert("sort".into(), listed);

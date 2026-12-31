@@ -106,7 +106,7 @@ pub(super) fn parse_rule_spec(
         ));
     }
     // Without strict mode, unknown options of the whole chart are no concern of a bar.
-    validate_schema(top, strict || super::time_bars::across(top).is_none())?;
+    validate_schema(top, strict || own_rows(top).is_none())?;
     super::temporal_config(top)?;
 
     let mark = top.get("mark").and_then(Value::as_object);
@@ -115,14 +115,13 @@ pub(super) fn parse_rule_spec(
         .and_then(Value::as_object)
         .ok_or_else(|| "rule mark requires an encoding object".to_string())?;
     let mut records = super::parse_data_values(top.get("data"))?;
-    let on_time = super::time_bars::across(top).is_some();
-    if records.is_empty() && !on_time {
+    if records.is_empty() && own_rows(top).is_none() {
         return Err("rule mark data.values must contain at least one record".into());
     }
     if range_mark {
         retain_binned_records(encoding, &mut records);
     }
-    if records.is_empty() && !on_time {
+    if records.is_empty() && own_rows(top).is_none() {
         return Err("binned bar has no record with a bin".into());
     }
 
@@ -144,7 +143,8 @@ pub(super) fn parse_rule_spec(
         return Err("encoding.y2 requires encoding.y".into());
     }
     let across_time = super::time_bars::across(top);
-    if range_mark && !has_x2 && !has_y2 && across_time.is_none() {
+    let across = own_rows(top);
+    if range_mark && !has_x2 && !has_y2 && across.is_none() {
         return Err(format!(
             "ranged {mark_name} mark requires encoding.x2 or encoding.y2"
         ));
@@ -171,21 +171,21 @@ pub(super) fn parse_rule_spec(
         .and_then(|mark| mark.get("orient"))
         .and_then(Value::as_str);
     let from_base = |ranged: &str, along: &str| {
-        is_binned(encoding, ranged) || across_time == Some(ranged) || orient == Some(along)
+        is_binned(encoding, ranged) || across == Some(ranged) || orient == Some(along)
     };
     let x_baseline = mark_name == "bar"
-        && (has_y2 || across_time == Some("y"))
+        && (has_y2 || across == Some("y"))
         && !has_x2
         && y_field.is_some()
         && x_kind == Some(PositionKind::Quantitative)
         && from_base("y", "horizontal");
     let y_baseline = mark_name == "bar"
-        && (has_x2 || across_time == Some("x"))
+        && (has_x2 || across == Some("x"))
         && !has_y2
         && x_field.is_some()
         && y_kind == Some(PositionKind::Quantitative)
         && from_base("x", "vertical");
-    if across_time.is_none() || x_baseline || y_baseline {
+    if across.is_none() || x_baseline || y_baseline {
         check_bar_orient(mark, has_x2, has_y2, x_baseline, y_baseline)?;
     }
     // A rule with both positions and no range runs along its orientation, from the baseline
@@ -537,13 +537,14 @@ pub(super) fn parse_rule_spec(
     if x_baseline || y_baseline {
         let value_channel = if y_baseline { "y" } else { "x" };
         // Vega-Lite stacks by default only when a non-position channel splits the
-        // bars (color here); an explicit `stack` also piles uncolored bars.
+        // bars (color or detail here); an explicit `stack` also piles uncolored bars.
         let explicit = encoding
             .get(value_channel)
             .and_then(Value::as_object)
             .is_some_and(|channel| channel.contains_key("stack"))
-            // The records of a date stand on each other.
-            || across_time.is_some();
+            // The records of a date or a category stand on each other.
+            || across.is_some()
+            || !super::bar_rows::stacked_by(encoding).is_empty();
         if series.is_empty() && explicit {
             series = vec![0; segments.len()];
         }
@@ -555,8 +556,33 @@ pub(super) fn parse_rule_spec(
     if series.len() == segments.len() && stacks {
         let stack = super::value_stack(encoding, if y_baseline { "y" } else { "x" })?;
         let overlaid = stack == super::StackMode::Overlay;
-        let descending = stack_direction(encoding, color_field.as_deref(), color_time_key)?;
-        let ranks = |listed: Option<&[String]>| -> Vec<usize> {
+        let (descending, order_field) =
+            stack_direction(encoding, color_field.as_deref(), color_time_key)?.unzip();
+        let order_field = order_field.flatten();
+        let stacked_by = super::bar_rows::stacked_by(encoding);
+        let values = stacked_by.len().saturating_mul(records.len());
+        if values > limits.max_categorical_primitives {
+            return Err(format!(
+                "encoding.detail has {values} values, which exceeds max_categorical_primitives \
+                 limit {}",
+                limits.max_categorical_primitives
+            ));
+        }
+        // An order of its own takes the place of all others.
+        let further: Vec<&str> = match (order_field, descending) {
+            (Some(field), _) => vec![field],
+            (None, Some(_)) => Vec::new(),
+            (None, None) => stacked_by.iter().map(String::as_str).collect(),
+        };
+        let dates = date_channels(encoding);
+        let further: Vec<(&str, bool)> = further
+            .into_iter()
+            .map(|field| (field, dates.contains(field)))
+            .collect();
+        let ranks = |listed: Option<&[String]>| -> Result<Vec<usize>, String> {
+            if order_field.is_some() {
+                return ranks_by_fields(vec![0; records.len()], &records, &further);
+            }
             let ranks = stack_ranks(
                 &records,
                 encoding,
@@ -564,19 +590,23 @@ pub(super) fn parse_rule_spec(
                 &color_categories,
                 color_time_key,
                 listed,
-                y_baseline,
             );
             let rank = |index: &usize| {
                 let label = color_domain.get(*index)?;
                 ranks.get(label.as_str()).copied()
             };
-            series
+            let ranks: Vec<usize> = series
                 .iter()
                 .map(|index| rank(index).unwrap_or(0))
-                .collect()
+                .collect();
+            if listed.is_some() {
+                // The place in the listed domain of the colors decides alone.
+                return Ok(ranks);
+            }
+            ranks_by_fields(ranks, &records, &further)
         };
         if overlaid && let Some(descending) = descending {
-            let ranks = ranks(None);
+            let ranks = ranks(None)?;
             paint_order = (0..segments.len()).collect();
             paint_order.sort_by(|a, b| {
                 let order = ranks[*a].cmp(&ranks[*b]);
@@ -585,7 +615,11 @@ pub(super) fn parse_rule_spec(
         }
         if !overlaid {
             let whole_total = scale_overrides.stack_total;
-            let ranks = ranks(scale_overrides.stack_values.as_deref().map(Vec::as_slice));
+            // The listed colors order the stacks unless `order` does, or an offset without a
+            // sort of its own takes them.
+            let is_taken = slots.is_some() && super::color_range::orders_offset(encoding);
+            let listed = scale_overrides.stack_values.as_deref().map(Vec::as_slice);
+            let ranks = ranks(listed.filter(|_| descending.is_none() && !is_taken))?;
             let direction = PileOrder {
                 vertical: y_baseline,
                 descending: descending.unwrap_or(y_baseline),
@@ -639,7 +673,11 @@ pub(super) fn parse_rule_spec(
             if kind == Some(PositionKind::Category) {
                 axis.grid.display = false;
                 if mark_name == "bar" {
-                    axis.band_padding = crate::ir::BandPadding::BAR;
+                    axis.band_padding = if slots.is_some() {
+                        crate::ir::BandPadding::OFFSET
+                    } else {
+                        crate::ir::BandPadding::BAR
+                    };
                 }
             }
         }
@@ -674,7 +712,7 @@ pub(super) fn parse_rule_spec(
             |binned: bool| binned.then_some(if mark_name == "bar" { 1.0 } else { 0.0 });
         VegaRuleShape::Rect {
             continuous_size: 5.0,
-            whole_share: if mark_name == "bar" && across_time.is_none() {
+            whole_share: if mark_name == "bar" && across.is_none() {
                 0.9
             } else {
                 1.0
@@ -756,6 +794,22 @@ pub(super) fn parse_rule_spec(
     })
 }
 
+/// The channel along which a bar with one range across it stands.
+pub(super) fn channel_along(
+    top: &Map<String, Value>,
+    encoding: &Map<String, Value>,
+) -> Option<&'static str> {
+    let across = own_rows(top);
+    match (
+        channel_present(encoding, "x2") || across == Some("x"),
+        channel_present(encoding, "y2") || across == Some("y"),
+    ) {
+        (true, false) => Some("y"),
+        (false, true) => Some("x"),
+        _ => None,
+    }
+}
+
 /// The value channel a ranged bar stacks along, as `parse_rule_spec` decides it:
 /// a bar ranged on one axis whose other axis is quantitative stands on the zero
 /// baseline and stacks there unless `stack` overlays it. Composition uses this to
@@ -770,14 +824,8 @@ pub(super) fn ranged_stacked_channel(
     let Some(encoding) = top.get("encoding").and_then(Value::as_object) else {
         return Ok(None);
     };
-    let across = super::time_bars::across(top);
-    let value_channel = match (
-        channel_present(encoding, "x2") || across == Some("x"),
-        channel_present(encoding, "y2") || across == Some("y"),
-    ) {
-        (true, false) => "y",
-        (false, true) => "x",
-        _ => return Ok(None),
+    let Some(value_channel) = channel_along(top, encoding) else {
+        return Ok(None);
     };
     let Some(field) = super::channel_field(encoding, value_channel) else {
         return Ok(None);
@@ -927,8 +975,14 @@ const ACROSS_KEYS: [&str; 4] = ["field", "type", "sort", "bandPosition"];
 const VALUE_KEYS: [&str; 5] = ["field", "type", "sort", "bin", "stack"];
 const COLOR_KEYS: [&str; 4] = ["field", "type", "value", "sort"];
 
-/// Drop what a bar on a time axis does not know, as bars over categories do without strict
-/// mode. What changes the data or a scale stays, and is an error.
+/// The channel across which a bar without ends of its own stands here: a time, or a category
+/// that shows each of its records.
+fn own_rows(top: &Map<String, Value>) -> Option<&'static str> {
+    super::time_bars::across(top).or_else(|| super::bar_rows::channel_of(top))
+}
+
+/// Drop what a bar on a time axis or with rows of its own does not know, as other bars over
+/// categories do without strict mode. What changes the data or a scale stays, and is an error.
 pub(super) fn drop_unknown_keys(top: &mut Map<String, Value>) {
     const TELLING: [&str; 8] = [
         "aggregate",
@@ -949,7 +1003,7 @@ pub(super) fn drop_unknown_keys(top: &mut Map<String, Value>) {
             });
         }
     }
-    let Some(across) = super::time_bars::across(top) else {
+    let Some(across) = own_rows(top) else {
         return;
     };
     top.retain(|key, _| TOP_KEYS.contains(&key.as_str()));
@@ -958,7 +1012,7 @@ pub(super) fn drop_unknown_keys(top: &mut Map<String, Value>) {
         "x" => ("y", "xOffset"),
         _ => ("x", "yOffset"),
     };
-    let channels = ["x", "y", "x2", "y2", "color", "order", offset];
+    let channels = ["x", "y", "x2", "y2", "color", "order", "detail", offset];
     retain(top.get_mut("encoding"), &channels, &[]);
     let Some(encoding) = top.get_mut("encoding").and_then(Value::as_object_mut) else {
         return;
@@ -973,9 +1027,20 @@ pub(super) fn drop_unknown_keys(top: &mut Map<String, Value>) {
             &TELLING,
         );
     }
+    // One field, or a list of them.
+    let details = match encoding.get_mut("detail") {
+        Some(Value::Array(details)) => details.as_mut_slice(),
+        Some(detail) => std::slice::from_mut(detail),
+        None => &mut [],
+    };
+    for detail in details {
+        retain(Some(detail), &["field", "type"], &TELLING);
+    }
     // Continuous scales have no other order than up and down.
+    let is_category = super::bar_rows::across(encoding).is_some();
     for channel in [across, along] {
-        if let Some(channel) = encoding.get_mut(channel).and_then(Value::as_object_mut)
+        if (channel == along || !is_category)
+            && let Some(channel) = encoding.get_mut(channel).and_then(Value::as_object_mut)
             && channel
                 .get("sort")
                 .is_some_and(|sort| sort != "ascending" && sort != "descending")
@@ -1014,19 +1079,17 @@ fn check_unknown_keys(top: &Map<String, Value>) -> Result<(), String> {
         .get("encoding")
         .and_then(Value::as_object)
         .ok_or_else(|| "rule mark requires an encoding object".to_string())?;
-    let mut channels = vec!["x", "y", "x2", "y2", "color"];
-    if mark_name == Some("rule") {
-        // It splits the groups of an aggregate, which is resolved by now. Every record has a
-        // rule of its own.
-        channels.push("detail");
-    }
+    // `detail` splits the groups of an aggregate, which is resolved by now, and orders stacks.
+    // Every record has a rule or a rectangle of its own.
+    let mut channels = vec!["x", "y", "x2", "y2", "color", "detail"];
     if mark_name == Some("bar") {
         channels.push("order");
-        if let Some(across) = super::time_bars::across(top) {
-            let offset = if across == "x" { "xOffset" } else { "yOffset" };
-            channels.push(offset);
-            if let Some(offset) = encoding.get(offset).and_then(Value::as_object) {
-                super::check_object(offset, &["field", "type", "sort"], "encoding.offset")?;
+        if let Some(across) = own_rows(top) {
+            let name = if across == "x" { "xOffset" } else { "yOffset" };
+            channels.push(name);
+            if let Some(offset) = encoding.get(name).and_then(Value::as_object) {
+                let path = format!("encoding.{name}");
+                super::check_object(offset, &["field", "type", "sort"], &path)?;
             }
         }
         if let Some(order) = encoding.get("order").and_then(Value::as_object) {
@@ -1040,7 +1103,7 @@ fn check_unknown_keys(top: &Map<String, Value>) -> Result<(), String> {
             let allowed: &[&str] = match key {
                 "x" | "y" if mark_name == Some("rule") => &["field", "type", "sort"],
                 // Read by `time_bars::write_ends`.
-                "x" | "y" if super::time_bars::across(top) == Some(key) => &ACROSS_KEYS,
+                "x" | "y" if own_rows(top) == Some(key) => &ACROSS_KEYS,
                 "x" | "y" => &VALUE_KEYS,
                 _ => &["field", "type"],
             };
@@ -1459,30 +1522,40 @@ fn stack_ranks(
     categories: &[String],
     time_key: Option<&super::timeunit::ColorTimeKey>,
     listed: Option<&[String]>,
-    vertical: bool,
 ) -> HashMap<String, usize> {
+    if let Some(listed) = listed {
+        // By the domain of the color scale. The colors that it leaves out share a place.
+        let places = super::stack_order::listed_places(listed);
+        let place = |label: &String| places.get(label).map_or(0, |place| place.0 as usize + 1);
+        let ranks = categories.iter().map(|label| (label.clone(), place(label)));
+        return ranks.collect();
+    }
     let mut ascending = categories.to_vec();
     let sort = encoding.get("color").and_then(|color| color.get("sort"));
-    if let Some(listed) = listed {
-        // By the domain of the color scale, then as in the data. Those on y are piled from
-        // the last.
-        let places = super::stack_order::listed_places(listed);
-        let mut seen = HashMap::new();
-        for record in records {
-            let next = seen.len();
-            seen.entry(super::field_category(record, field))
-                .or_insert(next);
-        }
-        ascending.sort_by(|a, b| {
-            let place = |label: &String| places.get(label).map_or(-1, |place| place.0);
-            let order = seen.get(a).cmp(&seen.get(b));
-            let order = if vertical { order.reverse() } else { order };
-            place(a).cmp(&place(b)).then(order)
-        });
-    } else if let Some(key) = time_key {
+    if let Some(key) = time_key {
         // Time units stack by their dates. A missing one has none and comes first.
         ascending.sort_by_key(|label| key.date(label));
-    } else if sort.is_some_and(|sort| sort != "ascending") || encoding.contains_key("order") {
+    } else if super::channel_type(encoding, "color") == Some("temporal") {
+        // By the times, whatever way the data write them. One may be written in several.
+        let mut times = HashMap::new();
+        for record in records {
+            let value = field.and_then(|field| record.get(field));
+            let label = super::field_category(record, field);
+            if let Some(value) = value
+                && !super::missing::is_missing_label(&label)
+                && let Ok(millis) = crate::temporal::vega_millis("color", value)
+            {
+                times.entry(label).or_insert(millis);
+            }
+        }
+        let sorted: std::collections::BTreeSet<i64> = times.values().copied().collect();
+        let places: HashMap<i64, usize> = sorted.into_iter().zip(1..).collect();
+        let place = |label: &String| times.get(label).map_or(0, |millis| places[millis]);
+        let ranks = categories.iter().map(|label| (label.clone(), place(label)));
+        return ranks.collect();
+    } else if sort.is_some_and(|sort| sort != "ascending")
+        || encoding.get("order").is_some_and(|order| !order.is_null())
+    {
         let numeric: std::collections::HashSet<String> = records
             .iter()
             .filter(|record| {
@@ -1496,11 +1569,16 @@ fn stack_ranks(
             super::stack_order::compare_values(a, numeric.contains(a), b, numeric.contains(b))
         });
     }
-    let ranks = ascending.into_iter().enumerate();
-    ranks.map(|(rank, label)| (label, rank)).collect()
+    // Vega does not tell missing values apart. They come first.
+    let ranks = ascending.into_iter().enumerate().map(|(index, label)| {
+        let is_missing = super::missing::is_missing_label(&label);
+        (label, if is_missing { 0 } else { index + 1 })
+    });
+    ranks.collect()
 }
 
-/// The places of bars that `xOffset` or `yOffset` puts side by side over a unit of time.
+/// The places of bars that `xOffset` or `yOffset` puts side by side over a unit of time or a
+/// category.
 fn unit_slots(
     encoding: &Map<String, Value>,
     across_time: Option<&str>,
@@ -1508,9 +1586,14 @@ fn unit_slots(
     whole_rows: Option<&[Map<String, Value>]>,
     orders: &super::sort::CategoryOrders,
 ) -> Option<crate::ir::VegaRuleSlots> {
-    let across = across_time?;
-    // Vega-Lite drops the offset of bars at dates without a unit.
-    let length = super::time_bars::unit_length(encoding, across)?;
+    let (across, length) = match across_time {
+        // Vega-Lite drops the offset of bars at dates without a unit.
+        Some(across) => (
+            across,
+            Some(super::time_bars::unit_length(encoding, across)?),
+        ),
+        None => (super::bar_rows::across(encoding)?, None),
+    };
     let channel = format!("{across}Offset");
     let field = super::channel_field(encoding, &channel)?;
     let labels = orders.channel_categories(&channel, whole_rows.unwrap_or(records), Some(&field));
@@ -1537,31 +1620,91 @@ struct PileOrder {
     descending: bool,
 }
 
-/// Whether `encoding.order` piles the bars from the last of its values. It can only name the
-/// field of the color, by its own name if that is a time unit.
-fn stack_direction(
-    encoding: &Map<String, Value>,
+/// Whether `encoding.order` piles the bars from the last of its values, and its field unless
+/// that is the one of the color, by its own name if that is a time unit.
+fn stack_direction<'a>(
+    encoding: &'a Map<String, Value>,
     color_field: Option<&str>,
     time_key: Option<&super::timeunit::ColorTimeKey>,
-) -> Result<Option<bool>, String> {
+) -> Result<Option<(bool, Option<&'a str>)>, String> {
     let Some(order) = encoding.get("order").filter(|order| !order.is_null()) else {
         return Ok(None);
     };
     let field = order.get("field").and_then(Value::as_str);
     let source = time_key.map(|key| key.source.as_str());
-    if field.is_none() || field != color_field && field != source {
-        return Err(
-            "encoding.order is only supported on the color field of stacked bars and areas \
-             for now"
-                .into(),
-        );
+    if field.is_none() {
+        return Err("encoding.order.field must be a string".into());
     }
-    match order.get("sort").filter(|sort| !sort.is_null()) {
-        None => Ok(Some(false)),
-        Some(sort) if sort == "ascending" => Ok(Some(false)),
-        Some(sort) if sort == "descending" => Ok(Some(true)),
-        Some(_) => Err("encoding.order.sort must be \"ascending\" or \"descending\"".into()),
+    let field = field.filter(|_| field != color_field && field != source);
+    let descending = match order.get("sort").filter(|sort| !sort.is_null()) {
+        None => false,
+        Some(sort) if sort == "ascending" => false,
+        Some(sort) if sort == "descending" => true,
+        Some(_) => {
+            return Err("encoding.order.sort must be \"ascending\" or \"descending\"".into());
+        }
+    };
+    Ok(Some((descending, field)))
+}
+
+/// The fields that some channel reads as dates.
+fn date_channels(encoding: &Map<String, Value>) -> std::collections::HashSet<&str> {
+    let definitions = encoding.values().flat_map(|channel| match channel {
+        Value::Array(definitions) => definitions.as_slice(),
+        definition => std::slice::from_ref(definition),
+    });
+    definitions
+        .filter(|definition| {
+            definition
+                .get("type")
+                .is_some_and(|kind| kind == "temporal")
+        })
+        .filter_map(|definition| definition.get("field")?.as_str())
+        .collect()
+}
+
+/// The place of each record in the ascending order of `ranks` and then of the `fields`, each
+/// with whether it holds dates. Records without a difference share one.
+fn ranks_by_fields(
+    mut ranks: Vec<usize>,
+    records: &[Map<String, Value>],
+    fields: &[(&str, bool)],
+) -> Result<Vec<usize>, String> {
+    // Each field divides the places of those before it.
+    for (field, is_date) in fields {
+        let keys: Vec<(String, bool)> = records
+            .iter()
+            .map(|record| {
+                // The text of a category may tell that its value is missing.
+                let is_missing = |value: &Value| {
+                    let label = value.as_str();
+                    value.is_null() || label.is_some_and(super::missing::is_missing_label)
+                };
+                let value = record.get(*field).filter(|value| !is_missing(value));
+                if let Some(value) = value.filter(|_| *is_date) {
+                    let millis = crate::temporal::vega_millis(field, value)?;
+                    return Ok((millis.to_string(), true));
+                }
+                let is_number = value.is_some_and(Value::is_number);
+                Ok((super::field_category(record, Some(field)), is_number))
+            })
+            .collect::<Result<_, String>>()?;
+        let compare = |a: usize, b: usize| {
+            let ((a_key, a_number), (b_key, b_number)) = (&keys[a], &keys[b]);
+            ranks[a].cmp(&ranks[b]).then_with(|| {
+                super::stack_order::compare_values(a_key, *a_number, b_key, *b_number)
+            })
+        };
+        let mut order: Vec<usize> = (0..ranks.len()).collect();
+        order.sort_by(|a, b| compare(*a, *b));
+        let mut placed = vec![0; order.len()];
+        for pair in order.windows(2) {
+            let differs = compare(pair[0], pair[1]).is_ne();
+            placed[pair[1]] = placed[pair[0]] + usize::from(differs);
+        }
+        ranks = placed;
     }
+    Ok(ranks)
 }
 
 /// Vega-Lite stacks a colored bar by default (`stack: "zero"`): bars that share a

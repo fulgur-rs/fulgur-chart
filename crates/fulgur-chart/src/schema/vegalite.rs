@@ -5815,6 +5815,9 @@ pub struct VlXBinnedEncoding<C> {
     /// Opacity of the outline.
     #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
     pub stroke_opacity: Option<VlUnitValueDef>,
+    /// Divides aggregates and stacks without a look of its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<VlDetails>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -5843,6 +5846,9 @@ pub struct VlYBinnedEncoding<C> {
     /// Opacity of the outline.
     #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
     pub stroke_opacity: Option<VlUnitValueDef>,
+    /// Divides aggregates and stacks without a look of its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<VlDetails>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -5875,6 +5881,9 @@ pub struct VlXRangedEncoding<C> {
     /// Opacity of the outline.
     #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
     pub stroke_opacity: Option<VlUnitValueDef>,
+    /// Divides aggregates and stacks without a look of its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<VlDetails>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -5907,6 +5916,9 @@ pub struct VlYRangedEncoding<C> {
     /// Opacity of the outline.
     #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
     pub stroke_opacity: Option<VlUnitValueDef>,
+    /// Divides aggregates and stacks without a look of its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<VlDetails>,
 }
 
 /// Range area (`mark: "area"` with `y2`): the band between `y` and `y2`.
@@ -7059,9 +7071,9 @@ pub struct VlBarEncoding {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fill: Option<VlMarkColor>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub opacity: Option<VlConditionalNumber>,
+    pub opacity: Option<VlNumberChannel<VlUnitNumber>>,
     #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
-    pub fill_opacity: Option<VlConditionalNumber>,
+    pub fill_opacity: Option<VlNumberChannel<VlUnitNumber>>,
     /// Thickness of the bars in pixels.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<VlSizeValueDef>,
@@ -7074,7 +7086,11 @@ pub struct VlBarEncoding {
     /// Opacity of the outline.
     #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
     pub stroke_opacity: Option<VlUnitValueDef>,
-    /// Stack order: must name the `color` field (see [`VlOrderChannel`]).
+    /// Divides the bars of a category without a look of its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<VlDetails>,
+    /// The order in which the bars of a stack stand on each other. Bars over categories take
+    /// any field, others the one of the `color`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub order: Option<VlOrderChannel>,
 }
@@ -7271,8 +7287,8 @@ pub struct VlTemporalLineSpec {
     pub config: Option<VlChartConfig>,
 }
 
-/// `encoding.order` of stacked bars and areas. Only the `color` field is supported: it
-/// stacks the series in ascending or descending color order.
+/// `encoding.order` of stacked bars and areas: the field by which they are stacked, in
+/// ascending or descending order. Areas only take the `color` field.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlOrderChannel {

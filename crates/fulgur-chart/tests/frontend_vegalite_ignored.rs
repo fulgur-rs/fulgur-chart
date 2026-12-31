@@ -109,10 +109,11 @@ fn data_driven_channels_without_a_reader_are_rejected() {
             } else {
                 symbol
             };
-            let reads_test =
-                symbol || (mark == "bar" && matches!(channel, "opacity" | "fillOpacity"));
+            // Bars over categories have a rectangle for each record then.
+            let fades = mark == "bar" && matches!(channel, "opacity" | "fillOpacity");
+            let reads_test = symbol || fades;
             for (definition, read) in [
-                (field.clone(), reads_field),
+                (field.clone(), reads_field || fades),
                 (json!({"aggregate": "count"}), reads_field),
                 (json!({"datum": 3}), reads_field),
                 (
