@@ -119,6 +119,7 @@ mod render_vegalite_axis_titles;
 mod render_vegalite_bar_rows;
 mod render_vegalite_bin;
 mod render_vegalite_boxplot;
+mod render_vegalite_color_bins;
 mod render_vegalite_color_dates;
 mod render_vegalite_color_paths;
 mod render_vegalite_color_scale;
