@@ -511,3 +511,19 @@ fn a_null_y_keeps_the_numeric_x_of_the_other_points_on_a_linear_x() {
     // The null at x = 2 breaks the line: the two points are drawn alone.
     assert!(polylines(&svg).is_empty(), "{svg}");
 }
+
+#[test]
+fn linear_x_offset_insets_the_ends_and_hidden_datasets_leave_the_domain() {
+    // Chart.js: ticks 1..10, half a tick step (0.5) of room at each end; the hidden
+    // dataset's x = 1000 does not widen the axis.
+    let svg = render_800x400(
+        r#"{"type":"line","data":{"datasets":[
+          {"label":"A","data":[{"x":1,"y":3},{"x":4,"y":1},{"x":10,"y":5}]},
+          {"label":"H","hidden":true,"data":[{"x":1000,"y":2},{"x":4,"y":9}]}]},
+          "options":{"scales":{"x":{"type":"linear","offset":true}}}}"#,
+    );
+    assert_eq!(polylines(&svg), ["68.87,201.8 298.18,371.6 756.78,32"]);
+    let labels = centred_texts(&svg);
+    assert_eq!(labels.first(), Some(&(68.87, "1".to_owned())));
+    assert_eq!(labels.last(), Some(&(756.78, "10".to_owned())));
+}

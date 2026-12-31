@@ -5520,20 +5520,32 @@ fn parse_chart(
                 RawChartValue::Number(number) => *number,
                 RawChartValue::String(text) => js_string_to_number(text),
             };
-            number.is_finite().then_some(number)
+            // `+ 0.0` folds -0 into 0, as Chart.js places both at 0.
+            number.is_finite().then_some(number + 0.0)
         };
+        // Hidden datasets leave the domain (Chart.js reads visible metas only); their points
+        // are dropped with them.
+        let hidden: Vec<bool> = raw
+            .data
+            .datasets
+            .iter()
+            .map(|dataset| dataset.hidden.as_ref().is_some_and(json_truthy))
+            .collect();
         let mut values: Vec<f64> = object_datasets
             .iter()
-            .flatten()
-            .flatten()
+            .zip(&hidden)
+            .filter(|(_, hidden)| !**hidden)
+            .flat_map(|(objects, _)| objects.iter().flatten())
             .filter_map(|datum| parse(&datum.index))
             .collect();
         values.sort_by(f64::total_cmp);
         values.dedup();
         for datum in object_datasets.iter_mut().flatten().flatten() {
             datum.index = match parse(&datum.index) {
-                Some(value) => RawChartValue::String(js_number_text(value)),
-                None => RawChartValue::Number(f64::NAN),
+                Some(value) if values.binary_search_by(|v| v.total_cmp(&value)).is_ok() => {
+                    RawChartValue::String(js_number_text(value))
+                }
+                _ => RawChartValue::Number(f64::NAN),
             };
         }
         raw.data.labels = values

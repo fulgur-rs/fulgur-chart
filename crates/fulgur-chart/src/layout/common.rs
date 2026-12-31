@@ -876,6 +876,19 @@ fn linear_x_ticks(spec: &ChartSpec, values: &[f64]) -> NiceTicks {
     configured_axis_ticks(min, max, &spec.x_axis)
 }
 
+/// The value range a linear x axis maps onto the plot: the ticks' range, widened by half a
+/// tick interval on each side under Chart.js `offset` (`LinearScaleBase.configure`, which
+/// counts the ticks before auto-skip).
+fn linear_x_mapped_domain(axis: &AxisSpec, ticks: &NiceTicks) -> (f64, f64) {
+    let (min, max) = (ticks.min, ticks.max);
+    if axis.offset && axis.ticks.vega.is_none() && !ticks.ticks.is_empty() {
+        let half = (max - min) / (ticks.ticks.len().saturating_sub(1).max(1) as f64) / 2.0;
+        (min - half, max + half)
+    } else {
+        (min, max)
+    }
+}
+
 /// A Chart.js linear x axis of a line chart (object data on `type: 'linear'`): its ticks,
 /// the label layout over them and the ticks auto-skip keeps.
 pub(crate) struct ChartjsXLinear {
@@ -930,10 +943,11 @@ pub(crate) fn chartjs_x_linear(
     let visual_texts: Vec<String> = (0..count)
         .map(|visual| texts[tick_index(visual)].clone())
         .collect();
-    let span = ticks.max - ticks.min;
+    let (start, end) = linear_x_mapped_domain(axis, &ticks);
+    let span = end - start;
     let fraction = |visual: usize| {
         let fraction = if span > 0.0 {
-            (ticks.ticks[tick_index(visual)] - ticks.min) / span
+            (ticks.ticks[tick_index(visual)] - start) / span
         } else {
             0.5
         };
@@ -4001,12 +4015,16 @@ pub fn compute(spec: &ChartSpec, m: &TextMeasurer) -> Frame {
     let x_linear = match &spec.x_positions {
         XPositions::Linear { values } => {
             // Chart.js auto-skip takes the skipped labels' ticks and grid lines with them.
+            let all_ticks = chartjs_linear.as_ref().map_or_else(
+                || linear_x_ticks(spec, values),
+                |linear| linear.ticks.clone(),
+            );
+            let domain = linear_x_mapped_domain(&spec.x_axis, &all_ticks);
             let ticks = chartjs_linear
                 .as_ref()
-                .map_or_else(|| linear_x_ticks(spec, values), ChartjsXLinear::kept_ticks);
+                .map_or(all_ticks, ChartjsXLinear::kept_ticks);
             let (start, end) = oriented(&spec.x_axis, plot_left, plot_right);
-            let scale =
-                LinearScale::of_axis(&spec.x_axis.ticks, (ticks.min, ticks.max), start, end);
+            let scale = LinearScale::of_axis(&spec.x_axis.ticks, domain, start, end);
             Some((ticks, scale))
         }
         _ => None,
