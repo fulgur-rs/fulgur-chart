@@ -17,7 +17,7 @@ fn styled_texts(scene: &fulgur_chart::scene::Scene) -> Vec<&StyledText> {
         .collect()
 }
 
-mod support;
+use crate::support;
 
 /// The left, right, top and bottom of the view, from its two axis lines, which are drawn half
 /// a pixel to the right and down.

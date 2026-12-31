@@ -15,8 +15,7 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
-# Every file in crates/fulgur-chart/tests links its own binary, and debuginfo
-# dominates that cost. Panic locations survive without it; backtraces lose
+# Debuginfo makes test builds slower and larger. Panic locations survive without it; backtraces lose
 # line numbers. Applies to the dev and test profiles only.
 env:
   CARGO_PROFILE_DEV_DEBUG: "0"
@@ -68,11 +67,15 @@ jobs:
       # above already runs the rest. The coverage job runs every test with geo on
       # (Linux x86_64), so a file missing from this list is still exercised there.
       - name: Test (geo feature)
-        run: >-
+        shell: bash
+        # The first command builds both targets in parallel; the others only run them.
+        run: |
+          cargo test -p fulgur-chart --locked --features geo --lib --test all --no-run
           cargo test -p fulgur-chart --locked --features geo --lib
-          --test render_vegalite_geoshape --test render_vegalite_maps --test golden_png
-          --test frontend_vegalite --test frontend_vegalite_sort
-          --test frontend_vegalite_legend --test frontend_vegalite_stack_order
+          cargo test -p fulgur-chart --locked --features geo --test all -- \
+            render_vegalite_geoshape:: render_vegalite_maps:: golden_png:: \
+            frontend_vegalite:: frontend_vegalite_sort:: \
+            frontend_vegalite_legend:: frontend_vegalite_stack_order::
 
   coverage:
     name: Coverage

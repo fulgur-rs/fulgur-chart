@@ -3,7 +3,7 @@
 //! centred on its line `padding` inside the outer edge (`drawTitle`), with its font family,
 //! weight and style. Vega-Lite titles keep their own layout.
 
-mod support;
+use crate::support;
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::{chartjs, vegalite};

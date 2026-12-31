@@ -3,8 +3,8 @@
 //! プラットフォーム差を吸収しつつ、実害のある視覚回帰は検出する。
 //!
 //! golden の再生成は環境変数 `UPDATE_GOLDEN` で行う:
-//!   UPDATE_GOLDEN=1 cargo test -p fulgur-chart --test golden_png
-//!   UPDATE_GOLDEN=bar_logarithmic cargo test -p fulgur-chart --test golden_png
+//!   UPDATE_GOLDEN=1 cargo test -p fulgur-chart --test all golden_png
+//!   UPDATE_GOLDEN=bar_logarithmic cargo test -p fulgur-chart --test all golden_png
 //!
 //! `1` は全件、spec 名は該当する golden のみ再生成する。レンダラ変更時は意図的に
 //! 全件を再生成してから commit する。
@@ -211,7 +211,7 @@ fn golden_png_matches() {
         let golden_bytes = std::fs::read(&golden).unwrap_or_else(|_| {
             panic!(
                 "golden が見つかりません {golden:?}。意図した初回生成なら \
-                 UPDATE_GOLDEN=1 cargo test -p fulgur-chart --test golden_png で再生成してください"
+                 UPDATE_GOLDEN=1 cargo test -p fulgur-chart --test all golden_png で再生成してください"
             )
         });
 
