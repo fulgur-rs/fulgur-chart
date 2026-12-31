@@ -12,7 +12,8 @@
 //! The channels are taken out of the encoding once the records are the drawn ones
 //! ([`take_channels`]), and applied with the style of the mark (`vegalite_mark.rs`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use serde_json::{Map, Value};
@@ -240,8 +241,134 @@ const MAX_DEPTH: usize = 64;
 /// Both are merged in the encoding that holds them, when no view below has colors of its
 /// own and all of them are painted on the same side. Others stay, and are reported as
 /// unsupported.
-pub(super) fn merge_paint_fields(value: &mut Value) {
+///
+/// Vega-Lite gives `color`, `fill` and `stroke` a scale each, so views that share none of
+/// them get independent color scales.
+pub(super) fn merge_paint_fields(value: &mut Value) -> Result<(), String> {
+    split_paint_scales(value, PaintContext::default(), 0)?;
     merge_paints(value, 0);
+    Ok(())
+}
+
+/// What a view gives one channel of [`Paint::ALL`].
+#[derive(Clone, Copy)]
+enum PaintSource {
+    Constant,
+    /// A definition with a scale, by its hash.
+    Scaled(u64),
+}
+
+/// What the encodings and the data around a view give it.
+#[derive(Clone, Copy, Default)]
+struct PaintContext {
+    paints: [Option<PaintSource>; Paint::ALL.len()],
+    data: u64,
+}
+
+impl PaintContext {
+    fn within(self, node: &Map<String, Value>) -> Self {
+        let encoding = node.get("encoding");
+        let own = Paint::ALL.map(|paint| {
+            let definition = encoding?.get(paint.name())?;
+            (!definition.is_null()).then(|| match reads_field(definition) {
+                true => PaintSource::Scaled(hash_of(definition)),
+                false => PaintSource::Constant,
+            })
+        });
+        Self {
+            paints: std::array::from_fn(|index| own[index].or(self.paints[index])),
+            data: node.get("data").map_or(self.data, hash_of),
+        }
+    }
+}
+
+fn hash_of(value: &impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The channels that give the views of a node their color scales.
+#[derive(Default)]
+struct PaintUse {
+    /// How many children read each channel of [`Paint::ALL`].
+    children: [usize; Paint::ALL.len()],
+    /// The distinct definitions, each with its data.
+    definitions: HashSet<u64>,
+}
+
+/// Make the color scales independent where the views below take them from different
+/// channels. Equal definitions have equal scales, and one legend.
+fn split_paint_scales(
+    node: &mut Value,
+    around: PaintContext,
+    depth: usize,
+) -> Result<PaintUse, String> {
+    let mut used = PaintUse::default();
+    let Some(object) = node.as_object_mut().filter(|_| depth <= MAX_DEPTH) else {
+        return Ok(used);
+    };
+    let context = around.within(object);
+    let mut is_leaf = true;
+    for operator in ["layer", "hconcat", "vconcat", "concat"] {
+        let children = object.get_mut(operator).and_then(Value::as_array_mut);
+        for child in children.into_iter().flatten() {
+            is_leaf = false;
+            let below = split_paint_scales(child, context, depth + 1)?;
+            for (count, below) in used.children.iter_mut().zip(below.children) {
+                *count += usize::from(below > 0);
+            }
+            used.definitions.extend(below.definitions);
+        }
+    }
+    if is_leaf {
+        let of = |paint: Paint| context.paints[paint as usize];
+        let own = colored_side(object).map(|side| match side {
+            ColoredSide::Fill => Paint::Fill,
+            ColoredSide::Stroke => Paint::Stroke,
+        });
+        let read = own.filter(|own| of(*own).is_some()).unwrap_or(Paint::Color);
+        if let Some(PaintSource::Scaled(definition)) = of(read) {
+            used.children[read as usize] = 1;
+            used.definitions
+                .insert(hash_of(&(definition, context.data)));
+        }
+        return Ok(used);
+    }
+    let channels = used.children.iter().filter(|count| **count > 0).count();
+    let mode = object
+        .get("resolve")
+        .and_then(|resolve| resolve.get("scale")?.get("color"));
+    if channels < 2 || used.definitions.len() < 2 || mode.is_some_and(|mode| !mode.is_null()) {
+        return Ok(used);
+    }
+    if used.children.iter().any(|count| *count > 1) {
+        return Err(
+            "views that share a color scale must all take it from the same channel: \
+             color, fill or stroke"
+                .to_owned(),
+        );
+    }
+    let mut scales = object;
+    for key in ["resolve", "scale"] {
+        let Value::Object(inner) = scales
+            .entry(key)
+            .or_insert_with(|| Value::Object(Map::new()))
+        else {
+            // The composition reports what is wrong with it.
+            return Ok(used);
+        };
+        scales = inner;
+    }
+    scales.insert("color".into(), "independent".into());
+    Ok(used)
+}
+
+/// Whether a channel definition reads the data or a constant of its scale.
+fn reads_field(definition: &Value) -> bool {
+    ["field", "aggregate", "datum"]
+        .iter()
+        .any(|key| definition.get(*key).is_some_and(|value| !value.is_null()))
 }
 
 /// The side the views in `node` paint, unless they differ or one has its own colors.
@@ -275,11 +402,7 @@ fn merge_paints(node: &mut Value, depth: usize) -> Option<ColoredSide> {
         return side;
     };
     let reads_field = |encoding: &Map<String, Value>, channel: &str| {
-        encoding.get(channel).is_some_and(|definition| {
-            ["field", "aggregate", "datum"]
-                .iter()
-                .any(|key| definition.get(*key).is_some_and(|value| !value.is_null()))
-        })
+        encoding.get(channel).is_some_and(reads_field)
     };
     let holds = |encoding: &Map<String, Value>, channel: &str| {
         encoding.get(channel).is_some_and(|value| !value.is_null())

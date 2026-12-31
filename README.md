@@ -650,7 +650,7 @@ runs along that axis from zero instead.
 the scale it shares with others: layered bars with different offsets stand side by side. Numbers are
 quantitative and other constants nominal unless `type` says otherwise; an offset has to be nominal text.
 A field such as `"record.low"` or `"values[0]"` reads into nested records, unless a column
-has that very name. The fields of `facet`, `row` and `column` have to be plain columns.
+has that very name. The title of a constant on `x` or `y` comes from `axis.title` alone. The fields of `facet`, `row` and `column` have to be plain columns.
 
 ### Looks from the data
 
@@ -664,7 +664,8 @@ or `pow` with `exponent`), `domain`, `domainMin`, `domainMax`, `range`, `rangeMi
 the channels other than `size` and `opacity` need a `scale.domain`.
 
 A `fill` field on filled marks and a `stroke` field on lines, rules and hollow points work like `color`, and
-a `fill` field on a hollow point keeps the default outline. Binned `x` and `y` draw points in the
+a `fill` field on a hollow point keeps the default outline. Views that share none of `color`, `fill` and
+`stroke` have color scales and legends of their own; views that mix them within a shared scale are errors. Binned `x` and `y` draw points in the
 middle of their bins.
 
 `condition` switches a channel to a constant for the records that pass a `test` (the predicates and

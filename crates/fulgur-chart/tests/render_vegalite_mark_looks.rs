@@ -620,3 +620,100 @@ fn data_of_a_layer_takes_the_constants_and_nested_fields_around_it() {
         assert_eq!(lines(&svg(spec), "#000000").len(), 2);
     }
 }
+
+/// The texts of an SVG, in the order they are drawn.
+fn texts(svg: &str) -> Vec<String> {
+    svg.split("<text")
+        .skip(1)
+        .filter_map(|text| Some(text.split_once('>')?.1.split('<').next()?.to_owned()))
+        .collect()
+}
+
+#[test]
+fn a_constant_leaves_the_order_of_its_axis_to_the_fields() {
+    let bars = |sort: Value| {
+        json!({"mark": "bar", "encoding": {
+            "x": {"field": "k", "type": "nominal", "sort": sort},
+            "y": {"field": "q", "type": "quantitative", "axis": null}
+        }})
+    };
+    let rule = json!({"mark": "rule", "encoding": {"x": {"datum": "b"}}});
+    for (sort, expected) in [
+        (json!(["b", "a"]), "ba"),
+        (json!("descending"), "ba"),
+        (json!({"field": "q", "op": "max"}), "ab"),
+        (Value::Null, "ab"),
+    ] {
+        let order = texts(&svg(json!({
+            "data": {"values": [{"k": "a", "q": 1}, {"k": "b", "q": 2}]},
+            "layer": [bars(sort.clone()), rule.clone()]
+        })));
+        let order: String = order
+            .into_iter()
+            .filter(|text| text.len() == 1 && text != "k")
+            .collect();
+        assert_eq!(order, expected, "{sort}");
+    }
+}
+
+#[test]
+fn a_constant_color_does_not_stack_an_aggregate() {
+    let spec = |color: Value| {
+        unit(
+            measures(),
+            json!("bar"),
+            json!({
+                "x": {"field": "k", "type": "nominal"},
+                "y": {"aggregate": "mean", "field": "q", "type": "quantitative",
+                      "scale": {"domain": [1, 40]}},
+                "color": color
+            }),
+        )
+    };
+    let constant = svg(spec(json!({"datum": "one", "legend": null})));
+    assert_eq!(
+        rects(&constant, "#4c78a8"),
+        rects(&svg(spec(Value::Null)), "#4c78a8")
+    );
+}
+
+#[test]
+fn the_title_of_a_constant_gives_way_to_the_ones_of_fields() {
+    let spec = |channel: &str| {
+        let mut rule = json!({"y": {"datum": 12}});
+        let datum = if channel == "y" {
+            json!(12)
+        } else {
+            json!("one")
+        };
+        rule[channel] = json!({"datum": datum, "title": "goal"});
+        json!({
+            "data": {"values": measures()},
+            "layer": [
+                {"mark": "bar", "encoding": {
+                    "x": {"field": "k", "type": "nominal", "title": null},
+                    "y": {"field": "q", "type": "quantitative"}}},
+                {"mark": "rule", "encoding": rule}
+            ]
+        })
+    };
+    assert!(!svg(spec("y")).contains("goal"));
+    assert!(svg(spec("color")).contains("goal"));
+}
+
+#[test]
+fn color_fill_and_stroke_have_scales_of_their_own() {
+    let y = json!({"field": "q", "type": "quantitative"});
+    let k = json!({"field": "k", "type": "nominal"});
+    let bars = json!({"mark": "bar", "encoding": {"x": k, "y": y, "color": k}});
+    let rule = |stroke: &Value| json!({"mark": "rule", "encoding": {"y": y, "stroke": stroke}});
+    let layers = |layers: Value| json!({"data": {"values": measures()}, "layer": layers});
+    let goal = json!({"datum": "goal"});
+    let own = svg(layers(json!([bars, rule(&goal)])));
+    assert!(!lines(&own, "#4c78a8").is_empty());
+    // One legend for equal definitions.
+    let equal = svg(layers(json!([bars, rule(&k)])));
+    assert_eq!(texts(&equal).iter().filter(|text| *text == "k").count(), 2);
+    let mixed = error(layers(json!([bars, bars, rule(&goal)])));
+    assert!(mixed.contains("same channel"), "{mixed}");
+}

@@ -218,7 +218,7 @@ fn parse_prepared_value(
     // `filter` and `calculate` are applied to the data first (vegalite_transform.rs).
     transform::apply_transforms(&mut value, strict)?;
     // A `fill` or `stroke` field that colors the mark is its `color` (vegalite_channels.rs).
-    channels::merge_paint_fields(&mut value);
+    channels::merge_paint_fields(&mut value)?;
     // Constants (`datum`) and nested fields become columns of the data (vegalite_fields.rs).
     fields::write_columns(&mut value, strict)?;
     if strict {

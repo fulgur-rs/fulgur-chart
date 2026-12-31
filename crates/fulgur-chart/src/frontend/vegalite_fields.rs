@@ -265,6 +265,10 @@ fn take_constant(
     if !matches!(channel, "x2" | "y2") && definition.get("type").is_none_or(Value::is_null) {
         definition.insert("type".into(), kind.into());
     }
+    // Vega-Lite reads the title of the axis of a constant from `axis` alone.
+    if matches!(channel, "x" | "y") {
+        definition.remove("title");
+    }
     // A scale of constants alone lists them as they come, whatever `sort` says.
     if matches!(channel, "color" | "xOffset" | "yOffset") {
         definition.insert("sort".into(), Value::Null);

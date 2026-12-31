@@ -568,8 +568,10 @@ fn stacked_from_zero(top: &Map<String, Value>) -> Option<&'static str> {
             "x" | "x2" | "y" | "y2" | "xOffset" | "yOffset" | "tooltip"
         ) && set(name, "aggregate").is_none()
             && set(name, "field").is_some_and(|field| {
-                // Vega-Lite groups the stacks by these.
-                Some(field) != set(dimension, "field") && Some(field) != set(offset, "field")
+                // Vega-Lite groups the stacks by these, but not by a constant.
+                !field.as_str().is_some_and(super::fields::is_constant)
+                    && Some(field) != set(dimension, "field")
+                    && Some(field) != set(offset, "field")
             })
     });
     (series || !aggregated).then_some(channel)
