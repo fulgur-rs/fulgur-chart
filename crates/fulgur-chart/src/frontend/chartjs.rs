@@ -10303,35 +10303,24 @@ fn check_display_only_data_labels(value: &serde_json::Value, path: &str) -> Resu
 /// Strict checks of chartjs-plugin-datalabels options (chart level or a dataset's object):
 /// the static options fulgur draws, each of its documented type.
 fn check_data_labels(value: &serde_json::Value, path: &str) -> Result<(), String> {
-    check_data_label_options(value, path, true)
-}
-
-/// [`check_data_labels`] for the plugin's options, or with `named` false for one named
-/// label's, which takes no `labels` of its own.
-fn check_data_label_options(
-    value: &serde_json::Value,
-    path: &str,
-    named: bool,
-) -> Result<(), String> {
     use serde_json::Value;
     let Some(options) = value.as_object() else {
         return Err(format!("{path}: expected an object"));
     };
-    if named && let Some(labels) = options.get("labels").filter(|labels| !labels.is_null()) {
+    if let Some(labels) = options.get("labels").filter(|labels| !labels.is_null()) {
         let Some(labels) = labels.as_object() else {
             return Err(format!("{path}.labels: expected an object"));
         };
         for (key, label) in labels {
-            // `null` and `false` leave a label out.
-            if !matches!(label, Value::Null | Value::Bool(false)) {
-                check_data_label_options(label, &format!("{path}.labels.{key}"), false)?;
+            // `null` and `false` leave a label out; `true` draws the plain options. A
+            // label's own `labels` is merged in but never read, as in the plugin.
+            if !matches!(label, Value::Null | Value::Bool(_)) {
+                check_data_labels(label, &format!("{path}.labels.{key}"))?;
             }
         }
     }
     let mut keys = DATA_LABEL_OPTION_KEYS.to_vec();
-    if named {
-        keys.push("labels");
-    }
+    keys.push("labels");
     check_object(options, &keys, path)?;
     let finite = |value: &Value| value.as_f64().is_some_and(f64::is_finite);
     for (key, value) in options {

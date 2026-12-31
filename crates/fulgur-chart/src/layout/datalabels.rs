@@ -1323,17 +1323,18 @@ mod tests {
     fn strict_mode_checks_display_auto_and_named_labels() {
         for ok in [
             r#"{"display":"auto"}"#,
-            r#"{"labels":{"a":{"display":"auto","anchor":"end"},"b":false,"c":null}}"#,
+            r#"{"labels":{"a":{"display":"auto","anchor":"end"},"b":false,"c":null,"d":true}}"#,
             r#"{"labels":null}"#,
+            r#"{"labels":{"a":{"labels":{}}}}"#,
         ] {
             assert!(chartjs::parse(&bar_chart("[1]", ok), true).is_ok(), "{ok}");
         }
         for bad in [
             r#"{"display":"yes"}"#,
             r#"{"labels":[]}"#,
-            r#"{"labels":{"a":true}}"#,
+            r#"{"labels":{"a":1}}"#,
             r#"{"labels":{"a":{"anchor":"top"}}}"#,
-            r#"{"labels":{"a":{"labels":{}}}}"#,
+            r#"{"labels":{"a":{"labels":{"b":{"anchor":"top"}}}}}"#,
         ] {
             let json = bar_chart("[1]", bad);
             assert!(chartjs::parse(&json, true).is_err(), "{bad}");

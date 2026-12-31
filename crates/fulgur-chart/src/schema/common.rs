@@ -270,8 +270,14 @@ pub struct DataLabelsPlugin {
 #[derive(Serialize, Deserialize, JsonSchema, Default)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DataLabelsOptions {
+    /// `false` hides the labels; `"auto"` hides a label where it overlaps a label drawn
+    /// above it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub display: Option<bool>,
+    pub display: Option<DataLabelDisplay>,
+    /// Named labels: each entry draws a label of every value, its options merged over
+    /// these. `false` or `null` leaves an entry out; `true` draws these options as they are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub labels: Option<std::collections::BTreeMap<String, Option<DataLabelEntry>>>,
     /// Where the label sits on its element.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor: Option<DataLabelAnchorName>,
@@ -313,6 +319,29 @@ pub struct DataLabelsOptions {
     /// Alignment of the lines inside the label.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_align: Option<DataLabelTextAlignName>,
+}
+
+/// A datalabels `display` value.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum DataLabelDisplay {
+    Flag(bool),
+    Name(DataLabelDisplayName),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum DataLabelDisplayName {
+    Auto,
+}
+
+/// One named datalabels label: its options, or a flag (`false` leaves it out, `true` draws
+/// the shared options).
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum DataLabelEntry {
+    Flag(bool),
+    Options(Box<DataLabelsOptions>),
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, PartialEq, Eq)]

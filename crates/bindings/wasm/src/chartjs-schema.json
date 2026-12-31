@@ -1495,10 +1495,32 @@
       "type": "object",
       "properties": {
         "display": {
-          "type": [
-            "boolean",
-            "null"
+          "description": "`false` hides the labels; `\"auto\"` hides a label where it overlaps a label drawn\nabove it.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DataLabelDisplay"
+            },
+            {
+              "type": "null"
+            }
           ]
+        },
+        "labels": {
+          "description": "Named labels: each entry draws a label of every value, its options merged over\nthese. `false` or `null` leaves an entry out; `true` draws these options as they are.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/DataLabelEntry"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
         },
         "anchor": {
           "description": "Where the label sits on its element.",
@@ -1629,6 +1651,34 @@
         }
       },
       "additionalProperties": false
+    },
+    "DataLabelDisplay": {
+      "description": "A datalabels `display` value.",
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/DataLabelDisplayName"
+        }
+      ]
+    },
+    "DataLabelDisplayName": {
+      "type": "string",
+      "enum": [
+        "auto"
+      ]
+    },
+    "DataLabelEntry": {
+      "description": "One named datalabels label: its options, or a flag (`false` leaves it out, `true` draws\nthe shared options).",
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/DataLabelsOptions"
+        }
+      ]
     },
     "DataLabelAnchorName": {
       "type": "string",
