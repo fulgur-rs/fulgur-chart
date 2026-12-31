@@ -1399,3 +1399,228 @@ fn an_arrow_head_dash_is_bounded_like_the_line_dash() {
     let error = validate_spec(&spec, &InputLimits::default()).unwrap_err();
     assert!(error.contains("borderDash"), "{error}");
 }
+
+/// The label box (unrotated, no radius) and the callout paths of the first layer.
+fn callout_case(callout: &str, extra: &str) -> (Layer, (f64, f64, f64, f64), Vec<String>) {
+    let json = bar_with(
+        &format!(
+            r##"{{"annotations":[{{"type":"label","xValue":1,"yValue":2,"xAdjust":-80,"yAdjust":-60,"content":"Hi","backgroundColor":"#eee"{extra},"callout":{callout}}}]}}"##
+        ),
+        "",
+    );
+    let scene = render(&json);
+    let layer = layers(&scene).remove(0);
+    let rect = layer
+        .children
+        .iter()
+        .find_map(|prim| match prim {
+            Prim::Path {
+                d, fill: Some(_), ..
+            } => Some(frame_bounds(d)),
+            _ => None,
+        })
+        .expect("a label box");
+    // Caps and joins wrap a callout in a stroke style.
+    let paths = layer
+        .children
+        .iter()
+        .flat_map(|prim| match prim {
+            Prim::StrokeStyle { children, .. } => children.iter().collect::<Vec<_>>(),
+            other => vec![other],
+        })
+        .filter_map(|prim| match prim {
+            Prim::StyledPath { d, .. } => Some(d.clone()),
+            _ => None,
+        })
+        .collect();
+    (layer, rect, paths)
+}
+
+fn assert_path(d: &str, expected: &[(&str, f64, f64)]) {
+    let tokens: Vec<&str> = d.split_whitespace().collect();
+    assert_eq!(tokens.len(), expected.len() * 3, "{d}");
+    for (chunk, (command, x, y)) in tokens.chunks(3).zip(expected) {
+        assert_eq!(chunk[0], *command, "{d}");
+        assert_close(chunk[1].parse().unwrap(), *x, 0.01);
+        assert_close(chunk[2].parse().unwrap(), *y, 0.01);
+    }
+}
+
+#[test]
+fn a_label_callout_follows_the_plugin() {
+    // Measured on the plugin (label 80 left of and 60 above its point, no border): `auto`
+    // picks `right`, whose candidate is the bottom-right corner; the separator runs the
+    // box's height 5px (margin) right of it, the side leaves its middle for 5px, then the
+    // line goes to the point. The color is Chart.js's default `#666`, not the label's.
+    let (layer, (x, y, x2, y2), paths) = callout_case(r#"{"display":true}"#, "");
+    let point = ((x + x2) / 2.0 + 80.0, (y + y2) / 2.0 + 60.0);
+    assert_eq!(paths.len(), 1, "{:?}", layer.children);
+    let mid = (y + y2) / 2.0;
+    assert_path(
+        &paths[0],
+        &[
+            ("M", x2 + 5.0, y),
+            ("L", x2 + 5.0, y2),
+            ("M", x2 + 5.0, mid),
+            ("L", x2 + 10.0, mid),
+            ("L", point.0, point.1),
+        ],
+    );
+    let Prim::StyledPath {
+        stroke,
+        stroke_width,
+        dash,
+        ..
+    } = &layer.children[0]
+    else {
+        panic!("the callout comes before the box: {:?}", layer.children);
+    };
+    let grey = fulgur_chart::color::parse_color("#666").unwrap();
+    assert_eq!((*stroke, *stroke_width, dash.is_empty()), (grey, 1.0, true));
+
+    // A label border of 2 with margin 0: no separator, and the side leaves 1px out.
+    let (_, (x, y, x2, y2), paths) = callout_case(
+        r#"{"display":true,"margin":0,"position":"top","start":4,"side":3,"borderColor":"red","borderDash":[2,1],"borderCapStyle":"round"}"#,
+        r#","borderWidth":2"#,
+    );
+    let point = ((x + x2) / 2.0 + 80.0, (y + y2) / 2.0 + 60.0);
+    assert_path(
+        &paths[0],
+        &[
+            ("M", x + 4.0, y - 1.0),
+            ("L", x + 4.0, y - 4.0),
+            ("L", point.0, point.1),
+        ],
+    );
+    let styled = layer_of_callout(
+        r#"{"display":true,"borderDash":[2,1],"borderCapStyle":"round","borderColor":null}"#,
+    );
+    assert_eq!(styled.0, fulgur_chart::color::parse_color("black").unwrap());
+    assert_eq!(styled.1, vec![2.0, 1.0]);
+    assert!(styled.2, "round caps wrap the callout");
+
+    // A point inside the box (margin included) draws no callout; nor does width 0.
+    let json = bar_with(
+        r##"{"annotations":[{"type":"label","xValue":1,"yValue":2,"content":"Hi","backgroundColor":"#eee","callout":{"display":true}}]}"##,
+        "",
+    );
+    assert!(styled_paths(&layers(&render(&json))[0]).is_empty());
+    let (_, _, paths) = callout_case(r#"{"display":true,"borderWidth":0}"#, "");
+    assert!(paths.is_empty());
+    let (_, _, paths) = callout_case(r#"{"display":true,"borderWidth":null}"#, "");
+    assert!(paths.is_empty());
+
+    // `bottom` at a quarter of the width; a `null` margin and side count as 0, so a
+    // borderless label still gets its separator, right on the box's edge.
+    let (_, (x, y, x2, y2), paths) = callout_case(
+        r#"{"display":true,"position":"bottom","start":"25%","margin":null,"side":null}"#,
+        "",
+    );
+    let point = ((x + x2) / 2.0 + 80.0, (y + y2) / 2.0 + 60.0);
+    let qx = x + (x2 - x) / 4.0;
+    assert_path(
+        &paths[0],
+        &[
+            ("M", x, y2),
+            ("L", x2, y2),
+            ("M", qx, y2),
+            ("L", qx, y2),
+            ("L", point.0, point.1),
+        ],
+    );
+}
+
+/// The callout's stroke color, dash and whether caps or joins wrap it.
+fn layer_of_callout(callout: &str) -> (fulgur_chart::ir::Color, Vec<f64>, bool) {
+    let json = bar_with(
+        &format!(
+            r##"{{"annotations":[{{"type":"label","xValue":1,"yValue":2,"xAdjust":-80,"yAdjust":-60,"content":"Hi","callout":{callout}}}]}}"##
+        ),
+        "",
+    );
+    let scene = render_lenient(&json);
+    let layer = &layers(&scene)[0];
+    match &layer.children[0] {
+        Prim::StrokeStyle { children, .. } => match &children[0] {
+            Prim::StyledPath { stroke, dash, .. } => (*stroke, dash.clone(), true),
+            other => panic!("{other:?}"),
+        },
+        Prim::StyledPath { stroke, dash, .. } => (*stroke, dash.clone(), false),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_turned_label_turns_its_callout_but_still_reaches_the_point() {
+    let (_, (x, y, x2, y2), _) = callout_case(r#"{"display":true,"position":"left"}"#, "");
+    let (cx, cy) = ((x + x2) / 2.0, (y + y2) / 2.0);
+    let point = (cx + 80.0, cy + 60.0);
+    let (_, _, paths) = callout_case(r#"{"display":true,"position":"left"}"#, r#","rotation":90"#);
+    // Turned 90° clockwise about the centre: (dx, dy) goes to (-dy, dx).
+    let turn = |(px, py): (f64, f64)| (cx - (py - cy), cy + (px - cx));
+    let sx = x - 5.0;
+    let mid = (y + y2) / 2.0;
+    let expected: Vec<(&str, f64, f64)> = [
+        ("M", turn((sx, y))),
+        ("L", turn((sx, y2))),
+        ("M", turn((sx, mid))),
+        ("L", turn((sx - 5.0, mid))),
+        ("L", point),
+    ]
+    .into_iter()
+    .map(|(c, (px, py))| (c, px, py))
+    .collect();
+    assert_path(&paths[0], &expected);
+}
+
+#[test]
+fn strict_mode_checks_callouts() {
+    let ok = bar_with(
+        r#"{"annotations":[{"type":"label","xValue":1,"yValue":2,"content":"x","callout":{"display":true,"position":"auto","start":"25%","margin":0,"side":8,"borderWidth":2,"borderJoinStyle":"bevel"}}]}"#,
+        "",
+    );
+    assert!(chartjs::parse(&ok, true).is_ok());
+    for bad in [
+        r#""callout":true"#,
+        r#""callout":{"position":"middle"}"#,
+        r#""callout":{"start":"x%"}"#,
+        r#""callout":{"side":"5"}"#,
+        r#""callout":{"borderWidth":-1}"#,
+        r#""callout":{"display":true,"offset":2}"#,
+        r#""callout":{"display":true,"borderDash":null}"#,
+    ] {
+        let spec = bar_with(
+            &format!(
+                r#"{{"annotations":[{{"type":"label","xValue":1,"yValue":2,"content":"x",{bad}}}]}}"#
+            ),
+            "",
+        );
+        assert!(chartjs::parse(&spec, true).is_err(), "{bad}");
+    }
+    // The plugin turns the callouts of line and box labels off.
+    let sub = bar_with(
+        r#"{"annotations":[{"type":"line","scaleID":"y","value":2,"label":{"display":true,"content":"x","callout":{"display":true}}}]}"#,
+        "",
+    );
+    assert!(chartjs::parse(&sub, true).is_err());
+    let other = bar_with(
+        r#"{"annotations":[{"type":"box","callout":{"display":true}}]}"#,
+        "",
+    );
+    assert!(chartjs::parse(&other, true).is_err());
+}
+
+#[test]
+fn a_callout_dash_is_bounded_like_the_label_dash() {
+    use fulgur_chart::guard::{InputLimits, validate_spec};
+    let dash = vec!["1"; 65].join(",");
+    let json = bar_with(
+        &format!(
+            r#"{{"annotations":[{{"type":"label","xValue":1,"yValue":2,"xAdjust":-80,"content":"x","callout":{{"display":true,"borderDash":[{dash}]}}}}]}}"#
+        ),
+        "",
+    );
+    let spec = chartjs::parse(&json, false).unwrap();
+    let error = validate_spec(&spec, &InputLimits::default()).unwrap_err();
+    assert!(error.contains("borderDash"), "{error}");
+}

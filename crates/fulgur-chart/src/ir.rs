@@ -4635,6 +4635,38 @@ pub struct AnnotationLabel {
     pub rotation: Option<f64>,
     pub draw_time: AnnotationDrawTime,
     pub z: f64,
+    /// A label annotation's `callout` (`display: true`); line and box labels have none.
+    pub callout: Option<AnnotationCallout>,
+}
+
+/// A label annotation's callout: a separator along one side of the box, a short side
+/// line out of it, then a line to the annotation's point.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AnnotationCallout {
+    pub border_color: Color,
+    pub border_width: f64,
+    pub border_dash: Vec<f64>,
+    pub border_dash_offset: f64,
+    pub border_cap: LineCap,
+    pub border_join: LineJoin,
+    /// Gap between the box and the separator.
+    pub margin: f64,
+    /// The side the callout leaves from; `None` is `"auto"` (the side nearest the point).
+    pub position: Option<CalloutSide>,
+    /// Length of the side line.
+    pub side: f64,
+    /// Where the side line leaves the separator, from the box's top or left edge
+    /// (`getSize`: a percentage is clamped to 0–100).
+    pub start: AnnotationSize,
+}
+
+/// A callout's side of the label box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CalloutSide {
+    Left,
+    Bottom,
+    Top,
+    Right,
 }
 
 /// One font of an annotation label.
