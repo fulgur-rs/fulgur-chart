@@ -1843,8 +1843,10 @@ pub(crate) fn validate_vega_text(spec: &ChartSpec, limits: &InputLimits) -> Resu
         // Following lines sit `line_height` apart. Layout adds the last line's offset and
         // `dx` / `dy` to a canvas position, so that sum must stay finite too.
         let last_line_offset = mark.line_height * budget.lines.saturating_sub(1) as f64;
+        // Charts measured without an image limit have an infinite one.
+        let canvas = Some(limits.max_dimension_px).filter(|side| side.is_finite());
         let furthest =
-            limits.max_dimension_px + last_line_offset.abs() + mark.dx.abs().max(mark.dy.abs());
+            canvas.unwrap_or_default() + last_line_offset.abs() + mark.dx.abs().max(mark.dy.abs());
         if !mark.line_height.is_finite() || !furthest.is_finite() {
             return Err(format!(
                 "Vega-Lite text mark {index} line height must keep line offsets finite"

@@ -678,6 +678,7 @@ pub(super) fn evaluate_conditions(
     strict: bool,
     keys: &super::timeunit::ColorTimeKeys,
 ) -> Result<(), String> {
+    super::mark_expr::evaluate(top, strict, keys)?;
     let Some(mark) = drawn_mark(top).map(str::to_owned) else {
         return Ok(());
     };
@@ -745,7 +746,7 @@ pub(super) fn evaluate_conditions(
 
 /// Report a test that reads a field Vega-Lite derives for a `bin` or a `timeUnit`: the
 /// records here have it under another name, and the test would find nothing.
-fn reject_derived_names(
+pub(super) fn reject_derived_names(
     test: &Value,
     encoding: &Map<String, Value>,
     records: &[Value],
@@ -946,7 +947,7 @@ pub(super) fn take_channels(
 }
 
 /// The fields of the data that a channel reads as dates.
-fn date_fields(
+pub(super) fn date_fields(
     encoding: &Map<String, Value>,
     records: &[Value],
     keys: &super::timeunit::ColorTimeKeys,

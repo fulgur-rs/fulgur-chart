@@ -390,12 +390,15 @@ fn ranged_marks_reject_config_that_they_ignore() {
         })
     };
     for config in [
-        json!({"bar": {"color": "red"}}),
         json!({"range": {"category": ["red"]}}),
         json!({"view": {"foo": 1}}),
     ] {
         both_reject(histogram(config));
     }
+    // The default mode draws the marks without a default that none of them takes.
+    let unknown = histogram(json!({"bar": {"foo": 1}}));
+    assert!(serde_json::from_value::<VegaLiteSpec>(unknown.clone()).is_err());
+    vegalite::parse_value(unknown, true).unwrap_err();
     for stroke in [json!("transparent"), Value::Null] {
         parse(histogram(json!({"view": {"stroke": stroke}})));
     }

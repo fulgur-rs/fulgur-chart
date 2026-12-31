@@ -9,7 +9,7 @@ use super::scale_config::ScaleConfig;
 use crate::ir::{
     AxisSpec, BandKind, BandPadding, BarThickness, ChartKind, ChartSpec, TimeUnit, VegaBandConfig,
     VegaBandOptions, VegaBandSpec, VegaBase, VegaImplicitScale, VegaNice, VegaNumericType,
-    VegaScaleCurve, VegaScaleSpec, VegaTimeNice, XPositions,
+    VegaRuleShape, VegaScaleCurve, VegaScaleSpec, VegaTimeNice, XPositions,
 };
 use crate::layout::vega_composition::{category_labels, remap_categories};
 use serde_json::{Map, Value};
@@ -364,7 +364,10 @@ impl PositionScales {
                 if band.options.is_point() {
                     let fills = match &spec.kind {
                         ChartKind::VegaRect { .. } | ChartKind::VegaBoxPlot(_) => true,
-                        ChartKind::VegaRule(_) => self.fills_bands,
+                        // Between two points there is no band to fill.
+                        ChartKind::VegaRule(rule) => {
+                            self.fills_bands && !is_ranged_along(&rule.shape, channel)
+                        }
                         _ => false,
                     };
                     let split = band.options.default == BandPadding::OFFSET;
@@ -718,6 +721,22 @@ pub(in crate::frontend) fn set_band(spec: &mut ChartSpec, channel: &str, band: V
         if geometry.bar_thickness.is_none() || geometry.bar_thickness == own_size {
             geometry.bar_thickness = size.map(BarThickness::Pixels);
         }
+    }
+}
+
+/// Whether rectangles reach from one field to another along the axis.
+fn is_ranged_along(shape: &VegaRuleShape, channel: &str) -> bool {
+    match shape {
+        VegaRuleShape::Rect {
+            x_ranged, y_ranged, ..
+        } => {
+            if channel == "x" {
+                *x_ranged
+            } else {
+                *y_ranged
+            }
+        }
+        VegaRuleShape::Line => false,
     }
 }
 

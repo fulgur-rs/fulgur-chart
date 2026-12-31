@@ -3405,6 +3405,47 @@ macro_rules! config_with_axes {
             pub axis_y_temporal: Option<Box<VlAxisConfig>>,
             #[serde(skip_serializing_if = "Option::is_none")]
             pub scale: Option<Box<VlScaleConfig>>,
+            /// The defaults of all marks. Those of a type and of a style count before them.
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub mark: Option<Box<VlMarkDefaults>>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub bar: Option<Box<VlMarkDefaults>>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub rect: Option<Box<VlMarkDefaults>>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub point: Option<Box<VlMarkDefaults>>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub circle: Option<Box<VlMarkDefaults>>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub square: Option<Box<VlMarkDefaults>>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub line: Option<Box<VlMarkDefaults>>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub trail: Option<Box<VlMarkDefaults>>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub area: Option<Box<VlMarkDefaults>>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub rule: Option<Box<VlMarkDefaults>>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub tick: Option<Box<VlMarkDefaults>>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub text: Option<Box<VlMarkDefaults>>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub arc: Option<Box<VlMarkDefaults>>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub image: Option<Box<VlMarkDefaults>>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub geoshape: Option<Box<VlMarkDefaults>>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub boxplot: Option<Box<VlMarkDefaults>>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub errorbar: Option<Box<VlMarkDefaults>>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub errorband: Option<Box<VlMarkDefaults>>,
+            /// Looks by name, for the marks that name them in `style`. Every mark also has the
+            /// style of its type.
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub style: Option<std::collections::BTreeMap<String, VlMarkDefaults>>,
         }
     };
 }
@@ -3528,6 +3569,14 @@ pub enum VlTitleAnchor {
     End,
 }
 
+/// What the anchor of a title refers to: the view alone or everything drawn around it.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlTitleFrame {
+    Group,
+    Bounds,
+}
+
 /// Edge of the view a title is drawn on.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -3625,6 +3674,8 @@ pub struct VlTitleParams {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub orient: Option<VlTitleOrient>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame: Option<VlTitleFrame>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "title_size_schema")]
@@ -3667,6 +3718,9 @@ pub enum MarkBarName {
 pub struct MarkBarObject {
     #[serde(rename = "type")]
     pub mark_type: MarkBarName,
+    /// Names of `config.style` whose looks the mark takes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<VlMarkStyle>,
     /// Bar orientation. Omitted: horizontal when x is quantitative and y is discrete.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub orient: Option<VlBarOrient>,
@@ -3844,6 +3898,9 @@ pub enum VlLineInterpolation {
 pub struct MarkLineObject {
     #[serde(rename = "type")]
     pub mark_type: MarkLineName,
+    /// Names of `config.style` whose looks the mark takes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<VlMarkStyle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub point: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3913,6 +3970,9 @@ pub enum MarkTrailName {
 pub struct MarkTrailObject {
     #[serde(rename = "type")]
     pub mark_type: MarkTrailName,
+    /// Names of `config.style` whose looks the mark takes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<VlMarkStyle>,
     /// Mark color (fill for filled marks, stroke for lines).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
@@ -3955,6 +4015,9 @@ pub enum MarkTrail {
 pub struct MarkCategoricalLineObject {
     #[serde(rename = "type")]
     pub mark_type: MarkLineName,
+    /// Names of `config.style` whose looks the mark takes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<VlMarkStyle>,
     /// Overlay a point on every datum.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub point: Option<bool>,
@@ -4025,6 +4088,9 @@ pub enum MarkPointName {
 pub struct MarkPointObject {
     #[serde(rename = "type")]
     pub mark_type: MarkPointName,
+    /// Names of `config.style` whose looks the mark takes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<VlMarkStyle>,
     /// Mark color (fill for filled marks, stroke for lines).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
@@ -4115,6 +4181,9 @@ pub enum MarkCircleName {
 pub struct MarkCircleObject {
     #[serde(rename = "type")]
     pub mark_type: MarkCircleName,
+    /// Names of `config.style` whose looks the mark takes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<VlMarkStyle>,
     /// Mark color (fill for filled marks, stroke for lines).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
@@ -4202,6 +4271,9 @@ pub enum MarkSquareName {
 pub struct MarkSquareObject {
     #[serde(rename = "type")]
     pub mark_type: MarkSquareName,
+    /// Names of `config.style` whose looks the mark takes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<VlMarkStyle>,
     /// Mark color (fill for filled marks, stroke for lines).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
@@ -4289,6 +4361,9 @@ pub enum MarkTextName {
 pub struct MarkTextObject {
     #[serde(rename = "type")]
     pub mark_type: MarkTextName,
+    /// Names of `config.style` whose looks the mark takes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<VlMarkStyle>,
     /// A literal label; an array draws one line per element.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<VlTextLiteral>,
@@ -4300,21 +4375,21 @@ pub struct MarkTextObject {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font: Option<String>,
     #[serde(rename = "fontSize", skip_serializing_if = "Option::is_none")]
-    pub font_size: Option<f64>,
+    pub font_size: Option<VlTextLook<f64>>,
     #[serde(rename = "fontWeight", skip_serializing_if = "Option::is_none")]
     pub font_weight: Option<serde_json::Value>,
     #[serde(rename = "fontStyle", skip_serializing_if = "Option::is_none")]
-    pub font_style: Option<String>,
+    pub font_style: Option<VlTextLook<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub align: Option<String>,
+    pub align: Option<VlTextLook<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub baseline: Option<String>,
+    pub baseline: Option<VlTextLook<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub angle: Option<f64>,
+    pub angle: Option<VlTextLook<f64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub dx: Option<f64>,
+    pub dx: Option<VlTextLook<f64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub dy: Option<f64>,
+    pub dy: Option<VlTextLook<f64>>,
     /// Splits a label into lines wherever this string appears.
     #[serde(rename = "lineBreak", skip_serializing_if = "Option::is_none")]
     pub line_break: Option<String>,
@@ -4338,12 +4413,26 @@ pub struct MarkTextObject {
     pub y: Option<VlVerticalPlace>,
     /// Moves the labels by pixels, whatever their angle.
     #[serde(rename = "xOffset", skip_serializing_if = "Option::is_none")]
-    pub x_offset: Option<f64>,
+    pub x_offset: Option<VlTextLook<f64>>,
     #[serde(rename = "yOffset", skip_serializing_if = "Option::is_none")]
-    pub y_offset: Option<f64>,
+    pub y_offset: Option<VlTextLook<f64>>,
     /// Accepted and not drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub aria: Option<bool>,
+}
+
+/// A property of a text mark: a value, or an expression over the record (`datum`).
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlTextLook<T> {
+    Value(T),
+    Expression(VlTextExpression),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlTextExpression {
+    pub expr: String,
 }
 
 /// A literal text-mark label: one string, or one line per array element.
@@ -4372,6 +4461,9 @@ pub enum MarkImageName {
 pub struct MarkImageObject {
     #[serde(rename = "type")]
     pub mark_type: MarkImageName,
+    /// Names of `config.style` whose looks the mark takes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<VlMarkStyle>,
     #[schemars(schema_with = "positive_image_dimension_schema")]
     pub width: f64,
     #[schemars(schema_with = "positive_image_dimension_schema")]
@@ -4400,6 +4492,9 @@ pub enum MarkArcName {
 pub struct MarkArcObject {
     #[serde(rename = "type")]
     pub mark_type: MarkArcName,
+    /// Names of `config.style` whose looks the mark takes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<VlMarkStyle>,
     /// Inner radius in pixels (default 0).
     #[serde(
         rename = "innerRadius",
@@ -4456,6 +4551,9 @@ pub enum MarkRectName {
 pub struct MarkRectObject {
     #[serde(rename = "type")]
     pub mark_type: MarkRectName,
+    /// Names of `config.style` whose looks the mark takes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<VlMarkStyle>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -4476,6 +4574,9 @@ pub enum MarkGeoShapeName {
 pub struct MarkGeoShapeObject {
     #[serde(rename = "type")]
     pub mark_type: MarkGeoShapeName,
+    /// Names of `config.style` whose looks the mark takes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<VlMarkStyle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fill: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4504,6 +4605,9 @@ pub enum MarkAreaName {
 pub struct MarkAreaObject {
     #[serde(rename = "type")]
     pub mark_type: MarkAreaName,
+    /// Names of `config.style` whose looks the mark takes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<VlMarkStyle>,
     /// Overlay points on the area's upper edge.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub point: Option<bool>,
@@ -4549,7 +4653,7 @@ pub struct MarkAreaObject {
 #[serde(untagged)]
 pub enum MarkArea {
     String(MarkAreaName),
-    Object(MarkAreaObject),
+    Object(Box<MarkAreaObject>),
 }
 
 // ────────────────────────────────────────────────
@@ -4666,6 +4770,9 @@ pub enum VlErrorBandPart {
 pub struct MarkErrorBarObject {
     #[serde(rename = "type")]
     pub mark_type: MarkErrorBarName,
+    /// Names of `config.style` whose looks the mark takes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<VlMarkStyle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub extent: Option<VlErrorExtent>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4695,6 +4802,9 @@ pub enum MarkErrorBar {
 pub struct MarkErrorBandObject {
     #[serde(rename = "type")]
     pub mark_type: MarkErrorBandName,
+    /// Names of `config.style` whose looks the mark takes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<VlMarkStyle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub extent: Option<VlErrorExtent>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4739,6 +4849,9 @@ pub enum MarkRuleName {
 pub struct MarkRuleObject {
     #[serde(rename = "type")]
     pub mark_type: MarkRuleName,
+    /// Names of `config.style` whose looks the mark takes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<VlMarkStyle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -5021,6 +5134,9 @@ pub struct VlDatumPosition {
 pub struct MarkRangedRectObject {
     #[serde(rename = "type")]
     pub mark_type: MarkRectName,
+    /// Names of `config.style` whose looks the mark takes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<VlMarkStyle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
     /// Fill color, over `color` and a `color` channel.
@@ -5498,6 +5614,9 @@ pub struct VlYRangedEncoding<C> {
 pub struct MarkRangedAreaObject {
     #[serde(rename = "type")]
     pub mark_type: MarkAreaName,
+    /// Names of `config.style` whose looks the mark takes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<VlMarkStyle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -5589,6 +5708,9 @@ pub enum VlTickOrient {
 pub struct MarkTickObject {
     #[serde(rename = "type")]
     pub mark_type: MarkTickName,
+    /// Names of `config.style` whose looks the mark takes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<VlMarkStyle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub orient: Option<VlTickOrient>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -5599,6 +5721,10 @@ pub struct MarkTickObject {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0.0))]
     pub size: Option<f64>,
+    /// The short side of the ticks in pixels (default 1).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub thickness: Option<f64>,
     /// Cut the marks off at the edges of the view.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clip: Option<bool>,
@@ -6251,6 +6377,9 @@ pub enum VlBoxPlotPart {
 pub struct MarkBoxPlotObject {
     #[serde(rename = "type")]
     pub mark_type: MarkBoxPlotName,
+    /// Names of `config.style` whose looks the mark takes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<VlMarkStyle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub extent: Option<VlBoxPlotExtent>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -6577,9 +6706,11 @@ pub struct VlBarSpec {
 #[serde(deny_unknown_fields)]
 pub struct VlBarEncoding {
     /// Category axis of vertical bars, or the (possibly aggregated) measure of
-    /// horizontal bars.
-    pub x: VlMeasure<VlBarMeasureChannel, VlBarCountChannel>,
-    pub y: VlMeasure<VlBarMeasureChannel, VlBarCountChannel>,
+    /// horizontal bars. With a measure on the other axis alone, all bars share one band.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x: Option<VlMeasure<VlBarMeasureChannel, VlBarCountChannel>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y: Option<VlMeasure<VlBarMeasureChannel, VlBarCountChannel>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<VlMarkColor>,
     /// Grouped bars: splits each x band by this field (vertical bars).
@@ -7751,8 +7882,6 @@ pub struct VlConfig {
     pub autosize: Option<VlAutosize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub view: Option<VlViewConfig>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tick: Option<VlTickConfig>,
 }
 }
 
@@ -7768,22 +7897,210 @@ pub struct VlChartConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub view: Option<VlViewConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub tick: Option<VlTickConfig>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub legend: Option<Box<VlLegendConfig>>,
 }
 }
 
+/// Defaults of marks in `config`. A mark takes those it can draw; strict mode rejects others.
 #[derive(Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct VlTickConfig {
-    /// Accepted and not used: Vega-Lite does not apply it to the drawn ticks either.
+#[serde(deny_unknown_fields)]
+pub struct VlMarkDefaults {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub opacity: Option<f64>,
+    #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub fill_opacity: Option<f64>,
+    #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub stroke_opacity: Option<f64>,
+    #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 32768.0))]
+    pub stroke_width: Option<f64>,
+    #[serde(rename = "strokeDash", skip_serializing_if = "Option::is_none")]
+    #[schemars(inner(range(min = 0.0)))]
+    pub stroke_dash: Option<Vec<f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub orient: Option<VlBarOrient>,
+    /// The size of `config.mark` only counts for points, circles and squares.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0.0))]
-    pub band_size: Option<f64>,
+    pub size: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<VlBarExtent>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<VlBarExtent>,
+    /// Of ticks (default 1).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0.0))]
     pub thickness: Option<f64>,
+    /// Accepted and not used: Vega-Lite does not apply it to the drawn ticks either.
+    #[serde(rename = "bandSize", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub band_size: Option<f64>,
+    #[serde(rename = "binSpacing", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 32768.0))]
+    pub bin_spacing: Option<f64>,
+    #[serde(rename = "cornerRadius", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 32768.0))]
+    pub corner_radius: Option<f64>,
+    #[serde(
+        rename = "cornerRadiusTopLeft",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.0, max = 32768.0))]
+    pub corner_radius_top_left: Option<f64>,
+    #[serde(
+        rename = "cornerRadiusTopRight",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.0, max = 32768.0))]
+    pub corner_radius_top_right: Option<f64>,
+    #[serde(
+        rename = "cornerRadiusBottomRight",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.0, max = 32768.0))]
+    pub corner_radius_bottom_right: Option<f64>,
+    #[serde(
+        rename = "cornerRadiusBottomLeft",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.0, max = 32768.0))]
+    pub corner_radius_bottom_left: Option<f64>,
+    #[serde(rename = "cornerRadiusEnd", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 32768.0))]
+    pub corner_radius_end: Option<f64>,
+    #[serde(rename = "innerRadius", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 32768.0))]
+    pub inner_radius: Option<f64>,
+    #[serde(rename = "outerRadius", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 32768.0))]
+    pub outer_radius: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 32768.0))]
+    pub radius: Option<f64>,
+    #[serde(rename = "padAngle", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 32768.0))]
+    pub pad_angle: Option<f64>,
+    #[serde(rename = "xOffset", skip_serializing_if = "Option::is_none")]
+    pub x_offset: Option<serde_json::Value>,
+    #[serde(rename = "yOffset", skip_serializing_if = "Option::is_none")]
+    pub y_offset: Option<serde_json::Value>,
+    #[serde(rename = "x2Offset", skip_serializing_if = "Option::is_none")]
+    pub x2_offset: Option<f64>,
+    #[serde(rename = "y2Offset", skip_serializing_if = "Option::is_none")]
+    pub y2_offset: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shape: Option<String>,
+    /// A number, or `{"expr": ...}` for texts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub angle: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interpolate: Option<VlLineInterpolation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tension: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<VlTextLiteral>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
+    #[serde(rename = "fontSize", skip_serializing_if = "Option::is_none")]
+    pub font_size: Option<serde_json::Value>,
+    #[serde(rename = "fontWeight", skip_serializing_if = "Option::is_none")]
+    pub font_weight: Option<serde_json::Value>,
+    #[serde(rename = "fontStyle", skip_serializing_if = "Option::is_none")]
+    pub font_style: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub align: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub baseline: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dx: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dy: Option<serde_json::Value>,
+    #[serde(rename = "lineBreak", skip_serializing_if = "Option::is_none")]
+    pub line_break: Option<String>,
+    #[serde(rename = "lineHeight", skip_serializing_if = "Option::is_none")]
+    pub line_height: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ellipsis: Option<String>,
+    /// Of box plots, error bars and error bands.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extent: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub r#box: Option<VlBoxPlotPart>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub median: Option<VlBoxPlotPart>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outliers: Option<VlBoxPlotPart>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rule: Option<VlBoxPlotPart>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ticks: Option<VlBoxPlotPart>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub band: Option<VlErrorBandPart>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub borders: Option<VlErrorBandPart>,
+    /// What becomes of records without a value.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub invalid: Option<Option<String>>,
+    /// This and the next ones change nothing here: Vega-Lite reads them from the marks alone, or
+    /// they are for interactive charts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clip: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tooltip: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub href: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aria: Option<bool>,
+    #[serde(rename = "ariaRole", skip_serializing_if = "Option::is_none")]
+    pub aria_role: Option<String>,
+    #[serde(
+        rename = "ariaRoleDescription",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub aria_role_description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aspect: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dir: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub smooth: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub theta: Option<serde_json::Value>,
+    #[serde(rename = "startAngle", skip_serializing_if = "Option::is_none")]
+    pub start_angle: Option<serde_json::Value>,
+    #[serde(rename = "endAngle", skip_serializing_if = "Option::is_none")]
+    pub end_angle: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<serde_json::Value>,
+}
+
+/// The names of `config.style` a mark takes; the last one wins.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlMarkStyle {
+    One(String),
+    Many(Vec<String>),
 }
 
 /// Default size of a discrete side: pixels, or a step per discrete band.
@@ -9456,6 +9773,9 @@ pub enum MarkArcText {
 pub struct MarkArcTextObject {
     #[serde(rename = "type")]
     pub mark_type: MarkTextName,
+    /// Names of `config.style` whose looks the mark takes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<VlMarkStyle>,
     /// Literal text for every slice (instead of `encoding.text`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<serde_json::Value>,

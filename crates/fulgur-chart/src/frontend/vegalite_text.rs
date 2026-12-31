@@ -179,65 +179,15 @@ pub(super) fn parse_text_spec(
         .map(|value| parse_opacity_value(value, "mark.opacity"))
         .transpose()?
         .unwrap_or(1.0);
-    let mark_size = mark_object
-        .and_then(|mark| mark.get("fontSize"))
-        .filter(|value| !value.is_null())
-        .map(|value| parse_positive_number(value, "mark.fontSize", limits))
-        .transpose()?
-        .unwrap_or(DEFAULT_TEXT_SIZE);
     let font_family = mark_object
         .and_then(|mark| mark.get("font"))
         .filter(|value| !value.is_null())
         .map(|value| parse_nonempty_string(value, "mark.font"))
         .transpose()?;
-    let font_weight = mark_object
-        .and_then(|mark| mark.get("fontWeight"))
-        .filter(|value| !value.is_null())
-        .map(parse_font_weight)
-        .transpose()?;
-    let font_style = mark_object
-        .and_then(|mark| mark.get("fontStyle"))
-        .filter(|value| !value.is_null())
-        .map(parse_font_style)
-        .transpose()?;
-    let align = mark_object
-        .and_then(|mark| mark.get("align"))
-        .filter(|value| !value.is_null())
-        .map(parse_align)
-        .transpose()?
-        .unwrap_or(VegaTextAlign::Center);
-    let baseline = mark_object
-        .and_then(|mark| mark.get("baseline"))
-        .filter(|value| !value.is_null())
-        .map(parse_baseline)
-        .transpose()?
-        .unwrap_or(TextBaseline::Middle);
-    let angle = mark_object
-        .and_then(|mark| mark.get("angle"))
-        .filter(|value| !value.is_null())
-        .map(|value| parse_finite_number(value, "mark.angle"))
-        .transpose()?
-        .map(|angle| angle.rem_euclid(360.0));
-    let dx = mark_object
-        .and_then(|mark| mark.get("dx"))
-        .filter(|value| !value.is_null())
-        .map(|value| parse_finite_number(value, "mark.dx"))
-        .transpose()?
-        .unwrap_or(0.0);
-    let dy = mark_object
-        .and_then(|mark| mark.get("dy"))
-        .filter(|value| !value.is_null())
-        .map(|value| parse_finite_number(value, "mark.dy"))
-        .transpose()?
-        .unwrap_or(0.0);
-    let [x_offset, y_offset] = ["xOffset", "yOffset"].map(|key| {
-        mark_object
-            .and_then(|mark| mark.get(key))
-            .filter(|value| !value.is_null())
-            .map(|value| parse_finite_number(value, &format!("mark.{key}")))
-            .transpose()
-    });
-    let (x_offset, y_offset) = (x_offset?.unwrap_or(0.0), y_offset?.unwrap_or(0.0));
+    let shared_look = match mark_object {
+        Some(mark) if super::mark_expr::has_columns(mark) => None,
+        mark => Some(TextLook::parse(mark, None, limits)?),
+    };
     let line_height = mark_object
         .and_then(|mark| mark.get("lineHeight"))
         .filter(|value| !value.is_null())
@@ -416,17 +366,21 @@ pub(super) fn parse_text_spec(
             };
             fill.a = (fill.a * opacity as f32).clamp(0.0, 1.0);
 
+            let look = match &shared_look {
+                Some(look) => look.clone(),
+                None => TextLook::parse(mark_object, Some(&records[index]), limits)?,
+            };
             let size = if let Some(size) = switched(Number::Size) {
                 parse_positive_number(&Value::from(size), "encoding.size.condition.value", limits)?
             } else if is_default(Number::Size) {
-                mark_size
+                look.size
             } else if let Some(value) = encoding_size_value {
                 parse_positive_number(value, "encoding.size.value", limits)?
             } else if let Some(field) = size_field.as_deref() {
                 let value = finite_field(&records[index], field, "size", index)?;
                 map_domain(value, size_domain, TEXT_SIZE_RANGE)
             } else {
-                mark_size
+                look.size
             };
 
             Ok(VegaTextMark {
@@ -438,15 +392,15 @@ pub(super) fn parse_text_spec(
                 ellipsis: limit.and_then(|_| ellipsis.clone()),
                 fill,
                 size,
-                align,
-                baseline,
-                angle,
-                dx,
-                dy,
-                offset: [x_offset, y_offset],
+                align: look.align,
+                baseline: look.baseline,
+                angle: look.angle,
+                dx: look.dx,
+                dy: look.dy,
+                offset: look.offset,
                 font_family: font_family.clone(),
-                font_weight: font_weight.clone(),
-                font_style: font_style.clone(),
+                font_weight: look.font_weight,
+                font_style: look.font_style,
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -505,6 +459,58 @@ pub(super) fn parse_text_spec(
         index_axes: None,
         chartjs_annotations: Vec::new(),
     })
+}
+
+/// The properties of the mark that an expression may set for each record.
+#[derive(Clone)]
+struct TextLook {
+    size: f64,
+    align: VegaTextAlign,
+    baseline: TextBaseline,
+    angle: Option<f64>,
+    dx: f64,
+    dy: f64,
+    offset: [f64; 2],
+    font_weight: Option<String>,
+    font_style: Option<String>,
+}
+
+impl TextLook {
+    fn parse(
+        mark: Option<&Map<String, Value>>,
+        record: Option<&Map<String, Value>>,
+        limits: &crate::guard::InputLimits,
+    ) -> Result<Self, String> {
+        let property = |name: &str| super::mark_expr::value_for(mark, name, record);
+        let number = |name: &str| {
+            property(name)
+                .map(|value| parse_finite_number(value, &format!("mark.{name}")))
+                .transpose()
+        };
+        Ok(Self {
+            size: property("fontSize")
+                .map(|value| parse_positive_number(value, "mark.fontSize", limits))
+                .transpose()?
+                .unwrap_or(DEFAULT_TEXT_SIZE),
+            align: property("align")
+                .map(parse_align)
+                .transpose()?
+                .unwrap_or(VegaTextAlign::Center),
+            baseline: property("baseline")
+                .map(parse_baseline)
+                .transpose()?
+                .unwrap_or(TextBaseline::Middle),
+            angle: number("angle")?.map(|angle| angle.rem_euclid(360.0)),
+            dx: number("dx")?.unwrap_or(0.0),
+            dy: number("dy")?.unwrap_or(0.0),
+            offset: [
+                number("xOffset")?.unwrap_or(0.0),
+                number("yOffset")?.unwrap_or(0.0),
+            ],
+            font_weight: property("fontWeight").map(parse_font_weight).transpose()?,
+            font_style: property("fontStyle").map(parse_font_style).transpose()?,
+        })
+    }
 }
 
 enum TextSource {

@@ -522,6 +522,9 @@ pub struct ChartJsTitle {
     pub line_height: f64,
     pub padding: ChartJsTitlePadding,
     pub full_size: bool,
+    /// Whether the title of a Vega-Lite view is aligned to the view alone (`frame: "group"`)
+    /// or to everything drawn around it.
+    pub along_view: bool,
 }
 
 /// Where a Chart.js `barThickness: "flex"` bar group sits around its datum

@@ -249,6 +249,17 @@
         "type": {
           "$ref": "#/$defs/MarkErrorBarName"
         },
+        "style": {
+          "description": "Names of `config.style` whose looks the mark takes.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "extent": {
           "anyOf": [
             {
@@ -314,6 +325,20 @@
       "additionalProperties": false,
       "required": [
         "type"
+      ]
+    },
+    "VlMarkStyle": {
+      "description": "The names of `config.style` a mark takes; the last one wins.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
       ]
     },
     "VlErrorExtent": {
@@ -5055,6 +5080,16 @@
             }
           ]
         },
+        "frame": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTitleFrame"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "color": {
           "type": [
             "string",
@@ -5147,6 +5182,14 @@
         "bottom",
         "left",
         "right"
+      ]
+    },
+    "VlTitleFrame": {
+      "description": "What the anchor of a title refers to: the view alone or everything drawn around it.",
+      "type": "string",
+      "enum": [
+        "group",
+        "bounds"
       ]
     },
     "VlPadding": {
@@ -5486,16 +5529,6 @@
             }
           ]
         },
-        "tick": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlTickConfig"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "legend": {
           "anyOf": [
             {
@@ -5774,6 +5807,197 @@
               "type": "null"
             }
           ]
+        },
+        "mark": {
+          "description": "The defaults of all marks. Those of a type and of a style count before them.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bar": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rect": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "point": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "circle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "square": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "line": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "trail": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "area": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rule": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tick": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "arc": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "image": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "geoshape": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "boxplot": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "errorbar": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "errorband": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "style": {
+          "description": "Looks by name, for the marks that name them in `style`. Every mark also has the\nstyle of its type.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "$ref": "#/$defs/VlMarkDefaults"
+          }
         }
       },
       "additionalProperties": false
@@ -5966,29 +6190,6 @@
           "$ref": "#/$defs/VlViewStep"
         }
       ]
-    },
-    "VlTickConfig": {
-      "type": "object",
-      "properties": {
-        "bandSize": {
-          "description": "Accepted and not used: Vega-Lite does not apply it to the drawn ticks either.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "minimum": 0.0
-        },
-        "thickness": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "minimum": 0.0
-        }
-      },
-      "additionalProperties": false
     },
     "VlLegendConfig": {
       "description": "`config.legend`: the defaults of every legend.",
@@ -6919,6 +7120,666 @@
       },
       "additionalProperties": false
     },
+    "VlMarkDefaults": {
+      "description": "Defaults of marks in `config`. A mark takes those it can draw; strict mode rejects others.",
+      "type": "object",
+      "properties": {
+        "color": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fill": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stroke": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "opacity": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "fillOpacity": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "strokeOpacity": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "strokeWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "strokeDash": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double",
+            "minimum": 0.0
+          }
+        },
+        "filled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "orient": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBarOrient"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "size": {
+          "description": "The size of `config.mark` only counts for points, circles and squares.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "width": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBarExtent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "height": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBarExtent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "thickness": {
+          "description": "Of ticks (default 1).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "bandSize": {
+          "description": "Accepted and not used: Vega-Lite does not apply it to the drawn ticks either.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "binSpacing": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "cornerRadius": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "cornerRadiusTopLeft": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "cornerRadiusTopRight": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "cornerRadiusBottomRight": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "cornerRadiusBottomLeft": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "cornerRadiusEnd": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "innerRadius": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "outerRadius": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "radius": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "padAngle": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 32768.0
+        },
+        "xOffset": true,
+        "yOffset": true,
+        "x2Offset": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "y2Offset": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "shape": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "angle": {
+          "description": "A number, or `{\"expr\": ...}` for texts."
+        },
+        "point": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "line": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "interpolate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLineInterpolation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tension": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTextLiteral"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "font": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fontSize": true,
+        "fontWeight": true,
+        "fontStyle": true,
+        "align": true,
+        "baseline": true,
+        "dx": true,
+        "dy": true,
+        "lineBreak": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lineHeight": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "limit": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "ellipsis": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "extent": {
+          "description": "Of box plots, error bars and error bands."
+        },
+        "box": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBoxPlotPart"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "median": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBoxPlotPart"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "outliers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBoxPlotPart"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rule": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBoxPlotPart"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ticks": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBoxPlotPart"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "band": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlErrorBandPart"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "borders": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlErrorBandPart"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "invalid": {
+          "description": "What becomes of records without a value.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "clip": {
+          "description": "This and the next ones change nothing here: Vega-Lite reads them from the marks alone, or\nthey are for interactive charts.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "tooltip": true,
+        "cursor": true,
+        "href": true,
+        "description": true,
+        "aria": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "ariaRole": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ariaRoleDescription": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "aspect": true,
+        "dir": true,
+        "smooth": true,
+        "theta": true,
+        "startAngle": true,
+        "endAngle": true,
+        "url": true
+      },
+      "additionalProperties": false
+    },
+    "VlBarOrient": {
+      "type": "string",
+      "enum": [
+        "horizontal",
+        "vertical"
+      ]
+    },
+    "VlBarExtent": {
+      "description": "A thickness: pixels, or `{\"band\": <share>}` of the band.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlPositivePixels"
+        },
+        {
+          "$ref": "#/$defs/VlBarBand"
+        }
+      ]
+    },
+    "VlPositivePixels": {
+      "description": "More than 0 and at most 32768 pixels.",
+      "type": "number",
+      "format": "double",
+      "maximum": 32768.0,
+      "exclusiveMinimum": 0
+    },
+    "VlBarBand": {
+      "type": "object",
+      "properties": {
+        "band": {
+          "type": "number",
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 100.0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "band"
+      ]
+    },
+    "VlLineInterpolation": {
+      "description": "Vega-Lite's `interpolate` values for line and area marks.",
+      "type": "string",
+      "enum": [
+        "linear",
+        "linear-closed",
+        "step",
+        "step-before",
+        "step-after",
+        "basis",
+        "basis-open",
+        "basis-closed",
+        "bundle",
+        "cardinal",
+        "cardinal-open",
+        "cardinal-closed",
+        "catmull-rom",
+        "monotone",
+        "natural"
+      ]
+    },
+    "VlTextLiteral": {
+      "description": "A literal text-mark label: one string, or one line per array element.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "VlBoxPlotPart": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/VlBoxPlotPartStyle"
+        }
+      ]
+    },
+    "VlBoxPlotPartStyle": {
+      "type": "object",
+      "properties": {
+        "color": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fill": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stroke": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "strokeWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "strokeDash": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double",
+            "minimum": 0.0
+          }
+        },
+        "opacity": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "size": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        }
+      },
+      "additionalProperties": false
+    },
+    "VlErrorBandPart": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/VlErrorBandPartStyle"
+        }
+      ]
+    },
+    "VlErrorBandPartStyle": {
+      "type": "object",
+      "properties": {
+        "color": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fill": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stroke": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "strokeWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "opacity": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "strokeDash": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double",
+            "minimum": 0.0
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "VlErrorBandSpec": {
       "type": "object",
       "properties": {
@@ -7070,6 +7931,17 @@
         "type": {
           "$ref": "#/$defs/MarkErrorBandName"
         },
+        "style": {
+          "description": "Names of `config.style` whose looks the mark takes.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "extent": {
           "anyOf": [
             {
@@ -7155,68 +8027,6 @@
       "required": [
         "type"
       ]
-    },
-    "VlErrorBandPart": {
-      "anyOf": [
-        {
-          "type": "boolean"
-        },
-        {
-          "$ref": "#/$defs/VlErrorBandPartStyle"
-        }
-      ]
-    },
-    "VlErrorBandPartStyle": {
-      "type": "object",
-      "properties": {
-        "color": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "fill": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "stroke": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "strokeWidth": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "minimum": 0.0
-        },
-        "opacity": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "minimum": 0.0,
-          "maximum": 1.0
-        },
-        "strokeDash": {
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "number",
-            "format": "double",
-            "minimum": 0.0
-          }
-        }
-      },
-      "additionalProperties": false
     },
     "VlErrorBandInterpolation": {
       "type": "string",
@@ -7389,6 +8199,17 @@
         "type": {
           "$ref": "#/$defs/MarkTickName"
         },
+        "style": {
+          "description": "Names of `config.style` whose looks the mark takes.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "orient": {
           "anyOf": [
             {
@@ -7415,6 +8236,15 @@
           "maximum": 1.0
         },
         "size": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "thickness": {
+          "description": "The short side of the ticks in pixels (default 1).",
           "type": [
             "number",
             "null"
@@ -7925,6 +8755,17 @@
       "properties": {
         "type": {
           "$ref": "#/$defs/MarkRuleName"
+        },
+        "style": {
+          "description": "Names of `config.style` whose looks the mark takes.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "color": {
           "type": [
@@ -9116,6 +9957,17 @@
         "type": {
           "$ref": "#/$defs/MarkBoxPlotName"
         },
+        "style": {
+          "description": "Names of `config.style` whose looks the mark takes.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "extent": {
           "anyOf": [
             {
@@ -9244,76 +10096,6 @@
         "horizontal",
         "vertical"
       ]
-    },
-    "VlBoxPlotPart": {
-      "anyOf": [
-        {
-          "type": "boolean"
-        },
-        {
-          "$ref": "#/$defs/VlBoxPlotPartStyle"
-        }
-      ]
-    },
-    "VlBoxPlotPartStyle": {
-      "type": "object",
-      "properties": {
-        "color": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "fill": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "stroke": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "strokeWidth": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "minimum": 0.0
-        },
-        "strokeDash": {
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "number",
-            "format": "double",
-            "minimum": 0.0
-          }
-        },
-        "opacity": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "minimum": 0.0,
-          "maximum": 1.0
-        },
-        "size": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "minimum": 0.0
-        }
-      },
-      "additionalProperties": false
     },
     "VlBoxPlotEncoding": {
       "type": "object",
@@ -9984,6 +10766,17 @@
         "type": {
           "$ref": "#/$defs/MarkBarName"
         },
+        "style": {
+          "description": "Names of `config.style` whose looks the mark takes.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "orient": {
           "description": "Bar orientation. Omitted: horizontal when x is quantitative and y is discrete.",
           "anyOf": [
@@ -10215,55 +11008,29 @@
         "type"
       ]
     },
-    "VlBarOrient": {
-      "type": "string",
-      "enum": [
-        "horizontal",
-        "vertical"
-      ]
-    },
-    "VlPositivePixels": {
-      "description": "More than 0 and at most 32768 pixels.",
-      "type": "number",
-      "format": "double",
-      "maximum": 32768.0,
-      "exclusiveMinimum": 0
-    },
-    "VlBarExtent": {
-      "description": "A thickness: pixels, or `{\"band\": <share>}` of the band.",
-      "anyOf": [
-        {
-          "$ref": "#/$defs/VlPositivePixels"
-        },
-        {
-          "$ref": "#/$defs/VlBarBand"
-        }
-      ]
-    },
-    "VlBarBand": {
-      "type": "object",
-      "properties": {
-        "band": {
-          "type": "number",
-          "format": "double",
-          "minimum": 0.0,
-          "maximum": 100.0
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "band"
-      ]
-    },
     "VlBarEncoding": {
       "type": "object",
       "properties": {
         "x": {
-          "description": "Category axis of vertical bars, or the (possibly aggregated) measure of\nhorizontal bars.",
-          "$ref": "#/$defs/VlMeasure"
+          "description": "Category axis of vertical bars, or the (possibly aggregated) measure of\nhorizontal bars. With a measure on the other axis alone, all bars share one band.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMeasure"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "y": {
-          "$ref": "#/$defs/VlMeasure"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMeasure"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "color": {
           "anyOf": [
@@ -10383,11 +11150,7 @@
           ]
         }
       },
-      "additionalProperties": false,
-      "required": [
-        "x",
-        "y"
-      ]
+      "additionalProperties": false
     },
     "VlMeasure": {
       "description": "A quantitative measure channel: either a field channel (optionally aggregated)\nor a field-less `{\"aggregate\": \"count\"}`.",
@@ -11203,6 +11966,197 @@
               "type": "null"
             }
           ]
+        },
+        "mark": {
+          "description": "The defaults of all marks. Those of a type and of a style count before them.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bar": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rect": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "point": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "circle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "square": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "line": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "trail": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "area": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rule": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tick": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "arc": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "image": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "geoshape": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "boxplot": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "errorbar": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "errorband": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "style": {
+          "description": "Looks by name, for the marks that name them in `style`. Every mark also has the\nstyle of its type.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "$ref": "#/$defs/VlMarkDefaults"
+          }
         }
       },
       "additionalProperties": false
@@ -11357,6 +12311,17 @@
       "properties": {
         "type": {
           "$ref": "#/$defs/MarkTrailName"
+        },
+        "style": {
+          "description": "Names of `config.style` whose looks the mark takes.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "color": {
           "description": "Mark color (fill for filled marks, stroke for lines).",
@@ -12841,6 +13806,17 @@
         "type": {
           "$ref": "#/$defs/MarkLineName"
         },
+        "style": {
+          "description": "Names of `config.style` whose looks the mark takes.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "point": {
           "type": [
             "boolean",
@@ -12936,27 +13912,6 @@
       "additionalProperties": false,
       "required": [
         "type"
-      ]
-    },
-    "VlLineInterpolation": {
-      "description": "Vega-Lite's `interpolate` values for line and area marks.",
-      "type": "string",
-      "enum": [
-        "linear",
-        "linear-closed",
-        "step",
-        "step-before",
-        "step-after",
-        "basis",
-        "basis-open",
-        "basis-closed",
-        "bundle",
-        "cardinal",
-        "cardinal-open",
-        "cardinal-closed",
-        "catmull-rom",
-        "monotone",
-        "natural"
       ]
     },
     "VlTemporalLineEncoding": {
@@ -13337,6 +14292,17 @@
       "properties": {
         "type": {
           "$ref": "#/$defs/MarkLineName"
+        },
+        "style": {
+          "description": "Names of `config.style` whose looks the mark takes.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "point": {
           "description": "Overlay a point on every datum.",
@@ -13719,6 +14685,17 @@
       "properties": {
         "type": {
           "$ref": "#/$defs/MarkAreaName"
+        },
+        "style": {
+          "description": "Names of `config.style` whose looks the mark takes.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "point": {
           "description": "Overlay points on the area's upper edge.",
@@ -14647,6 +15624,17 @@
         "type": {
           "$ref": "#/$defs/MarkTextName"
         },
+        "style": {
+          "description": "Names of `config.style` whose looks the mark takes.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "text": {
           "description": "A literal label; an array draws one line per element.",
           "anyOf": [
@@ -14680,51 +15668,75 @@
           ]
         },
         "fontSize": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTextLook"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "fontWeight": true,
         "fontStyle": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTextLook2"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "align": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTextLook2"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "baseline": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTextLook2"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "angle": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTextLook"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "dx": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTextLook"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "dy": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTextLook"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "lineBreak": {
           "description": "Splits a label into lines wherever this string appears.",
@@ -14787,18 +15799,24 @@
         },
         "xOffset": {
           "description": "Moves the labels by pixels, whatever their angle.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTextLook"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "yOffset": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTextLook"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "aria": {
           "description": "Accepted and not drawn.",
@@ -14813,17 +15831,38 @@
         "type"
       ]
     },
-    "VlTextLiteral": {
-      "description": "A literal text-mark label: one string, or one line per array element.",
+    "VlTextLook": {
+      "description": "A property of a text mark: a value, or an expression over the record (`datum`).",
+      "anyOf": [
+        {
+          "type": "number",
+          "format": "double"
+        },
+        {
+          "$ref": "#/$defs/VlTextExpression"
+        }
+      ]
+    },
+    "VlTextExpression": {
+      "type": "object",
+      "properties": {
+        "expr": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "expr"
+      ]
+    },
+    "VlTextLook2": {
+      "description": "A property of a text mark: a value, or an expression over the record (`datum`).",
       "anyOf": [
         {
           "type": "string"
         },
         {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
+          "$ref": "#/$defs/VlTextExpression"
         }
       ]
     },
@@ -15597,6 +16636,17 @@
       "properties": {
         "type": {
           "$ref": "#/$defs/MarkPointName"
+        },
+        "style": {
+          "description": "Names of `config.style` whose looks the mark takes.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "color": {
           "description": "Mark color (fill for filled marks, stroke for lines).",
@@ -17057,6 +18107,17 @@
         "type": {
           "$ref": "#/$defs/MarkCircleName"
         },
+        "style": {
+          "description": "Names of `config.style` whose looks the mark takes.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "color": {
           "description": "Mark color (fill for filled marks, stroke for lines).",
           "type": [
@@ -17572,6 +18633,17 @@
         "type": {
           "$ref": "#/$defs/MarkSquareName"
         },
+        "style": {
+          "description": "Names of `config.style` whose looks the mark takes.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "color": {
           "description": "Mark color (fill for filled marks, stroke for lines).",
           "type": [
@@ -18086,6 +19158,17 @@
       "properties": {
         "type": {
           "$ref": "#/$defs/MarkArcName"
+        },
+        "style": {
+          "description": "Names of `config.style` whose looks the mark takes.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "innerRadius": {
           "description": "Inner radius in pixels (default 0).",
@@ -18742,6 +19825,17 @@
       "properties": {
         "type": {
           "$ref": "#/$defs/MarkRectName"
+        },
+        "style": {
+          "description": "Names of `config.style` whose looks the mark takes.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -20376,6 +21470,17 @@
         "type": {
           "$ref": "#/$defs/MarkRectName"
         },
+        "style": {
+          "description": "Names of `config.style` whose looks the mark takes.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "color": {
           "type": [
             "string",
@@ -21281,6 +22386,17 @@
         "type": {
           "$ref": "#/$defs/MarkAreaName"
         },
+        "style": {
+          "description": "Names of `config.style` whose looks the mark takes.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "color": {
           "type": [
             "string",
@@ -21485,6 +22601,17 @@
       "properties": {
         "type": {
           "$ref": "#/$defs/MarkImageName"
+        },
+        "style": {
+          "description": "Names of `config.style` whose looks the mark takes.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "width": {
           "type": "number",
@@ -21820,6 +22947,17 @@
       "properties": {
         "type": {
           "$ref": "#/$defs/MarkGeoShapeName"
+        },
+        "style": {
+          "description": "Names of `config.style` whose looks the mark takes.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "fill": {
           "type": [
@@ -22575,6 +23713,17 @@
       "properties": {
         "type": {
           "$ref": "#/$defs/MarkTextName"
+        },
+        "style": {
+          "description": "Names of `config.style` whose looks the mark takes.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "text": {
           "description": "Literal text for every slice (instead of `encoding.text`)."
@@ -23686,6 +24835,197 @@
               "type": "null"
             }
           ]
+        },
+        "mark": {
+          "description": "The defaults of all marks. Those of a type and of a style count before them.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bar": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rect": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "point": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "circle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "square": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "line": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "trail": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "area": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rule": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tick": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "arc": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "image": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "geoshape": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "boxplot": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "errorbar": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "errorband": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "style": {
+          "description": "Looks by name, for the marks that name them in `style`. Every mark also has the\nstyle of its type.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "$ref": "#/$defs/VlMarkDefaults"
+          }
         }
       },
       "additionalProperties": false
@@ -25123,16 +26463,6 @@
             }
           ]
         },
-        "tick": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlTickConfig"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "countTitle": {
           "description": "The default title of counts, \"Count of Records\" if absent.",
           "type": [
@@ -25401,6 +26731,197 @@
               "type": "null"
             }
           ]
+        },
+        "mark": {
+          "description": "The defaults of all marks. Those of a type and of a style count before them.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bar": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rect": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "point": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "circle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "square": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "line": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "trail": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "area": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rule": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tick": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "arc": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "image": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "geoshape": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "boxplot": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "errorbar": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "errorband": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMarkDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "style": {
+          "description": "Looks by name, for the marks that name them in `style`. Every mark also has the\nstyle of its type.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "$ref": "#/$defs/VlMarkDefaults"
+          }
         }
       },
       "additionalProperties": false

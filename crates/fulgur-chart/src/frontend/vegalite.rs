@@ -56,6 +56,8 @@ pub(super) mod composed_legends;
 mod condition;
 #[path = "vegalite_data.rs"]
 pub mod data;
+#[path = "vegalite_default_types.rs"]
+mod default_types;
 #[path = "vegalite_detail.rs"]
 pub(super) mod detail;
 #[path = "vegalite_error_mark.rs"]
@@ -88,10 +90,18 @@ mod interpolate;
 pub(crate) mod label_text;
 #[path = "vegalite_legend.rs"]
 pub(super) mod legend;
+#[path = "vegalite_lone_bars.rs"]
+mod lone_bars;
 #[path = "vegalite_mark.rs"]
 pub(super) mod mark;
+#[path = "vegalite_mark_config.rs"]
+pub(super) mod mark_config;
+#[path = "vegalite_mark_expr.rs"]
+mod mark_expr;
 #[path = "vegalite_missing.rs"]
 pub(super) mod missing;
+#[path = "vegalite_numbers.rs"]
+mod numbers;
 #[path = "vegalite_path.rs"]
 pub(in crate::frontend) mod path;
 #[path = "vegalite_point_scale.rs"]
@@ -217,6 +227,9 @@ fn parse_prepared_value(
     limits: &crate::guard::InputLimits,
     facets: &facet::Prepared,
 ) -> Result<ChartSpec, String> {
+    // The defaults of marks in `config` become properties of the marks
+    // (vegalite_mark_config.rs).
+    mark_config::write_mark_defaults(&mut value, strict)?;
     // Parameters in `condition`s are resolved, and conditional fields become the channel
     // (vegalite_condition.rs).
     condition::resolve_conditions(&mut value)?;
@@ -230,8 +243,14 @@ fn parse_prepared_value(
     columns::drop_unread_columns(&mut value);
     // A `fill` or `stroke` field that colors the mark is its `color` (vegalite_channels.rs).
     channels::merge_paint_fields(&mut value)?;
+    // Bars without a category axis get the band of one (vegalite_lone_bars.rs).
+    lone_bars::place_lone_bars(&mut value);
     // Constants (`datum`) and nested fields become columns of the data (vegalite_fields.rs).
     fields::write_columns(&mut value, strict)?;
+    // Positions with text name categories (vegalite_default_types.rs).
+    default_types::write_position_types(&mut value);
+    // Text that spells numbers is read as such (vegalite_numbers.rs).
+    numbers::read_numbers(&mut value);
     if strict {
         // strict mode names the other ones among the unknown keys.
         ignored::reject_undrawn_paths(&value)?;
@@ -254,6 +273,7 @@ fn parse_prepared_value(
     // The rest of config.view is the look of the views (vegalite_view_box.rs).
     let view_config = view_box::ViewConfig::take(&mut value, strict)?;
     let mut legends = guides::LegendContext::capture(&value, &legend_config, facets.titles(), None);
+    mark_config::drop_legend_defaults(&mut value);
     // encoding.<x|y>.bin becomes a pre-binned channel pair (vegalite_bin.rs).
     bin::apply_bins(&mut value, limits)?;
     // The time-unit rewrite would turn the field into display labels, which the dash and
@@ -286,7 +306,6 @@ fn parse_prepared_value(
             .iter()
             .any(|key| object.contains_key(*key))
     }) {
-        missing::reject_composed_invalid_config(&value)?;
         return super::vegalite_composition::parse_composition_value(
             value,
             view_defaults,
@@ -4854,7 +4873,10 @@ pub(super) fn read_mark_name(top: &Map<String, Value>) -> Option<&str> {
 /// `obj` のキーを `allowed` に照らし、最初の未知キーを `Err(パス)` で返す。
 fn check_object(obj: &Map<String, Value>, allowed: &[&str], path: &str) -> Result<(), String> {
     for key in obj.keys() {
-        if !allowed.contains(&key.as_str()) && key != bin::RANGE_KEY {
+        if !allowed.contains(&key.as_str())
+            && key != bin::RANGE_KEY
+            && !mark_config::is_own_key(key)
+        {
             let full = if path.is_empty() {
                 bounded_error_fragment(key)
             } else {

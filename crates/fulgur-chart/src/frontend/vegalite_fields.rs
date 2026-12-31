@@ -45,6 +45,14 @@ struct Inherited<'a> {
     outer: Option<&'a Inherited<'a>>,
 }
 
+/// The constant of a category that no text names.
+const NAMELESS: &str = "\u{1}";
+
+/// A position on a scale of one category without an axis.
+pub(super) fn nameless_category() -> Value {
+    serde_json::json!({"datum": NAMELESS, "type": "nominal", "axis": null})
+}
+
 /// Whether `field` holds the constant of a `datum`.
 pub(in crate::frontend) fn is_constant(field: &str) -> bool {
     field.starts_with(CONSTANT_PREFIX)
@@ -158,7 +166,11 @@ fn write_view(
         for (channel, definition) in encoding.iter_mut() {
             if !(split_color && channel == "color")
                 && CONSTANT_CHANNELS.contains(&channel.as_str())
-                && (is_placed || !POSITIONS.contains(&channel.as_str()))
+                && (is_placed
+                    || !POSITIONS.contains(&channel.as_str())
+                    || definition
+                        .get("datum")
+                        .is_some_and(|datum| datum == NAMELESS))
                 && let Value::Object(definition) = definition
             {
                 take_constant(channel, definition, strict, &mut columns)?;
