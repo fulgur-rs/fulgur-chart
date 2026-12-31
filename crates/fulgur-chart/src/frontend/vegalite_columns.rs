@@ -101,9 +101,11 @@ fn names_its_columns(text: &str) -> bool {
         has_datum = true;
         rest = after.trim_start();
         if let Some(index) = rest.strip_prefix('[') {
-            match after_quoted(index.trim_start()) {
-                Some(after) if after.trim_start().starts_with(']') => rest = after,
-                _ => return false,
+            // The search goes on inside of the name: this `datum` may be in a quoted text
+            // itself, and then what looks like its name holds the next one.
+            let after = after_quoted(index.trim_start());
+            if !after.is_some_and(|after| after.trim_start().starts_with(']')) {
+                return false;
             }
         } else if !rest.starts_with('.') {
             return false;
@@ -303,6 +305,7 @@ mod tests {
             "datum['unr\\\r\nead']",
             "datum['unr\\\u{2028}ead']",
             "datum['low'] + datum['unread",
+            "length('datum[\"') > 0 && datum['un'+'read'] > 2 && length('\"]') > 0",
         ] {
             let left = columns_left(unit(json!({"field": "low", "test": test})));
             assert_eq!(left.len(), 5, "{test}");
