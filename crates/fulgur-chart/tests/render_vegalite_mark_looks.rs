@@ -460,6 +460,31 @@ fn outlines_work_in_every_part_of_a_facet_and_on_flat_bars() {
 }
 
 #[test]
+fn an_opacity_channel_fades_the_outline_with_the_fill() {
+    // Vega fades the whole bar, and the channel wins over the opacity of the mark.
+    for (opacity, faded) in [
+        (json!({"value": 0}), ["0", "0"]),
+        (json!({"value": 0.5}), ["0.5", "0.5"]),
+        (
+            json!({"condition": {"test": "datum.v > 5", "value": 0.2}, "value": 0.6}),
+            ["0.6", "0.2"],
+        ),
+    ] {
+        let svg = svg(unit(
+            json!([{"k": "A", "v": 3}, {"k": "B", "v": 7}]),
+            json!({"type": "bar", "stroke": "red", "opacity": 0.4}),
+            json!({
+                "x": {"field": "k", "type": "nominal"},
+                "y": {"field": "v", "type": "quantitative"},
+                "opacity": opacity
+            }),
+        ));
+        let bars = drawn(&svg, "path", "#4c78a8", &["fill-opacity", "stroke-opacity"]);
+        assert_eq!(bars, faded.map(|share| vec![share.to_string(); 2]), "{opacity}");
+    }
+}
+
+#[test]
 fn rounded_outlines_take_no_more_room_than_square_ones() {
     let size = |radius: f64, end: Value| {
         let mut view = json!({

@@ -229,6 +229,16 @@ pub(super) fn take_bar_look(top: &mut Map<String, Value>) -> Result<Option<BarLo
         &["size", "stroke", "strokeWidth", "strokeOpacity"]
     };
     let mut encoded = take_values(top, channels)?;
+    if !own_colors {
+        // The parser of the mark fades the fill by this channel, and the outline fades with it.
+        let opacity = top
+            .get("encoding")
+            .and_then(|encoding| encoding.get("opacity")?.get("value"))
+            .filter(|opacity| !opacity.is_null());
+        if let Some(opacity) = opacity {
+            encoded.insert("opacity".into(), opacity.clone());
+        }
+    }
     let has_color = top
         .get("encoding")
         .and_then(|encoding| encoding.get("color"))
