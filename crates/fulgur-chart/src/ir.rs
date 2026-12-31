@@ -1548,6 +1548,10 @@ pub enum TimeTickSource {
 /// Chart.js `options.scales.{x,y}.ticks` の数値軸設定。
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AxisTickOptions {
+    /// Chart.js `scales.<id>.display: false`: the whole scale is hidden (it then draws
+    /// nothing and is not one of the layout's visible boxes), as opposed to a scale whose
+    /// labels, grid, border and title were each turned off.
+    pub scale_hidden: bool,
     pub step_size: Option<f64>,
     pub max_ticks_limit: Option<usize>,
     /// The `ticks.maxTicksLimit` the spec sets (no default), which also caps Chart.js

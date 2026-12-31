@@ -368,13 +368,20 @@ fn point_style_width_stretches_the_marker() {
         let m = TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
         build_scene(&spec, &m).items
     };
-    // Chart.js `drawPointLegend(…, w)`: a rect is `w` wide, a circle an ellipse of `w / 2`.
+    // Chart.js `drawPointLegend(…, w)`: a rect is `w` wide, a circle an ellipse of `w / 2`
+    // across and the point radius (boxHeight·√2/2) down.
     let rect = marker("rect");
     let has_wide_rect = |items: &[Prim]| {
         fn walk(items: &[Prim]) -> bool {
             items.iter().any(|item| match item {
                 Prim::Group { children, .. } => walk(children),
-                Prim::Rect { w, h, .. } => close(*w, 60.0) && close(*h, 12.0),
+                Prim::Path { d, .. } => {
+                    let n: Vec<f64> = d
+                        .split_whitespace()
+                        .filter_map(|token| token.parse().ok())
+                        .collect();
+                    n.len() == 8 && close(n[2] - n[0], 60.0) && close(n[5] - n[3], 12.0)
+                }
                 _ => false,
             })
         }
@@ -386,7 +393,7 @@ fn point_style_width_stretches_the_marker() {
         fn walk(items: &[Prim]) -> bool {
             items.iter().any(|item| match item {
                 Prim::Group { children, .. } => walk(children),
-                Prim::Path { d, .. } => d.contains(" A 30 6 "),
+                Prim::Path { d, .. } => d.contains(" A 30 8.49 "),
                 _ => false,
             })
         }
@@ -599,5 +606,168 @@ fn a_dashed_radar_dataset_outlines_its_box_with_its_dash_caps_and_joins() {
             .legend_stroke
             .as_ref()
             .is_none_or(|s| s.dash.is_empty())
+    );
+}
+
+#[test]
+fn point_style_width_stretches_the_dataset_point_style_sideways() {
+    // Chart.js `drawPointLegend(…, w = pointStyleWidth)`: the shape keeps its height
+    // (radius boxHeight·√2/2) and spans `w` across, filled and outlined like the dataset's
+    // first point. A circle becomes an ellipse, an upright rect a w-wide rectangle.
+    let spec = chartjs::parse(
+        r##"{"type":"line","data":{"labels":["a"],"datasets":[
+            {"label":"A","data":[1],"pointStyle":"circle","pointBorderWidth":2,"pointBorderColor":"#000000"},
+            {"label":"B","data":[1],"pointStyle":"rect","pointBorderWidth":2,"pointBorderColor":"#000000"}]},
+            "options":{"plugins":{"legend":{"labels":{"usePointStyle":true,"pointStyleWidth":40}}}}}"##,
+        true,
+    )
+    .unwrap();
+    let m = TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
+    let scene = build_scene(&spec, &m);
+    fn paths(items: &[Prim], out: &mut Vec<(String, f64)>) {
+        for item in items {
+            match item {
+                Prim::Group { children, .. } | Prim::StrokeStyle { children, .. } => {
+                    paths(children, out)
+                }
+                Prim::Path {
+                    d,
+                    fill: Some(_),
+                    stroke: Some(_),
+                    stroke_width,
+                } => out.push((d.clone(), *stroke_width)),
+                _ => {}
+            }
+        }
+    }
+    let mut found = Vec::new();
+    paths(&scene.items, &mut found);
+    let numbers = |d: &str| -> Vec<f64> {
+        d.split_whitespace()
+            .filter_map(|token| token.parse().ok())
+            .collect()
+    };
+    // Radius 12·√2/2 ≈ 8.485 (boxHeight is the 12px font size).
+    let r = 12.0 * std::f64::consts::SQRT_2 / 2.0;
+    let ellipse = found
+        .iter()
+        .find(|(d, _)| d.contains(" A "))
+        .expect("an elliptical legend marker");
+    let n = numbers(&ellipse.0);
+    // M x0 y A rx ry 0 1 0 x1 y …
+    assert!(close(n[2], 20.0), "rx {}", n[2]);
+    assert!((n[3] - r).abs() < 0.01, "ry {}", n[3]);
+    assert!(close(n[7] - n[0], 40.0));
+    assert_eq!(ellipse.1, 2.0);
+    // The rect: 40 wide, 2·r·√½ = 12 tall.
+    let rect = found
+        .iter()
+        .map(|(d, _)| numbers(d))
+        .find(|n| n.len() == 8 && close(n[2] - n[0], 40.0) && close(n[5] - n[3], 12.0))
+        .is_some();
+    assert!(rect, "{found:?}");
+
+    // rectRounded: Chart.js puts the arc centres `cos 45° · (w/2 − cornerRadius)` out
+    // sideways (cornerRadius = 0.516·r), so the shape spans twice that plus the radius.
+    let spec = chartjs::parse(
+        r##"{"type":"line","data":{"labels":["a"],"datasets":[
+            {"label":"A","data":[1],"pointStyle":"rectRounded","pointBorderWidth":0},
+            {"label":"B","data":[1],"pointStyle":"line","pointRotation":30,"pointBorderWidth":1}]},
+            "options":{"plugins":{"legend":{"labels":{"usePointStyle":true,"pointStyleWidth":40}}}}}"##,
+        true,
+    )
+    .unwrap();
+    let scene = build_scene(&spec, &m);
+    fn all_paths(items: &[Prim], out: &mut Vec<String>) {
+        for item in items {
+            match item {
+                Prim::Group { children, .. } | Prim::StrokeStyle { children, .. } => {
+                    all_paths(children, out)
+                }
+                Prim::Path { d, .. } => out.push(d.clone()),
+                _ => {}
+            }
+        }
+    }
+    let mut ds = Vec::new();
+    all_paths(&scene.items, &mut ds);
+    let rounded = ds
+        .iter()
+        .find(|d| d.matches(" A ").count() == 4)
+        .expect("a rounded rect marker");
+    let n = numbers(rounded);
+    assert!(!n.is_empty());
+    let x_values: Vec<f64> = rounded
+        .split(['M', 'L', 'A', 'Z'])
+        .flat_map(|chunk| {
+            let v: Vec<f64> = chunk
+                .split_whitespace()
+                .filter_map(|t| t.parse().ok())
+                .collect();
+            match v.len() {
+                2 => vec![v[0]],
+                7 => vec![v[5]],
+                _ => vec![],
+            }
+        })
+        .collect();
+    let span = x_values.iter().copied().fold(f64::MIN, f64::max)
+        - x_values.iter().copied().fold(f64::MAX, f64::min);
+    let corner = 0.516 * r;
+    let expected = 2.0 * (std::f64::consts::FRAC_1_SQRT_2 * (20.0 - corner) + corner);
+    assert!(
+        (span - expected).abs() < 0.02,
+        "rectRounded span {span}, expected {expected} in {rounded}"
+    );
+    // A rotated line spans `w` across and keeps `±sin·r` down.
+    let line = ds
+        .iter()
+        .map(|d| numbers(d))
+        .find(|n| n.len() == 4 && close(n[2] - n[0], 40.0))
+        .expect("a 40-wide line marker");
+    assert!((line[3] - line[1] - 2.0 * 0.5 * r).abs() < 0.01, "{line:?}");
+}
+
+#[test]
+fn a_scale_with_every_part_off_still_shares_the_side_box_width() {
+    // Chart.js counts every scale whose `display` is not false among the left and right
+    // boxes (`visibleVerticalBoxCount`), even one with its ticks, grid and border each off:
+    // the legend then gets 800 / 2 / 2 = 200px and the chart area starts at x = 208.
+    let datasets: Vec<String> = (0..3)
+        .map(|i| {
+            format!(
+                r#"{{"label":"A rather long dataset label number {i} here","data":[{i},{}]}}"#,
+                i + 1
+            )
+        })
+        .collect();
+    let json = format!(
+        r#"{{"width":800,"height":400,"type":"line","data":{{"labels":["a","b"],"datasets":[{}]}},"options":{{"responsive":false,"plugins":{{"legend":{{"position":"left"}}}},"scales":{{"y":{{"ticks":{{"display":false}},"grid":{{"display":false}},"border":{{"display":false}}}}}}}}}}"#,
+        datasets.join(",")
+    );
+    let (_, _, flat) = scene(&json);
+    let first = flat
+        .texts
+        .iter()
+        .find(|t| t.0 == "a")
+        .expect("the first category label");
+    assert!(
+        (first.1 - 208.0).abs() < 0.5,
+        "chart area starts at {}",
+        first.1
+    );
+    // `display: false` takes the scale out of the count: the legend may take 400px and
+    // is as wide as its labels (Chart.js: chartArea.left 301.7).
+    let hidden = json.replace(
+        r#""y":{"ticks":{"display":false},"grid":{"display":false},"border":{"display":false}}"#,
+        r#""y":{"display":false}"#,
+    );
+    assert_ne!(hidden, json);
+    let (_, _, flat) = scene(&hidden);
+    let first = flat.texts.iter().find(|t| t.0 == "a").unwrap();
+    assert!(
+        (first.1 - 301.7).abs() < 2.0,
+        "chart area starts at {}",
+        first.1
     );
 }
