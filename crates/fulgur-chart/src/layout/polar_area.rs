@@ -3,7 +3,7 @@
 use super::chartjs_radial::{self, RadialScale};
 use super::common;
 use super::datalabels;
-use super::pie::{Geom, make_slice};
+use super::pie::{Geom, PLAIN_SLICE_BORDER, bevel_arc_borders, make_slice, push_full_circle};
 use crate::ir::{ChartSpec, LegendPos};
 use crate::scene::{Anchor, Prim, Scene};
 use crate::text::TextMeasurer;
@@ -244,6 +244,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     let (cx, cy) = (scale.x_center, scale.y_center);
     let mut label_targets: Vec<datalabels::LabelTarget> = Vec::new();
     let mut a0 = scale.index_angle(0) - PI / 2.0;
+    let first_slice = items.len();
     for (i, &v) in values.iter().enumerate() {
         let a1 = a0 + angle_per;
         let r = if v.is_finite() {
@@ -253,6 +254,9 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         };
         if r > 0.0 {
             let fill = series.map(|s| s.fill_at(i)).unwrap_or(ink);
+            let border = series.map_or(PLAIN_SLICE_BORDER, |s| {
+                (s.stroke_at(i), s.arc_border_width_at(i))
+            });
             let g = Geom {
                 cx,
                 cy,
@@ -260,11 +264,9 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
                 r_inner: 0.0,
             };
             if angle_per >= 2.0 * PI - 1e-9 {
-                let amid = a0 + angle_per / 2.0;
-                items.push(make_slice(&g, a0, amid, fill));
-                items.push(make_slice(&g, amid, a1, fill));
+                push_full_circle(&mut items, &g, a0, fill, border);
             } else {
-                items.push(make_slice(&g, a0, a1, fill));
+                items.push(make_slice(&g, a0, a1, fill, border));
             }
         }
         // chartjs-plugin-datalabels: the `arc` positioner over the element, which keeps
@@ -285,6 +287,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         }
         a0 = a1;
     }
+    bevel_arc_borders(&mut items, first_slice);
 
     items.extend(datalabels::draw(
         spec,

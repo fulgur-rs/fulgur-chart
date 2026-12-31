@@ -45,6 +45,29 @@ fn bubble_radii_reflect_point_r() {
     assert!(svg.starts_with("<svg") && svg.trim_end().ends_with("</svg>"));
 }
 
+// Chart.js reads `item.r && +item.r`, else the point `radius` option (3 by default): a bubble
+// without `r` is 3 px, `r: 0` stays 0 (drawn as nothing), and the dataset radius wins over 3.
+#[test]
+fn bubble_without_r_uses_the_point_radius_option() {
+    let svg = render(
+        r#"{"type":"bubble","data":{"datasets":[{"data":[{"x":1,"y":1},{"x":2,"y":2,"r":10},{"x":3,"y":1,"r":0}]}]}}"#,
+    );
+    assert_eq!(circle_radii(&svg), ["3", "10"]);
+    let svg = render(
+        r#"{"type":"bubble","data":{"datasets":[{"pointRadius":7,"data":[{"x":1,"y":1},{"x":2,"y":2,"r":10}]}]}}"#,
+    );
+    assert_eq!(circle_radii(&svg), ["7", "10"]);
+}
+
+// A negative radius draws nothing, as Chart.js skips a point whose radius is under 0.1.
+#[test]
+fn negative_bubble_radius_draws_nothing() {
+    let svg = render(
+        r#"{"type":"bubble","data":{"datasets":[{"data":[{"x":1,"y":1,"r":-4},{"x":2,"y":2,"r":10}]}]}}"#,
+    );
+    assert_eq!(circle_radii(&svg), ["10"]);
+}
+
 #[test]
 fn bubble_deterministic() {
     let j = r#"{"type":"bubble","data":{"datasets":[{"data":[{"x":1,"y":2,"r":5},{"x":3,"y":4,"r":20}]}]}}"#;

@@ -223,6 +223,11 @@ impl PathPlan {
         })
     }
 
+    /// Whether the records have an order of their own.
+    pub(super) fn is_ordered(&self) -> bool {
+        self.order.is_some()
+    }
+
     /// The group of the record at `index`, and where it comes in its path.
     pub(super) fn place(&self, index: usize) -> (usize, usize) {
         (

@@ -1,7 +1,7 @@
 //! outlabeledPie / outlabeledDoughnut。スライス外側に引き出し線+ラベルを描く。
 
 use super::common;
-use super::pie::{Geom, make_slice};
+use super::pie::{Geom, PLAIN_SLICE_BORDER, make_slice};
 use crate::ir::{ChartKind, ChartSpec, Color, LegendPos, OutlabelConfig};
 use crate::num::fmt_num;
 use crate::scene::{Anchor, Prim, Scene};
@@ -176,10 +176,10 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             // 単一スライス(100%)は SVG の arc 制約で 2 分割。
             if a1 - a0 >= 2.0 * PI - 1e-9 {
                 let amid = a0 + (a1 - a0) / 2.0;
-                items.push(make_slice(&g, a0, amid, fill));
-                items.push(make_slice(&g, amid, a1, fill));
+                items.push(make_slice(&g, a0, amid, fill, PLAIN_SLICE_BORDER));
+                items.push(make_slice(&g, amid, a1, fill, PLAIN_SLICE_BORDER));
             } else {
-                items.push(make_slice(&g, a0, a1, fill));
+                items.push(make_slice(&g, a0, a1, fill, PLAIN_SLICE_BORDER));
             }
 
             // 引き出し線 + ラベル。

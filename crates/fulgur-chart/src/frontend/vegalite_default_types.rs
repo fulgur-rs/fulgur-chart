@@ -3,7 +3,7 @@
 //! The parsers of symbols and texts take a position without a type for a number, so those
 //! whose field holds text get their type here.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use serde_json::{Map, Value};
 
@@ -43,29 +43,55 @@ impl<'a> Around<'a> {
 }
 
 /// Write the type of the positions that name categories.
-pub(super) fn write_position_types(spec: &mut Value) {
-    write(spec, None, None, &mut TextColumns::default(), 0);
+pub(super) fn write_position_types(spec: &mut Value) -> Result<(), String> {
+    let mut columns = Columns::default();
+    write(spec, None, None, &mut columns, 0);
+    match columns.unknown {
+        Some(field) => Err(format!(
+            "encoding.x.field: no record has the field {}",
+            super::bounded_error_fragment(&field)
+        )),
+        None => Ok(()),
+    }
 }
 
-/// The columns with text of the data seen so far, by the place of its records in memory.
+/// The columns of the data seen so far, by the place of its records in memory.
 #[derive(Default)]
-struct TextColumns(HashMap<*const Value, HashSet<String>>);
+struct Columns {
+    /// Whether each holds text.
+    known: HashMap<*const Value, HashMap<String, bool>>,
+    /// The x of a line that is in no record. Later, the views of a facet cannot tell it
+    /// from one without values.
+    unknown: Option<String>,
+}
 
-impl TextColumns {
-    fn has(&mut self, data: Option<&Value>, field: &str) -> bool {
-        let Some(records) = data.and_then(|data| data.get("values")?.as_array()) else {
-            return false;
-        };
-        let columns = self.0.entry(records.as_ptr()).or_insert_with(|| {
-            let mut columns = HashSet::new();
+impl Columns {
+    /// Whether a column holds text. `None` if no record has it.
+    fn has_text(&mut self, data: Option<&Value>, field: &str) -> Option<bool> {
+        let records = data?.get("values")?.as_array()?;
+        let columns = self.known.entry(records.as_ptr()).or_insert_with(|| {
+            let mut columns = HashMap::<String, bool>::new();
             for (name, value) in records.iter().filter_map(Value::as_object).flatten() {
-                if value.is_string() && !columns.contains(name) {
-                    columns.insert(name.clone());
+                match columns.get_mut(name) {
+                    Some(has_text) => *has_text |= value.is_string(),
+                    None => {
+                        columns.insert(name.clone(), value.is_string());
+                    }
                 }
             }
             columns
         });
-        columns.contains(field)
+        columns.get(field).copied()
+    }
+
+    /// Note the x of a line if the data has records, none of which has it.
+    fn check(&mut self, data: Option<&Value>, field: &str) {
+        let has_records = data
+            .and_then(|data| data.get("values")?.as_array())
+            .is_some_and(|records| !records.is_empty());
+        if has_records && self.has_text(data, field).is_none() {
+            self.unknown.get_or_insert_with(|| field.to_owned());
+        }
     }
 }
 
@@ -73,7 +99,7 @@ fn write(
     view: &mut Value,
     outer: Option<&Around<'_>>,
     data: Option<&Value>,
-    columns: &mut TextColumns,
+    columns: &mut Columns,
     depth: usize,
 ) {
     let Some(view) = view.as_object_mut().filter(|_| depth <= MAX_DEPTH) else {
@@ -96,21 +122,33 @@ fn write(
             None => {}
         }
     }
-    if is_placed {
-        let fields = ["x", "y"].map(|channel| category_field(&around, channel, data, columns));
-        for (channel, field) in ["x", "y"].into_iter().zip(fields) {
-            let Some(field) = field else { continue };
-            let encoding = encoding.get_or_insert_with(|| Value::Object(Map::new()));
-            let definition = encoding.as_object_mut().map(|encoding| {
-                encoding
-                    .entry(channel)
-                    .or_insert_with(|| Value::Object(Map::new()))
-            });
-            if let Some(Value::Object(definition)) = definition {
-                // A definition without a field would replace the inherited one.
-                definition.insert("field".into(), field.into());
-                definition.insert("type".into(), "nominal".into());
-            }
+    let types = if is_placed {
+        ["x", "y"].map(|channel| category_field(&around, channel, data, columns))
+    } else if super::read_mark_name(view) == Some("line") {
+        if has_free_y(&around)
+            && !around.lacks_field("x")
+            // Aggregates report unknown fields, and a count takes any.
+            && around.member("x", "aggregate").is_none()
+            && let Some(field) = around.member("x", "field").and_then(Value::as_str)
+        {
+            columns.check(data, field);
+        }
+        [free_line_category(&around), None]
+    } else {
+        [None, None]
+    };
+    for (channel, found) in ["x", "y"].into_iter().zip(types) {
+        let Some(field) = found else { continue };
+        let encoding = encoding.get_or_insert_with(|| Value::Object(Map::new()));
+        let definition = encoding.as_object_mut().map(|encoding| {
+            encoding
+                .entry(channel)
+                .or_insert_with(|| Value::Object(Map::new()))
+        });
+        if let Some(Value::Object(definition)) = definition {
+            // A definition without a field would replace the inherited one.
+            definition.insert("field".into(), field.into());
+            definition.insert("type".into(), "nominal".into());
         }
     }
     for (key, value) in [("data", own_data), ("encoding", encoding)] {
@@ -120,13 +158,32 @@ fn write(
     }
 }
 
+/// The field of x on a line whose y is not a measure (vegalite_free_path.rs), if it names
+/// categories. Numbers do as well, as the type tells the direction of the line.
+fn free_line_category(around: &Around<'_>) -> Option<String> {
+    plain_field(around, "x")
+        .filter(|_| has_free_y(around))
+        .map(str::to_owned)
+}
+
+fn has_free_y(around: &Around<'_>) -> bool {
+    let kind = around.member("y", "type").and_then(Value::as_str);
+    matches!(kind, Some("nominal" | "ordinal" | "temporal"))
+}
+
 /// The field of a position that names categories.
 fn category_field(
     around: &Around<'_>,
     channel: &str,
     data: Option<&Value>,
-    columns: &mut TextColumns,
+    columns: &mut Columns,
 ) -> Option<String> {
+    let field = plain_field(around, channel)?;
+    (columns.has_text(data, field) == Some(true)).then(|| field.to_owned())
+}
+
+/// The field of a position without anything that tells its type.
+fn plain_field<'a>(around: &Around<'a>, channel: &str) -> Option<&'a str> {
     if around.lacks_field(channel) {
         return None;
     }
@@ -138,5 +195,5 @@ fn category_field(
         .member(channel, "scale")
         .is_some_and(|scale| scale.get("type").is_some());
     let field = around.member(channel, "field").and_then(Value::as_str)?;
-    (is_plain && !has_scale_type && columns.has(data, field)).then(|| field.to_owned())
+    (is_plain && !has_scale_type).then_some(field)
 }

@@ -1226,8 +1226,9 @@ pub struct PieDataset {
     pub background_color: Option<ScalarOrArray<ColorString>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub border_color: Option<ScalarOrArray<ColorString>>,
+    /// Outline width of each arc (default 2); an array gives one per data index.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub border_width: Option<f64>,
+    pub border_width: Option<ScalarOrArray<f64>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -1251,8 +1252,9 @@ pub struct PieArcDataset {
     pub background_color: Option<ScalarOrArray<ColorString>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub border_color: Option<ScalarOrArray<ColorString>>,
+    /// Outline width of each arc (default 2); an array gives one per data index.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub border_width: Option<f64>,
+    pub border_width: Option<ScalarOrArray<f64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spacing: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2770,8 +2772,32 @@ pub struct CenterAreaOptions {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct OutlabeledPieData {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub labels: Option<Vec<String>>,
+    pub datasets: Vec<OutlabeledPieDataset>,
+}
+
+/// An outlabeled pie's dataset: like [`PieDataset`], but the outlabels plugin draws one
+/// `borderWidth` for the whole dataset.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OutlabeledPieDataset {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    pub data: Vec<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_color: Option<ScalarOrArray<ColorString>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_color: Option<ScalarOrArray<ColorString>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_width: Option<f64>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct OutlabeledPieSpec {
-    pub data: PieData,
+    pub data: OutlabeledPieData,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub options: Option<OutlabeledPieOptions>,
     /// Container width in px (default: fulgur's built-in size). While
@@ -3230,6 +3256,19 @@ mod tests {
         BarDataset, BoxplotDataset, ChartJsSpec, CubicMode, LineDataset, RadarOptions,
         SankeyOptions, SankeyParsing, SankeyParsingSpec, Stepped, SteppedMode,
     };
+
+    #[test]
+    fn only_chartjs_arcs_take_a_border_width_per_data_index() {
+        let widths = r#"{"data":[1,2],"borderWidth":[1,2]}"#;
+        assert!(serde_json::from_str::<super::PieDataset>(widths).is_ok());
+        assert!(serde_json::from_str::<super::OutlabeledPieDataset>(widths).is_err());
+        assert!(
+            serde_json::from_str::<super::OutlabeledPieDataset>(
+                r#"{"data":[1,2],"borderWidth":1}"#
+            )
+            .is_ok()
+        );
+    }
 
     #[test]
     fn line_dataset_accepts_null_in_data() {

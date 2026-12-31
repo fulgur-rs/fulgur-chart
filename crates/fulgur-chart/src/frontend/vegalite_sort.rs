@@ -180,6 +180,11 @@ pub(super) fn resolved_sort(labels: Vec<String>) -> Value {
     serde_json::json!({"op": RESOLVED_OP, "field": Value::from(labels).to_string()})
 }
 
+/// Whether a sort can rank by the aggregate `name`.
+pub(super) fn is_sort_op(name: &str) -> bool {
+    SortOp::parse(name).is_ok()
+}
+
 const SORT_CHANNELS: [&str; 6] = ["x", "y", "color", "xOffset", "yOffset", "theta"];
 
 impl CategoryOrders {

@@ -741,6 +741,16 @@ of one bar must agree), on `color`, `fill` and the opacities for ranged bars and
 the default mode a condition on a parameter is read once with the parameter's start value: a
 selection without one holds for every record unless `empty` is `false`.
 
+### Lines on ranks, names and dates
+
+A `line` whose `y` is nominal, ordinal or temporal connects places on two scales of any kind, as in bump
+charts. `x` may be of any type and may have an `aggregate`. The line runs from left to right, or from top to
+bottom if only `x` is quantitative or only `y` is temporal; `mark.orient` (`"vertical"` or `"horizontal"`)
+and `encoding.order` say otherwise. `color`, `detail`, `strokeDash`, `mark.point` and `interpolate` work as
+on other lines. The line breaks where `x` is missing. Missing values on the axis that the line runs along,
+and `orient: "horizontal"` with a quantitative `y`, are rejected for now, and so are `area` and `trail` marks
+on such a `y`.
+
 ### Detail
 
 `encoding.detail` on `line`, `trail` and `area` draws one line, trail, or stacked area per field value

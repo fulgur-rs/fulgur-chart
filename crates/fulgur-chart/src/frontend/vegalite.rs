@@ -81,6 +81,8 @@ pub(super) mod field_titles;
 pub(super) mod fields;
 #[path = "vegalite_format_config.rs"]
 pub(super) mod format_config;
+#[path = "vegalite_free_path.rs"]
+mod free_path;
 #[path = "vegalite_grid.rs"]
 mod grid;
 #[path = "vegalite_guides.rs"]
@@ -262,7 +264,7 @@ fn parse_prepared_value(
     // Constants (`datum`) and nested fields become columns of the data (vegalite_fields.rs).
     fields::write_columns(&mut value, strict)?;
     // Positions with text name categories (vegalite_default_types.rs).
-    default_types::write_position_types(&mut value);
+    default_types::write_position_types(&mut value)?;
     // Text that spells numbers is read as such (vegalite_numbers.rs).
     numbers::read_numbers(&mut value);
     if strict {
@@ -725,6 +727,10 @@ fn parse_unit_value_without_arc_geometry(
             ignored::drop_undrawn_channels(top)?;
         }
     }
+    // Lines on a y that is not a measure are drawn as points (vegalite_free_path.rs).
+    let mut free_path = free_path::take_free_path(value, strict, limits)?;
+    // Its keys have been checked as those of a line.
+    let strict = strict && free_path.is_none();
     // Discrete / temporal positions on point marks (vegalite_point_scale.rs).
     let mut point_axes = match value.as_object_mut() {
         Some(top) => point_scale::take_point_axes(top, limits)?,
@@ -740,8 +746,14 @@ fn parse_unit_value_without_arc_geometry(
         color_time_key,
     )?;
     records.place(&mut spec)?;
+    if let Some(path) = &mut free_path {
+        path.apply(&mut spec)?;
+    }
     point_axes.apply(&mut spec);
     axis_defaults::apply_axis_defaults(&mut spec);
+    if let Some(path) = &free_path {
+        path.finish(&mut spec);
+    }
     axis_defaults::apply_axis_look(&mut spec, value, shares);
     point_axes.finish(&mut spec);
     Ok((spec, records))
@@ -842,7 +854,7 @@ fn parse_unit_after_aggregate(
         .and_then(Value::as_object)
         .ok_or_else(|| "encoding がありません".to_string())?;
     if matches!(kind, ChartKind::Line { .. } | ChartKind::Trail) {
-        validate_line_channel_types(encoding)?;
+        validate_line_channel_types(encoding, false)?;
     }
     if matches!(kind, ChartKind::Trail) {
         validate_trail_options(top, encoding)?;
@@ -3501,6 +3513,7 @@ fn build_categorical(
             color_index_offset: 0,
             past_label_values: Vec::new(),
             flex_spans: None,
+            arc_border_widths: None,
             data_label: None,
             bar_starts: None,
             financial: None,
@@ -3884,6 +3897,7 @@ fn build_temporal_line_with_overrides(
             color_index_offset: 0,
             past_label_values: Vec::new(),
             flex_spans: None,
+            arc_border_widths: None,
             data_label: None,
             bar_starts: None,
             financial: None,
@@ -4231,6 +4245,7 @@ fn build_scatter(
                 color_index_offset: 0,
                 past_label_values: Vec::new(),
                 flex_spans: None,
+                arc_border_widths: None,
                 data_label: None,
                 bar_starts: None,
                 financial: None,
@@ -4326,6 +4341,7 @@ fn build_pie(
         color_index_offset: 0,
         past_label_values: Vec::new(),
         flex_spans: None,
+        arc_border_widths: None,
         data_label: None,
         bar_starts: None,
         financial: None,
@@ -4669,7 +4685,8 @@ fn check_geoshape_keys(top: &Map<String, Value>) -> Result<(), String> {
 /// line の追加サブセットを strict に検査する。既存 mark の緩い互換性を変えないため、
 /// line 専用のキーと値だけをここで型検査する。
 fn check_line_keys(top: &Map<String, Value>, encoding: &Map<String, Value>) -> Result<(), String> {
-    validate_line_channel_types(encoding)?;
+    let is_free = free_path::is_free(encoding);
+    validate_line_channel_types(encoding, is_free)?;
     let temporal_line = path::PathScale::of(encoding).is_some();
     let line_shape_known = encoding.get("x").and_then(Value::as_object).is_some();
 
@@ -4710,9 +4727,11 @@ fn check_line_keys(top: &Map<String, Value>, encoding: &Map<String, Value>) -> R
     }
 
     if let Some(mark) = top.get("mark").and_then(Value::as_object) {
-        check_line_object(mark, &["type", "point", "interpolate"], "mark")?;
+        // `vegalite_ignored.rs` and `vegalite_free_path.rs` read `orient`.
+        check_line_object(mark, &["type", "point", "interpolate", "orient"], "mark")?;
         check_line_string(mark, "type", "mark.type")?;
         check_line_optional_bool(mark, "point", "mark.point")?;
+        free_path::mark_orient(top)?;
         if let Some(interpolate) = mark.get("interpolate").filter(|value| !value.is_null()) {
             match interpolate {
                 Value::String(value) if value == "linear" || value == "monotone" => {}
@@ -4740,7 +4759,7 @@ fn check_line_keys(top: &Map<String, Value>, encoding: &Map<String, Value>) -> R
                 .as_object()
                 .ok_or_else(|| format!("encoding.{channel} must be an object"))?;
             // sort は categorical line の離散軸だけ(temporal x は時刻順)。
-            let allowed: &[&str] = if temporal_line {
+            let allowed: &[&str] = if temporal_line && !is_free {
                 &["field", "type", "title"]
             } else {
                 &["field", "type", "title", "sort"]
@@ -4798,10 +4817,16 @@ fn check_line_keys(top: &Map<String, Value>, encoding: &Map<String, Value>) -> R
     Ok(())
 }
 
-fn validate_line_channel_types(encoding: &Map<String, Value>) -> Result<(), String> {
+/// `is_free`: the parser of `vegalite_free_path.rs` reads the encoding.
+fn validate_line_channel_types(encoding: &Map<String, Value>, is_free: bool) -> Result<(), String> {
+    let y: &[&str] = if is_free {
+        &["nominal", "ordinal", "temporal"]
+    } else {
+        &["quantitative"]
+    };
     for (channel_name, supported) in [
         ("x", &["temporal", "quantitative", "nominal", "ordinal"][..]),
-        ("y", &["quantitative"][..]),
+        ("y", y),
         ("color", &["nominal", "ordinal"][..]),
     ] {
         let Some(field_type) = encoding

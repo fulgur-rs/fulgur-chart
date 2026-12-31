@@ -22,8 +22,8 @@ const DEFAULT_POINT_R: f64 = 3.0;
 /// Vega-Lite's default square size is 30px²; `PointBox.r` stores half the side.
 const DEFAULT_SQUARE_HALF_SIDE: f64 = 2.738_612_787_525_830_6;
 
-/// bubble で `point.r` が無い場合の既定半径。bubble は通常 r を持つが保険。
-const DEFAULT_BUBBLE_R: f64 = 5.0;
+/// The radius of a bubble without `r` or a dataset radius: Chart.js `elements.point.radius`.
+const DEFAULT_BUBBLE_R: f64 = 3.0;
 
 /// 単一データ点の画素空間情報（scatter/line/bubble/square 共用）。
 /// モデル geometry とレンダラが共有する単一の真実源。
@@ -613,6 +613,10 @@ fn axis_scale(
 }
 
 pub(crate) fn map_scatter_line_axis(scale: &ValueScale, value: f64) -> Option<f64> {
+    if !value.is_finite() {
+        // A logarithm would place it like the smallest number.
+        return None;
+    }
     let pixel = match scale {
         ValueScale::Linear(inner) => inner.map(value),
         ValueScale::Temporal(inner) => inner.map_value(value),
@@ -819,7 +823,8 @@ pub(crate) fn is_bubble_series(kind: &ChartKind, series: &crate::ir::Series) -> 
 /// マーカーの半径/半辺長を返す。bubble はデータの第3次元 `point.r` を優先し、無ければ
 /// dataset の `pointRadius`、それも無ければ既定値。square は `point.r` に面積から変換した
 /// 半辺長を持つ。scatter は dataset の `pointRadius` を使い、無指定なら既定値。
-/// 非有限/負の値は不正な SVG を避けるためそれぞれの既定値にフォールバックする。
+/// 非有限/負の値は不正な SVG を避けるため、bubble は 0(描かない)、それ以外はそれぞれの
+/// 既定値にフォールバックする。
 pub(crate) fn point_radius(
     kind: &ChartKind,
     bubble: bool,
@@ -835,8 +840,10 @@ pub(crate) fn point_radius(
     };
     match kind {
         _ if bubble => {
+            // A negative or non-finite radius draws nothing, as Chart.js skips a point
+            // whose radius is under 0.1.
             let r = point.r.or(dataset_radius).unwrap_or(DEFAULT_BUBBLE_R);
-            valid(r, DEFAULT_BUBBLE_R)
+            valid(r, 0.0)
         }
         ChartKind::Square => {
             let half_side = point.r.unwrap_or(DEFAULT_SQUARE_HALF_SIDE);
@@ -1276,6 +1283,11 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             continue;
         }
 
+        if let Some(order) = line_style.vega_path {
+            items.extend(super::vega_path::paths(ser, line_style, order, &layout));
+            continue;
+        }
+
         let line_start = items.len();
         let line_width = line_style.line_width.unwrap_or(ser.stroke_width);
         let segments = scatter_line_segments(&ser.points, &layout);
@@ -1332,6 +1344,25 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             };
             let chartjs = ser.line_style.as_ref().is_some_and(|style| style.chartjs);
             let (cx, cy, r) = (b.cx, b.cy, b.r);
+            if ser
+                .line_style
+                .as_ref()
+                .is_some_and(|style| style.vega_path.is_some())
+            {
+                // The points over a line have looks of their own.
+                let color = ser.point_fill.unwrap_or_else(|| ser.stroke_at(0));
+                if r > 0.0 {
+                    items.push(Prim::Circle {
+                        cx,
+                        cy,
+                        r,
+                        fill: color,
+                        stroke: color,
+                        stroke_width: 0.0,
+                    });
+                }
+                continue;
+            }
             let fill = ser.marker_fill_at(b.index);
             let stroke = ser.marker_stroke_at(b.index);
             let width = ser.marker_border_width_at(b.index);
@@ -1602,6 +1633,7 @@ mod tests {
                 color_index_offset: 0,
                 past_label_values: Vec::new(),
                 flex_spans: None,
+                arc_border_widths: None,
                 data_label: None,
                 bar_starts: None,
                 financial: None,

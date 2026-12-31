@@ -309,17 +309,22 @@ fn check_path(
     encoding: &Encoding<'_, '_>,
 ) -> Result<(), Ignored> {
     let says = |key: &str| encoding.object("x").and_then(|x| x.get(key));
-    if matches!(mark, "line" | "area" | "trail")
-        && says("type").and_then(Value::as_str) == Some("quantitative")
-    {
-        // Two numeric positions leave the direction of a path to `orient`.
-        let orient = object.get("mark").and_then(|mark| mark.get("orient"));
-        if orient.and_then(Value::as_str) == Some("horizontal") {
-            return Err((
-                "mark.orient".into(),
-                format!("\"horizontal\" is not supported on {mark} marks yet"),
-            ));
-        }
+    let y_type = encoding.object("y").and_then(|y| y.get("type"));
+    // `vegalite_free_path.rs` draws these in any direction.
+    let is_free = mark == "line"
+        && matches!(
+            y_type.and_then(Value::as_str),
+            Some("nominal" | "ordinal" | "temporal")
+        );
+    let is_path = matches!(mark, "line" | "area" | "trail") && !is_free;
+    let orient = object.get("mark").and_then(|mark| mark.get("orient"));
+    if is_path && orient.and_then(Value::as_str) == Some("horizontal") {
+        return Err((
+            "mark.orient".into(),
+            format!("\"horizontal\" is not supported on {mark} marks yet"),
+        ));
+    }
+    if is_path && says("type").and_then(Value::as_str) == Some("quantitative") {
         // Vega-Lite connects along the only binned position.
         let is_binned = |channel: &str| {
             encoding

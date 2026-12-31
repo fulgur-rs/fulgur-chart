@@ -128,6 +128,7 @@ fn aggregate_channels(
 ) -> Option<&'static [&'static str]> {
     match mark {
         "bar" if is_horizontal_aggregate(encoding) => Some(&["x"]),
+        "line" if super::free_path::is_free(encoding) => Some(&["x"]),
         "area" => Some(&["y", "y2"]),
         "bar" | "line" | "trail" => Some(&["y"]),
         "point" | "circle" | "square" => Some(&[
@@ -297,7 +298,7 @@ pub(super) fn apply_encoding_aggregate(
             }),
             _ => false,
         };
-        if is_path && name == "order" && is_along_x(encoding, channel) {
+        if is_path && name == "order" && is_along_group(encoding, mark, channel) {
             continue;
         }
         if has_field {
@@ -445,6 +446,11 @@ fn resolve_field_sorts(
     records: &[&Map<String, Value>],
     aggregated: &[Value],
 ) -> Result<Vec<(String, Value)>, String> {
+    let ranked = matches!(mark, "line" | "trail")
+        .then(|| rank_by_whole_categories(encoding))
+        .transpose()?
+        .flatten();
+    let encoding = ranked.as_ref().unwrap_or(encoding);
     let by_field = |channel: &Value| {
         channel
             .as_object()
@@ -494,6 +500,74 @@ fn resolve_field_sorts(
         resolved.push((name.clone(), order));
     }
     Ok(resolved)
+}
+
+/// Vega ranks a category by the aggregate over all of its records, also where other channels
+/// split them into several values. Such a sort by an aggregated channel becomes the
+/// sort by its field that says so. `None` if there is none.
+fn rank_by_whole_categories(
+    encoding: &Map<String, Value>,
+) -> Result<Option<Map<String, Value>>, String> {
+    fn definitions(channel: &Value) -> &[Value] {
+        match channel {
+            Value::Array(items) => items,
+            channel => std::slice::from_ref(channel),
+        }
+    }
+    let is_measure = |definition: &Value| {
+        definition
+            .get("aggregate")
+            .is_some_and(|value| !value.is_null())
+    };
+    let groups: Vec<&Value> = ["x", "y", "color", "detail"]
+        .into_iter()
+        .filter_map(|channel| encoding.get(channel))
+        .flat_map(definitions)
+        .filter(|definition| !is_measure(definition))
+        .filter_map(|definition| definition.get("field"))
+        .collect();
+    let mut ranked = None;
+    for name in ["x", "y", "color"] {
+        let own = encoding.get(name).and_then(|channel| channel.get("field"));
+        if groups.iter().all(|field| Some(*field) == own) {
+            // Each category has one value.
+            continue;
+        }
+        let (by, order) = match encoding.get(name).and_then(|channel| channel.get("sort")) {
+            Some(Value::String(sort)) => match sort.strip_prefix('-') {
+                Some(by) => (by, Value::from("descending")),
+                None => (sort.as_str(), Value::from("ascending")),
+            },
+            Some(Value::Object(sort)) => match sort.get("encoding").and_then(Value::as_str) {
+                Some(by) => (by, sort.get("order").cloned().unwrap_or_default()),
+                None => continue,
+            },
+            _ => continue,
+        };
+        let Some(measure) = encoding.get(by) else {
+            continue;
+        };
+        let Some(aggregate) = measure.get("aggregate").filter(|value| !value.is_null()) else {
+            continue;
+        };
+        if !aggregate.as_str().is_some_and(super::sort::is_sort_op) {
+            return Err(format!(
+                "encoding.{name}.sort by this aggregate of {by} is not supported yet when \
+                 other channels split its categories"
+            ));
+        }
+        let mut sort = Map::new();
+        sort.insert("op".into(), aggregate.clone());
+        if let Some(field) = measure.get("field").filter(|field| field.is_string()) {
+            sort.insert("field".into(), field.clone());
+        }
+        sort.insert("order".into(), order);
+        let ranked = ranked.get_or_insert_with(|| encoding.clone());
+        if let Some(channel) = ranked.get_mut(name).and_then(Value::as_object_mut) {
+            channel.insert("sort".into(), sort.into());
+        }
+    }
+    Ok(ranked)
 }
 
 fn parse_measures(
@@ -637,6 +711,7 @@ fn key_role(mark: &str, path_scale: Option<super::path::PathScale>, channel: &st
         ("bar" | "line" | "area" | "trail", "x" | "color") => KeyRole::Category,
         // The paths of a line are told apart by the same text (`path::PathPlan`).
         ("line" | "trail", "detail") => KeyRole::Category,
+        ("line", "y") => KeyRole::Category,
         ("point" | "circle" | "square", "x" | "y") => KeyRole::Number,
         ("point" | "circle" | "square", "color" | "shape") => KeyRole::Category,
         ("text", "x" | "y") => KeyRole::Number,
@@ -655,6 +730,7 @@ fn renderer_group_channels(mark: &str, encoding: &Map<String, Value>) -> &'stati
         "bar" if is_horizontal_aggregate(encoding) => &["y", "y2", "color", "yOffset"],
         "bar" => &["x", "x2", "color", "xOffset"],
         // The end of the bins on x.
+        "line" if super::free_path::is_free(encoding) => &["x", "x2", "y", "color", "detail"],
         "line" | "trail" => &["x", "x2", "color", "detail"],
         "area" => &["x", "x2", "color"],
         "point" | "circle" | "square" => &[
@@ -685,10 +761,12 @@ fn renderer_group_channels(mark: &str, encoding: &Map<String, Value>) -> &'stati
     }
 }
 
-/// Whether `encoding.order` sorts by the field of x.
-fn is_along_x(encoding: &Map<String, Value>, order: &Value) -> bool {
-    let x = encoding.get("x").and_then(|x| x.get("field"));
-    x.is_some() && order.get("field") == x
+/// Whether `encoding.order` sorts by the field of the axis whose places are the groups.
+fn is_along_group(encoding: &Map<String, Value>, mark: &str, order: &Value) -> bool {
+    let is_free = mark == "line" && super::free_path::is_free(encoding);
+    let axis = encoding.get(if is_free { "y" } else { "x" });
+    let field = axis.and_then(|axis| axis.get("field"));
+    field.is_some() && order.get("field") == field
 }
 
 /// aggregate を持たない field チャネルを encoding 順に返す。
@@ -703,8 +781,8 @@ fn group_by_keys(
         if measures.iter().any(|measure| &measure.channel == name) {
             continue;
         }
-        // An order along x reads the groups of x, whose key knows equal dates.
-        if name == "order" && is_along_x(encoding, channel) {
+        // An order along the axis reads its groups, whose key knows equal dates.
+        if name == "order" && is_along_group(encoding, mark, channel) {
             continue;
         }
         let definitions: Vec<&Value> = match channel {

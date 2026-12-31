@@ -281,6 +281,7 @@ fn square_hidden_point_style_still_counts_as_markers() {
             row_categories: Vec::new(),
             ordered: false,
             path_groups: Vec::new(),
+            vega_path: None,
             points: Default::default(),
             cap: Default::default(),
             join: Default::default(),
@@ -361,27 +362,26 @@ fn empty_pie_categories_skip_legend_font_expansion_budget() {
     check(&json).unwrap();
 }
 
-// FCHART-22: bubble の負の `r` は layout で既定半径 5 に置き換わるので、その面積で数える。
+// FCHART-22: a negative bubble `r` draws nothing (Chart.js skips a radius under 0.1), so it
+// counts no marker area; a missing `r` counts the default radius 3.
 #[test]
-fn negative_bubble_radius_counts_default_marker_area() {
+fn negative_bubble_radius_counts_no_marker_area() {
     let mut spec = chartjs::parse(
         r#"{"type":"bubble","width":8000,"height":8000,"options":{"maintainAspectRatio":false},
         "data":{"datasets":[{"data":[{"x":1,"y":1,"r":1}]}]}}"#,
         false,
     )
     .expect("parse");
-    let point = |r: f64| fulgur_chart::ir::Point {
-        x: 1.0,
-        y: 1.0,
-        r: Some(r),
-    };
-    // 15 × キャンバス面積 6.4e7 = 9.6e8。残り 4e7 を半径 5 の点 600,000 個(≈4.7e7)で超える。
-    let mut points = vec![point(30_000.0); 15];
-    points.extend(std::iter::repeat_n(point(0.0), 600_000));
+    let point = |r: Option<f64>| fulgur_chart::ir::Point { x: 1.0, y: 1.0, r };
+    // 15 × the canvas area 6.4e7 plus π·3338² ≈ 3.5e7 leaves about 5e6 of the 1e9 budget:
+    // 900,000 points of radius 3 (≥ 2.5e7) exceed it, negative radii add nothing.
+    let mut points = vec![point(Some(30_000.0)); 15];
+    points.push(point(Some(3_338.0)));
+    points.extend(std::iter::repeat_n(point(Some(-1.0)), 900_000));
     spec.series[0].points = points.clone();
     validate_spec(&spec, &InputLimits::default()).unwrap();
-    for p in points.iter_mut().skip(15) {
-        p.r = Some(-1.0);
+    for p in points.iter_mut().skip(16) {
+        p.r = None;
     }
     spec.series[0].points = points;
     let err = validate_spec(&spec, &InputLimits::default()).unwrap_err();
