@@ -480,7 +480,11 @@ fn an_opacity_channel_fades_the_outline_with_the_fill() {
             }),
         ));
         let bars = drawn(&svg, "path", "#4c78a8", &["fill-opacity", "stroke-opacity"]);
-        assert_eq!(bars, faded.map(|share| vec![share.to_string(); 2]), "{opacity}");
+        assert_eq!(
+            bars,
+            faded.map(|share| vec![share.to_string(); 2]),
+            "{opacity}"
+        );
     }
 }
 
