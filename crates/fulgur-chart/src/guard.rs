@@ -3993,7 +3993,7 @@ fn validate_annotations(spec: &ChartSpec, limits: &InputLimits) -> Result<(), St
     for (index, annotation) in annotations.iter().enumerate() {
         let label = match &annotation.shape {
             AnnotationShape::Line { label, .. }
-            | AnnotationShape::Box { label }
+            | AnnotationShape::Box { label, .. }
             | AnnotationShape::Ellipse { label, .. } => label.as_deref(),
             AnnotationShape::Label(label) => Some(label.as_ref()),
             AnnotationShape::Point { .. } | AnnotationShape::Polygon { .. } => None,

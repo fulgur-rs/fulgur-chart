@@ -3256,7 +3256,7 @@
           "format": "double"
         },
         "rotation": {
-          "description": "Degrees clockwise: a label's turn (`\"auto\"` along its line), or a point's,\nellipse's or polygon's (a number).",
+          "description": "Degrees clockwise: a label's turn (`\"auto\"` along its line), or a box's, point's,\nellipse's or polygon's (a number).",
           "anyOf": [
             {
               "$ref": "#/$defs/AnnotationRotation"
@@ -3295,7 +3295,7 @@
           "maximum": 1000.0
         },
         "borderCapStyle": {
-          "description": "How a polygon's outline ends where a dash breaks it.",
+          "description": "How the annotation's border ends where it stops or a dash breaks it (default `butt`).",
           "anyOf": [
             {
               "$ref": "#/$defs/BorderCapStyle"
@@ -3306,7 +3306,7 @@
           ]
         },
         "borderJoinStyle": {
-          "description": "How a polygon's sides meet.",
+          "description": "How the annotation's border turns its corners (default `miter`).",
           "anyOf": [
             {
               "$ref": "#/$defs/BorderJoinStyle"

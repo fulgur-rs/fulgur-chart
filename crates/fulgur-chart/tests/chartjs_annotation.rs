@@ -1197,3 +1197,63 @@ fn a_head_without_a_border_width_keeps_the_canvas_stroke() {
     });
     assert_eq!(fill.map(|c| (c.r, c.g, c.b)), Some((255, 0, 0)));
 }
+
+#[test]
+fn a_box_turns_around_its_centre_and_only_some_types_take_caps_and_joins() {
+    // A box turned 90 degrees around its centre spans its height across and its width
+    // down; its label turns with it. Its round caps and joins wrap it, while a line's
+    // `borderCapStyle` is not read (no line default names it).
+    let json = bar_with(
+        r#"{"annotations":[
+{"type":"box","xMin":0,"xMax":2,"yMin":1,"yMax":2,"rotation":90,"borderCapStyle":"round","borderJoinStyle":"round","label":{"display":true,"content":"B"}},
+{"type":"line","scaleID":"y","value":3,"borderDash":[4,4]}
+]}"#,
+        "",
+    );
+    let mut lenient = json.clone();
+    lenient = lenient.replace(
+        r#""borderDash":[4,4]"#,
+        r#""borderDash":[4,4],"borderCapStyle":"round""#,
+    );
+    let scene = render(&json);
+    let layer = &layers(&scene)[0];
+    let a = layer.area;
+    let Prim::StrokeStyle {
+        cap,
+        join,
+        children,
+    } = &layer.children[0]
+    else {
+        panic!("{:?}", layer.children[0]);
+    };
+    assert_eq!(*cap, fulgur_chart::ir::LineCap::Round);
+    assert_eq!(*join, fulgur_chart::ir::LineJoin::Round);
+    let Prim::Path { d, .. } = &children[0] else {
+        panic!("{children:?}");
+    };
+    let (x0, y0, x1, y1) = frame_bounds(d);
+    // Category 0 to 2 runs from the first label's centre to the third's.
+    let (cx, cy) = (a.x(0.375), a.y(0.625));
+    let (w, h) = (a.width / 2.0, a.height / 4.0);
+    assert_close(x0, cx - h / 2.0, 0.02);
+    assert_close(x1, cx + h / 2.0, 0.02);
+    assert_close(y0, cy - w / 2.0, 0.02);
+    assert_close(y1, cy + w / 2.0, 0.02);
+    assert_eq!(text(layer, "B").rotate_deg, Some(90.0));
+
+    // The line's cap is ignored (lenient mode), so nothing wraps it.
+    let scene = render_lenient(&lenient);
+    let layer = &layers(&scene)[0];
+    assert!(matches!(
+        layer.children.last(),
+        Some(Prim::StyledPath { .. })
+    ));
+    // Strict mode rejects it.
+    assert!(chartjs::parse(&lenient, true).is_err());
+}
+
+fn render_lenient(json: &str) -> Scene {
+    let spec = chartjs::parse(json, false).unwrap();
+    let m = TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
+    build_scene(&spec, &m)
+}

@@ -4577,8 +4577,11 @@ pub enum AnnotationShape {
         /// `curve` with its `controlPoint`: a quadratic curve instead of a straight line.
         curve: Option<(AnnotationSize, AnnotationSize)>,
     },
-    /// `type: "box"`.
-    Box { label: Option<Box<AnnotationLabel>> },
+    /// `type: "box"`, turned by `rotation` degrees around its centre.
+    Box {
+        label: Option<Box<AnnotationLabel>>,
+        rotation: f64,
+    },
     /// `type: "label"`: the label is the annotation.
     Label(Box<AnnotationLabel>),
     /// `type: "point"`: a Chart.js point style of `radius`, at (`xValue`, `yValue`) or
@@ -4605,8 +4608,6 @@ pub enum AnnotationShape {
         radius: f64,
         rotation: f64,
         adjust: (f64, f64),
-        cap: LineCap,
-        join: LineJoin,
     },
 }
 
@@ -4634,6 +4635,9 @@ pub struct ChartJsAnnotation {
     pub border_dash: Vec<f64>,
     pub border_dash_offset: f64,
     pub border_radius: f64,
+    /// `borderCapStyle` / `borderJoinStyle` of the annotation's own border.
+    pub border_cap: LineCap,
+    pub border_join: LineJoin,
     pub draw_time: AnnotationDrawTime,
     pub z: f64,
     /// Clipped to the chart area: the plugin's `clip`, the same on every annotation of a

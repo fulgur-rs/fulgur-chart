@@ -179,6 +179,29 @@ fn annotation_drawables(
     m: &TextMeasurer,
     out: &mut Vec<Drawable>,
 ) {
+    let start = out.len();
+    element_drawables(annotation, scales, m, out);
+    // `setBorderStyle`: the element's own caps and joins (its first drawable; labels keep
+    // theirs).
+    let style = (annotation.border_cap, annotation.border_join);
+    if style != Default::default()
+        && let Some(element) = out.get_mut(start)
+        && !element.prims.is_empty()
+    {
+        element.prims = vec![Prim::StrokeStyle {
+            cap: style.0,
+            join: style.1,
+            children: std::mem::take(&mut element.prims),
+        }];
+    }
+}
+
+fn element_drawables(
+    annotation: &ChartJsAnnotation,
+    scales: &Scales<'_>,
+    m: &TextMeasurer,
+    out: &mut Vec<Drawable>,
+) {
     let push = |out: &mut Vec<Drawable>, z: f64, draw_time, prims| {
         out.push(Drawable {
             z,
@@ -187,7 +210,7 @@ fn annotation_drawables(
         });
     };
     match &annotation.shape {
-        AnnotationShape::Box { label } => {
+        AnnotationShape::Box { label, rotation } => {
             let Some(rect) = box_rect(annotation, scales) else {
                 return;
             };
@@ -195,7 +218,7 @@ fn annotation_drawables(
                 out,
                 annotation.z,
                 annotation.draw_time,
-                box_prims(annotation, rect),
+                box_prims(annotation, rect, *rotation),
             );
             if let Some(label) = label {
                 push(
@@ -281,8 +304,6 @@ fn annotation_drawables(
             radius,
             rotation,
             adjust,
-            cap,
-            join,
         } => {
             let Some((center, r)) = point_circle(annotation, scales, *radius, *adjust) else {
                 return;
@@ -291,7 +312,7 @@ fn annotation_drawables(
                 out,
                 annotation.z,
                 annotation.draw_time,
-                polygon_prims(annotation, center, r, *sides, *rotation, (*cap, *join)),
+                polygon_prims(annotation, center, r, *sides, *rotation),
             );
         }
     }
@@ -491,7 +512,6 @@ fn polygon_prims(
     radius: f64,
     sides: f64,
     rotation: f64,
-    (cap, join): (crate::ir::LineCap, crate::ir::LineJoin),
 ) -> Vec<Prim> {
     if sides.is_nan()
         || sides <= 0.0
@@ -525,13 +545,6 @@ fn polygon_prims(
         Some(annotation.background_color.unwrap_or(DEFAULT_COLOR)),
         &mut prims,
     );
-    if (cap, join) != Default::default() && !prims.is_empty() {
-        prims = vec![Prim::StrokeStyle {
-            cap,
-            join,
-            children: prims,
-        }];
-    }
     prims
 }
 
@@ -1066,12 +1079,13 @@ fn rounded_box(
     }
 }
 
-fn box_prims(annotation: &ChartJsAnnotation, rect: Rect) -> Vec<Prim> {
+/// `BoxAnnotation.draw`: the box turned by `rotation` degrees around its centre.
+fn box_prims(annotation: &ChartJsAnnotation, rect: Rect, rotation: f64) -> Vec<Prim> {
     let mut prims = Vec::new();
     let (w, h) = (rect.x2 - rect.x, rect.y2 - rect.y);
     rounded_box(
         ((rect.x + rect.x2) / 2.0, (rect.y + rect.y2) / 2.0),
-        (0.0, 1.0),
+        rotation.to_radians().sin_cos(),
         w,
         h,
         annotation.border_radius,

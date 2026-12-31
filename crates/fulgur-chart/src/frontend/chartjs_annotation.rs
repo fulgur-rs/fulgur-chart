@@ -928,16 +928,6 @@ fn resolve(
                     shape_number(options, "xAdjust", 0.0),
                     shape_number(options, "yAdjust", 0.0),
                 ),
-                cap: match options.get("borderCapStyle").and_then(Value::as_str) {
-                    Some("round") => LineCap::Round,
-                    Some("square") => LineCap::Square,
-                    _ => LineCap::Butt,
-                },
-                join: match options.get("borderJoinStyle").and_then(Value::as_str) {
-                    Some("round") => LineJoin::Round,
-                    Some("bevel") => LineJoin::Bevel,
-                    _ => LineJoin::Miter,
-                },
             },
             1.0,
             Some(DEFAULT_COLOR),
@@ -968,22 +958,22 @@ fn resolve(
                 label.background_color = None;
                 label
             });
+            let rotation = shape_number(options, "rotation", 0.0);
+            // The label falls back to its box's or ellipse's options (`_fallback`), so it
+            // turns with it unless it sets its own `rotation`.
+            let own_rotation = options
+                .pointer("/label/rotation")
+                .is_some_and(|value| !value.is_null());
+            let label = label.map(|mut label| {
+                if !own_rotation {
+                    label.rotation = Some(rotation % 360.0);
+                }
+                label
+            });
             let shape = if kind == "ellipse" {
-                let rotation = shape_number(options, "rotation", 0.0);
-                // The label falls back to the ellipse's options (`_fallback`), so it
-                // turns with the ellipse unless it sets its own `rotation`.
-                let own_rotation = options
-                    .pointer("/label/rotation")
-                    .is_some_and(|value| !value.is_null());
-                let label = label.map(|mut label| {
-                    if !own_rotation {
-                        label.rotation = Some(rotation % 360.0);
-                    }
-                    label
-                });
                 AnnotationShape::Ellipse { rotation, label }
             } else {
-                AnnotationShape::Box { label }
+                AnnotationShape::Box { label, rotation }
             };
             (shape, 1.0, Some(DEFAULT_COLOR), DEFAULT_COLOR)
         }
@@ -1013,6 +1003,10 @@ fn resolve(
             )
         }
     };
+    let styled_border = matches!(
+        shape,
+        AnnotationShape::Box { .. } | AnnotationShape::Label(_) | AnnotationShape::Polygon { .. }
+    );
     let resolved_color = |key: &str, default: Option<Color>| match color(options, key) {
         Some(color) => color,
         None => default,
@@ -1039,6 +1033,26 @@ fn resolve(
         border_radius: number(options, "borderRadius")
             .unwrap_or(0.0)
             .clamp(0.0, maximum),
+        // Only the types whose defaults name them read them (`setBorderStyle` sees the
+        // resolved options): lines, points and ellipses keep butt caps and miter joins.
+        border_cap: match options
+            .get("borderCapStyle")
+            .filter(|_| styled_border)
+            .and_then(Value::as_str)
+        {
+            Some("round") => LineCap::Round,
+            Some("square") => LineCap::Square,
+            _ => LineCap::Butt,
+        },
+        border_join: match options
+            .get("borderJoinStyle")
+            .filter(|_| styled_border)
+            .and_then(Value::as_str)
+        {
+            Some("round") => LineJoin::Round,
+            Some("bevel") => LineJoin::Bevel,
+            _ => LineJoin::Miter,
+        },
         draw_time,
         z,
         clip,
@@ -1086,7 +1100,14 @@ const ARROW_KEYS: &[&str] = &[
     "borderDash",
     "borderDashOffset",
 ];
-const BOX_KEYS: &[&str] = &["backgroundColor", "borderRadius", "label"];
+const BOX_KEYS: &[&str] = &[
+    "backgroundColor",
+    "borderRadius",
+    "label",
+    "rotation",
+    "borderCapStyle",
+    "borderJoinStyle",
+];
 const POINT_KEYS: &[&str] = &[
     "backgroundColor",
     "pointStyle",
@@ -1113,6 +1134,8 @@ const POLYGON_KEYS: &[&str] = &[
 
 /// Keys of a label annotation besides [`COMMON_KEYS`]; they are its text's options too.
 const LABEL_KEYS: &[&str] = &[
+    "borderCapStyle",
+    "borderJoinStyle",
     "xValue",
     "yValue",
     "backgroundColor",
@@ -1222,7 +1245,7 @@ pub(super) fn check(plugin: &Value, path: &str) -> Result<(), String> {
             }
         };
         // Only labels turn along a line (`"auto"`); a shape's angle is a number.
-        if matches!(kind, Some("point" | "ellipse" | "polygon"))
+        if matches!(kind, Some("box" | "point" | "ellipse" | "polygon"))
             && merged.get("rotation").is_some_and(Value::is_string)
         {
             return Err(format!("{item_path}.rotation: expected a number"));

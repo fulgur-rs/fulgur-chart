@@ -691,7 +691,7 @@ pub struct AnnotationOptions {
     pub x_adjust: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub y_adjust: Option<f64>,
-    /// Degrees clockwise: a label's turn (`"auto"` along its line), or a point's,
+    /// Degrees clockwise: a label's turn (`"auto"` along its line), or a box's, point's,
     /// ellipse's or polygon's (a number).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rotation: Option<AnnotationRotation>,
@@ -706,10 +706,10 @@ pub struct AnnotationOptions {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(max = 1000.0))]
     pub sides: Option<f64>,
-    /// How a polygon's outline ends where a dash breaks it.
+    /// How the annotation's border ends where it stops or a dash breaks it (default `butt`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub border_cap_style: Option<crate::schema::chartjs::BorderCapStyle>,
-    /// How a polygon's sides meet.
+    /// How the annotation's border turns its corners (default `miter`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub border_join_style: Option<crate::schema::chartjs::BorderJoinStyle>,
     /// A line's arrow heads.
