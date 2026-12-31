@@ -363,10 +363,13 @@ pub fn configured_ticks(
         }
         step = adjusted;
         on_step_hard_bounds = false;
-        if min_bound.is_none() {
+        // Chart.js `generateTicks` rounds the range out to the final spacing (`niceMin` /
+        // `niceMax`) even when `min` / `max` are set: the bounds are added as ticks of
+        // their own. Only bounds a `stepSize` divides keep them as the ends.
+        if !fixed_hard_bounds || min_bound.is_none() {
             min = nice_bound((data_min / step).floor() * step, step);
         }
-        if max_bound.is_none() {
+        if !fixed_hard_bounds || max_bound.is_none() {
             max = nice_bound((data_max / step).ceil() * step, step);
         }
     }
@@ -2049,6 +2052,22 @@ mod tests {
 
         assert_eq!(ticks.step, 2.0);
         assert_eq!(ticks.ticks, vec![0.0, 2.0, 4.0, 6.0, 8.0, 10.0]);
+    }
+
+    #[test]
+    fn bounded_ticks_round_out_to_the_widened_spacing() {
+        // Chart.js `generateTicks` over min 0.5, max 2.5: 0.2 apart needs 11 spaces, so the
+        // spacing grows to 0.5 and the ticks start at floor(0.5 / 0.5) * 0.5, not at 0.4.
+        let options = AxisTickOptions::default();
+        for (min, max) in [(Some(0.5), Some(2.5)), (Some(0.5), None), (None, Some(2.5))] {
+            let ticks = configured_ticks(0.5, 2.5, &options, min, max);
+            assert_eq!(ticks.step, 0.5, "{min:?} {max:?}");
+            assert_eq!(
+                ticks.ticks,
+                vec![0.5, 1.0, 1.5, 2.0, 2.5],
+                "{min:?} {max:?}"
+            );
+        }
     }
 
     #[test]
