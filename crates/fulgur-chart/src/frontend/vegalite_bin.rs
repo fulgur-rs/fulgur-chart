@@ -97,7 +97,15 @@ impl BinParams {
                 .map(|item| positive(key, item))
                 .collect::<Result<Vec<_>, _>>()
         };
+        const KEYS: [&str; 9] = [
+            "maxbins", "base", "divide", "step", "steps", "minstep", "extent", "nice", "binned",
+        ];
         for (key, value) in raw {
+            if value.is_null() && KEYS.contains(&key.as_str()) {
+                // Like a parameter left out, but not for `nice`, which Vega reads as false.
+                params.nice &= key != "nice";
+                continue;
+            }
             match key.as_str() {
                 "maxbins" => params.maxbins = positive(key, value)?.max(1.0),
                 "base" => {

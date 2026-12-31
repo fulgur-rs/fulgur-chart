@@ -6378,6 +6378,7 @@ pub struct VlErrorRangeChannel {
     "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
     "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
 ))]
+#[schemars(extend("allOf" = no_bin_scale()))]
 pub struct VlErrorColorFieldChannel {
     pub field: String,
     /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
@@ -6525,6 +6526,7 @@ pub struct VlRangedColorNumberChannel {
 /// is required: without it a time unit defaults to a temporal color, on a continuous scale.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("allOf" = no_bin_scale()))]
 pub struct VlRangedTimeUnitColorFieldChannel {
     pub field: String,
     /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
@@ -6564,6 +6566,7 @@ pub struct VlRangedTimeUnitColorFieldChannel {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("allOf" = no_bin_scale()))]
 pub struct VlRangedColorFieldChannel {
     pub field: String,
     /// Only `null` (no time unit); a time unit goes to [`VlRangedTimeUnitColorFieldChannel`].
@@ -6893,6 +6896,7 @@ pub struct VlBoxPlotCategoricalChannel {
     "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
     "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
 ))]
+#[schemars(extend("allOf" = no_bin_scale()))]
 pub struct VlBoxPlotColorFieldChannel {
     pub field: String,
     /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
@@ -7660,11 +7664,18 @@ fn is_binning() -> serde_json::Value {
     ]})
 }
 
+/// A color channel without a `bin` has no scale of bins.
+fn no_bin_scale() -> serde_json::Value {
+    serde_json::json!([{
+        "properties": {"scale": {"properties": {"type": {"not": {"const": "bin-ordinal"}}}}}
+    }])
+}
+
 /// A condition of a channel of numbers takes numbers, and no field in bins.
 fn number_condition_rules() -> serde_json::Value {
     let one = serde_json::json!({
-        "properties": {"value": {"type": "number"}},
-        "not": {"required": ["bin"], "properties": {"bin": is_binning()}}
+        "properties": {"value": {"type": "number"}, "bin": {"enum": [null, false]}},
+        "not": {"required": ["value", "bin"]}
     });
     serde_json::json!([{"properties": {
         "value": {"type": "number"},
@@ -7757,6 +7768,7 @@ pub struct VlColorScale {
     "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
     "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
 ))]
+#[schemars(extend("allOf" = no_bin_scale()))]
 pub struct VlTemporalColorChannel {
     pub field: String,
     /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
@@ -8426,6 +8438,7 @@ pub struct VlCategoricalYChannel {
     "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
     "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
 ))]
+#[schemars(extend("allOf" = no_bin_scale()))]
 pub struct VlCategoricalColorChannel {
     pub field: String,
     /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
@@ -9755,6 +9768,7 @@ pub type VlMarkColor = VlFieldOrValue<
 /// The color that the scale gives to a constant: `{"datum": "Average"}` names a series.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("allOf" = no_bin_scale()))]
 pub struct VlDatumColor {
     pub datum: VlDatum,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
@@ -9787,6 +9801,7 @@ pub type VlSymbolColor = VlFieldOrValue<VlMarkColor, VlAggregateColor>;
 /// A color from the aggregated records at a point or in a cell.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("allOf" = no_bin_scale()))]
 pub struct VlAggregateColor {
     pub aggregate: VlAggregate,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -11081,6 +11096,7 @@ pub struct VlRectColorQuantitativeChannel {
 /// `type` は必須 (`nominal` / `ordinal`)。
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("allOf" = no_bin_scale()))]
 pub struct VlRectColorCategoricalChannel {
     pub field: String,
     /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
@@ -11174,6 +11190,7 @@ pub enum VlGeoColorType {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("allOf" = no_bin_scale()))]
 pub struct VlGeoColorFieldChannel {
     pub field: String,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]

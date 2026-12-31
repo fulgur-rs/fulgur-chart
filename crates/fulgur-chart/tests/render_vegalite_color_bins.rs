@@ -306,3 +306,43 @@ fn cells_show_their_last_color() {
     let one = rect([json!(5), json!(25), json!(6)], json!(true), one);
     assert_eq!(one.matches("#123456").count(), 2);
 }
+
+/// Vega-Lite makes layers of a line with points, so that the steps come before the bins.
+#[test]
+fn overlaid_lines_make_bins_after_their_steps() {
+    let spec = |point: Value| {
+        json!({
+            "width": 200, "height": 200,
+            "data": circles(json!(true), json!({}))["data"],
+            "encoding": circles(json!(true), json!({}))["encoding"],
+            "layer": [{
+                "mark": {"type": "line", "point": point},
+                "transform": [{"filter": "datum.n < 30"}]
+            }]
+        })
+    };
+    let has = |point: Value, label: &str| texts(&spec(point)).iter().any(|text| text == label);
+    assert!(has(json!(true), "5 \u{2013} 10") && !has(json!(true), "40 \u{2013} 50"));
+    assert!(has(json!(false), "40") && !has(json!(false), "5"));
+}
+
+#[test]
+fn texts_are_numbers_and_null_options_are_left_out() {
+    let mut spec = circles(json!(true), json!({}));
+    let numbers = marks(&spec);
+    for record in spec["data"]["values"].as_array_mut().unwrap() {
+        record["n"] = record["n"].to_string().into();
+    }
+    spec["encoding"]["color"]
+        .as_object_mut()
+        .unwrap()
+        .remove("type");
+    assert_eq!(marks(&spec), numbers);
+
+    let bin = json!({"maxbins": null, "extent": null, "base": null, "binned": null});
+    assert_eq!(marks(&circles(bin, json!({}))), numbers);
+    let not_nice = |nice: Value| texts(&circles(json!({"nice": nice}), json!({})));
+    assert_eq!(not_nice(Value::Null), not_nice(json!(false)));
+    let error = error(&circles(json!({"anchor": null}), json!({})));
+    assert!(error.contains("encoding.color.bin.anchor"), "{error}");
+}

@@ -204,6 +204,9 @@ fn write_view(
         let start = own.start.min(bins.start);
         let below = (start - bins.step).min(start.next_down()).max(f64::MIN);
         let missing = (below - bins.step).min(below.next_down()).max(f64::MIN);
+        if !(missing < below && below < start) {
+            return Err(format!("{PATH}.bin is too close to the smallest number"));
+        }
         let column = (owner, name.clone());
         if let Some(known) = written.get(&column) {
             if *known != own {
@@ -292,9 +295,9 @@ fn numbers_column(field: &str) -> String {
     format!("\u{1}numbers:{field}")
 }
 
-/// Mark the layers whose own steps would change what the bins of their color see: Vega-Lite
-/// bins the numbers of a layer before its own `transform`. The steps then keep the numbers
-/// with [`keep_numbers`].
+/// Give colors with a `bin` their type, and mark the layers whose own steps would change what
+/// these bins see: Vega-Lite bins the numbers of a layer before its own `transform`. The steps
+/// then keep the numbers with [`keep_numbers`].
 pub(super) fn mark_layers(spec: &mut Value) {
     mark_views(spec, &Map::new(), false, 0);
 }
@@ -303,10 +306,22 @@ fn mark_views(view: &mut Value, shared: &Map<String, Value>, in_layer: bool, dep
     let Some(view) = view.as_object_mut().filter(|_| depth <= MAX_DEPTH) else {
         return;
     };
-    let own = view.get("encoding").and_then(Value::as_object);
+    let makes_bins = |color: &Value| {
+        let bin = color.get("bin").unwrap_or(&Value::Null);
+        !matches!(read_params(bin, PATH), Ok(None))
+    };
+    let mut own = view.get_mut("encoding").and_then(Value::as_object_mut);
     let mut colors = shared.clone();
     for channel in ["color", "fill", "stroke"] {
-        if let Some(definition) = own.and_then(|own| own.get(channel)) {
+        if let Some(definition) = own.as_mut().and_then(|own| own.get_mut(channel)) {
+            // The texts that spell numbers are read for numbers only.
+            if makes_bins(definition)
+                && let Some(color) = definition.as_object_mut()
+                && color.contains_key("field")
+                && color.get("type").is_none_or(Value::is_null)
+            {
+                color.insert("type".to_owned(), "quantitative".into());
+            }
             colors.insert(channel.to_owned(), definition.clone());
         }
     }
@@ -314,12 +329,9 @@ fn mark_views(view: &mut Value, shared: &Map<String, Value>, in_layer: bool, dep
         let steps = view.get("transform").and_then(Value::as_array);
         steps.is_some_and(|steps| !steps.is_empty())
     };
-    if in_layer && view.contains_key("mark") && has_steps(view) {
-        let makes_bins = |color: &&Value| {
-            let bin = color.get("bin").unwrap_or(&Value::Null);
-            !matches!(read_params(bin, PATH), Ok(None))
-        };
-        let fields = colors.values().filter(makes_bins);
+    let is_unit = view.contains_key("mark") && !has_overlay(view);
+    if in_layer && is_unit && has_steps(view) {
+        let fields = colors.values().filter(|color| makes_bins(color));
         let fields = fields.filter_map(|color| color.get("field")?.as_str());
         let sources: Map<_, _> = fields
             .map(|field| (numbers_column(field), Value::Null))
@@ -340,6 +352,21 @@ fn mark_views(view: &mut Value, shared: &Map<String, Value>, in_layer: bool, dep
             None => {}
         }
     }
+}
+
+/// Whether points or lines lie over the path of a unit view. Vega-Lite makes layers of the
+/// two, and then the steps belong to what is around these layers.
+fn has_overlay(view: &Map<String, Value>) -> bool {
+    let overlays: &[&str] = match super::read_mark_name(view) {
+        Some("line") => &["point"],
+        Some("area") => &["point", "line"],
+        _ => &[],
+    };
+    let is_set = |key: &&str| {
+        let overlay = view.get("mark").and_then(|mark| mark.get(*key));
+        !matches!(overlay, None | Some(Value::Null | Value::Bool(false)))
+    };
+    overlays.iter().any(is_set)
 }
 
 /// Keep the numbers for the bins of a view that [`mark_layers`] has marked, and their extent.

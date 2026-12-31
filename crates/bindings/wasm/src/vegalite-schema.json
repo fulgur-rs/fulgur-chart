@@ -4457,7 +4457,22 @@
         "required": [
           "type"
         ]
-      }
+      },
+      "allOf": [
+        {
+          "properties": {
+            "scale": {
+              "properties": {
+                "type": {
+                  "not": {
+                    "const": "bin-ordinal"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     "VlCategoricalType": {
       "type": "string",
@@ -5119,6 +5134,21 @@
       "additionalProperties": false,
       "required": [
         "datum"
+      ],
+      "allOf": [
+        {
+          "properties": {
+            "scale": {
+              "properties": {
+                "type": {
+                  "not": {
+                    "const": "bin-ordinal"
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     "VlDatum": {
@@ -11720,32 +11750,17 @@
                       "properties": {
                         "value": {
                           "type": "number"
+                        },
+                        "bin": {
+                          "enum": [
+                            null,
+                            false
+                          ]
                         }
                       },
                       "not": {
-                        "properties": {
-                          "bin": {
-                            "anyOf": [
-                              {
-                                "const": true
-                              },
-                              {
-                                "type": "object",
-                                "not": {
-                                  "properties": {
-                                    "binned": {
-                                      "const": true
-                                    }
-                                  },
-                                  "required": [
-                                    "binned"
-                                  ]
-                                }
-                              }
-                            ]
-                          }
-                        },
                         "required": [
+                          "value",
                           "bin"
                         ]
                       }
@@ -11758,32 +11773,17 @@
                     "properties": {
                       "value": {
                         "type": "number"
+                      },
+                      "bin": {
+                        "enum": [
+                          null,
+                          false
+                        ]
                       }
                     },
                     "not": {
-                      "properties": {
-                        "bin": {
-                          "anyOf": [
-                            {
-                              "const": true
-                            },
-                            {
-                              "type": "object",
-                              "not": {
-                                "properties": {
-                                  "binned": {
-                                    "const": true
-                                  }
-                                },
-                                "required": [
-                                  "binned"
-                                ]
-                              }
-                            }
-                          ]
-                        }
-                      },
                       "required": [
+                        "value",
                         "bin"
                       ]
                     }
@@ -12451,7 +12451,22 @@
         "required": [
           "type"
         ]
-      }
+      },
+      "allOf": [
+        {
+          "properties": {
+            "scale": {
+              "properties": {
+                "type": {
+                  "not": {
+                    "const": "bin-ordinal"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     "VlBoxPlotColorValueChannel": {
       "type": "object",
@@ -13746,32 +13761,17 @@
                       "properties": {
                         "value": {
                           "type": "number"
+                        },
+                        "bin": {
+                          "enum": [
+                            null,
+                            false
+                          ]
                         }
                       },
                       "not": {
-                        "properties": {
-                          "bin": {
-                            "anyOf": [
-                              {
-                                "const": true
-                              },
-                              {
-                                "type": "object",
-                                "not": {
-                                  "properties": {
-                                    "binned": {
-                                      "const": true
-                                    }
-                                  },
-                                  "required": [
-                                    "binned"
-                                  ]
-                                }
-                              }
-                            ]
-                          }
-                        },
                         "required": [
+                          "value",
                           "bin"
                         ]
                       }
@@ -13784,32 +13784,17 @@
                     "properties": {
                       "value": {
                         "type": "number"
+                      },
+                      "bin": {
+                        "enum": [
+                          null,
+                          false
+                        ]
                       }
                     },
                     "not": {
-                      "properties": {
-                        "bin": {
-                          "anyOf": [
-                            {
-                              "const": true
-                            },
-                            {
-                              "type": "object",
-                              "not": {
-                                "properties": {
-                                  "binned": {
-                                    "const": true
-                                  }
-                                },
-                                "required": [
-                                  "binned"
-                                ]
-                              }
-                            }
-                          ]
-                        }
-                      },
                       "required": [
+                        "value",
                         "bin"
                       ]
                     }
@@ -15221,7 +15206,22 @@
         "required": [
           "type"
         ]
-      }
+      },
+      "allOf": [
+        {
+          "properties": {
+            "scale": {
+              "properties": {
+                "type": {
+                  "not": {
+                    "const": "bin-ordinal"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     "VlPathNumericColorChannel": {
       "type": "object",
@@ -16344,7 +16344,22 @@
         "required": [
           "type"
         ]
-      }
+      },
+      "allOf": [
+        {
+          "properties": {
+            "scale": {
+              "properties": {
+                "type": {
+                  "not": {
+                    "const": "bin-ordinal"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     "VlFreeTrailSpec": {
       "description": "A trail (mark: \"trail\") on ranks, names or dates: `y` is not a measure.",
@@ -20768,6 +20783,21 @@
       "additionalProperties": false,
       "required": [
         "aggregate"
+      ],
+      "allOf": [
+        {
+          "properties": {
+            "scale": {
+              "properties": {
+                "type": {
+                  "not": {
+                    "const": "bin-ordinal"
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     "VlNumberChannel2": {
@@ -20940,32 +20970,17 @@
                       "properties": {
                         "value": {
                           "type": "number"
+                        },
+                        "bin": {
+                          "enum": [
+                            null,
+                            false
+                          ]
                         }
                       },
                       "not": {
-                        "properties": {
-                          "bin": {
-                            "anyOf": [
-                              {
-                                "const": true
-                              },
-                              {
-                                "type": "object",
-                                "not": {
-                                  "properties": {
-                                    "binned": {
-                                      "const": true
-                                    }
-                                  },
-                                  "required": [
-                                    "binned"
-                                  ]
-                                }
-                              }
-                            ]
-                          }
-                        },
                         "required": [
+                          "value",
                           "bin"
                         ]
                       }
@@ -20978,32 +20993,17 @@
                     "properties": {
                       "value": {
                         "type": "number"
+                      },
+                      "bin": {
+                        "enum": [
+                          null,
+                          false
+                        ]
                       }
                     },
                     "not": {
-                      "properties": {
-                        "bin": {
-                          "anyOf": [
-                            {
-                              "const": true
-                            },
-                            {
-                              "type": "object",
-                              "not": {
-                                "properties": {
-                                  "binned": {
-                                    "const": true
-                                  }
-                                },
-                                "required": [
-                                  "binned"
-                                ]
-                              }
-                            }
-                          ]
-                        }
-                      },
                       "required": [
+                        "value",
                         "bin"
                       ]
                     }
@@ -21212,32 +21212,17 @@
                       "properties": {
                         "value": {
                           "type": "number"
+                        },
+                        "bin": {
+                          "enum": [
+                            null,
+                            false
+                          ]
                         }
                       },
                       "not": {
-                        "properties": {
-                          "bin": {
-                            "anyOf": [
-                              {
-                                "const": true
-                              },
-                              {
-                                "type": "object",
-                                "not": {
-                                  "properties": {
-                                    "binned": {
-                                      "const": true
-                                    }
-                                  },
-                                  "required": [
-                                    "binned"
-                                  ]
-                                }
-                              }
-                            ]
-                          }
-                        },
                         "required": [
+                          "value",
                           "bin"
                         ]
                       }
@@ -21250,32 +21235,17 @@
                     "properties": {
                       "value": {
                         "type": "number"
+                      },
+                      "bin": {
+                        "enum": [
+                          null,
+                          false
+                        ]
                       }
                     },
                     "not": {
-                      "properties": {
-                        "bin": {
-                          "anyOf": [
-                            {
-                              "const": true
-                            },
-                            {
-                              "type": "object",
-                              "not": {
-                                "properties": {
-                                  "binned": {
-                                    "const": true
-                                  }
-                                },
-                                "required": [
-                                  "binned"
-                                ]
-                              }
-                            }
-                          ]
-                        }
-                      },
                       "required": [
+                        "value",
                         "bin"
                       ]
                     }
@@ -24084,6 +24054,21 @@
       "required": [
         "field",
         "type"
+      ],
+      "allOf": [
+        {
+          "properties": {
+            "scale": {
+              "properties": {
+                "type": {
+                  "not": {
+                    "const": "bin-ordinal"
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     "VlRectColorCategoricalType": {
@@ -24756,6 +24741,21 @@
       "additionalProperties": false,
       "required": [
         "field"
+      ],
+      "allOf": [
+        {
+          "properties": {
+            "scale": {
+              "properties": {
+                "type": {
+                  "not": {
+                    "const": "bin-ordinal"
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     "VlRangedTimeUnitColorFieldChannel": {
@@ -24818,6 +24818,21 @@
         "field",
         "timeUnit",
         "type"
+      ],
+      "allOf": [
+        {
+          "properties": {
+            "scale": {
+              "properties": {
+                "type": {
+                  "not": {
+                    "const": "bin-ordinal"
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     "VlYRangedEncoding": {
@@ -27347,6 +27362,21 @@
       "additionalProperties": false,
       "required": [
         "field"
+      ],
+      "allOf": [
+        {
+          "properties": {
+            "scale": {
+              "properties": {
+                "type": {
+                  "not": {
+                    "const": "bin-ordinal"
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     "VlGeoColorType": {
