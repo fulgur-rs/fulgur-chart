@@ -398,11 +398,11 @@ fn point_style_width_stretches_the_marker() {
 #[test]
 fn a_dashed_line_dataset_outlines_its_box_with_its_dash_caps_and_joins() {
     // Chart.js 4.6.2 legend items of a line dataset carry the line element's
-    // `lineDash` / `lineDashOffset` / `lineCap` / `lineJoin` ([5,5], 2, "butt", "round"
+    // `lineDash` / `lineDashOffset` / `lineCap` / `lineJoin` ([5,5], 2, "square", "round"
     // here); `drawLegendBox` strokes the box with them.
     let spec = chartjs::parse(
         r##"{"type":"line","data":{"labels":["a","b"],"datasets":[
-            {"label":"A","data":[1,2],"borderColor":"#f00","borderDash":[5,5],"borderDashOffset":2,"borderJoinStyle":"round"},
+            {"label":"A","data":[1,2],"borderColor":"#f00","borderDash":[5,5],"borderDashOffset":2,"borderJoinStyle":"round","borderCapStyle":"square"},
             {"label":"B","data":[2,1]}]}}"##,
         true,
     )
@@ -410,7 +410,7 @@ fn a_dashed_line_dataset_outlines_its_box_with_its_dash_caps_and_joins() {
     let stroke = spec.series[0].legend_stroke.as_ref().unwrap();
     assert_eq!(stroke.dash, [5.0, 5.0]);
     assert_eq!(stroke.dash_offset, 2.0);
-    assert_eq!(stroke.cap, fulgur_chart::ir::LineCap::Butt);
+    assert_eq!(stroke.cap, fulgur_chart::ir::LineCap::Square);
     assert_eq!(stroke.join, fulgur_chart::ir::LineJoin::Round);
     let solid = spec.series[1].legend_stroke.as_ref().unwrap();
     assert!(solid.dash.is_empty());
@@ -439,4 +439,54 @@ fn a_dashed_line_dataset_outlines_its_box_with_its_dash_caps_and_joins() {
     let mut found = Vec::new();
     find(&scene.items, &mut found, false);
     assert_eq!(found, [(vec![5.0, 5.0], true), (Vec::new(), false)]);
+}
+
+#[test]
+fn point_style_legends_draw_each_datasets_first_point() {
+    // Chart.js 4.6.2 `drawPointLegend` draws `labels.pointStyle || getStyle(0).pointStyle`
+    // with the first point's fill, outline and rotation, `boxHeight · √2 / 2` in radius.
+    let spec = chartjs::parse(
+        r##"{"type":"line","data":{"labels":["a","b","c"],"datasets":[
+            {"label":"Goal","data":[1,3,2],"pointStyle":"rectRot","pointBackgroundColor":"#fff","pointBorderColor":"orange","pointBorderWidth":2},
+            {"label":"Dot","data":[2,1,3],"borderColor":"#00f","backgroundColor":"#f00"},
+            {"label":"Star","data":[3,2,1],"pointStyle":"star","pointBorderColor":"#008000","pointBorderWidth":3}]},
+          "options":{"plugins":{"legend":{"labels":{"usePointStyle":true}}}}}"##,
+        true,
+    )
+    .unwrap();
+    let m = TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
+    let scene = build_scene(&spec, &m);
+    fn find(items: &[Prim], found: &mut Vec<Prim>) {
+        for item in items {
+            match item {
+                Prim::Group { children, .. } | Prim::StrokeStyle { children, .. } => {
+                    find(children, found)
+                }
+                _ => found.push(item.clone()),
+            }
+        }
+    }
+    let mut prims = Vec::new();
+    find(&scene.items, &mut prims);
+    let rgb = |r, g, b| fulgur_chart::ir::Color { r, g, b, a: 1.0 };
+    let radius = 12.0 * std::f64::consts::SQRT_2 / 2.0;
+    let orange = rgb(255, 165, 0);
+    // The hollow diamond of "Goal": white inside, a 2 px orange outline.
+    assert!(prims.iter().any(|prim| matches!(
+        prim,
+        Prim::Path { fill: Some(fill), stroke: Some(stroke), stroke_width, .. }
+            if *fill == rgb(255, 255, 255) && *stroke == orange && *stroke_width == 2.0
+    )));
+    // "Dot" keeps the default circle, now at Chart.js's radius with its 1 px outline.
+    assert!(prims.iter().any(|prim| matches!(
+        prim,
+        Prim::Circle { r, stroke, stroke_width, .. }
+            if (*r - radius).abs() < 1e-9 && *stroke == rgb(0, 0, 255) && *stroke_width == 1.0
+    )));
+    // The star is four strokes in one path, 3 px wide.
+    assert!(prims.iter().any(|prim| matches!(
+        prim,
+        Prim::Path { d, fill: None, stroke: Some(stroke), stroke_width, .. }
+            if d.matches('M').count() == 4 && *stroke == rgb(0, 128, 0) && *stroke_width == 3.0
+    )));
 }

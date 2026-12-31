@@ -1202,6 +1202,18 @@ impl Series {
             .and_then(|points| points.fill.first().copied())
             .unwrap_or_else(|| self.fill_at(0))
     }
+    /// Shape of the first datum's point (Chart.js legend `getStyle(0).pointStyle`); `None`
+    /// is the default circle.
+    pub fn legend_marker_style(&self) -> Option<DatasetPointStyle> {
+        let style = self.line_style.as_deref()?;
+        style.points.style.first().copied().or(style.point_style)
+    }
+    /// Rotation of the first datum's point in degrees (`getStyle(0).rotation`).
+    pub fn legend_marker_rotation(&self) -> f64 {
+        self.point_markers()
+            .and_then(|points| points.rotation.first().copied())
+            .unwrap_or(0.0)
+    }
     /// Outline of the first datum's point; see [`Series::legend_marker_fill`].
     pub fn legend_marker_stroke(&self) -> Color {
         self.point_markers()
@@ -2561,6 +2573,23 @@ pub enum LegendPointStyle {
     Triangle,
 }
 
+impl From<LegendPointStyle> for DatasetPointStyle {
+    fn from(style: LegendPointStyle) -> Self {
+        match style {
+            LegendPointStyle::Circle => DatasetPointStyle::Circle,
+            LegendPointStyle::Cross => DatasetPointStyle::Cross,
+            LegendPointStyle::CrossRot => DatasetPointStyle::CrossRot,
+            LegendPointStyle::Dash => DatasetPointStyle::Dash,
+            LegendPointStyle::Line => DatasetPointStyle::Line,
+            LegendPointStyle::Rect => DatasetPointStyle::Rect,
+            LegendPointStyle::RectRounded => DatasetPointStyle::RectRounded,
+            LegendPointStyle::RectRot => DatasetPointStyle::RectRot,
+            LegendPointStyle::Star => DatasetPointStyle::Star,
+            LegendPointStyle::Triangle => DatasetPointStyle::Triangle,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LegendTitlePadding {
     pub top: f64,
@@ -2916,6 +2945,10 @@ pub struct HiddenLegendEntry {
     pub name: String,
     pub color: Color,
     pub stroke: Option<LegendBoxStroke>,
+    /// The first point's shape and rotation, for a point-style legend
+    /// ([`Series::legend_marker_style`]).
+    pub point_style: Option<DatasetPointStyle>,
+    pub rotation: f64,
 }
 
 /// The outline of a Chart.js legend box.

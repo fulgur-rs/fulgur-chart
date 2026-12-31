@@ -33,6 +33,10 @@ pub(crate) struct Entry {
     pub stroke: Option<LegendBoxStroke>,
     /// A hidden dataset: the label is struck through.
     pub hidden: bool,
+    /// The dataset's first point shape and rotation, drawn by a point-style legend
+    /// unless `labels.pointStyle` names one.
+    pub point_style: Option<crate::ir::DatasetPointStyle>,
+    pub rotation: f64,
 }
 
 /// The entries of a chart that lists its datasets: the shown series with the hidden
@@ -44,6 +48,8 @@ pub(crate) fn series_entries(spec: &ChartSpec) -> Vec<Entry> {
         fill: common::legend_entry_color(spec, series),
         stroke: series.legend_stroke.clone(),
         hidden: false,
+        point_style: series.legend_marker_style(),
+        rotation: series.legend_marker_rotation(),
     });
     let mut hidden = options.hidden_entries.iter().peekable();
     let total = spec.series.len() + options.hidden_entries.len();
@@ -71,6 +77,8 @@ fn hidden_entry(entry: &crate::ir::HiddenLegendEntry) -> Entry {
         fill: entry.color,
         stroke: entry.stroke.clone(),
         hidden: true,
+        point_style: entry.point_style,
+        rotation: entry.rotation,
     }
 }
 
@@ -90,6 +98,9 @@ pub(crate) fn category_entries(spec: &ChartSpec, color: impl Fn(usize) -> Color)
             fill: color(index),
             stroke: strokes.get(index).cloned().flatten(),
             hidden: false,
+            // Pie-like legends take only `labels.pointStyle`, unturned.
+            point_style: None,
+            rotation: 0.0,
         })
         .collect();
     if spec.legend_options.reverse {
@@ -480,18 +491,41 @@ fn draw_box(
     }
     if options.labels_use_point_style {
         // Point styles are drawn centered half a font size down, `boxHeight · √2 / 2` in
-        // radius; the existing marker helper draws them inside the box. `pointStyleWidth`
-        // (the box width here) stretches them sideways, as `drawPointLegend(…, w)` does.
+        // radius. `pointStyleWidth` (the box width here) stretches them sideways, as
+        // `drawPointLegend(…, w)` does; that case still draws the legend-level style
+        // inside the box.
         let stretch = options
             .chartjs
             .as_deref()
             .is_some_and(|chartjs| chartjs.point_style_width.is_some());
-        let width = if stretch { box_width } else { box_height };
+        if !stretch {
+            // `drawPointLegend` with `labels.pointStyle || style.pointStyle`, filled and
+            // outlined like the dataset's first point.
+            let (stroke, stroke_width) = entry
+                .stroke
+                .as_ref()
+                .map_or((entry.fill, 0.0), |stroke| (stroke.color, stroke.width));
+            common::chartjs_point_marker(
+                items,
+                x + box_width / 2.0,
+                y + font_size / 2.0,
+                box_height * std::f64::consts::SQRT_2 / 2.0,
+                entry.fill,
+                stroke,
+                stroke_width,
+                options
+                    .labels_point_style
+                    .map(crate::ir::DatasetPointStyle::from)
+                    .or(entry.point_style),
+                entry.rotation,
+            );
+            return;
+        }
         common::legend_point_marker(
             items,
-            x + (box_width - width) / 2.0,
+            x,
             y + font_size / 2.0 - box_height / 2.0,
-            width,
+            box_width,
             box_height,
             entry.fill,
             options,
