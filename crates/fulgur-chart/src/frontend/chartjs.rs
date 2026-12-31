@@ -4647,12 +4647,12 @@ fn default_aspect_ratio(chart_type: Option<&str>) -> f64 {
     }
 }
 
-/// The aspect ratio the canvas keeps (Chart.js `chart.aspectRatio` when
-/// `maintainAspectRatio` is truthy), or `None` to fill the container. Values of other
-/// types than JS number / boolean read as unset outside strict mode.
 /// Width / height of a canvas element without size attributes (300×150).
 const INITIAL_CANVAS_ASPECT_RATIO: f64 = 2.0;
 
+/// The aspect ratio the canvas keeps (Chart.js `chart.aspectRatio` when
+/// `maintainAspectRatio` is truthy), or `None` to fill the container. Outside strict mode
+/// a value of another type is read as JS reads it ([`js_aspect_ratio`]).
 fn canvas_aspect_ratio(canvas: &CanvasOptions, chart_type: Option<&str>) -> Option<f64> {
     let maintain = match &canvas.maintain_aspect_ratio {
         Some(serde_json::Value::Bool(value)) => *value,
@@ -4680,9 +4680,11 @@ fn canvas_aspect_ratio(canvas: &CanvasOptions, chart_type: Option<&str>) -> Opti
 /// An `options.aspectRatio` as Chart.js uses it: its JS truthiness decides whether the
 /// canvas keeps a ratio (a falsy value gives 0, which keeps none), and the division
 /// coerces it like JS `Number()` ("3" works like 3, `true` like 1). A truthy value that is
-/// no number ("wide", `{}`) leaves Chart.js a NaN height, which it replaces with half the
+/// no number ("wide") leaves Chart.js a NaN height, which it replaces with half the
 /// width; that is ratio 2 (where the container is lower than that, Chart.js goes on to a
-/// NaN width and draws nothing).
+/// NaN width and draws nothing; on a canvas that is not responsive the NaN height is 0).
+/// A truthy value whose number is 0 ("0", `[0]`) also gives 0 here and fills the
+/// container, where Chart.js ends with a canvas 0 wide.
 fn js_aspect_ratio(value: &serde_json::Value) -> f64 {
     use serde_json::Value;
     let truthy = match value {
