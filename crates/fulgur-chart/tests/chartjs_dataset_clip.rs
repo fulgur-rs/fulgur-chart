@@ -222,15 +222,21 @@ fn fills_are_cut_at_the_chart_area() {
 }
 
 #[test]
-fn clips_are_only_read_on_vertical_line_charts() {
+fn clips_are_only_read_on_vertical_line_and_mixed_charts() {
     let bar = r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[1],"clip":4}]}}"#;
     assert!(chartjs::parse(bar, true).is_err());
     assert!(chartjs::parse(bar, false).is_ok());
     let mixed = r#"{"type":"line","data":{"labels":["a"],"datasets":[
         {"data":[1],"clip":4},{"type":"bar","data":[2]}]}}"#;
-    let error = chartjs::parse(mixed, true).unwrap_err().to_string();
+    let spec = chartjs::parse(mixed, true).unwrap();
+    let clip = spec.series[0].line_style.as_ref().unwrap().clip.unwrap();
+    assert_eq!(clip.left, fulgur_chart::ir::ClipSide::Pixels(4.0));
+    // A horizontal mixed chart still clamps its lines.
+    let horizontal = r#"{"type":"bar","data":{"labels":["a"],"datasets":[
+        {"type":"line","data":[1],"clip":4},{"data":[2]}]},"options":{"indexAxis":"y"}}"#;
+    let error = chartjs::parse(horizontal, true).unwrap_err().to_string();
     assert!(error.contains("clip"), "{error}");
-    assert!(chartjs::parse(mixed, false).is_ok());
+    assert!(chartjs::parse(horizontal, false).is_ok());
 }
 
 #[test]
