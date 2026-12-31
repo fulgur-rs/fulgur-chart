@@ -2074,7 +2074,7 @@ fn validate_path_rows(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
             || series.area_fill.is_some()
         {
             return Err(format!(
-                "series {index}: several values per category are only valid for Vega-Lite line, area and trail charts"
+                "series {index}: several values per category are only valid for unfilled line and trail charts"
             ));
         }
         if rows.len() != series.values.len() || rows.iter().any(|&row| row >= spec.categories.len())

@@ -242,6 +242,7 @@ fn unsupported_forms_are_rejected() {
             r#","shape":{"value":"circle","legend":null}"#,
             "needs a field",
         ),
+        (r#","shape":{"field":"s","sort":null}"#, "shape.sort"),
         (
             r#","shape":{"field":"s","timeUnit":"month"}"#,
             "shape.timeUnit",

@@ -367,7 +367,10 @@ fn check_field_channel(channel: &Map<String, Value>, strict: bool) -> Result<(),
     }
     for key in ["sort", "timeUnit", "bin", "aggregate"] {
         let value = channel.get(key);
-        if value.is_some_and(|value| !matches!(value, Value::Null | Value::Bool(false))) {
+        // `sort: null` is an order too: that of the data.
+        let is_unset =
+            |value: &Value| key != "sort" && matches!(value, Value::Null | Value::Bool(false));
+        if value.is_some_and(|value| !is_unset(value)) {
             return Err(format!("encoding.shape.{key} is not supported yet"));
         }
     }
