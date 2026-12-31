@@ -616,8 +616,18 @@ impl Defaults {
             mark.get(key)
                 .is_some_and(|part| !matches!(part, Value::Null | Value::Bool(false)))
         };
+        // These are there unless they are turned off.
+        let is_off = |key: &str| mark.get(key) == Some(&Value::Bool(false));
         let parts: Vec<&str> = match name {
-            "boxplot" => vec!["bar", "tick", "rule", "point"],
+            "boxplot" => [
+                ("bar", !is_off("box")),
+                ("tick", !is_off("median") || is_on("ticks")),
+                ("rule", !is_off("rule")),
+                ("point", !is_off("outliers")),
+            ]
+            .into_iter()
+            .filter_map(|(part, is_drawn)| is_drawn.then_some(part))
+            .collect(),
             "errorbar" if is_on("ticks") => vec!["rule", "tick"],
             "errorbar" => vec!["rule"],
             "errorband" if is_on("borders") => vec!["area", "rect", "line", "rule"],

@@ -155,6 +155,10 @@ fn strict_mode_rejects_defaults_that_a_drawn_mark_ignores() {
     // Vega ignores these as well.
     for (mark, config) in [
         part(
+            json!({"type": "boxplot", "outliers": false}),
+            json!({"point": {"color": "red"}}),
+        ),
+        part(
             json!("bar"),
             json!({"mark": {"interpolate": "monotone", "fontSize": 9, "size": 3}}),
         ),

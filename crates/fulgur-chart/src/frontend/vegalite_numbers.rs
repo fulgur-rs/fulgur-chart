@@ -22,6 +22,9 @@ const VIEWS: [&str; 5] = ["layer", "hconcat", "vconcat", "concat", "spec"];
 struct Uses {
     numbers: BTreeSet<String>,
     others: BTreeSet<String>,
+    /// The fields by channel, and the channels something is sorted by.
+    fields: BTreeSet<(String, String)>,
+    sorts: BTreeSet<String>,
     /// The expressions, which may name any field.
     expressions: Vec<String>,
 }
@@ -30,6 +33,8 @@ impl Uses {
     fn append(&mut self, other: &mut Uses) {
         self.numbers.append(&mut other.numbers);
         self.others.append(&mut other.others);
+        self.fields.append(&mut other.fields);
+        self.sorts.append(&mut other.sorts);
         self.expressions.append(&mut other.expressions);
     }
 
@@ -82,12 +87,17 @@ impl Uses {
             };
         match field {
             Some(field) if is_number => {
+                self.fields.insert((channel.to_owned(), field.to_owned()));
                 self.numbers.insert(field.to_owned());
             }
             Some(field) => {
                 self.others.insert(field.to_owned());
             }
             None => {}
+        }
+        // Categories sorted by a channel can follow the order of its texts.
+        if let Some(Value::String(sort)) = definition.get("sort") {
+            self.sorts.insert(sort.trim_start_matches('-').to_owned());
         }
         for (key, member) in definition {
             if key != "field" {
@@ -164,14 +174,24 @@ fn read_view(view: &mut Value, outer: Option<&Around<'_>>, depth: usize) -> Uses
         // Channels around the view read its data as well.
         let mut read = std::mem::take(&mut uses);
         let mut outer = outer;
+        // A definition with a field takes over the other properties of the one around it.
+        let own = encoding.as_ref().and_then(Value::as_object);
+        let mut replaced: BTreeSet<&str> = channels_with_fields(own).collect();
         while let Some(around) = outer {
             for (channel, definition) in around.encoding.into_iter().flatten() {
+                let mut rest = definition.clone();
+                if replaced.contains(channel.as_str())
+                    && let Some(rest) = rest.as_object_mut()
+                {
+                    rest.remove("field");
+                }
                 let main = channel.strip_suffix('2');
                 let kind = around
                     .kind(channel)
                     .or_else(|| main.and_then(|main| around.kind(main)));
-                read.add_channel(channel, definition, kind);
+                read.add_channel(channel, &rest, kind);
             }
+            replaced.extend(channels_with_fields(around.encoding));
             outer = around.outer;
         }
         convert(records, &read);
@@ -180,6 +200,14 @@ fn read_view(view: &mut Value, outer: Option<&Around<'_>>, depth: usize) -> Uses
         view.insert("encoding".into(), encoding);
     }
     uses
+}
+
+fn channels_with_fields(encoding: Option<&Map<String, Value>>) -> impl Iterator<Item = &str> {
+    encoding
+        .into_iter()
+        .flatten()
+        .filter(|(_, definition)| definition.get("field").is_some_and(Value::is_string))
+        .map(|(channel, _)| channel.as_str())
 }
 
 fn convert(records: &mut [Value], uses: &Uses) {
@@ -202,7 +230,12 @@ fn convert(records: &mut [Value], uses: &Uses) {
             }
         }
     }
-    fields.retain(|field| !others.contains(field) && !uses.others.contains(*field));
+    let sorts = |field: &str| {
+        let mut channels = uses.fields.iter().filter(|(_, name)| name == field);
+        channels.any(|(channel, _)| uses.sorts.contains(channel))
+    };
+    fields
+        .retain(|field| !others.contains(field) && !uses.others.contains(*field) && !sorts(field));
     if fields.is_empty() {
         return;
     }
@@ -298,6 +331,32 @@ mod tests {
             json!([{"a": 1, "b": "2", "c": "3", "d": "4", "e": 5},
                    {"a": 6, "b": "7", "c": "8", "d": "x", "e": null}])
         );
+    }
+
+    #[test]
+    fn replaced_fields_are_not_read_and_sorted_ones_are_texts() {
+        let spec = |x: Value| {
+            json!({
+                "encoding": {"x": {"field": "a", "type": "nominal", "sort": x}},
+                "layer": [{
+                    "mark": "bar",
+                    "data": {"values": [{"a": "1", "b": "2"}]},
+                    "encoding": {
+                        "x": {"field": "a", "type": "quantitative"},
+                        "y": {"field": "b", "type": "quantitative"}
+                    }
+                }]
+            })
+        };
+        for (sort, values) in [
+            (Value::Null, json!([{"a": 1, "b": 2}])),
+            (json!("-y"), json!([{"a": 1, "b": "2"}])),
+            (json!({"field": "b"}), json!([{"a": 1, "b": "2"}])),
+        ] {
+            let mut spec = spec(sort);
+            read_numbers(&mut spec);
+            assert_eq!(spec["layer"][0]["data"]["values"], values);
+        }
     }
 
     #[test]
