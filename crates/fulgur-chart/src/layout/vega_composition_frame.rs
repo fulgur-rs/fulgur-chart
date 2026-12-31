@@ -257,19 +257,21 @@ pub(super) fn build(
     if spec.size_mode == SizeMode::Canvas {
         let kept = spec.legend_options.vega_inner_size;
         let forced = (kept.0.is_none(), kept.1.is_none());
-        check_ranges(
-            root,
-            forced,
-            scene.scale,
-            super::vega_frame::check_forced_ranges,
-        )?;
+        let needed = scene.framed.needed;
+        let cut = (
+            fit.width.overflows(needed.0),
+            fit.height.overflows(needed.1),
+        );
+        check_ranges(root, forced, scene.scale, &|spec, sides, view| {
+            super::vega_frame::check_forced_ranges(spec, sides, view, cut)
+        })?;
     } else {
         let fitted = (fits(frame.width), fits(frame.height));
         check_ranges(
             root,
             fitted,
             scene.scale,
-            super::vega_frame::check_fitted_ranges,
+            &super::vega_frame::check_fitted_ranges,
         )?;
     }
     let scene = scene.framed.scene;
@@ -289,7 +291,7 @@ fn check_ranges(
     node: &VegaCompositionNode,
     sides: (bool, bool),
     scale: (f64, f64),
-    check: fn(&ChartSpec, (bool, bool), (f64, f64)) -> Result<(), String>,
+    check: &impl Fn(&ChartSpec, (bool, bool), (f64, f64)) -> Result<(), String>,
 ) -> Result<(), String> {
     let children = match node {
         VegaCompositionNode::Unit(leaf) => {

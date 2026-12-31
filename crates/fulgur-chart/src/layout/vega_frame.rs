@@ -188,25 +188,26 @@ pub(super) fn check_fitted_ranges(
     Ok(())
 }
 
-/// A `range` in pixels does not shrink with the view of an image of a given size.
+/// A `range` in pixels does not shrink with the view of an image of a given size. `cut` tells
+/// the sides where the image has no room for everything.
 pub(super) fn check_forced_ranges(
     spec: &ChartSpec,
     forced: (bool, bool),
     view: (f64, f64),
+    cut: (bool, bool),
 ) -> Result<(), String> {
-    for (channel, axis, forced, view) in [
-        ("x", &spec.x_axis, forced.0, view.0),
-        ("y", &spec.y_axis, forced.1, view.1),
+    for (channel, axis, forced, view, cut) in [
+        ("x", &spec.x_axis, forced.0, view.0, cut.0),
+        ("y", &spec.y_axis, forced.1, view.1, cut.1),
     ] {
         let Some(range) = axis.range().filter(|range| forced && !range.pixels) else {
             continue;
         };
         let end = |end: Option<f64>| end.unwrap_or(0.0);
-        let last = end(range.first).max(end(range.last));
-        if last > view + 1e-6 {
+        let (first, last) = (end(range.first), end(range.last));
+        if first.max(last) > view + 1e-6 || cut && first.min(last) < 0.0 {
             return Err(format!(
-                "the image size is too small for encoding.{channel}.scale, whose range reaches \
-                 pixel {last:.0} of the view"
+                "the image size is too small for the range of encoding.{channel}.scale"
             ));
         }
     }
@@ -291,6 +292,10 @@ fn fit_view(
             forced(frame.height, height, kept.1),
         ),
         size,
+        (
+            missing(width, framed.needed.0) < -1e-6,
+            missing(height, framed.needed.1) < -1e-6,
+        ),
     )?;
     framed.scene.width = width.unwrap_or(framed.scene.width);
     framed.scene.height = height.unwrap_or(framed.scene.height);

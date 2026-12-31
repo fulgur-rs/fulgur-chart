@@ -427,24 +427,38 @@ fn an_image_that_is_too_small_for_a_range_is_an_error() {
             assert!(error.contains("image size is too small"), "{error}");
         }
     }
+    let left = spec(
+        "circle",
+        numbers("n", json!({"range": [-300, -100]})),
+        numbers("v", json!({})),
+    );
+    let mut chart = vegalite::parse(&left.to_string(), true).unwrap();
+    override_output_size_with_font(&mut chart, Some(250.0), Some(150.0), DEFAULT_FONT);
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    assert!(build_scene_checked(&chart, &measurer).is_err());
 }
 
 #[test]
 fn grids_cover_the_shared_range_if_their_layer_has_no_scale_across() {
-    let drawn = draw(
-        &json!({"data": data(), "width": 300, "height": 200, "layer": [
-        {"mark": "rule", "encoding": {"y": numbers("v", json!({}))}},
-        {"mark": "circle", "encoding": {
-            "x": numbers("n", json!({"range": [20, 200]})), "y": numbers("v", json!({}))}}]}),
-    );
-    let grid: Vec<f64> = drawn
-        .lines
-        .iter()
-        .filter(|line| line[1] == line[3])
-        .map(|line| (line[2] - line[0]).abs())
-        .filter(|length| (*length - 180.0).abs() < 1.1)
-        .collect();
-    assert!(grid.len() > 5, "{grid:?}");
+    let lengths = |resolve: &str| {
+        let drawn = draw(
+            &json!({"data": data(), "width": 300, "height": 200, "layer": [
+            {"mark": "rule", "encoding": {"y": numbers("v", json!({}))}},
+            {"mark": "circle", "encoding": {
+                "x": numbers("n", json!({"range": [20, 200]})), "y": numbers("v", json!({}))}}],
+            "resolve": {"scale": {"y": resolve}}}),
+        );
+        let long = |length: f64| {
+            let horizontal = drawn.lines.iter().filter(|line| line[1] == line[3]);
+            horizontal
+                .filter(|line| ((line[2] - line[0]).abs() - length).abs() < 1.1)
+                .count()
+        };
+        (long(180.0) > 5, long(300.0) > 5)
+    };
+    assert_eq!(lengths("shared"), (true, false));
+    // The axis of a scale of its own has nothing across.
+    assert!(lengths("independent").1);
 }
 
 #[test]

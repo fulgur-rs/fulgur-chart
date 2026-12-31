@@ -486,7 +486,16 @@ pub(super) fn with_layer_axes(
                 grid: true,
                 outwards: 0.0,
                 across: across(spec, horizontal).or_else(|| {
-                    // The layer may not have a scale across: then it is that of another one.
+                    // The layer may not have a scale across: then a shared axis takes that
+                    // of another one.
+                    let scale = if horizontal {
+                        layer.resolve.x_scale
+                    } else {
+                        layer.resolve.y_scale
+                    };
+                    if scale != crate::ir::VegaResolutionMode::Shared {
+                        return None;
+                    }
                     let others = &all_owners[usize::from(horizontal)];
                     let own = others.iter().any(|other| std::ptr::eq(*other, *owner));
                     let first = others.first().filter(|_| !own)?;
