@@ -1843,3 +1843,29 @@ fn rings_of_all_facets_share_the_largest_stack() {
     let ring = geometry(&last.spec).slices[0].unwrap();
     assert_eq!((ring.inner, ring.outer), (Some(0.0), Some(0.2)));
 }
+
+#[test]
+fn a_missing_color_comes_first_in_a_stack() {
+    let turn = std::f64::consts::TAU;
+    let encoding = r#""encoding":{"theta":{"field":"v","type":"quantitative","stack":true},"color":{"field":"c","type":"nominal"}}"#;
+    for colors in [[r#""b""#, r#""a""#], ["2", "1"]] {
+        let missing = [r#""c":null,"#, ""];
+        for missing in missing {
+            let data = format!(
+                r#""data":{{"values":[{{"c":{},"v":1}},{{{missing}"v":2}},{{"c":{},"v":3}}]}}"#,
+                colors[0], colors[1]
+            );
+            let unit = format!(r#"{{{data},"mark":"arc",{encoding}}}"#);
+            let layer = format!(
+                r#"{{{data},{encoding},"layer":[{{"mark":"arc"}},{{"mark":{{"type":"text","text":"x","radius":90}}}}]}}"#
+            );
+            for json in [unit, layer] {
+                let mut found = angles(&parse_both(&json));
+                found.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let sixths = [(2.0, 0.0), (5.0, 2.0), (6.0, 5.0)];
+                let expected = sixths.map(|(start, end)| (start * turn / 6.0, end * turn / 6.0));
+                assert_angles(&found, &expected, &json);
+            }
+        }
+    }
+}

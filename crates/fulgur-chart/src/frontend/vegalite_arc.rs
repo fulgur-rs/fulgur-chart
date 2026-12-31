@@ -890,6 +890,13 @@ fn stack_order(
                     Some(date) => SortKey::Number(
                         (date.assume_utc().unix_timestamp_nanos() / 1_000_000) as f64,
                     ),
+                    // Missing categories have a label by now.
+                    None if value
+                        .and_then(Value::as_str)
+                        .is_some_and(super::missing::is_missing_label) =>
+                    {
+                        SortKey::Missing
+                    }
                     None => sort_key(value, encoding.color_temporal),
                 }
             })
