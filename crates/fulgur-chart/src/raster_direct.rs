@@ -2004,9 +2004,12 @@ fn render_stroked_text(
             let glyph_transform = glyph_transform.post_concat(offset);
             if outline {
                 if let Some(stroke) = stroke {
-                    // The width is in pixels; the path is in font units.
+                    // The width is in pixels; the path is in font units. A bold glyph is
+                    // the regular one widened by a `upem * 0.035` stroke, so its outline
+                    // reaches that much further out.
+                    let bold_width = if bold { f64::from(upem) * 0.035 } else { 0.0 };
                     let stroke = Stroke {
-                        width: (stroke.width / f64::from(glyph_scale)) as f32,
+                        width: (stroke.width / f64::from(glyph_scale) + bold_width) as f32,
                         line_join: tiny_skia::LineJoin::Round,
                         ..Stroke::default()
                     };
@@ -2249,7 +2252,7 @@ fn gaussian_weights(sigma: f64) -> Vec<f64> {
     }
     let radius = (3.0 * sigma).ceil() as isize;
     (-radius..=radius)
-        .map(|d| (-(d * d) as f64 / (2.0 * sigma * sigma)).exp())
+        .map(|d| (-0.5 * (d as f64 / sigma).powi(2)).exp())
         .collect()
 }
 
@@ -2792,6 +2795,67 @@ mod tests {
         assert_eq!(non_transparent_bounds(&hollow), outlined);
         let zero = crate::scene::TextStroke { width: 0.0, ..red };
         assert_eq!(non_transparent_bounds(&draw(black, Some(zero))), plain);
+    }
+
+    #[test]
+    fn a_bold_text_stroke_outlines_the_emboldened_glyphs() {
+        let face = crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let black = Color {
+            r: 0,
+            g: 0,
+            b: 0,
+            a: 1.0,
+        };
+        let draw = |stroke: Option<&crate::scene::TextStroke>| {
+            let mut pixmap = Pixmap::new(256, 256).unwrap();
+            render_stroked_text(
+                &mut pixmap,
+                128.0,
+                128.0,
+                100.0,
+                Anchor::Middle,
+                black,
+                stroke,
+                None,
+                "H",
+                None,
+                crate::ir::TextBaseline::Middle,
+                Some("bold"),
+                None,
+                &face,
+                Transform::identity(),
+                None,
+                &mut GlyphCache::default(),
+            );
+            pixmap
+        };
+        let red = crate::scene::TextStroke {
+            color: Color {
+                r: 255,
+                g: 0,
+                b: 0,
+                a: 1.0,
+            },
+            width: 2.0,
+        };
+        let bold = non_transparent_bounds(&draw(None));
+        let outlined_pixmap = draw(Some(&red));
+        let outlined = non_transparent_bounds(&outlined_pixmap);
+        // A thin outline still shows outside the emboldened fill (1px on each side).
+        assert!(
+            (1..=3).contains(&(outlined.width() - bold.width())),
+            "{bold:?} {outlined:?}"
+        );
+        let edge = outlined_pixmap
+            .pixel(outlined.left, (outlined.top + outlined.bottom) / 2)
+            .unwrap();
+        assert!(edge.red() > 0 && edge.green() == 0, "{edge:?}");
+    }
+
+    #[test]
+    fn a_tiny_blur_keeps_a_finite_kernel() {
+        // `2 * sigma^2` underflows to 0 here; the kernel must still weigh the centre 1.
+        assert_eq!(gaussian_weights(5e-201), vec![0.0, 1.0, 0.0]);
     }
 
     #[test]
