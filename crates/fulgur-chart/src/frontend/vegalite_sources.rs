@@ -36,12 +36,7 @@ pub(super) fn inline_sources(
         Some(_) => return Err("datasets must be an object".into()),
     };
     let meter = Meter::new();
-    for (name, records) in &mut datasets {
-        // GeoJSON is an object.
-        if !records.is_array() && !records.is_object() {
-            let name = bounded_error_fragment(name);
-            return Err(format!("datasets.{name} must be an array of records"));
-        }
+    for records in datasets.values_mut() {
         write_records(records, &meter).map_err(|_| "datasets: too much data".to_owned())?;
     }
     let mut sources = Sources {
@@ -155,6 +150,11 @@ impl Sources<'_> {
         let name = name.filter(|name| !name.is_empty()).map(str::to_owned);
         let dataset = name.as_ref().and_then(|name| self.datasets.get(name));
         if let (Some(name), Some(records)) = (&name, dataset) {
+            // GeoJSON is an object.
+            if !records.is_array() && !records.is_object() {
+                let name = bounded_error_fragment(name);
+                return Err(format!("datasets.{name} must be an array of records"));
+            }
             // Vega fills all data of a name with its dataset.
             for key in ["url", "sequence"] {
                 if is_given(key) {

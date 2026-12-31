@@ -499,7 +499,11 @@ impl Context {
             return Ok(None);
         };
         // The parts of a map read the nested members, which a conversion does not change.
-        let is_feature = |record: &Value| record.get("geometry").is_some();
+        let is_feature = |record: &Value| {
+            record
+                .get("geometry")
+                .is_some_and(|geometry| geometry.is_object() || record["type"] == "Feature")
+        };
         if !explicit.is_empty()
             && values
                 .as_array()
@@ -1476,6 +1480,10 @@ struct Uses {
     exact: BTreeSet<String>,
     /// Where only an infinity or an invalid date does.
     bounded: BTreeSet<String>,
+    /// What compares texts as texts, such as the largest of them.
+    compared: BTreeSet<String>,
+    /// The tests of conditions, which tell a text from a number.
+    tests: String,
     /// The other ways to write a field, such as `n['x']` for `n.x`. The chart parsers look
     /// a field up as it is written.
     spellings: BTreeMap<String, BTreeSet<String>>,
@@ -1513,11 +1521,32 @@ impl Uses {
                 && !self.exact.contains(field)
     }
 
-    /// Whether only scales of numbers read the field.
+    /// Whether the test of a condition may read the field.
+    fn is_tested(&self, field: &str) -> bool {
+        let key = field.rsplit('.').next().unwrap_or(field);
+        // The last two may stand for any name.
+        [key, "\\", "datum["]
+            .iter()
+            .any(|text| self.tests.contains(text))
+    }
+
+    fn collect_tests(&mut self, definition: &Value, meter: &Meter) -> Result<(), String> {
+        let conditions = definition.get("condition").map_or(&[][..], definitions);
+        for test in conditions.iter().filter_map(|branch| branch.get("test")) {
+            let bytes = json_bytes(test);
+            meter.charge(bytes)?;
+            meter.allocate(bytes)?;
+            self.tests.push_str(&test.to_string());
+        }
+        Ok(())
+    }
+
+    /// Whether only scales and sums of numbers read the field.
     fn is_only_scaled(&self, field: &str) -> bool {
         self.quantitative.contains(field)
             && !self.exact.contains(field)
-            && !self.bounded.contains(field)
+            && !self.compared.contains(field)
+            && !self.is_tested(field)
             && !self.temporal.contains(field)
     }
 
@@ -1565,6 +1594,7 @@ impl Uses {
             }
             for definition in definitions(definition) {
                 self.collect_aggregates(definition);
+                self.collect_tests(definition, meter)?;
                 let Some(field) = definition.get("field").and_then(Value::as_str) else {
                     continue;
                 };
@@ -1592,6 +1622,7 @@ impl Uses {
                 }
                 if summarizes {
                     self.bounded.insert(field.into());
+                    self.compared.insert(field.into());
                 }
                 match kind {
                     Some("temporal") => self.temporal.insert(field.into()),
@@ -1619,13 +1650,19 @@ impl Uses {
                         "missing" | "distinct" => self.exact.insert(field.into()),
                         _ => self.bounded.insert(field.into()),
                     };
+                    if matches!(name.as_str(), "min" | "max") {
+                        self.compared.insert(field.into());
+                    }
                 }
                 // {"argmax": "field"}
                 (Some(Value::Object(argument)), field) => {
                     let by = argument.values().filter_map(Value::as_str);
                     let by: Vec<_> = by.map(|field| self.flat_name(field)).collect();
-                    self.bounded
-                        .extend(by.into_iter().chain(field.map(String::from)));
+                    let all = by.into_iter().chain(field.map(String::from));
+                    for field in all {
+                        self.compared.insert(field.clone());
+                        self.bounded.insert(field);
+                    }
                 }
                 // A sort without an operation still summarizes each category.
                 (None, Some(field)) if operation == "op" => {

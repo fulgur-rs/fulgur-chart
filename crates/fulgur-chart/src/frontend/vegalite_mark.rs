@@ -212,6 +212,16 @@ pub(in crate::frontend) fn write_line_size(value: &mut Value) -> Result<(), Stri
     {
         return Err("encoding.size.value must be a number from 0 to 100".into());
     }
+    let has_scale = |definition: &Value| {
+        ["field", "condition", "aggregate", "datum"]
+            .iter()
+            .any(|key| definition.get(key).is_some())
+    };
+    if encoding.get("strokeWidth").is_some_and(has_scale) {
+        return Err(
+            "encoding.size beside data in encoding.strokeWidth is not supported yet".into(),
+        );
+    }
     encoding.shift_remove("size");
     encoding.insert("strokeWidth".into(), size);
     Ok(())

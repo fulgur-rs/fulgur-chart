@@ -159,6 +159,37 @@ fn numbers_read_as_texts_or_booleans_are_drawn_as_numbers() {
     for (kind, drawn) in [("string", [3, 5]), ("boolean", [1, 1])] {
         assert_eq!(chart([3, 5], json!({"v": kind})), chart(drawn, json!({})));
     }
+    let sum = |values: Value, parse: Value| {
+        json!({
+            "data": {"values": values, "format": {"parse": parse}},
+            "mark": "bar",
+            "encoding": {
+                "x": {"field": "geometry", "type": "nominal"},
+                "y": {"field": "v", "type": "quantitative", "aggregate": "sum"},
+            },
+        })
+    };
+    // `geometry` is a field like another.
+    let values = json!([{"v": 3, "geometry": "round"}, {"v": 5, "geometry": "flat"}]);
+    let texts = sum(values.clone(), json!({"v": "string"}));
+    assert_eq!(render(&texts), render(&sum(values, json!({"v": "number"}))));
+
+    // A test tells the text from the number.
+    for test in [
+        json!("datum.t === '9'"),
+        json!({"field": "t", "equal": "9"}),
+    ] {
+        let spec = json!({
+            "data": {"values": [{"v": 9}, {"v": 2}]},
+            "transform": [{"calculate": "toString(datum.v)", "as": "t"}],
+            "mark": "point",
+            "encoding": {
+                "x": {"field": "t", "type": "quantitative"},
+                "color": {"condition": {"test": test, "value": "red"}, "value": "blue"},
+            },
+        });
+        assert!(vegalite::parse(&spec.to_string(), false).is_err());
+    }
 }
 
 #[test]
@@ -220,6 +251,10 @@ fn the_size_of_a_line_is_its_width() {
         let error = vegalite::parse(&line(mark, size).to_string(), false).unwrap_err();
         assert!(error.starts_with("encoding.size"), "{error}");
     }
+    let mut grouped = line(json!("line"), five.clone());
+    grouped["encoding"]["strokeWidth"] = json!({"field": "g", "type": "nominal"});
+    let error = vegalite::parse(&grouped.to_string(), false).unwrap_err();
+    assert!(error.starts_with("encoding.size beside data"), "{error}");
     let layered = json!({"layer": [line(json!("line"), five)]});
     assert!(render(&layered).contains("stroke=\"#4c78a8\" stroke-width=\"5\""));
 }
