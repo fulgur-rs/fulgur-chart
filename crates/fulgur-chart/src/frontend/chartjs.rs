@@ -4897,10 +4897,17 @@ fn parse_chart(
     // datalabels: 既存は「キーが存在し display!=false なら有効」。
     // progress のみ既定 ON（QuickChart 準拠）。明示 display:false は尊重する。
     let data_labels = match (&raw.options.plugins.datalabels, &kind) {
-        // Bar, line and mixed charts resolve the plugin per dataset (`Series::data_label`).
-        (Some(_), ChartKind::Bar { .. } | ChartKind::Line { .. } | ChartKind::Mixed { .. }) => {
-            false
-        }
+        // Bar, line, mixed, scatter, bubble and radar charts resolve the plugin per dataset
+        // (`Series::data_label`).
+        (
+            Some(_),
+            ChartKind::Bar { .. }
+            | ChartKind::Line { .. }
+            | ChartKind::Mixed { .. }
+            | ChartKind::Scatter
+            | ChartKind::Bubble
+            | ChartKind::Radar,
+        ) => false,
         (Some(dl), _) => dl.get("display") != Some(&serde_json::Value::Bool(false)),
         (None, ChartKind::Progress) => true,
         (None, _) => false,
@@ -5718,6 +5725,12 @@ fn parse_chart(
         kind,
         ChartKind::Bar { .. } | ChartKind::Line { .. } | ChartKind::Mixed { .. }
     );
+    // Scatter, bubble and radar charts label every dataset's points (the plugin's `point`
+    // positioner), whatever their `type`.
+    let points_labelled = matches!(
+        kind,
+        ChartKind::Scatter | ChartKind::Bubble | ChartKind::Radar
+    );
     // Object data expand to one value per category, so a few data per dataset can
     // allocate datasets × categories values: bound that before allocating.
     let expanded = object_datasets
@@ -5768,8 +5781,9 @@ fn parse_chart(
                     )?),
                     _ => None,
                 };
-                let data_label = if labels_by_dataset
-                    && matches!(series_types[i], SeriesType::Bar | SeriesType::Line)
+                let data_label = if points_labelled
+                    || labels_by_dataset
+                        && matches!(series_types[i], SeriesType::Bar | SeriesType::Line)
                 {
                     resolve_data_label(
                         i,
@@ -7470,6 +7484,7 @@ fn check_unknown_keys(
                             "showLine",
                             "borderDash",
                             "borderDashOffset",
+                            "datalabels",
                         ]
                     } else if pie_root {
                         &[
@@ -7523,8 +7538,9 @@ fn check_unknown_keys(
                     {
                         for (j, pt) in points.iter().enumerate() {
                             if let Some(pt) = pt.as_object() {
-                                // The datalabels plugin shows a bar / line datum's `label`.
-                                let point_keys: &[&str] = if line_root || bar_root {
+                                // The datalabels plugin shows a bar / line / scatter / bubble
+                                // datum's `label`.
+                                let point_keys: &[&str] = if line_root || bar_root || scatter_root {
                                     &["x", "y", "r", "label"]
                                 } else {
                                     &["x", "y", "r"]
@@ -7652,7 +7668,7 @@ fn check_unknown_keys(
             check_title_plugin_keys(plugins, "options.plugins")?;
             check_legend_plugin_keys(plugins)?;
             if let Some(dl) = plugins.get("datalabels").filter(|dl| !dl.is_null()) {
-                if bar_root || line_root {
+                if bar_root || line_root || scatter_root || radar_root {
                     check_data_labels(dl, "options.plugins.datalabels")?;
                 } else {
                     check_display_only_data_labels(dl, "options.plugins.datalabels")?;

@@ -2,8 +2,9 @@
 //!
 //! Layouts collect a [`LabelTarget`] for each drawn element and call [`draw`] once, after the
 //! datasets, as the plugin draws its labels in `afterDatasetsDraw`. Placement follows the
-//! plugin's positioners (`bar`, `point`), `compute` (anchor and clamp), `aligned` and
-//! `coordinates` (offset and rotation), and its frame and text geometry.
+//! plugin's positioners (`bar`, `point`, with a radial scale's centre as origin), `compute`
+//! (anchor and clamp), `aligned` and `coordinates` (offset and rotation), and its frame and
+//! text geometry.
 
 use crate::ir::{
     ChartSpec, Color, DataLabelAlign, DataLabelAnchor, DataLabelStyle, DataLabelTextAlign,
@@ -26,6 +27,15 @@ pub(crate) enum LabelGeometry {
     },
     /// A point marker of `radius` at (`x`, `y`).
     Point { x: f64, y: f64, radius: f64 },
+    /// A point marker of `radius` at (`x`, `y`) on a radial scale centred on
+    /// (`center_x`, `center_y`): "outward" points away from the centre.
+    RadialPoint {
+        x: f64,
+        y: f64,
+        radius: f64,
+        center_x: f64,
+        center_y: f64,
+    },
 }
 
 /// One label to draw: the series, the value index and its element.
@@ -110,6 +120,31 @@ impl LabelGeometry {
                 vx: 0.0,
                 vy: -1.0,
             },
+            // `orient` from the scale's `xCenter` / `yCenter`; a point on the centre
+            // points up.
+            LabelGeometry::RadialPoint {
+                x,
+                y,
+                radius,
+                center_x,
+                center_y,
+            } => {
+                let (dx, dy) = (x - center_x, y - center_y);
+                let length = (dx * dx + dy * dy).sqrt();
+                let (vx, vy) = if length > 0.0 {
+                    (dx / length, dy / length)
+                } else {
+                    (0.0, -1.0)
+                };
+                Range {
+                    x0: x - vx * radius,
+                    y0: y - vy * radius,
+                    x1: x + vx * radius,
+                    y1: y + vy * radius,
+                    vx,
+                    vy,
+                }
+            }
         }
     }
 }
@@ -763,5 +798,105 @@ mod tests {
         let error =
             crate::guard::validate_spec(&spec, &crate::guard::InputLimits::default()).unwrap_err();
         assert!(error.contains("datalabels.font.family"), "{error}");
+    }
+
+    /// The centres and radii of the point markers of a scene, in drawing order.
+    fn circles(items: &[Prim]) -> Vec<(f64, f64, f64)> {
+        items
+            .iter()
+            .flat_map(|item| match item {
+                Prim::Circle { cx, cy, r, .. } => vec![(*cx, *cy, *r)],
+                Prim::Group { children, .. } => circles(children),
+                _ => Vec::new(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn scatter_points_take_their_labels_at_the_marker() {
+        // The `point` positioner: anchor and align `center` put the label on the point.
+        // The default formatter writes an object datum as `key: value` pairs, or its
+        // `label`; a dataset's `datalabels: false` hides its labels.
+        let spec = parse(
+            r#"{"type":"scatter","data":{"datasets":[
+                {"label":"a","data":[{"x":1,"y":2},{"x":3,"y":5,"label":"P"}]},
+                {"label":"b","data":[{"x":2,"y":4}],"datalabels":false}]},
+              "options":{"plugins":{"legend":{"display":false},
+                "datalabels":{"textAlign":"center"}}}}"#,
+        );
+        let scene = scene(&spec);
+        let points = circles(&scene.items);
+        assert_eq!(points.len(), 3, "{points:?}");
+        let (x, y) = label_at(&scene.items, "x: 1, y: 2").expect("first point labelled");
+        assert!((x - points[0].0).abs() < 1e-9 && (y - points[0].1).abs() < 1e-9);
+        let (x, y) = label_at(&scene.items, "P").expect("label key");
+        assert!((x - points[1].0).abs() < 1e-9 && (y - points[1].1).abs() < 1e-9);
+        assert!(label_at(&scene.items, "x: 2, y: 4").is_none());
+    }
+
+    #[test]
+    fn bubble_labels_leave_the_bubble_by_its_radius() {
+        // Anchor `end` is the top of the bubble (`radius` up from its centre), and align
+        // `end` moves the label on up by half its frame plus `offset` (4).
+        let spec = parse(
+            r#"{"type":"bubble","data":{"datasets":[
+                {"label":"a","data":[{"x":1,"y":2,"r":10},{"x":3,"y":5,"r":20}]}]},
+              "options":{"plugins":{"legend":{"display":false},
+                "datalabels":{"anchor":"end","align":"end"}}}}"#,
+        );
+        let scene = scene(&spec);
+        let points = circles(&scene.items);
+        assert_eq!(points.len(), 2, "{points:?}");
+        for (text, (_, cy, r)) in ["10", "20"].into_iter().zip(points) {
+            let (_, y) = label_at(&scene.items, text).expect("bubble labelled by its r");
+            assert!(
+                (y - (cy - r - FRAME_H / 2.0 - 4.0)).abs() < 1e-9,
+                "{text}: {y} {cy} {r}"
+            );
+        }
+    }
+
+    #[test]
+    fn strict_mode_reads_the_datalabels_options_of_point_charts() {
+        let chart = |labels: &str| {
+            format!(
+                r#"{{"type":"scatter","data":{{"datasets":[{{"label":"a","data":[{{"x":1,"y":2}}],
+                    "datalabels":{labels}}}]}},"options":{{"plugins":{{"datalabels":{labels}}}}}}}"#
+            )
+        };
+        assert!(chartjs::parse(&chart(r#"{"anchor":"end","offset":2}"#), true).is_ok());
+        assert!(chartjs::parse(&chart(r#"{"anchor":"top"}"#), true).is_err());
+    }
+
+    #[test]
+    fn radar_labels_point_away_from_the_scale_centre() {
+        // `getScaleOrigin` is the radial scale's centre, so `end` leaves the top vertex
+        // upwards and the right-hand vertex rightwards (by half the frame plus `offset`).
+        let spec = parse(
+            r#"{"type":"radar","data":{"labels":["A","B","C","D"],
+                "datasets":[{"label":"a","data":[4,3,2,1]}]},
+              "options":{"scales":{"r":{"ticks":{"display":false}}},
+                "plugins":{"legend":{"display":false},
+                "datalabels":{"anchor":"end","align":"end","textAlign":"center"}}}}"#,
+        );
+        let scene = scene(&spec);
+        let points = circles(&scene.items);
+        assert_eq!(points.len(), 4, "{points:?}");
+        let (x, y) = label_at(&scene.items, "4").expect("top vertex labelled");
+        let (px, py, r) = points[0];
+        assert!((x - px).abs() < 1e-9, "{x} {px}");
+        assert!(
+            (y - (py - r - FRAME_H / 2.0 - 4.0)).abs() < 1e-9,
+            "{y} {py}"
+        );
+        let (x, y) = label_at(&scene.items, "3").expect("right vertex labelled");
+        let (px, py, r) = points[1];
+        // Half the frame: half a digit plus 4px padding.
+        let half_frame = x - px - r - 4.0;
+        assert!(
+            half_frame > 6.0 && half_frame < 10.0,
+            "half frame {half_frame}"
+        );
+        assert!((y - py).abs() < 1e-9, "{y} {py}");
     }
 }

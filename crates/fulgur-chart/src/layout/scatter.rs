@@ -1369,6 +1369,38 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
                 }
             }
         }
+        // chartjs-plugin-datalabels draws after the datasets (`afterDatasetsDraw`). Its
+        // `point` positioner spans the marker's radius; with no scale centre the direction
+        // is up (`orient` with a null x origin).
+        if spec.series.iter().any(|series| series.data_label.is_some()) {
+            let targets: Vec<super::datalabels::LabelTarget> = scatter_points_iter(spec, &layout)
+                .filter(|point| {
+                    spec.series
+                        .get(point.series)
+                        .is_some_and(|series| series.data_label.is_some())
+                })
+                .map(|point| super::datalabels::LabelTarget {
+                    series: point.series,
+                    index: point.index,
+                    geometry: super::datalabels::LabelGeometry::Point {
+                        x: point.cx,
+                        y: point.cy,
+                        radius: point.r,
+                    },
+                })
+                .collect();
+            items.extend(super::datalabels::draw(
+                spec,
+                &targets,
+                super::datalabels::Area {
+                    left: plot_left,
+                    top: plot_top,
+                    right: plot_right,
+                    bottom: plot_bottom,
+                },
+                m,
+            ));
+        }
     }
 
     // 7. Chart.js 凡例。
