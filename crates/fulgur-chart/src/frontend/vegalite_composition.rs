@@ -25,6 +25,7 @@ enum ExpandedCompositionNode {
 #[derive(Debug, PartialEq)]
 struct ExpandedCompositionContainer {
     path: String,
+    /// The container without its data, with an empty list of views.
     raw_spec: Value,
     children: Vec<ExpandedCompositionNode>,
     /// How the children divide the data of one view.
@@ -89,7 +90,7 @@ struct CompositionBudget {
 
 #[derive(Clone, Debug, Default)]
 struct VegaInheritedSpec {
-    data: Option<Value>,
+    data: Option<Rc<Value>>,
     encoding: Option<Value>,
     width: Option<Value>,
     height: Option<Value>,
@@ -3993,7 +3994,8 @@ fn expand_node(
         ));
     }
     let Some(operator) = operators.first().copied() else {
-        let mut effective = value.clone();
+        // The data is copied once, for the encoding of this view.
+        let mut effective = without_members(object, &["data"]);
         let effective_object = effective.as_object_mut().expect("object checked above");
         if !effective_object.contains_key("mark") {
             return Err(format!(
@@ -4003,7 +4005,7 @@ fn expand_node(
         }
         let own_encoding = effective_object.get("encoding").cloned();
         let encoding = merge_encoding(inherited.encoding.as_ref(), own_encoding.as_ref(), path)?;
-        let data = effective_object.get("data").or(inherited.data.as_ref());
+        let data = object.get("data").or(inherited.data.as_deref());
         if let Some(data) = data {
             let data = super::vegalite::fields::data_of(data, encoding.as_ref());
             effective_object.insert("data".into(), data);
@@ -4158,10 +4160,13 @@ fn expand_node(
             Ok::<_, String>(ExpandedFacet { facet, whole })
         })
         .transpose()?;
+    let mut raw_spec = without_members(object, &["data", operator]);
+    // The layout reads which operator it is.
+    raw_spec[operator] = Value::Array(Vec::new());
     let container = ExpandedCompositionContainer {
         path: path.to_string(),
         facet,
-        raw_spec: value.clone(),
+        raw_spec,
         children: expanded_children,
         effective_width: object
             .get("width")
@@ -4323,6 +4328,15 @@ fn validate_composition_object(
     Ok(())
 }
 
+/// A copy of a view without some of its members, such as those that are large and not read.
+fn without_members(object: &serde_json::Map<String, Value>, names: &[&str]) -> Value {
+    let members = object.iter();
+    let members = members.filter(|(name, _)| !names.contains(&name.as_str()));
+    members
+        .map(|(name, member)| (name.clone(), member.clone()))
+        .collect()
+}
+
 fn inherited_at_node(
     object: &serde_json::Map<String, Value>,
     inherited: &VegaInheritedSpec,
@@ -4330,7 +4344,7 @@ fn inherited_at_node(
     path: &str,
 ) -> Result<VegaInheritedSpec, String> {
     let data = match object.get("data") {
-        Some(value) => Some(value.clone()),
+        Some(value) => Some(Rc::new(value.clone())),
         None => inherited.data.clone(),
     };
     if let Some(data) = &data {
@@ -4466,7 +4480,7 @@ fn preflight_node(
                 node_path(path)
             ));
         }
-        let effective_data = object.get("data").or(inherited.data.as_ref());
+        let effective_data = object.get("data").or(inherited.data.as_deref());
         if let Some(data) = effective_data {
             validate_inline_data(data, &format!("{}.data", path_or_root(path)))?;
         }
