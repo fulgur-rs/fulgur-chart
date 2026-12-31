@@ -3392,9 +3392,9 @@ macro_rules! config_with_axes {
             pub scale: Option<Box<VlScaleConfig>>,
             /// The defaults of all marks. Those of a type and of a style count before them.
             #[serde(skip_serializing_if = "Option::is_none")]
-            pub mark: Option<Box<VlMarkDefaults>>,
+            pub mark: Option<Box<VlMarkDefaults<VlPaint>>>,
             #[serde(skip_serializing_if = "Option::is_none")]
-            pub bar: Option<Box<VlMarkDefaults>>,
+            pub bar: Option<Box<VlMarkDefaults<VlPaint>>>,
             #[serde(skip_serializing_if = "Option::is_none")]
             pub rect: Option<Box<VlMarkDefaults>>,
             #[serde(skip_serializing_if = "Option::is_none")]
@@ -3406,9 +3406,9 @@ macro_rules! config_with_axes {
             #[serde(skip_serializing_if = "Option::is_none")]
             pub line: Option<Box<VlMarkDefaults>>,
             #[serde(skip_serializing_if = "Option::is_none")]
-            pub trail: Option<Box<VlMarkDefaults>>,
+            pub trail: Option<Box<VlMarkDefaults<VlPaint>>>,
             #[serde(skip_serializing_if = "Option::is_none")]
-            pub area: Option<Box<VlMarkDefaults>>,
+            pub area: Option<Box<VlMarkDefaults<VlPaint>>>,
             #[serde(skip_serializing_if = "Option::is_none")]
             pub rule: Option<Box<VlMarkDefaults>>,
             #[serde(skip_serializing_if = "Option::is_none")]
@@ -3430,7 +3430,7 @@ macro_rules! config_with_axes {
             /// Looks by name, for the marks that name them in `style`. Every mark also has the
             /// style of its type.
             #[serde(skip_serializing_if = "Option::is_none")]
-            pub style: Option<std::collections::BTreeMap<String, VlMarkDefaults>>,
+            pub style: Option<std::collections::BTreeMap<String, VlMarkDefaults<VlPaint>>>,
         }
     };
 }
@@ -8138,11 +8138,11 @@ pub enum VlLineOverlay {
 /// Defaults of marks in `config`. A mark takes those it can draw; strict mode rejects others.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct VlMarkDefaults {
+pub struct VlMarkDefaults<Paint = String> {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlPaint>,
+    pub color: Option<Paint>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub fill: Option<VlPaint>,
+    pub fill: Option<Paint>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stroke: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

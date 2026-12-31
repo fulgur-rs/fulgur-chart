@@ -115,6 +115,8 @@ mod path_overlay;
 pub(super) mod point_scale;
 #[path = "vegalite_point_stack.rs"]
 pub(in crate::frontend) mod point_stack;
+#[path = "vegalite_quantile_sources.rs"]
+mod quantile_sources;
 #[path = "vegalite_repeat.rs"]
 mod repeat;
 #[path = "vegalite_rule.rs"]
@@ -246,6 +248,7 @@ fn parse_prepared_value(
     if !strict {
         scale_binding::drop_idle_selections(&mut value);
     }
+    let quantile_sources = quantile_sources::quantile_sources(&value);
     // `filter` and `calculate` are applied to the data first (vegalite_transform.rs).
     transform::apply_transforms(&mut value, strict)?;
     sources::drop_names(&mut value, 0);
@@ -295,6 +298,7 @@ fn parse_prepared_value(
     let mut color_time_keys = timeunit::apply_time_units(&mut value, limits)?;
     color_time_keys.axes = axis_config;
     color_time_keys.scales = scale_config;
+    color_time_keys.quantile_sources = quantile_sources;
     color_time_keys.view_config = view_config;
     color_time_keys.titles = facets.titles().clone();
     color_time_keys.categories = axis::category_values(&value, &color_time_keys);
@@ -4517,6 +4521,9 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
                 {
                     channel_allowed.push("bin");
                 }
+                if matches!(*channel, "x" | "y") && turns_stacks_off(ch) {
+                    channel_allowed.push("stack");
+                }
                 check_object(ch, &channel_allowed, &format!("encoding.{channel}"))?;
             }
         }
@@ -4737,7 +4744,11 @@ fn check_line_keys(top: &Map<String, Value>, encoding: &Map<String, Value>) -> R
             } else {
                 &["field", "type", "title", "sort"]
             };
-            check_line_object(channel_object, allowed, &format!("encoding.{channel}"))?;
+            let mut allowed = allowed.to_vec();
+            if turns_stacks_off(channel_object) {
+                allowed.push("stack");
+            }
+            check_line_object(channel_object, &allowed, &format!("encoding.{channel}"))?;
             check_line_string(
                 channel_object,
                 "field",
@@ -4814,6 +4825,12 @@ fn validate_line_channel_types(encoding: &Map<String, Value>) -> Result<(), Stri
         }
     }
     Ok(())
+}
+
+/// Whether a position turns stacks off, which a definition around several layers may say to
+/// marks that have none.
+fn turns_stacks_off(channel: &Map<String, Value>) -> bool {
+    matches!(channel.get("stack"), Some(Value::Null | Value::Bool(false)))
 }
 
 fn check_line_object(

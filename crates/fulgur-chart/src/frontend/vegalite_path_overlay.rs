@@ -167,15 +167,18 @@ fn overlaid(
             .filter_map(|key| Some(((*key).to_string(), mark.get(*key)?.clone())))
             .collect::<Map<_, _>>()
     };
-    let look = |overlay: Option<&Value>| match overlay {
+    let is_own = |key: &str| mark.contains_key(key);
+    let look = |overlay: Option<&Value>, is_own: bool| match overlay {
         Some(Value::Object(look)) => Some(look.clone()),
         Some(Value::Bool(true)) => Some(Map::new()),
-        Some(Value::String(name)) if name == "transparent" => {
-            Some(Map::from_iter([("opacity".to_string(), 0.into())]))
-        }
+        // Only a mark hides its points like this: in `config` they are plain ones.
+        Some(Value::String(name)) if name == "transparent" => Some(match is_own {
+            true => Map::from_iter([("opacity".to_string(), 0.into())]),
+            false => Map::new(),
+        }),
         _ => None,
     };
-    if let Some(look) = look(line) {
+    if let Some(look) = look(line, is_own("line")) {
         let mut mark = Map::from_iter([("type".to_string(), "line".into())]);
         // Not the points of the lines in the configuration.
         mark.insert("point".into(), false.into());
@@ -183,7 +186,7 @@ fn overlaid(
         mark.extend(look);
         layers.push(layer(mark, above.clone()));
     }
-    if let Some(look) = look(point) {
+    if let Some(look) = look(point, is_own("point")) {
         let mut mark = Map::from_iter([
             ("type".to_string(), "point".into()),
             ("opacity".to_string(), 1.into()),

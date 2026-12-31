@@ -1591,8 +1591,8 @@ pub(super) fn parse_composition_value(
         .chain(["color"])
     {
         let mut views = Vec::new();
-        share_quantiles(&mut expanded, channel, &mut views);
-        set_quantiles(&mut views, channel);
+        share_quantiles(&mut expanded, channel, color_time_keys, &mut views);
+        set_quantiles(&mut views, channel, color_time_keys);
     }
     let sizings = match &expanded {
         ExpandedCompositionNode::Layer(layer) => {
@@ -1836,6 +1836,7 @@ fn share_number_scale<'a>(
 fn share_quantiles<'a>(
     node: &'a mut ExpandedCompositionNode,
     channel: &str,
+    time_keys: &super::vegalite::timeunit::ColorTimeKeys,
     views: &mut Vec<&'a mut ExpandedUnitSpec>,
 ) {
     let container = match node {
@@ -1855,16 +1856,20 @@ fn share_quantiles<'a>(
     for child in &mut container.children {
         if is_independent {
             let mut own = Vec::new();
-            share_quantiles(child, channel, &mut own);
-            set_quantiles(&mut own, channel);
+            share_quantiles(child, channel, time_keys, &mut own);
+            set_quantiles(&mut own, channel, time_keys);
         } else {
-            share_quantiles(child, channel, views);
+            share_quantiles(child, channel, time_keys, views);
         }
     }
 }
 
 /// Set the numbers of the scale of quantiles that `views` share, if it is one.
-fn set_quantiles(views: &mut [&mut ExpandedUnitSpec], channel: &str) {
+fn set_quantiles(
+    views: &mut [&mut ExpandedUnitSpec],
+    channel: &str,
+    time_keys: &super::vegalite::timeunit::ColorTimeKeys,
+) {
     use super::vegalite::classes::{has_open_quantiles, numbers_in, write_quantiles};
     let is_color = channel == "color";
     let is_open = |unit: &&mut ExpandedUnitSpec| {
@@ -1879,18 +1884,22 @@ fn set_quantiles(views: &mut [&mut ExpandedUnitSpec], channel: &str) {
     if !views.iter().any(is_open) {
         return;
     }
-    // Views that read one field of the same records count them once, as in Vega.
-    let mut sources: Vec<(Option<&Value>, Option<&Value>)> = Vec::new();
+    // Views that read one field of one source count its numbers once, as in Vega.
+    let mut sources = Vec::new();
     let mut numbers = Vec::new();
     for unit in views.iter() {
         let spec = &unit.effective_spec;
         let field = spec
             .get("encoding")
             .and_then(|encoding| encoding.get(channel)?.get("field"));
-        let source = (spec.pointer("/data/values"), field);
+        let steps = time_keys.quantile_source(&unit.path);
+        // Vega-Lite makes one table of different aggregates over the same groups.
+        let records = unit.raw_spec.as_ref().unwrap_or(spec);
+        let own = numbers_in(spec, channel);
+        let source = (steps, field, records.pointer("/data/values"), own.clone());
         if field.is_some() && !sources.contains(&source) {
             sources.push(source);
-            numbers.extend(numbers_in(spec, channel));
+            numbers.extend(own);
         }
     }
     numbers.sort_by(f64::total_cmp);

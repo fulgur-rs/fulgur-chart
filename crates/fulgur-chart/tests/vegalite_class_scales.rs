@@ -291,6 +291,13 @@ fn a_domain_without_length_has_one_label() {
     let labels = texts(&draw(&spec));
     let count = labels.iter().filter(|label| *label == "5.000000").count();
     assert_eq!(count, 1, "{labels:?}");
+    // At the start of a bar that lies.
+    spec["encoding"]["color"]["legend"] = json!({"orient": "bottom"});
+    let label = draw(&spec).into_iter().find_map(|item| match item {
+        Prim::Text { x, content, .. } if content == "5.000000" => Some(x),
+        _ => None,
+    });
+    assert!(label.is_some_and(|x| x < 50.0), "{label:?}");
 }
 
 #[test]
@@ -299,4 +306,37 @@ fn classes_ignore_the_ends_of_a_range() {
     let ends = json!({"type": "quantize", "rangeMin": 100, "rangeMax": 300});
     let ends = unit(json!({"size": channel(ends)}));
     assert_eq!(draw(&ends), draw(&plain));
+}
+
+#[test]
+fn views_with_different_steps_count_one_table_twice() {
+    let color = channel(json!({"type": "quantile"}));
+    let view = |mark: &str, more: Value| {
+        let mut encoding = encoding(json!({"color": color}));
+        for (name, definition) in more.as_object().expect("channels") {
+            encoding[name] = definition.clone();
+        }
+        json!({"mark": mark, "encoding": encoding})
+    };
+    let bounds = |views: [Value; 2]| {
+        let labels = texts(&draw(&json!({"data": data(&VALUES), "hconcat": views})));
+        let bounds = labels.into_iter().filter(|label| label.contains('.'));
+        bounds.collect::<Vec<_>>()
+    };
+    let once = ["37.0", "52.2", "83.4"];
+    let twice = ["34.0", "52.0", "84.6"];
+    let nominal = json!({"x": {"field": "a", "type": "nominal"}});
+    let circle = view("circle", json!({}));
+    assert_eq!(bounds([circle.clone(), view("square", json!({}))]), once);
+    assert_eq!(
+        bounds([circle.clone(), view("circle", nominal.clone())]),
+        twice
+    );
+    // The bars are stacked.
+    let bars = [view("circle", nominal.clone()), view("bar", nominal)];
+    assert_eq!(bounds(bars), twice);
+    let mut filtered = circle.clone();
+    filtered["transform"] = json!([{"filter": "datum.b > 0"}]);
+    assert_eq!(bounds([circle, filtered.clone()]), twice);
+    assert_eq!(bounds([filtered.clone(), filtered]), once);
 }

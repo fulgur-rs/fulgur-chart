@@ -568,6 +568,14 @@ pub(super) struct ColorPart<'a> {
     pub(super) is_first: bool,
 }
 
+/// The symbol of a legend for two marks: the first one, unless the second is a circle.
+fn first_shape(first: &DatasetPointStyle, second: &DatasetPointStyle) -> DatasetPointStyle {
+    match second {
+        DatasetPointStyle::Circle => DatasetPointStyle::Circle,
+        _ => first.clone(),
+    }
+}
+
 impl SizeScale {
     /// Take in the scale of a later layer that shares the legend.
     pub(super) fn merge(&mut self, other: &Self) {
@@ -592,8 +600,17 @@ impl SizeScale {
             (false, true) => own.or(theirs),
             _ => own,
         };
+        // A continuous scale would have a bar and names no symbol.
+        let shape = match &color.style.shape {
+            VegaLegendShape::Point(shape) if color.ramp.classes.is_some() => match color.is_first {
+                true => first_shape(shape, &self.shape),
+                false => first_shape(&self.shape, shape),
+            },
+            _ => self.shape.clone(),
+        };
         Self {
             encoding,
+            shape,
             looks_like_a_bar: self.looks_like_a_bar
                 || (color.is_first && color.looks && color.ramp.classes.is_none()),
             color: Some(SharedColor {
@@ -629,6 +646,7 @@ impl SizeScale {
             } else {
                 encoding.or(other.encoding.clone())
             },
+            shape: first_shape(&self.shape, &other.shape),
             scales,
             color,
             ..self.clone()

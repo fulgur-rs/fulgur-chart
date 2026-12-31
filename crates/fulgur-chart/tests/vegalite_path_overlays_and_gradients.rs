@@ -242,3 +242,29 @@ fn a_line_over_an_area_takes_no_points_from_the_configuration() {
         assert_eq!(render(&spec, false).expect("a chart"), plain);
     }
 }
+
+#[test]
+fn only_a_mark_hides_its_points() {
+    let mut spec = unit(json!("line"));
+    spec["config"] = json!({"line": {"point": true}});
+    let shown = svg(&spec);
+    spec["config"] = json!({"line": {"point": "transparent"}});
+    let circles = |svg: &str| svg.matches("<circle").count();
+    assert!(circles(&shown) > 0);
+    let found = render(&spec, false).expect("a chart");
+    assert_eq!(circles(&found), circles(&shown));
+}
+
+#[test]
+fn a_line_over_an_area_takes_a_stack_that_is_turned_off_around_it() {
+    let mut spec = unit(json!({"type": "area", "line": {"color": "red"}}));
+    spec["encoding"]["y"]["stack"] = Value::Null;
+    let own = json!({"mark": spec["mark"], "encoding": spec["encoding"]});
+    let expected = svg(&json!({"data": spec["data"], "layer": [own]}));
+    let layered = json!({
+        "data": spec["data"],
+        "encoding": spec["encoding"],
+        "layer": [{"mark": spec["mark"]}]
+    });
+    assert_eq!(render(&layered, true).expect("a chart"), expected);
+}

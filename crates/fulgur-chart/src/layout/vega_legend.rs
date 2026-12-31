@@ -290,7 +290,11 @@ fn measure_gradient<'a>(
                     p if p >= 1.0 => (Anchor::End, width),
                     _ => (Anchor::Middle, width / 2.0),
                 };
-                let x = position * length;
+                let x = match &classes {
+                    // Vega puts the only label of a bar without length at its start.
+                    Some(_) if min == max => 0.0,
+                    _ => position * length,
+                };
                 let y = label_start + above;
                 let span = (x - before, x - before + width);
                 (span, span.1, (left + x, top + y, anchor, label))
