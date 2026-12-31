@@ -453,6 +453,7 @@ fn draw_vega_arcs(
                 font_weight: label.font_weight.clone(),
                 font_style: label.font_style.clone(),
                 stroke: None,
+                shadow: None,
             }))
         })
         .collect();

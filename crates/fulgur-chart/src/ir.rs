@@ -925,6 +925,10 @@ pub struct DataLabelStyle {
     pub text_stroke_color: Option<Color>,
     /// Text outline width in pixels (`textStrokeWidth`); 0 draws no outline.
     pub text_stroke_width: f64,
+    /// Text shadow color (`textShadowColor`, the text color by default); `None` casts none.
+    pub text_shadow_color: Option<Color>,
+    /// Text shadow blur in pixels (`textShadowBlur`, canvas `shadowBlur`); 0 casts none.
+    pub text_shadow_blur: f64,
     /// Label text per value, as the plugin's default formatter writes the raw datum; `None`
     /// (a null datum) draws no label.
     pub texts: Vec<Option<String>>,
@@ -971,6 +975,13 @@ impl DataLabelStyle {
                 a: 1.0,
             }),
             text_stroke_width: 0.0,
+            text_shadow_color: Some(Color {
+                r: 0x66,
+                g: 0x66,
+                b: 0x66,
+                a: 1.0,
+            }),
+            text_shadow_blur: 0.0,
             texts,
             extra: Vec::new(),
         }

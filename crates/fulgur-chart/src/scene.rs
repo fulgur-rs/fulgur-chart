@@ -202,6 +202,16 @@ pub struct StyledText {
     pub font_style: Option<String>,
     /// An outline drawn under the fill (canvas `strokeText` before `fillText`).
     pub stroke: Option<Box<TextStroke>>,
+    /// A blurred copy drawn under the text: of the outline when there is one, else of the
+    /// fill (canvas `shadowBlur` with no offset).
+    pub shadow: Option<Box<TextShadow>>,
+}
+
+/// The shadow of a [`StyledText`]: a Gaussian blur of standard deviation `blur / 2`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextShadow {
+    pub color: Color,
+    pub blur: f64,
 }
 
 /// The outline of a [`StyledText`]: round joins, butt caps.

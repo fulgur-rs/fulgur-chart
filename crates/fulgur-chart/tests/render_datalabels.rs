@@ -208,3 +208,16 @@ fn text_stroke_options_match_the_published_schema() {
     let svg = render(ok);
     assert!(svg.contains(r#"stroke-width="2" stroke-linejoin="round" paint-order="stroke""#));
 }
+
+#[test]
+fn text_shadow_options_match_the_published_schema() {
+    let ok = r##"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[1]}]},
+      "options":{"plugins":{"datalabels":{"textShadowColor":"#f00","textShadowBlur":4}}}}"##;
+    serde_json::from_str::<fulgur_chart::schema::ChartJsSpec>(ok).unwrap();
+    assert!(chartjs::parse(ok, true).is_ok());
+    let svg = render(ok);
+    assert!(
+        svg.contains(r#"<feGaussianBlur stdDeviation="2"/>"#),
+        "{svg}"
+    );
+}

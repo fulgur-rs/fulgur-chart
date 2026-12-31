@@ -57,8 +57,16 @@ pub fn render_svg(scene: &Scene, font_family: &str) -> String {
     // 各プリミティブの出力は write_prim が担う。GradientPath は出現順に grad{n} を
     // 参照する必要があるため、defs パスと同じ順序で採番するカウンタを渡す。
     let mut grad_idx = 0usize;
+    let mut filter_idx = 0usize;
     for item in &scene.items {
-        write_prim(&mut s, item, font_family, &mut grad_idx, &clip_ids);
+        write_prim(
+            &mut s,
+            item,
+            font_family,
+            &mut grad_idx,
+            &clip_ids,
+            &mut filter_idx,
+        );
     }
     s.push_str("</svg>\n");
     s
@@ -138,6 +146,7 @@ fn write_prim(
     font_family: &str,
     grad_idx: &mut usize,
     clip_ids: &HashMap<ClipKey, usize>,
+    filter_idx: &mut usize,
 ) {
     match prim {
         Prim::Rect { x, y, w, h, fill } => {
@@ -524,6 +533,49 @@ fn write_prim(
                     )
                 })
                 .unwrap_or_default();
+            // A shadow is a blurred copy underneath: of the outline when there is one, else
+            // of the fill. The filter region bounds the text generously in its own
+            // (rotated) user space: no glyph is wider than 1.5 em.
+            let outlined = text.stroke.as_deref().filter(|stroke| stroke.width > 0.0);
+            if let Some(shadow) = text.shadow.as_deref().filter(|shadow| {
+                shadow.blur > 0.0
+                    && shadow.color.a > 0.0
+                    && (outlined.is_some() || text.fill.a > 0.0)
+            }) {
+                let sigma = shadow.blur / 2.0;
+                let reach = 3.0 * sigma + outlined.map_or(0.0, |stroke| stroke.width) + text.size;
+                let half_w = text.content.chars().count() as f64 * text.size * 1.5 + reach;
+                let half_h = text.size * 1.5 + reach;
+                let id = *filter_idx;
+                *filter_idx += 1;
+                write!(
+                    s,
+                    r#"<filter id="tshadow{id}" filterUnits="userSpaceOnUse" x="{}" y="{}" width="{}" height="{}" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="{}"/></filter>"#,
+                    fmt_num(text.x - half_w),
+                    fmt_num(text.y - half_h),
+                    fmt_num(2.0 * half_w),
+                    fmt_num(2.0 * half_h),
+                    fmt_num(sigma)
+                )
+                .unwrap();
+                let color = color_hex(&shadow.color);
+                let paint = match outlined {
+                    Some(stroke) => format!(
+                        r#" fill="none" stroke="{color}"{} stroke-width="{}" stroke-linejoin="round""#,
+                        opacity_attr("stroke-opacity", shadow.color.a),
+                        fmt_num(stroke.width)
+                    ),
+                    None => format!(
+                        r#" fill="{color}"{}"#,
+                        opacity_attr("fill-opacity", shadow.color.a)
+                    ),
+                };
+                write!(
+                    s,
+                    r#"<text x="{xv}" y="{yv}"{transform} font-family="{fam}" font-size="{size}"{weight}{style} text-anchor="{anchor}"{dominant_baseline}{paint} filter="url(#tshadow{id})">{escaped}</text>"#
+                )
+                .unwrap();
+            }
             write!(
                 s,
                 r#"<text x="{xv}" y="{yv}"{transform} font-family="{fam}" font-size="{size}"{weight}{style} text-anchor="{anchor}"{dominant_baseline} fill="{hex}"{op}{stroke}>{escaped}</text>"#
@@ -551,7 +603,7 @@ fn write_prim(
             }
             s.push('>');
             for child in children {
-                write_prim(s, child, font_family, grad_idx, clip_ids);
+                write_prim(s, child, font_family, grad_idx, clip_ids, filter_idx);
             }
             s.push_str("</g>");
         }
@@ -572,7 +624,7 @@ fn write_prim(
             };
             write!(s, r#"<g stroke-linecap="{cap}" stroke-linejoin="{join}">"#).unwrap();
             for child in children {
-                write_prim(s, child, font_family, grad_idx, clip_ids);
+                write_prim(s, child, font_family, grad_idx, clip_ids, filter_idx);
             }
             s.push_str("</g>");
         }
@@ -1392,6 +1444,7 @@ mod tests {
                         font_weight: Some("bold".into()),
                         font_style: Some("italic".into()),
                         stroke: None,
+                        shadow: None,
                     })),
                 ],
             }],

@@ -283,6 +283,7 @@ fn title_group(
                 font_weight: title.font_weight.clone(),
                 font_style: title.font_style.clone(),
                 stroke: None,
+                shadow: None,
             }))
         })
         .collect();

@@ -522,6 +522,7 @@ impl LegendBox<'_> {
                 font_weight: Some("bold".to_string()),
                 font_style: None,
                 stroke: None,
+                shadow: None,
             })));
         }
     }

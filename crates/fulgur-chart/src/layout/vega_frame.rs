@@ -501,6 +501,7 @@ pub(super) fn title_items(titles: &[&ChartJsTitle], view: PlotRect, chart: Bound
                 font_weight: title.font_weight.clone(),
                 font_style: title.font_style.clone(),
                 stroke: None,
+                shadow: None,
             })));
         }
         across += block_height(title) + gap;

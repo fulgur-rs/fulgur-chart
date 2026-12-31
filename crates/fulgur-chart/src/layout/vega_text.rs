@@ -47,6 +47,7 @@ pub(crate) fn build(spec: &crate::ir::ChartSpec, measurer: &TextMeasurer) -> Sce
                 font_weight: mark.font_weight.clone(),
                 font_style: mark.font_style.clone(),
                 stroke: None,
+                shadow: None,
             })));
         }
     }

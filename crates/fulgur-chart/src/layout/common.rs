@@ -286,6 +286,7 @@ pub(crate) fn axis_title_prim(
             font_weight: title.font_weight.clone(),
             font_style: title.font_style.clone(),
             stroke: None,
+            shadow: None,
         }))
     };
     match title.chartjs.filter(|metrics| metrics.lines > 1) {
@@ -392,6 +393,7 @@ pub(crate) fn styled_text(
             font_weight: weight.cloned(),
             font_style: style.cloned(),
             stroke: None,
+            shadow: None,
         })),
         other => other,
     }
@@ -5439,6 +5441,7 @@ pub(crate) fn legend_text_prim(
             font_weight,
             font_style,
             stroke: None,
+            shadow: None,
         }))
     } else {
         Prim::Text {

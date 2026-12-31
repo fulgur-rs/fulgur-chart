@@ -24,7 +24,29 @@ use tiny_skia::{
 };
 
 /// (font blob id, face index, glyph id, 可変軸の正規化座標)→ 正規化グリフパス。
-type GlyphCache = HashMap<(u64, u32, u32, Vec<i16>), Option<tiny_skia::Path>>;
+type GlyphPaths = HashMap<(u64, u32, u32, Vec<i16>), Option<tiny_skia::Path>>;
+
+/// Per-render text state: the glyph outline cache and what is left of the text shadow
+/// budget.
+struct GlyphCache {
+    glyphs: GlyphPaths,
+    /// Pixels the text shadow buffers of this render may still use.
+    shadow_pixels: u64,
+}
+
+impl Default for GlyphCache {
+    fn default() -> Self {
+        Self {
+            glyphs: HashMap::new(),
+            shadow_pixels: MAX_TEXT_SHADOW_PIXELS,
+        }
+    }
+}
+
+/// Most pixels the text shadow buffers of one render may cover in total. Each shadow is
+/// drawn and blurred in a buffer around its text; past the budget, further shadows are
+/// left out, so many large blurs cannot make a render slow or memory hungry.
+const MAX_TEXT_SHADOW_PIXELS: u64 = 64_000_000;
 
 #[cfg(feature = "default-font")]
 use crate::font::DEFAULT_FONT;
@@ -585,7 +607,7 @@ fn scene_to_pixmap_with(
         .ok_or_else(|| format!("Pixmap allocation failed: invalid dimensions {w}x{h}"))?;
 
     let transform = Transform::from_scale(scale, scale);
-    let mut glyph_cache: GlyphCache = HashMap::new();
+    let mut glyph_cache = GlyphCache::default();
     let mut clip_masks: HashMap<ClipMaskKey, Mask> = HashMap::new();
     render_items(
         &mut pixmap,
@@ -1697,6 +1719,7 @@ fn render_prim(
                 text.anchor,
                 text.fill,
                 text.stroke.as_deref(),
+                text.shadow.as_deref(),
                 &text.content,
                 text.rotate_deg,
                 text.baseline,
@@ -1868,6 +1891,7 @@ fn render_text(
         anchor,
         fill,
         None,
+        None,
         content,
         rotate_deg,
         baseline,
@@ -1891,6 +1915,7 @@ fn render_stroked_text(
     anchor: Anchor,
     fill: Color,
     stroke: Option<&crate::scene::TextStroke>,
+    shadow: Option<&crate::scene::TextShadow>,
     content: &str,
     rotate_deg: Option<f64>,
     baseline: crate::ir::TextBaseline,
@@ -1935,7 +1960,6 @@ fn render_stroked_text(
         crate::ir::TextBaseline::Bottom => descender,
     };
     let baseline_y = y as f32 + baseline_offset;
-    let paint = solid_paint(fill);
     let bold = font_weight.is_some_and(|weight| {
         weight.eq_ignore_ascii_case("bold")
             || weight.eq_ignore_ascii_case("bolder")
@@ -1953,14 +1977,102 @@ fn render_stroked_text(
         });
 
     let stroke = stroke.filter(|stroke| stroke.width > 0.0 && stroke.width.is_finite());
-    let outline = stroke.map(|stroke| (solid_paint(stroke.color), stroke.width));
     let filled = fill.a > 0.0;
-    // The outline goes first, under the fill.
-    for outlining in [true, false] {
-        if outlining && outline.is_none() || !outlining && !filled {
-            continue;
-        }
-        for run in &shaped.runs {
+    if stroke.is_none() && !filled {
+        return;
+    }
+    let glyphs = GlyphRun {
+        shaped: &shaped,
+        start_x,
+        baseline_y,
+        italic,
+        transform: text_transform,
+    };
+    // Draws the outline, or else the fill (with its bold emulation), in `color`.
+    let draw_shape = |target: &mut Pixmap,
+                      color: Color,
+                      outline: bool,
+                      offset: Transform,
+                      clip: Option<&Mask>,
+                      cache: &mut GlyphCache| {
+        let paint = solid_paint(color);
+        glyphs.each(cache, |path, glyph_transform, glyph_scale, upem| {
+            let glyph_transform = glyph_transform.post_concat(offset);
+            if outline {
+                if let Some(stroke) = stroke {
+                    // The width is in pixels; the path is in font units.
+                    let stroke = Stroke {
+                        width: (stroke.width / f64::from(glyph_scale)) as f32,
+                        line_join: tiny_skia::LineJoin::Round,
+                        ..Stroke::default()
+                    };
+                    target.stroke_path(path, &paint, &stroke, glyph_transform, clip);
+                }
+                return;
+            }
+            target.fill_path(path, &paint, FillRule::Winding, glyph_transform, clip);
+            if bold {
+                target.stroke_path(
+                    path,
+                    &paint,
+                    &make_stroke(f64::from(upem) * 0.035),
+                    glyph_transform,
+                    clip,
+                );
+            }
+        });
+    };
+    // Canvas casts the shadow of the outline when there is one (the fill then drawing
+    // without it), else of the fill.
+    if let Some(shadow) =
+        shadow.filter(|shadow| shadow.blur > 0.0 && shadow.blur.is_finite() && shadow.color.a > 0.0)
+    {
+        let extra = stroke.map_or(0.0, |stroke| stroke.width) + size * 0.05;
+        draw_text_shadow(
+            pixmap,
+            &glyphs,
+            shadow,
+            extra,
+            clip,
+            cache,
+            |target, offset, cache| {
+                draw_shape(target, shadow.color, stroke.is_some(), offset, None, cache)
+            },
+        );
+    }
+    if let Some(stroke) = stroke {
+        draw_shape(
+            pixmap,
+            stroke.color,
+            true,
+            Transform::identity(),
+            clip,
+            cache,
+        );
+    }
+    if filled {
+        draw_shape(pixmap, fill, false, Transform::identity(), clip, cache);
+    }
+}
+
+/// The positioned glyphs of one text line.
+struct GlyphRun<'a> {
+    shaped: &'a crate::text::ShapedText,
+    start_x: f32,
+    baseline_y: f32,
+    italic: bool,
+    transform: Transform,
+}
+
+impl GlyphRun<'_> {
+    /// Calls `f` with every glyph outline (in font units), its transform to device space,
+    /// its scale from font units to pixels and its font's units per em.
+    fn each(
+        &self,
+        cache: &mut GlyphCache,
+        mut f: impl FnMut(&tiny_skia::Path, Transform, f32, f32),
+    ) {
+        for run in &self.shaped.runs {
             let upem = skrifa::FontRef::from_index(run.font.data.data(), run.font.index)
                 .ok()
                 .map(|f| {
@@ -1978,9 +2090,10 @@ fn render_stroked_text(
                 // エントリ数と 1 字形あたりの点数を制限し、巨大な輪郭は描画後に捨てる(FCHART-37)。
                 let key = (run.font.data.id(), run.font.index, gid, coord_bits.clone());
                 let mut uncached = None;
-                if !cache.contains_key(&key) {
-                    if cache.len() >= MAX_GLYPH_CACHE_ENTRIES {
-                        cache.clear();
+                let glyphs = &mut cache.glyphs;
+                if !glyphs.contains_key(&key) {
+                    if glyphs.len() >= MAX_GLYPH_CACHE_ENTRIES {
+                        glyphs.clear();
                     }
                     let built = build_canonical_glyph_path(&run.font, gid, &run.coords);
                     if built
@@ -1989,46 +2102,185 @@ fn render_stroked_text(
                     {
                         uncached = built;
                     } else {
-                        cache.insert(key.clone(), built);
+                        glyphs.insert(key.clone(), built);
                     }
                 }
                 let entry = uncached
                     .as_ref()
-                    .or_else(|| cache.get(&key).and_then(Option::as_ref));
+                    .or_else(|| glyphs.get(&key).and_then(Option::as_ref));
                 if let Some(path) = entry {
                     let mut glyph_transform =
-                        Transform::from_translate(start_x + gx, baseline_y + gy)
+                        Transform::from_translate(self.start_x + gx, self.baseline_y + gy)
                             .pre_concat(Transform::from_scale(glyph_scale, glyph_scale));
-                    if italic {
+                    if self.italic {
                         glyph_transform =
                             glyph_transform.pre_concat(Transform::from_skew(-0.2, 0.0));
                     }
-                    let glyph_transform = text_transform.pre_concat(glyph_transform);
-                    if outlining {
-                        if let Some((paint, width)) = &outline {
-                            // The width is in pixels; the path is in font units.
-                            let stroke = Stroke {
-                                width: (width / f64::from(glyph_scale)) as f32,
-                                line_join: tiny_skia::LineJoin::Round,
-                                ..Stroke::default()
-                            };
-                            pixmap.stroke_path(path, paint, &stroke, glyph_transform, clip);
-                        }
-                        continue;
-                    }
-                    pixmap.fill_path(path, &paint, FillRule::Winding, glyph_transform, clip);
-                    if bold {
-                        pixmap.stroke_path(
-                            path,
-                            &paint,
-                            &make_stroke(upem as f64 * 0.035),
-                            glyph_transform,
-                            clip,
-                        );
-                    }
+                    f(
+                        path,
+                        self.transform.pre_concat(glyph_transform),
+                        glyph_scale,
+                        upem,
+                    );
                 }
             }
         }
+    }
+}
+
+/// Draws a text shadow: `draw` paints the shape into a buffer around the glyphs (whose
+/// device bounds, grown by `extra` pixels before the transform, the shape stays within),
+/// which is blurred with a standard deviation of half the blur and composited under
+/// `clip`. The blur scales with the transform, as an SVG filter's does.
+fn draw_text_shadow(
+    pixmap: &mut Pixmap,
+    glyphs: &GlyphRun,
+    shadow: &crate::scene::TextShadow,
+    extra: f64,
+    clip: Option<&Mask>,
+    cache: &mut GlyphCache,
+    draw: impl FnOnce(&mut Pixmap, Transform, &mut GlyphCache),
+) {
+    let t = glyphs.transform;
+    let scale = f64::from((t.sx * t.sy - t.kx * t.ky).abs()).sqrt();
+    let sigma = shadow.blur / 2.0 * scale;
+    let mut bounds: Option<(f32, f32, f32, f32)> = None;
+    glyphs.each(cache, |path, transform, _, _| {
+        let b = path.bounds();
+        let mut corners = [
+            Point::from_xy(b.left(), b.top()),
+            Point::from_xy(b.right(), b.top()),
+            Point::from_xy(b.right(), b.bottom()),
+            Point::from_xy(b.left(), b.bottom()),
+        ];
+        transform.map_points(&mut corners);
+        for p in corners {
+            let (l, t, r, b) = bounds.unwrap_or((p.x, p.y, p.x, p.y));
+            bounds = Some((l.min(p.x), t.min(p.y), r.max(p.x), b.max(p.y)));
+        }
+    });
+    let Some((left, top, right, bottom)) = bounds else {
+        return;
+    };
+    let margin = (3.0 * sigma).ceil() + 1.0 + extra * scale;
+    // Pixels past the canvas only matter within the blur's reach of it.
+    let reach = (3.0 * sigma).ceil() + 1.0;
+    let (w, h) = (f64::from(pixmap.width()), f64::from(pixmap.height()));
+    let x0 = (f64::from(left) - margin).max(-reach).floor();
+    let y0 = (f64::from(top) - margin).max(-reach).floor();
+    let x1 = (f64::from(right) + margin).min(w + reach).ceil();
+    let y1 = (f64::from(bottom) + margin).min(h + reach).ceil();
+    if !(x0.is_finite() && y0.is_finite() && x1.is_finite() && y1.is_finite())
+        || x1 <= x0
+        || y1 <= y0
+    {
+        return;
+    }
+    let area = (x1 - x0) * (y1 - y0);
+    if area > cache.shadow_pixels as f64 {
+        return;
+    }
+    let Some(mut buffer) = Pixmap::new((x1 - x0) as u32, (y1 - y0) as u32) else {
+        return;
+    };
+    cache.shadow_pixels -= area as u64;
+    draw(
+        &mut buffer,
+        Transform::from_translate(-x0 as f32, -y0 as f32),
+        cache,
+    );
+    gaussian_blur(&mut buffer, sigma);
+    pixmap.draw_pixmap(
+        x0 as i32,
+        y0 as i32,
+        buffer.as_ref(),
+        &tiny_skia::PixmapPaint::default(),
+        Transform::identity(),
+        clip,
+    );
+}
+
+/// Blurs premultiplied RGBA with a Gaussian of standard deviation `sigma`, as the SVG
+/// `feGaussianBlur` definition does: an exact kernel below 2, else three box blurs.
+fn gaussian_blur(pixmap: &mut Pixmap, sigma: f64) {
+    if sigma.is_nan() || sigma <= 0.0 {
+        return;
+    }
+    let (w, h) = (pixmap.width() as usize, pixmap.height() as usize);
+    let data = pixmap.data_mut();
+    for horizontal in [true, false] {
+        let (lines, len) = if horizontal { (h, w) } else { (w, h) };
+        let index = |line: usize, i: usize| {
+            if horizontal {
+                (line * w + i) * 4
+            } else {
+                (i * w + line) * 4
+            }
+        };
+        let mut src = vec![0u8; len * 4];
+        let mut dst = vec![0u8; len * 4];
+        for line in 0..lines {
+            for i in 0..len {
+                let at = index(line, i);
+                src[i * 4..i * 4 + 4].copy_from_slice(&data[at..at + 4]);
+            }
+            blur_line(&mut src, &mut dst, sigma);
+            for i in 0..len {
+                let at = index(line, i);
+                data[at..at + 4].copy_from_slice(&src[i * 4..i * 4 + 4]);
+            }
+        }
+    }
+}
+
+/// Blurs one line of RGBA pixels in place (`scratch` is a buffer of the same length).
+fn blur_line(line: &mut [u8], scratch: &mut [u8], sigma: f64) {
+    let len = line.len() / 4;
+    if sigma < 2.0 {
+        let radius = (3.0 * sigma).ceil() as isize;
+        let weights: Vec<f64> = (-radius..=radius)
+            .map(|d| (-(d * d) as f64 / (2.0 * sigma * sigma)).exp())
+            .collect();
+        let total: f64 = weights.iter().sum();
+        for i in 0..len {
+            for c in 0..4 {
+                let mut sum = 0.0;
+                for (k, weight) in weights.iter().enumerate() {
+                    let j = i as isize + k as isize - radius;
+                    if j >= 0 && (j as usize) < len {
+                        sum += weight * f64::from(line[j as usize * 4 + c]);
+                    }
+                }
+                scratch[i * 4 + c] = (sum / total).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+        line.copy_from_slice(scratch);
+        return;
+    }
+    let d = (sigma * 3.0 * (2.0 * PI).sqrt() / 4.0 + 0.5).floor() as isize;
+    let half = d / 2;
+    let windows: [(isize, isize); 3] = if d % 2 == 1 {
+        [(-half, half); 3]
+    } else {
+        [(-half, half - 1), (-half + 1, half), (-half, half)]
+    };
+    let mut prefix = vec![0u32; (len + 1) * 4];
+    for (lo, hi) in windows {
+        for i in 0..len {
+            for c in 0..4 {
+                prefix[(i + 1) * 4 + c] = prefix[i * 4 + c] + u32::from(line[i * 4 + c]);
+            }
+        }
+        let size = (hi - lo + 1) as u32;
+        for i in 0..len as isize {
+            let a = (i + lo).clamp(0, len as isize) as usize;
+            let b = (i + hi + 1).clamp(0, len as isize) as usize;
+            for c in 0..4 {
+                let sum = prefix[b * 4 + c] - prefix[a * 4 + c];
+                scratch[i as usize * 4 + c] = ((sum + size / 2) / size).min(255) as u8;
+            }
+        }
+        line.copy_from_slice(scratch);
     }
 }
 
@@ -2478,6 +2730,7 @@ mod tests {
                 Anchor::Middle,
                 fill,
                 stroke.as_ref(),
+                None,
                 "H",
                 None,
                 crate::ir::TextBaseline::Middle,
@@ -2525,6 +2778,98 @@ mod tests {
     }
 
     #[test]
+    fn blurs_keep_the_ink_and_spread_it_evenly() {
+        for sigma in [0.8, 3.0, 4.2] {
+            let mut line = vec![0u8; 64 * 4];
+            line[32 * 4..32 * 4 + 4].copy_from_slice(&[200, 100, 50, 200]);
+            let mut scratch = vec![0u8; line.len()];
+            blur_line(&mut line, &mut scratch, sigma);
+            let alpha: Vec<u32> = line.chunks(4).map(|p| u32::from(p[3])).collect();
+            let total: u32 = alpha.iter().sum();
+            assert!((190..=210).contains(&total), "sigma {sigma}: {total}");
+            let peak = alpha
+                .iter()
+                .copied()
+                .enumerate()
+                .max_by_key(|(_, a)| *a)
+                .unwrap();
+            assert!((31..=33).contains(&peak.0), "centred: {peak:?}");
+            // The spread grows with sigma.
+            let spread = alpha.iter().filter(|a| **a > 0).count();
+            assert!(spread as f64 >= 2.0 * sigma, "sigma {sigma}: {spread}");
+        }
+    }
+
+    #[test]
+    fn a_text_shadow_casts_a_blurred_copy_under_the_text() {
+        let face = crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let black = Color {
+            r: 0,
+            g: 0,
+            b: 0,
+            a: 1.0,
+        };
+        let red = Color {
+            r: 255,
+            g: 0,
+            b: 0,
+            a: 1.0,
+        };
+        let draw = |shadow: Option<crate::scene::TextShadow>, cache: &mut GlyphCache| {
+            let mut pixmap = Pixmap::new(160, 128).unwrap();
+            render_stroked_text(
+                &mut pixmap,
+                80.0,
+                64.0,
+                40.0,
+                Anchor::Middle,
+                black,
+                None,
+                shadow.as_ref(),
+                "H",
+                None,
+                crate::ir::TextBaseline::Middle,
+                None,
+                None,
+                &face,
+                Transform::identity(),
+                None,
+                cache,
+            );
+            pixmap
+        };
+        let plain = non_transparent_bounds(&draw(None, &mut GlyphCache::default()));
+        let shadow = crate::scene::TextShadow {
+            color: red,
+            blur: 12.0,
+        };
+        let shadowed = draw(Some(shadow), &mut GlyphCache::default());
+        let bounds = non_transparent_bounds(&shadowed);
+        // The blur (sigma 6) reaches well past the glyph, in red.
+        assert!(bounds.left + 8 < plain.left && bounds.right > plain.right + 8);
+        let halo = shadowed
+            .pixel(plain.left - 4, (plain.top + plain.bottom) / 2)
+            .unwrap();
+        assert!(
+            halo.alpha() > 0 && halo.red() > 0 && halo.green() == 0,
+            "{halo:?}"
+        );
+        // The text itself stays black on top.
+        let mut inked = (plain.left..=plain.right)
+            .map(|x| shadowed.pixel(x, (plain.top + plain.bottom) / 2).unwrap());
+        assert!(inked.any(|p| p.alpha() == 255 && p.red() == 0));
+        // An exhausted shadow budget leaves the shadow out.
+        let mut spent = GlyphCache {
+            shadow_pixels: 10,
+            ..GlyphCache::default()
+        };
+        assert_eq!(
+            non_transparent_bounds(&draw(Some(shadow), &mut spent)),
+            plain
+        );
+    }
+
+    #[test]
     fn baseline_rotation_uses_the_svg_text_anchor() {
         let face = crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
         let draw = |rotate_deg| {
@@ -2549,7 +2894,7 @@ mod tests {
                 &face,
                 Transform::identity(),
                 None,
-                &mut HashMap::new(),
+                &mut GlyphCache::default(),
             );
             pixmap
         };
@@ -2739,6 +3084,7 @@ mod tests {
                 font_weight: None,
                 font_style: None,
                 stroke: None,
+                shadow: None,
             }))],
         };
         scene_to_pixmap(&scene, 1.0, &face, &PNG_LIMITS).unwrap()
@@ -3719,7 +4065,7 @@ mod tests {
         let anchor = pad as f32;
         let mut expected = Pixmap::new(size, size).unwrap();
         let face = crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
-        let mut cache = HashMap::new();
+        let mut cache = GlyphCache::default();
         render_prim(
             &mut expected,
             &Prim::Circle {
@@ -4445,6 +4791,7 @@ mod tests {
                 font_weight: Some("bold".into()),
                 font_style: Some("italic".into()),
                 stroke: None,
+                shadow: None,
             })),
         ];
         let flat_children = vec![
@@ -4538,6 +4885,7 @@ mod tests {
                 font_weight: Some("bold".into()),
                 font_style: Some("italic".into()),
                 stroke: None,
+                shadow: None,
             })),
         ];
         (

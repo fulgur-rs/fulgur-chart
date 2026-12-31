@@ -162,6 +162,7 @@ fn place(
             font_weight: text.font_weight.clone(),
             font_style: text.font_style.clone(),
             stroke: None,
+            shadow: None,
         }))],
         bounds,
     })

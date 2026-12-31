@@ -7222,7 +7222,7 @@ fn resolve_data_label(
 }
 
 /// The chartjs-plugin-datalabels options fulgur reads (`labels` aside).
-const DATA_LABEL_OPTION_KEYS: [&str; 18] = [
+const DATA_LABEL_OPTION_KEYS: [&str; 20] = [
     "display",
     "anchor",
     "align",
@@ -7241,6 +7241,8 @@ const DATA_LABEL_OPTION_KEYS: [&str; 18] = [
     "textAlign",
     "textStrokeColor",
     "textStrokeWidth",
+    "textShadowBlur",
+    "textShadowColor",
 ];
 
 /// The datalabels `font` keys fulgur reads.
@@ -7404,6 +7406,13 @@ fn data_label_style(
             Some(_) => None,
         },
         text_stroke_width: number("textStrokeWidth").unwrap_or(0.0).clamp(0.0, maximum),
+        // An unset shadow color is the text color; `null` casts no shadow.
+        text_shadow_color: match options.get("textShadowColor") {
+            None => text_color,
+            Some(Value::String(text)) => parse_color(text),
+            Some(_) => None,
+        },
+        text_shadow_blur: number("textShadowBlur").unwrap_or(0.0).clamp(0.0, maximum),
         texts: Vec::new(),
         extra: Vec::new(),
     })
@@ -10355,11 +10364,11 @@ fn check_data_labels(value: &serde_json::Value, path: &str) -> Result<(), String
                 Some("start" | "center" | "end" | "left" | "right")
             ),
             "offset" | "rotation" => finite(value),
-            "borderWidth" | "borderRadius" | "textStrokeWidth" => {
+            "borderWidth" | "borderRadius" | "textStrokeWidth" | "textShadowBlur" => {
                 finite(value) && value.as_f64() >= Some(0.0)
             }
             "opacity" => finite(value) && (0.0..=1.0).contains(&value.as_f64().unwrap_or(-1.0)),
-            "color" | "backgroundColor" | "borderColor" | "textStrokeColor" => {
+            "color" | "backgroundColor" | "borderColor" | "textStrokeColor" | "textShadowColor" => {
                 value.is_null()
                     || value
                         .as_str()

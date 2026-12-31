@@ -11,7 +11,7 @@ use crate::ir::{
     TextBaseline,
 };
 use crate::num::fmt_num;
-use crate::scene::{Anchor, ClipRect, Prim, StyledText, TextStroke};
+use crate::scene::{Anchor, ClipRect, Prim, StyledText, TextShadow, TextStroke};
 use crate::text::TextMeasurer;
 
 /// The element a label belongs to, in pixels.
@@ -609,6 +609,13 @@ pub(crate) fn draw(
                 color: faded(color, style.opacity),
                 width: style.text_stroke_width,
             });
+        let shadow = style
+            .text_shadow_color
+            .filter(|_| style.text_shadow_blur > 0.0)
+            .map(|color| TextShadow {
+                color: faded(color, style.opacity),
+                blur: style.text_shadow_blur,
+            });
         if style.color.is_some() || outline.is_some() {
             let color = style.color.map_or(
                 Color {
@@ -640,6 +647,7 @@ pub(crate) fn draw(
                     font_weight: style.font_weight.clone(),
                     font_style: style.font_style.clone(),
                     stroke: outline.map(Box::new),
+                    shadow: shadow.map(Box::new),
                 })));
             }
         }
@@ -1492,6 +1500,54 @@ mod tests {
         let ok = bar_chart("[1]", r##"{"textStrokeColor":"#fff","textStrokeWidth":2}"##);
         assert!(chartjs::parse(&ok, true).is_ok());
         for bad in [r#"{"textStrokeColor":"nope"}"#, r#"{"textStrokeWidth":-1}"#] {
+            let json = bar_chart("[1]", bad);
+            assert!(chartjs::parse(&json, true).is_err(), "{bad}");
+            assert!(chartjs::parse(&json, false).is_ok(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn text_shadows_take_the_text_color_by_default() {
+        let spec = parse(&bar_chart(
+            "[10]",
+            r##"{"color":"#123456","textShadowBlur":6,"opacity":0.5,"labels":{
+                "a":{},"b":{"textShadowColor":"red","textStrokeWidth":2},
+                "c":{"textShadowColor":null},"d":{"textShadowBlur":0}}}"##,
+        ));
+        let scene = scene(&spec);
+        let shadows: Vec<Option<(crate::ir::Color, f64)>> = scene
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Prim::StyledText(text) if text.content == "10" => {
+                    Some(text.shadow.as_deref().map(|s| (s.color, s.blur)))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(shadows.len(), 4);
+        let (a, blur) = shadows[0].unwrap();
+        assert_eq!((a.r, a.g, a.b, a.a, blur), (0x12, 0x34, 0x56, 0.5, 6.0));
+        assert_eq!(shadows[1].unwrap().0.r, 255);
+        assert!(shadows[2].is_none() && shadows[3].is_none());
+        let svg = crate::render::render_chart(&spec);
+        // Outlined: the shadow copies the outline; else the fill.
+        assert!(
+            svg.contains(r#"<feGaussianBlur stdDeviation="3"/>"#),
+            "{svg}"
+        );
+        assert!(
+            svg.contains(r##"fill="none" stroke="#ff0000" stroke-opacity="0.5" stroke-width="2""##),
+            "{svg}"
+        );
+        assert!(svg.contains(r##"fill="#123456" fill-opacity="0.5" filter="url(#tshadow0)""##));
+    }
+
+    #[test]
+    fn strict_mode_checks_text_shadow_options() {
+        let ok = bar_chart("[1]", r##"{"textShadowColor":"#fff","textShadowBlur":2}"##);
+        assert!(chartjs::parse(&ok, true).is_ok());
+        for bad in [r#"{"textShadowColor":"nope"}"#, r#"{"textShadowBlur":-1}"#] {
             let json = bar_chart("[1]", bad);
             assert!(chartjs::parse(&json, true).is_err(), "{bad}");
             assert!(chartjs::parse(&json, false).is_ok(), "{bad}");
