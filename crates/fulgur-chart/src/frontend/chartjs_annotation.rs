@@ -338,7 +338,65 @@ fn with_common(raw: &Value, common: Option<&Value>) -> Value {
             map.insert((*key).to_owned(), value.clone());
         }
     }
+    if annotation_type(raw) == "line"
+        && let Some(common_label) = common.get("label").and_then(Value::as_object)
+        && let Some(Value::Object(label)) = map.get_mut("label")
+    {
+        fill_line_label_from_common(label, common_label);
+    }
     options
+}
+
+/// The keys of a line label that `common.label` gives: the ones the line type's label
+/// defaults leave undefined (a box or ellipse label falls back to its box instead).
+const COMMON_LABEL_KEYS: &[&str] = &["drawTime", "z", "textStrokeColor", "font"];
+/// The same for the label's `font`.
+const COMMON_LABEL_FONT_KEYS: &[&str] = &["family", "lineHeight", "size", "style"];
+
+/// A short scalar `common` may hand down to every annotation.
+fn small_common_value(value: &Value) -> bool {
+    match value {
+        Value::Number(_) | Value::Bool(_) => true,
+        Value::String(text) => text.len() <= crate::guard::DEFAULT_MAX_LABEL_BYTES,
+        _ => false,
+    }
+}
+
+/// Fills a line label's unset [`COMMON_LABEL_KEYS`] from `common.label`; an own font
+/// object is filled key by key. A font list is left as it is.
+fn fill_line_label_from_common(
+    label: &mut serde_json::Map<String, Value>,
+    common: &serde_json::Map<String, Value>,
+) {
+    for key in ["drawTime", "z", "textStrokeColor"] {
+        if label.contains_key(key) {
+            continue;
+        }
+        if let Some(value) = common.get(key).filter(|value| small_common_value(value)) {
+            label.insert(key.to_owned(), value.clone());
+        }
+    }
+    let Some(common_font) = common.get("font").and_then(Value::as_object) else {
+        return;
+    };
+    let font = match label
+        .entry("font")
+        .or_insert_with(|| Value::Object(serde_json::Map::new()))
+    {
+        Value::Object(font) => font,
+        _ => return,
+    };
+    for key in COMMON_LABEL_FONT_KEYS {
+        if font.contains_key(*key) {
+            continue;
+        }
+        if let Some(value) = common_font
+            .get(*key)
+            .filter(|value| small_common_value(value))
+        {
+            font.insert((*key).to_owned(), value.clone());
+        }
+    }
 }
 
 /// The annotations of `options.plugins.annotation` as an object (by id) or an array.
@@ -1485,8 +1543,45 @@ pub(super) fn check(plugin: &Value, path: &str, elements: Option<&Value>) -> Res
         };
         // The plugin reads `common` only after each type's defaults, so only keys no type
         // defines reach an annotation; the rest would be ignored.
-        check_object(map, COMMON_INHERITED, &format!("{path}.common"))?;
-        check_values(common, &format!("{path}.common"))?;
+        let keys: Vec<&str> = COMMON_INHERITED.iter().copied().chain(["label"]).collect();
+        check_object(map, &keys, &format!("{path}.common"))?;
+        let mut scalars = map.clone();
+        if let Some(label) = scalars.remove("label").filter(|label| !label.is_null()) {
+            let label_path = format!("{path}.common.label");
+            // Only a line label reads `common.label`, and only for what its defaults leave
+            // undefined.
+            let Some(label_map) = label.as_object() else {
+                return Err(format!("{label_path}: expected an object"));
+            };
+            check_object(label_map, COMMON_LABEL_KEYS, &label_path)?;
+            check_values(&label, &label_path)?;
+            if let Some(font) = label_map.get("font").filter(|font| !font.is_null()) {
+                let Some(font_map) = font.as_object() else {
+                    return Err(format!("{label_path}.font: expected an object"));
+                };
+                check_object(
+                    font_map,
+                    COMMON_LABEL_FONT_KEYS,
+                    &format!("{label_path}.font"),
+                )?;
+            }
+            for (key, value) in label_map.iter().chain(
+                label_map
+                    .get("font")
+                    .and_then(Value::as_object)
+                    .into_iter()
+                    .flatten(),
+            ) {
+                if key != "font" && !value.is_null() && !small_common_value(value) {
+                    return Err(format!(
+                        "{label_path}.{key}: expected a number or a short string"
+                    ));
+                }
+            }
+        }
+        let common = Value::Object(scalars);
+        let map = common.as_object().expect("an object");
+        check_values(&common, &format!("{path}.common"))?;
         for (key, value) in map {
             let ok = match value {
                 Value::Null | Value::Number(_) | Value::Bool(_) => true,
