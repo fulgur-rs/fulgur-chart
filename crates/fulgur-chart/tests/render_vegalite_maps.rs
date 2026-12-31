@@ -280,19 +280,54 @@ fn places_without_a_scale_stand_in_the_corner() {
     assert_near(&worldwide(json!({"projection": clipped})), &[[8.0; 2]; 3]);
 }
 
+fn paths(svg: &str) -> Vec<String> {
+    let paths = svg.split("<path ").skip(1);
+    let paths = paths.filter_map(|path| Some(path.split_once("d=\"")?.1.split_once('"')?.0));
+    paths.map(str::to_owned).collect()
+}
+
+fn shape(geometry: Value, projection: Value) -> Value {
+    json!({
+        "width": 300, "height": 200, "mark": "geoshape", "projection": projection,
+        "data": {"values": [{"type": "Feature", "properties": {}, "geometry": geometry}]}
+    })
+}
+
 #[test]
 fn a_shape_around_an_inset_of_albers_usa_fills_it() {
+    let usa = json!({"type": "albersUsa"});
     let ring = json!([[-161, 14], [-161, 26], [-149, 26], [-149, 14], [-161, 14]]);
-    let geometry = json!({"type": "Polygon", "coordinates": [ring]});
-    let svg = svg(json!({
-        "width": 300, "height": 200, "mark": "geoshape", "projection": {"type": "albersUsa"},
-        "data": {"values": [{"type": "Feature", "properties": {}, "geometry": geometry}]}
-    }));
+    let around = json!({"type": "Polygon", "coordinates": [ring]});
     // 0.099 by 0.068 of the scale.
+    let hawaii = "M 12.41 8 L 303.59 8 L 303.59 208 L 12.41 208 Z";
+    assert!(paths(&svg(shape(around, usa.clone()))).contains(&hawaii.to_owned()));
+
+    // A hole in it, as in Vega's M0,21.545L300,21.545L300,178.455L0,178.455Z and
+    // M110.7,119.5L157.3,121.5L156.9,80.8L114.5,79.0Z.
+    let shell = json!([[-140, 10], [-140, 60], [-55, 60], [-55, 10], [-140, 10]]);
+    let hole = json!([[-105, 35], [-95, 35], [-95, 42], [-105, 42], [-105, 35]]);
+    let mask = json!({"type": "Polygon", "coordinates": [shell, hole]});
+    let paths = paths(&svg(shape(mask, usa)));
+    let lower48 = paths
+        .iter()
+        .find(|path| path.starts_with("M 8 29.54 L 308 29.54"));
+    let lower48 = lower48.unwrap_or_else(|| panic!("{paths:?}"));
+    assert_eq!(lower48.matches('M').count(), 2, "{lower48}");
     assert!(
-        svg.contains("d=\"M 12.41 8 L 303.59 8 L 303.59 208 L 12.41 208 Z\""),
-        "{svg}"
+        lower48.contains("118.7") || lower48.contains("118.6"),
+        "{lower48}"
     );
+}
+
+#[test]
+fn a_map_of_one_point_in_layers_stands_in_the_middle() {
+    let point = json!({"type": "Point", "coordinates": [-90, 40]});
+    let mut spec = shape(point, json!({}));
+    let layer = json!({"mark": spec["mark"].take()});
+    let spec = spec.as_object_mut().expect("an object");
+    spec.remove("mark");
+    spec.insert("layer".into(), json!([layer, layer]));
+    assert_near(&circles(&svg(json!(spec))), &[[155.0, 105.0]; 2]);
 }
 
 #[test]

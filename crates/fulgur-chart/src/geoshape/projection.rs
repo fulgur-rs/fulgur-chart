@@ -29,6 +29,9 @@ struct ProjectionBudget {
     vertices: Rc<Cell<usize>>,
     primitives: Rc<Cell<usize>>,
     max_primitives: usize,
+    max_vertices: usize,
+    /// The vertices computed only to see how a polygon meets the parts of `albersUsa`.
+    examined: Rc<Cell<usize>>,
 }
 
 impl Default for ProjectionBudget {
@@ -43,14 +46,28 @@ impl ProjectionBudget {
             vertices: Rc::new(Cell::new(0)),
             primitives: Rc::new(Cell::new(0)),
             max_primitives: max_primitives.min(MAX_PROJECTED_GEO_PRIMITIVES),
+            max_vertices: MAX_PROJECTED_GEO_VERTICES,
+            examined: Rc::new(Cell::new(0)),
+        }
+    }
+
+    /// A budget for shapes that are not drawn yet: each part of `albersUsa` looks at all of them.
+    fn for_clipping(&self) -> Self {
+        Self {
+            vertices: Rc::clone(&self.examined),
+            primitives: Rc::new(Cell::new(0)),
+            max_primitives: usize::MAX,
+            max_vertices: MAX_PROJECTED_GEO_VERTICES * ALBERS_USA.len(),
+            examined: Rc::clone(&self.examined),
         }
     }
 
     fn add_vertex(&self) -> Result<(), String> {
         let count = self.vertices.get();
-        if count >= MAX_PROJECTED_GEO_VERTICES {
+        if count >= self.max_vertices {
             return Err(format!(
-                "projected coordinate vertex count exceeds limit {MAX_PROJECTED_GEO_VERTICES}"
+                "projected coordinate vertex count exceeds limit {}",
+                self.max_vertices
             ));
         }
         self.vertices.set(count + 1);
@@ -1260,20 +1277,22 @@ fn project_albers_usa(
                 for leaf in leaves.into_iter().flat_map(single_polygons) {
                     let input = ProjectionInput::Geometry(&leaf);
                     if matches!(*leaf, GeoGeometry::Polygon(_)) {
-                        // `d3_geo_rs` panics for a polygon with the whole extent inside.
-                        let whole = ProjectionBudget::with_primitive_limit(usize::MAX);
-                        let whole =
-                            project_with_precision_bypass(&builder, input, &whole, is_exact)?;
-                        if !enters(&whole.geometries, first, last) {
-                            if surrounds(&whole.geometries, first) {
+                        // `d3_geo_rs` panics for a polygon around the extent whose edges do not
+                        // cross its border.
+                        let whole = project_with_precision_bypass(
+                            &builder,
+                            input,
+                            &budget.for_clipping(),
+                            is_exact,
+                        )?;
+                        if let Some(subpaths) = uncrossed(&whole.geometries, first, last) {
+                            if !subpaths.is_empty() {
+                                for _ in subpaths.iter().flatten() {
+                                    budget.add_vertex()?;
+                                }
                                 budget.add_primitive()?;
                                 geometries.push(RawProjectedGeometry::Path {
-                                    subpaths: vec![vec![
-                                        [first.x, first.y],
-                                        [last.x, first.y],
-                                        [last.x, last.y],
-                                        [first.x, last.y],
-                                    ]],
+                                    subpaths,
                                     fillable: true,
                                 });
                             }
@@ -1305,45 +1324,72 @@ fn single_polygons(geometry: &GeoGeometry) -> Vec<Cow<'_, GeoGeometry>> {
     }
 }
 
-/// The edges of projected polygons, with the ones that close the rings.
-fn edges(geometries: &[RawProjectedGeometry]) -> impl Iterator<Item = [[f64; 2]; 2]> {
-    let rings = geometries.iter().flat_map(|geometry| match geometry {
-        RawProjectedGeometry::Path { subpaths, .. } => subpaths.as_slice(),
-        RawProjectedGeometry::Point(_) => &[],
-    });
-    rings.flat_map(|ring| {
+/// The edges of rings, with the ones that close them.
+fn edges<'a>(rings: &'a [&Vec<[f64; 2]>]) -> impl Iterator<Item = [[f64; 2]; 2]> + 'a {
+    rings.iter().flat_map(|ring| {
         let next = ring.iter().cycle().skip(1);
         ring.iter().zip(next).map(|(from, to)| [*from, *to])
     })
 }
 
-/// Whether an edge passes through the inside of the rectangle between two corners.
-fn enters(geometries: &[RawProjectedGeometry], first: Coord<f64>, last: Coord<f64>) -> bool {
-    edges(geometries).any(|[from, to]| {
-        let sides = [
-            (from[0], to[0], first.x, last.x),
-            (from[1], to[1], first.y, last.y),
-        ];
-        let mut inside = [0.0_f64, 1.0];
-        for (from, to, low, high) in sides {
-            let length = to - from;
-            if length == 0.0 {
-                if from <= low || from >= high {
-                    return false;
-                }
-                continue;
-            }
-            let (one, other) = ((low - from) / length, (high - from) / length);
-            inside[0] = inside[0].max(one.min(other));
-            inside[1] = inside[1].min(one.max(other));
-        }
-        inside[0] < inside[1]
-    })
+/// The part of a projected polygon in the rectangle between two corners, if no edge crosses the
+/// border: the rectangle itself, if the polygon is around it, and the rings inside.
+fn uncrossed(
+    geometries: &[RawProjectedGeometry],
+    first: Coord<f64>,
+    last: Coord<f64>,
+) -> Option<Vec<Vec<[f64; 2]>>> {
+    let rings = geometries.iter().flat_map(|geometry| match geometry {
+        RawProjectedGeometry::Path { subpaths, .. } => subpaths.as_slice(),
+        RawProjectedGeometry::Point(_) => &[],
+    });
+    let rings: Vec<_> = rings.collect();
+    let is_inside =
+        |[x, y]: &[f64; 2]| (first.x..=last.x).contains(x) && (first.y..=last.y).contains(y);
+    if edges(&rings)
+        .any(|[from, to]| !(is_inside(&from) && is_inside(&to)) && enters([from, to], first, last))
+    {
+        return None;
+    }
+    let mut parts = Vec::new();
+    if surrounds(&rings, first) {
+        parts.push(vec![
+            [first.x, first.y],
+            [last.x, first.y],
+            [last.x, last.y],
+            [first.x, last.y],
+        ]);
+    }
+    let inner = rings.iter().filter(|ring| ring.iter().all(is_inside));
+    parts.extend(inner.map(|ring| (*ring).clone()));
+    Some(parts)
 }
 
-/// Whether polygons wind around a point.
-fn surrounds(geometries: &[RawProjectedGeometry], point: Coord<f64>) -> bool {
-    let winding: i32 = edges(geometries)
+/// Whether an edge passes through the inside of the rectangle between two corners.
+fn enters([from, to]: [[f64; 2]; 2], first: Coord<f64>, last: Coord<f64>) -> bool {
+    let sides = [
+        (from[0], to[0], first.x, last.x),
+        (from[1], to[1], first.y, last.y),
+    ];
+    let mut inside = [0.0_f64, 1.0];
+    for (from, to, low, high) in sides {
+        let length = to - from;
+        if length == 0.0 {
+            if from <= low || from >= high {
+                return false;
+            }
+            continue;
+        }
+        let (one, other) = ((low - from) / length, (high - from) / length);
+        inside[0] = inside[0].max(one.min(other));
+        inside[1] = inside[1].min(one.max(other));
+    }
+    inside[0] < inside[1]
+}
+
+/// Whether rings wind around a point.
+fn surrounds(rings: &[&Vec<[f64; 2]>], point: Coord<f64>) -> bool {
+    let winding: i32 = edges(rings)
         .map(|[from, to]| {
             let side =
                 (to[0] - from[0]) * (point.y - from[1]) - (point.x - from[0]) * (to[1] - from[1]);

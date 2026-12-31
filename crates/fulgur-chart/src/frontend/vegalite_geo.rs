@@ -724,7 +724,10 @@ fn write_projection(
     placed.insert("translate".into(), json!(fit.translate));
     placed.insert(VIEW_KEY.into(), view.clone());
     for unit in members() {
-        if unit.is_shape {
+        if unit.is_shape && fit.scale.is_nan() {
+            // Its layout finds a place even for a single point.
+            set_projection(spec, unit, properties.clone());
+        } else if unit.is_shape {
             set_projection(spec, unit, placed.clone());
         } else {
             let only_view = Map::from_iter([(VIEW_KEY.to_owned(), view.clone())]);
