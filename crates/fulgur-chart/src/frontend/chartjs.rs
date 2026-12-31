@@ -5280,6 +5280,21 @@ fn parse_chart(
                         Ok((false, None))
                     }
                 })
+            } else if matches!(kind, ChartKind::Scatter | ChartKind::Bubble) {
+                // A scatter / bubble dataset that shows its line draws a Chart.js line
+                // element, which reads `stepped`. (`spanGaps` waits for null points there.)
+                // Strict mode rejects a dataset `stepped` on these roots by its key check
+                // first, so only element defaults reach here; outside it, invalid values are
+                // ignored as before.
+                parse_line_dataset_options(dataset)
+                    .map(|(_, step_mode)| (false, step_mode))
+                    .or_else(|error| {
+                        if strict {
+                            Err(error)
+                        } else {
+                            Ok((false, None))
+                        }
+                    })
             } else {
                 Ok((false, None))
             }

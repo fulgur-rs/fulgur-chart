@@ -659,7 +659,9 @@ fn clip_segment_to_plot(
         (dy, bottom - start.1),
     ] {
         if p == 0.0 {
-            if q < 0.0 {
+            // A segment along an edge may sit a rounding error outside it; it still
+            // draws (a stepped or flat line at the axis maximum).
+            if q < -1e-6 {
                 return None;
             }
             continue;
@@ -708,6 +710,52 @@ fn scatter_line_segments(points: &[Point], layout: &ScatterLayout) -> Vec<Vec<(f
                 None
             }
         }),
+        (
+            layout.plot_left,
+            layout.plot_right,
+            layout.plot_top,
+            layout.plot_bottom,
+        ),
+    )
+}
+
+/// [`scatter_line_segments`] with Chart.js `stepped` corners (`_steppedLineTo`) added
+/// between neighbouring points before the line is clipped to the plot.
+fn stepped_scatter_line_segments(
+    points: &[Point],
+    layout: &ScatterLayout,
+    mode: crate::ir::StepMode,
+) -> Vec<Vec<(f64, f64)>> {
+    let pixel = |point: &Point| {
+        if point.x.is_finite() && point.y.is_finite() {
+            map_scatter_line_axis(&layout.xs, point.x)
+                .zip(map_scatter_line_axis(&layout.ys, point.y))
+        } else {
+            None
+        }
+    };
+    let mut pixels: Vec<Option<(f64, f64)>> = Vec::with_capacity(points.len());
+    let mut run = Vec::new();
+    let flush = |run: &mut Vec<(f64, f64)>, pixels: &mut Vec<Option<(f64, f64)>>| {
+        pixels.extend(
+            super::line::step_points(run.iter().copied(), mode)
+                .into_iter()
+                .map(Some),
+        );
+        run.clear();
+    };
+    for point in points {
+        match pixel(point) {
+            Some(position) => run.push(position),
+            None => {
+                flush(&mut run, &mut pixels);
+                pixels.push(None);
+            }
+        }
+    }
+    flush(&mut run, &mut pixels);
+    clipped_line_segments(
+        pixels.into_iter(),
         (
             layout.plot_left,
             layout.plot_right,
@@ -1290,7 +1338,10 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
 
         let line_start = items.len();
         let line_width = line_style.line_width.unwrap_or(ser.stroke_width);
-        let segments = scatter_line_segments(&ser.points, &layout);
+        let segments = match ser.step_mode {
+            Some(mode) => stepped_scatter_line_segments(&ser.points, &layout, mode),
+            None => scatter_line_segments(&ser.points, &layout),
+        };
         for points in segments.into_iter().filter(|segment| segment.len() >= 2) {
             if line_style.border_dash.is_empty() {
                 items.push(Prim::Polyline {
