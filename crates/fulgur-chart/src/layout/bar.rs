@@ -703,7 +703,8 @@ pub(crate) struct HorizontalBarLayout {
     /// length `minBarLength` enlarged it to (Chart.js `_visualValues`). Only a mixed chart,
     /// whose lines stack on the bars, has them.
     pub stacked_visual_values: std::collections::HashMap<(usize, usize), f64>,
-    /// The x (value) scale box's bottom edge: below its ticks, labels and title.
+    /// The x (value) scale box's bottom edge: below its ticks, labels and title. Only a
+    /// horizontal mixed chart reads it, whose x scale is always at the bottom.
     pub value_axis_bottom: f64,
     /// Where the datasets' primitives start and end in the scene's items (the bars; a
     /// mixed chart's lines go in between).
@@ -2414,18 +2415,38 @@ fn lay_out_horizontal(
                 )
             });
     // The category (or temporal) labels nearest the ends stay inside the canvas too.
-    let (plot_top, plot_bottom) = crate::layout::common::plot_vertical_edges(
-        spec,
-        outer_pad(spec) + title_band + legend_top + extra_top,
-        outer_pad(spec) + x_band + legend_bottom + x_tick_margin + extra_bottom,
-        legend_bottom,
-        x_title_h,
-    );
+    // Chart.js `position: "top"` puts the x axis box (labels and title) between the top
+    // boxes and the plot.
+    let x_top = spec.x_axis.top;
+    let primary_box = x_band + x_tick_margin + x_title_h;
+    let (plot_top, plot_bottom) = if x_top {
+        crate::layout::common::plot_vertical_edges(
+            spec,
+            outer_pad(spec) + title_band + legend_top + extra_top + primary_box,
+            outer_pad(spec) + legend_bottom + extra_bottom,
+            legend_bottom,
+            0.0,
+        )
+    } else {
+        crate::layout::common::plot_vertical_edges(
+            spec,
+            outer_pad(spec) + title_band + legend_top + extra_top,
+            outer_pad(spec) + x_band + legend_bottom + x_tick_margin + extra_bottom,
+            legend_bottom,
+            x_title_h,
+        )
+    };
     let (plot_left, plot_top, plot_right, plot_bottom) =
         crate::layout::common::chartjs_auto_padded_edges(
             spec,
             (plot_left, plot_top, plot_right, plot_bottom),
         );
+    // The x axis line and which way its tick marks and labels go from it.
+    let (x_edge, x_out) = if x_top {
+        (plot_top, -1.0)
+    } else {
+        (plot_bottom, 1.0)
+    };
     let y_temporal_scale =
         y_temporal_positions
             .zip(y_temporal_domain)
@@ -2587,7 +2608,7 @@ fn lay_out_horizontal(
                 &spec.x_axis,
                 Prim::Text {
                     x,
-                    y: crate::layout::common::x_tick_label_baseline(spec, plot_bottom),
+                    y: crate::layout::common::x_tick_label_baseline(spec, x_edge),
                     size: x_font,
                     anchor,
                     fill: x_ink,
@@ -2618,7 +2639,7 @@ fn lay_out_horizontal(
         }
     }
 
-    // 3c. tick 短線(値軸=X)。x_axis.grid.draw_ticks が true のとき plot_bottom から下方向へ。
+    // 3c. tick 短線(値軸=X)。x_axis.grid.draw_ticks が true のとき軸線(上なら plot_top)から外側へ。
     // tick 専用値があれば優先し、未指定なら grid 値を継承する。カテゴリ軸(Y)側は描画しない。
     // 対数軸では major/minor のグリッド線に合わせて tick も両方描く。
     if x_grid_cfg.draws_tick_marks() {
@@ -2628,9 +2649,9 @@ fn lay_out_horizontal(
             let x = xs.map(t);
             items.push(Prim::Line {
                 x1: x,
-                y1: plot_bottom,
+                y1: x_edge,
                 x2: x,
-                y2: plot_bottom + x_grid_cfg.tick_length,
+                y2: x_edge + x_out * x_grid_cfg.tick_length,
                 stroke: tick_color,
                 stroke_width: tick_width,
                 dash: Vec::new(),
@@ -2729,7 +2750,11 @@ fn lay_out_horizontal(
     // 3b. The other value scales' axis boxes, below the primary box or above the plot:
     // their grid lines and tick marks under every border, the rest after the borders.
     let extra_axis_boxes: Vec<(&HorizontalValueAxis, f64, TickPixels)> = {
-        let mut offsets = (x_band + x_title_h + x_tick_margin, 0.0_f64);
+        let mut offsets = if x_top {
+            (0.0, primary_box)
+        } else {
+            (primary_box, 0.0_f64)
+        };
         extra_value_axes
             .iter()
             .zip(&extra_scales)
@@ -2764,9 +2789,9 @@ fn lay_out_horizontal(
         let border_color = x_border.color.unwrap_or(ink);
         items.push(Prim::Line {
             x1: plot_left,
-            y1: plot_bottom,
+            y1: x_edge,
             x2: plot_right,
-            y2: plot_bottom,
+            y2: x_edge,
             stroke: border_color,
             stroke_width: x_border.width,
             dash: x_border.dash.clone(),
@@ -3471,14 +3496,26 @@ fn lay_out_horizontal(
             crate::ir::AxisTitleAlign::Center => ((plot_left + plot_right) / 2.0, Anchor::Middle),
         };
         // Scatter and horizontal bars always lay out on the canvas.
-        let y = crate::layout::common::x_axis_title_y(
-            spec,
-            title,
-            plot_bottom,
-            x_band,
-            spec.height,
-            legend_bottom,
-        );
+        let y = match title.chartjs {
+            // On top the title sits above the labels, its last line `padding.bottom` above
+            // them (`drawTitle`).
+            Some(metrics) if x_top => {
+                x_edge
+                    - x_band
+                    - x_tick_margin
+                    - metrics.padding_bottom
+                    - metrics.line_height / 2.0
+                    - metrics.extra_lines()
+            }
+            _ => crate::layout::common::x_axis_title_y(
+                spec,
+                title,
+                plot_bottom,
+                x_band,
+                spec.height,
+                legend_bottom,
+            ),
+        };
         items.push(crate::layout::common::axis_title_prim(
             spec, title, cx, y, anchor, None, ink,
         ));

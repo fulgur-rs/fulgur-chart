@@ -5607,17 +5607,15 @@ fn parse_chart(
     } else {
         ScaleKind::Linear
     };
-    // Chart.js `position: "top"` puts the index scale of a vertical chart above the chart
-    // area. Elsewhere only `bottom` is drawn (strict mode rejects the rest).
+    // Chart.js `position: "top"` puts the x scale of a bar, line or vertical mixed chart
+    // above the chart area. Elsewhere only `bottom` is drawn (strict mode rejects the rest).
     let x_top = match x_opts.and_then(|options| options.position.as_deref()) {
         None | Some("bottom") => false,
         Some("top")
             if matches!(
                 kind,
-                ChartKind::Bar {
-                    horizontal: false,
-                    ..
-                } | ChartKind::Line { .. }
+                ChartKind::Bar { .. }
+                    | ChartKind::Line { .. }
                     | ChartKind::Mixed {
                         horizontal: false,
                         ..

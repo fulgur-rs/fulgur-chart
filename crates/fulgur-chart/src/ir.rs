@@ -2114,7 +2114,7 @@ pub struct AxisSpec {
     /// 線形数値軸の目盛生成とラベル書式。
     pub ticks: AxisTickOptions,
     /// The horizontal axis sits above the plot (Chart.js `position: "top"`). Only the x
-    /// axis of a vertical bar, line or mixed chart reads it.
+    /// axis of a bar (either orientation), line or vertical mixed chart reads it.
     pub top: bool,
 }
 
