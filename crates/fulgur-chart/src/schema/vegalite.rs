@@ -3706,6 +3706,55 @@ pub enum MarkBarName {
     Bar,
 }
 
+/// A CSS color or a gradient.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlPaint {
+    Color(String),
+    Gradient(VlLinearGradient),
+}
+
+/// A gradient that spans each shape: its ends go from 0 to 1 over the bounding box.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlLinearGradient {
+    pub gradient: VlLinearGradientName,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// 0 by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = -1000.0, max = 1000.0))]
+    pub x1: Option<f64>,
+    /// 0 by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = -1000.0, max = 1000.0))]
+    pub y1: Option<f64>,
+    /// 1 by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = -1000.0, max = 1000.0))]
+    pub x2: Option<f64>,
+    /// 0 by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = -1000.0, max = 1000.0))]
+    pub y2: Option<f64>,
+    #[schemars(length(min = 1, max = 256))]
+    pub stops: Vec<VlGradientStop>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlLinearGradientName {
+    Linear,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlGradientStop {
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub offset: f64,
+    pub color: String,
+}
+
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MarkBarObject {
@@ -3719,14 +3768,14 @@ pub struct MarkBarObject {
     pub orient: Option<VlBarOrient>,
     /// Mark color (fill for filled marks, stroke for lines).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub color: Option<String>,
+    pub color: Option<VlPaint>,
     /// Fill color. `null` falls back to the default color instead of the mark `color`.
     #[serde(
         default,
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub fill: Option<Option<String>>,
+    pub fill: Option<Option<VlPaint>>,
     /// Overall opacity, 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0.0, max = 1.0))]
@@ -3895,7 +3944,7 @@ pub struct MarkLineObject {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub style: Option<VlMarkStyle>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub point: Option<bool>,
+    pub point: Option<VlPointOverlay>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interpolate: Option<VlLineInterpolation>,
     /// Tension of the `bundle` (beta), `cardinal` and `catmull-rom` (alpha) curves.
@@ -3987,14 +4036,14 @@ pub struct MarkTrailObject {
     pub style: Option<VlMarkStyle>,
     /// Mark color (fill for filled marks, stroke for lines).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub color: Option<String>,
+    pub color: Option<VlPaint>,
     /// Fill color. `null` falls back to the default color instead of the mark `color`.
     #[serde(
         default,
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub fill: Option<Option<String>>,
+    pub fill: Option<Option<VlPaint>>,
     /// Overall opacity, 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0.0, max = 1.0))]
@@ -4032,7 +4081,7 @@ pub struct MarkCategoricalLineObject {
     pub style: Option<VlMarkStyle>,
     /// Overlay a point on every datum.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub point: Option<bool>,
+    pub point: Option<VlPointOverlay>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interpolate: Option<VlLineInterpolation>,
     /// Tension of the `bundle` (beta), `cardinal` and `catmull-rom` (alpha) curves.
@@ -4672,10 +4721,10 @@ pub struct MarkAreaObject {
     pub style: Option<VlMarkStyle>,
     /// Overlay points on the area's upper edge.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub point: Option<bool>,
+    pub point: Option<VlPointOverlay>,
     /// Overlay a line along the area's upper edge.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub line: Option<bool>,
+    pub line: Option<VlLineOverlay>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interpolate: Option<VlLineInterpolation>,
     /// Tension of the `bundle` (beta), `cardinal` and `catmull-rom` (alpha) curves.
@@ -4683,14 +4732,14 @@ pub struct MarkAreaObject {
     pub tension: Option<f64>,
     /// Mark color (fill for filled marks, stroke for lines).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub color: Option<String>,
+    pub color: Option<VlPaint>,
     /// Fill color. `null` falls back to the default color instead of the mark `color`.
     #[serde(
         default,
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub fill: Option<Option<String>>,
+    pub fill: Option<Option<VlPaint>>,
     /// Overall opacity, 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0.0, max = 1.0))]
@@ -8027,6 +8076,31 @@ pub struct VlChartConfig {
 }
 }
 
+/// Points over a line or an area.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlPointOverlay {
+    Flag(bool),
+    Transparent(VlTransparent),
+    /// The properties of the `point` mark over the path.
+    Look(Box<VlMarkDefaults>),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlTransparent {
+    Transparent,
+}
+
+/// A line along the upper edge of an area.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlLineOverlay {
+    Flag(bool),
+    /// The properties of the `line` mark over the area.
+    Look(Box<VlMarkDefaults>),
+}
+
 /// Defaults of marks in `config`. A mark takes those it can draw; strict mode rejects others.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -8131,9 +8205,9 @@ pub struct VlMarkDefaults {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub angle: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub point: Option<bool>,
+    pub point: Option<VlPointOverlay>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub line: Option<bool>,
+    pub line: Option<VlLineOverlay>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub interpolate: Option<VlLineInterpolation>,
     #[serde(skip_serializing_if = "Option::is_none")]

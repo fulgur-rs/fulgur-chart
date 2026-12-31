@@ -7490,15 +7490,23 @@
           "description": "A number, or `{\"expr\": ...}` for texts."
         },
         "point": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPointOverlay"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "line": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLineOverlay"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "interpolate": {
@@ -7724,6 +7732,39 @@
       "additionalProperties": false,
       "required": [
         "band"
+      ]
+    },
+    "VlPointOverlay": {
+      "description": "Points over a line or an area.",
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/VlTransparent"
+        },
+        {
+          "description": "The properties of the `point` mark over the path.",
+          "$ref": "#/$defs/VlMarkDefaults"
+        }
+      ]
+    },
+    "VlTransparent": {
+      "type": "string",
+      "enum": [
+        "transparent"
+      ]
+    },
+    "VlLineOverlay": {
+      "description": "A line along the upper edge of an area.",
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "description": "The properties of the `line` mark over the area.",
+          "$ref": "#/$defs/VlMarkDefaults"
+        }
       ]
     },
     "VlLineInterpolation": {
@@ -10953,16 +10994,24 @@
         },
         "color": {
           "description": "Mark color (fill for filled marks, stroke for lines).",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPaint"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "fill": {
           "description": "Fill color. `null` falls back to the default color instead of the mark `color`.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPaint"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "opacity": {
@@ -11169,6 +11218,110 @@
       "additionalProperties": false,
       "required": [
         "type"
+      ]
+    },
+    "VlPaint": {
+      "description": "A CSS color or a gradient.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/VlLinearGradient"
+        }
+      ]
+    },
+    "VlLinearGradient": {
+      "description": "A gradient that spans each shape: its ends go from 0 to 1 over the bounding box.",
+      "type": "object",
+      "properties": {
+        "gradient": {
+          "$ref": "#/$defs/VlLinearGradientName"
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "x1": {
+          "description": "0 by default.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": -1000.0,
+          "maximum": 1000.0
+        },
+        "y1": {
+          "description": "0 by default.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": -1000.0,
+          "maximum": 1000.0
+        },
+        "x2": {
+          "description": "1 by default.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": -1000.0,
+          "maximum": 1000.0
+        },
+        "y2": {
+          "description": "0 by default.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": -1000.0,
+          "maximum": 1000.0
+        },
+        "stops": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VlGradientStop"
+          },
+          "minItems": 1,
+          "maxItems": 256
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "gradient",
+        "stops"
+      ]
+    },
+    "VlLinearGradientName": {
+      "type": "string",
+      "enum": [
+        "linear"
+      ]
+    },
+    "VlGradientStop": {
+      "type": "object",
+      "properties": {
+        "offset": {
+          "type": "number",
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "color": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "offset",
+        "color"
       ]
     },
     "VlBarEncoding": {
@@ -12488,16 +12641,24 @@
         },
         "color": {
           "description": "Mark color (fill for filled marks, stroke for lines).",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPaint"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "fill": {
           "description": "Fill color. `null` falls back to the default color instead of the mark `color`.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPaint"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "opacity": {
@@ -13981,9 +14142,13 @@
           ]
         },
         "point": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPointOverlay"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "interpolate": {
@@ -14506,9 +14671,13 @@
         },
         "point": {
           "description": "Overlay a point on every datum.",
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPointOverlay"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "interpolate": {
@@ -14936,16 +15105,24 @@
         },
         "point": {
           "description": "Overlay points on the area's upper edge.",
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPointOverlay"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "line": {
           "description": "Overlay a line along the area's upper edge.",
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLineOverlay"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "interpolate": {
@@ -14968,16 +15145,24 @@
         },
         "color": {
           "description": "Mark color (fill for filled marks, stroke for lines).",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPaint"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "fill": {
           "description": "Fill color. `null` falls back to the default color instead of the mark `color`.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPaint"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "opacity": {

@@ -107,6 +107,8 @@ pub(super) mod missing;
 mod numbers;
 #[path = "vegalite_path.rs"]
 pub(in crate::frontend) mod path;
+#[path = "vegalite_path_overlay.rs"]
+mod path_overlay;
 #[path = "vegalite_point_scale.rs"]
 pub(super) mod point_scale;
 #[path = "vegalite_point_stack.rs"]
@@ -231,6 +233,8 @@ fn parse_prepared_value(
     limits: &crate::guard::InputLimits,
     facets: &facet::Prepared,
 ) -> Result<ChartSpec, String> {
+    // Points and lines with looks over a path become layers (vegalite_path_overlay.rs).
+    path_overlay::expand_overlays(&mut value);
     // The defaults of marks in `config` become properties of the marks
     // (vegalite_mark_config.rs).
     mark_config::write_mark_defaults(&mut value, strict)?;

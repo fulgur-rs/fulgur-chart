@@ -651,7 +651,12 @@ take all of these, `size` (square pixels), `angle` (degrees) and `filled` (`fill
 (a `fill` of the mark, or the `stroke` of lines, still wins over an encoding `color`, and an encoding `fill` (filled
 marks) or `stroke` (lines and hollow symbols) value drops a `color` field). `fill: null` on filled marks and
 `stroke: null` on lines and hollow symbols draw nothing there. `tooltip` is accepted and
-ignored. A `line` also takes `xOffset` and `yOffset`, which move it but not its points. Ignored
+ignored. A `line` also takes `xOffset` and `yOffset`, which move it but not its points. The `color` or `fill` of a
+`bar`, `area` or `trail` can be a linear gradient, whose ends go from 0 to 1 over each shape:
+`{"gradient": "linear", "x1": 1, "y1": 1, "x2": 1, "y2": 0, "stops": [{"offset": 0, "color": "white"}, ...]}`.
+Radial gradients are not supported yet. `line` on areas and `point` on lines and areas draw a line or
+points over the path; an object holds their own properties, such as `"line": {"color": "darkgreen"}`,
+but not yet over stacked areas. Ignored
 too are the channels `tooltip`, `href`, `description` and `key`, except in strict mode, but on
 `errorbar`, `errorband` and `boxplot` a field that would split the groups of the mark is an error. Other
 mark properties (`shape`, `strokeDash` on bars, ...) are rejected in strict mode for

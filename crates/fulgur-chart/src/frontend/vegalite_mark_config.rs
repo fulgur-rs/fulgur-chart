@@ -10,10 +10,10 @@ use std::collections::HashSet;
 
 use serde_json::{Map, Value};
 
-const MAX_DEPTH: usize = 64;
+pub(super) const MAX_DEPTH: usize = 64;
 
 /// The keys that hold the views of a composition.
-const VIEWS: [&str; 5] = ["layer", "hconcat", "vconcat", "concat", "spec"];
+pub(super) const VIEWS: [&str; 5] = ["layer", "hconcat", "vconcat", "concat", "spec"];
 
 /// The member of a mark that holds what its legend takes from the defaults
 /// ([`LegendDefaults`]). No text of a spec reads it.

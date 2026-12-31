@@ -384,6 +384,19 @@ pub struct DatasetLineStyle {
     pub fill: Option<Color>,
     /// Pixels a Vega-Lite line, not its points, is moved to the right and down.
     pub offset: (f64, f64),
+    /// What fills a Vega-Lite area, trail or bar in place of the color of the series, whose
+    /// alpha fades it.
+    pub gradient: Option<Arc<VegaGradient>>,
+}
+
+/// A linear gradient of a Vega-Lite mark. Each shape spans it from `(0, 0)`, the top left
+/// corner of its bounding box, to `(1, 1)`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VegaGradient {
+    pub from: (f64, f64),
+    pub to: (f64, f64),
+    /// Offsets from 0 to 1 and their colors. At least one.
+    pub stops: Vec<(f64, Color)>,
 }
 
 /// Values a category `min`/`max` window cut off a Chart.js line dataset, in category order.
@@ -422,6 +435,7 @@ impl DatasetLineStyle {
             window_context: None,
             fill: None,
             offset: (0.0, 0.0),
+            gradient: None,
         }
     }
 }

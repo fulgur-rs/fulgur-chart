@@ -1557,6 +1557,59 @@ fn render_prim(
             pixmap.fill_path(&path, &paint, FillRule::Winding, transform, inherited_clip);
         }
 
+        Prim::GradientShape(shape) => {
+            use tiny_skia::{GradientStop, LinearGradient, Shader, SpreadMode};
+            let Some(path) = parse_path_data(&shape.d) else {
+                return;
+            };
+            // Curves count with their edges, not their control points. A box without a width
+            // or height has no gradient, and SVG draws nothing then.
+            let Some(bounds) = path
+                .compute_tight_bounds()
+                .filter(|bounds| bounds.width() > 0.0 && bounds.height() > 0.0)
+            else {
+                return;
+            };
+            let gradient = &shape.gradient;
+            let point = |(x, y): (f64, f64)| Point::from_xy(x as f32, y as f32);
+            let mut offset = 0.0_f32;
+            let stops: Vec<_> = gradient
+                .stops
+                .iter()
+                .map(|(at, color)| {
+                    // A stop before the last one is moved to it, as in SVG.
+                    offset = offset.max(*at as f32);
+                    GradientStop::new(offset, to_skia_color(&color.faded(shape.opacity.into())))
+                })
+                .collect();
+            let shader = LinearGradient::new(
+                point(gradient.from),
+                point(gradient.to),
+                stops,
+                SpreadMode::Pad,
+                Transform::from_row(
+                    bounds.width(),
+                    0.0,
+                    0.0,
+                    bounds.height(),
+                    bounds.left(),
+                    bounds.top(),
+                ),
+            );
+            let last = gradient.stops.last();
+            let Some(shader) = shader.or_else(|| {
+                let color = last?.1.faded(shape.opacity.into());
+                Some(Shader::SolidColor(to_skia_color(&color)))
+            }) else {
+                return;
+            };
+            let paint = Paint {
+                shader,
+                ..Default::default()
+            };
+            pixmap.fill_path(&path, &paint, FillRule::Winding, transform, inherited_clip);
+        }
+
         Prim::GradientRect(rect) => {
             use tiny_skia::{GradientStop, LinearGradient, SpreadMode};
             let Some(area) =
