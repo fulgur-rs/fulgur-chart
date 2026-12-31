@@ -482,6 +482,8 @@ fn offsets_at_plain_dates_do_not_split_aggregates() {
     assert_eq!(drawn, bars(&spec(Value::Null)));
     assert_eq!(drawn.len(), 2);
     assert!(near(drawn[0].h, drawn[1].h));
+    // An offset in pixels would move the bars: it is not left out silently.
+    assert!(vegalite::parse(&spec(json!({"value": 8})).to_string(), false).is_err());
 }
 
 #[test]

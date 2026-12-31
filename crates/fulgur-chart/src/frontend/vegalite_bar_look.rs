@@ -94,7 +94,14 @@ pub(in crate::frontend) fn write_range_orientation(view: &mut Value, keeps_room:
         && let Some(encoding) = view.get_mut("encoding").and_then(Value::as_object_mut)
         && !super::time_bars::covers_units(encoding, across)
     {
-        encoding.remove(&format!("{across}Offset"));
+        let offset = format!("{across}Offset");
+        // One in pixels would move the bars, which is not supported.
+        if encoding
+            .get(&offset)
+            .is_some_and(|definition| definition.get("value").is_none())
+        {
+            encoding.remove(&offset);
+        }
     }
     let Some(Value::Object(encoding)) = view.get("encoding") else {
         return;
