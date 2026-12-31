@@ -2,7 +2,7 @@
 //!
 //! Layouts collect a [`LabelTarget`] for each drawn element and call [`draw`] once, after the
 //! datasets, as the plugin draws its labels in `afterDatasetsDraw`. Placement follows the
-//! plugin's positioners (`bar`, `point`, with a radial scale's centre as origin), `compute`
+//! plugin's positioners (`arc`, `bar`, `point`, with a radial scale's centre as origin), `compute`
 //! (anchor and clamp), `aligned` and `coordinates` (offset and rotation), and its frame and
 //! text geometry.
 
@@ -27,6 +27,16 @@ pub(crate) enum LabelGeometry {
     },
     /// A point marker of `radius` at (`x`, `y`).
     Point { x: f64, y: f64, radius: f64 },
+    /// An arc element centred on (`x`, `y`) from `start` to `end` (radians, clockwise from
+    /// 3 o'clock) between `inner` and `outer` radii.
+    Arc {
+        x: f64,
+        y: f64,
+        start: f64,
+        end: f64,
+        inner: f64,
+        outer: f64,
+    },
     /// A point marker of `radius` at (`x`, `y`) on a radial scale centred on
     /// (`center_x`, `center_y`): "outward" points away from the centre.
     RadialPoint {
@@ -120,6 +130,27 @@ impl LabelGeometry {
                 vx: 0.0,
                 vy: -1.0,
             },
+            // The `arc` positioner: along the arc's mid angle from its inner to its outer
+            // radius, pointing outward.
+            LabelGeometry::Arc {
+                x,
+                y,
+                start,
+                end,
+                inner,
+                outer,
+            } => {
+                let angle = (start + end) / 2.0;
+                let (vy, vx) = angle.sin_cos();
+                Range {
+                    x0: x + vx * inner,
+                    y0: y + vy * inner,
+                    x1: x + vx * outer,
+                    y1: y + vy * outer,
+                    vx,
+                    vy,
+                }
+            }
             // `orient` from the scale's `xCenter` / `yCenter`; a point on the centre
             // points up.
             LabelGeometry::RadialPoint {
@@ -923,5 +954,70 @@ mod tests {
         assert!((low - points[0].1).abs() < 1e-9);
         let plot_height = 2.0 * (low - high) / 3.0;
         assert!(plot_height > 100.0, "{low} {high}");
+    }
+
+    #[test]
+    fn arc_labels_sit_on_the_mid_angle_whatever_the_slice_offset() {
+        // The `arc` positioner: half way between the inner and outer radius along the
+        // slice's mid angle. Slice 3 spans 12 to 9 o'clock (mid 45° below the right) and
+        // slice 1 the last quarter (mid 225°), so their labels mirror through the centre.
+        // `offset` moves only the drawn arc, not the element the plugin reads.
+        let chart = |offset: &str| {
+            parse(&format!(
+                r#"{{"type":"doughnut","data":{{"labels":["a","b"],
+                    "datasets":[{{"data":[3,1],"offset":{offset}}}]}},
+                  "options":{{"plugins":{{"legend":{{"display":false}},
+                    "datalabels":{{"textAlign":"center"}}}}}}}}"#
+            ))
+        };
+        // An offset arc is drawn moved out, but its element keeps the chart's centre (the
+        // largest offset only shrinks the radius), so the labels still mirror.
+        for offset in ["0", "[30,0]"] {
+            let scene = scene(&chart(offset));
+            let (x3, y3) = label_at(&scene.items, "3").expect("slice 3 labelled");
+            let (x1, y1) = label_at(&scene.items, "1").expect("slice 1 labelled");
+            let (dx, dy) = (x3 - x1, y3 - y1);
+            assert!(dx > 0.0 && (dx - dy).abs() < 1e-6, "{offset}: {dx} {dy}");
+        }
+    }
+
+    #[test]
+    fn polar_area_labels_run_from_the_centre_to_the_value() {
+        // A polarArea arc runs from the centre (inner radius 0) to the value's radius, so
+        // `anchor: start` puts every label on the centre.
+        let spec = parse(
+            r#"{"type":"polarArea","data":{"labels":["a","b","c"],
+                "datasets":[{"data":[3,5,4]}]},
+              "options":{"scales":{"r":{"ticks":{"display":false}}},
+                "plugins":{"legend":{"display":false},
+                "datalabels":{"anchor":"start","textAlign":"center"}}}}"#,
+        );
+        let scene = scene(&spec);
+        let at = |text: &str| label_at(&scene.items, text).expect("labelled");
+        let (x3, y3) = at("3");
+        for text in ["5", "4"] {
+            let (x, y) = at(text);
+            assert!((x - x3).abs() < 1e-9 && (y - y3).abs() < 1e-9, "{text}");
+        }
+    }
+
+    #[test]
+    fn strict_mode_reads_the_datalabels_options_of_arc_charts() {
+        for chart_type in ["pie", "doughnut", "polarArea"] {
+            let chart = |labels: &str| {
+                format!(
+                    r#"{{"type":"{chart_type}","data":{{"labels":["a"],"datasets":[{{"data":[1],
+                        "datalabels":{labels}}}]}},"options":{{"plugins":{{"datalabels":{labels}}}}}}}"#
+                )
+            };
+            assert!(
+                chartjs::parse(&chart(r#"{"anchor":"end"}"#), true).is_ok(),
+                "{chart_type}"
+            );
+            assert!(
+                chartjs::parse(&chart(r#"{"anchor":"top"}"#), true).is_err(),
+                "{chart_type}"
+            );
+        }
     }
 }
