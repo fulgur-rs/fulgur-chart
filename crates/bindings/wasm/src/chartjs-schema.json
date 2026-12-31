@@ -4595,18 +4595,26 @@
           ]
         },
         "suggestedMin": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
+          "description": "Suggested lower bound: the data may extend past it. Read like `min`: a time scale\ntakes epoch milliseconds or a date string, other scales read a string as a number.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScaleBound"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "suggestedMax": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
+          "description": "Suggested upper bound, read like `max`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScaleBound"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       }
     },

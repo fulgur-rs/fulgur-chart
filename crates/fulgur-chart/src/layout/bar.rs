@@ -804,6 +804,9 @@ pub(crate) struct HorizontalBarLayout {
         Vec<crate::temporal::TemporalTick>,
         crate::temporal::TemporalScale,
     )>,
+    /// The bar band height of a Chart.js time index (y) axis, whose scale
+    /// [`horizontal_category_bands`] cannot rebuild without measuring its labels.
+    pub chartjs_index_band: Option<f64>,
     pub bars: Vec<HorizontalBarBox>,
     /// Where each series' primitives start in the scene's items when bars are painted
     /// dataset by dataset (empty otherwise). A mixed chart inserts its line datasets there.
@@ -2176,7 +2179,13 @@ pub(crate) fn horizontal_annotations(
     if spec.chartjs_annotations.is_empty() {
         return super::chartjs_annotation::Layers::default();
     }
-    let index_pixel = horizontal_index_pixel(spec, layout.plot_top, layout.plot_bottom);
+    let index_pixel: Box<dyn Fn(f64) -> f64 + '_> =
+        match (&layout.index_temporal, layout.chartjs_index_band) {
+            (Some((_, scale)), Some(_)) => Box::new(move |value: f64| {
+                scale.map_millis(value.clamp(i64::MIN as f64, i64::MAX as f64) as i64)
+            }),
+            _ => horizontal_index_pixel(spec, layout.plot_top, layout.plot_bottom),
+        };
     super::chartjs_annotation::draw_horizontal(
         spec,
         super::chartjs_annotation::Area {
@@ -2233,7 +2242,10 @@ pub(crate) fn horizontal_bar_frame(
     m: &TextMeasurer,
     temporal_values: Option<&[i64]>,
 ) -> HorizontalBarFrame {
-    let layout = lay_out_horizontal(spec, m, temporal_values, false).1;
+    horizontal_frame_of(lay_out_horizontal(spec, m, temporal_values, false).1)
+}
+
+fn horizontal_frame_of(layout: HorizontalBarLayout) -> HorizontalBarFrame {
     HorizontalBarFrame {
         plot_left: layout.plot_left,
         plot_right: layout.plot_right,
@@ -2242,6 +2254,18 @@ pub(crate) fn horizontal_bar_frame(
         value_ticks: layout.value_ticks,
         value_scale: layout.value_scale,
     }
+}
+
+/// [`horizontal_bar_frame`] with each category's `(center, height)` band on the index
+/// (y) scale, as the bars use them.
+pub(crate) fn horizontal_bar_frame_and_bands(
+    spec: &ChartSpec,
+    m: &TextMeasurer,
+    temporal_values: Option<&[i64]>,
+) -> (HorizontalBarFrame, Vec<(f64, f64)>) {
+    let layout = lay_out_horizontal(spec, m, temporal_values, false).1;
+    let bands = horizontal_index_bands(spec, &layout);
+    (horizontal_frame_of(layout), bands)
 }
 
 pub(crate) fn build_horizontal_with_temporal_values(
@@ -2327,6 +2351,39 @@ pub(crate) fn horizontal_index_pixel(
                 scale.map_millis(value.clamp(i64::MIN as f64, i64::MAX as f64) as i64)
             })
         }
+    }
+}
+
+/// Each category's `(center, height)` band on the index (y) scale of a laid-out
+/// horizontal chart.
+pub(crate) fn horizontal_index_bands(
+    spec: &ChartSpec,
+    layout: &HorizontalBarLayout,
+) -> Vec<(f64, f64)> {
+    use crate::ir::XPositions;
+    match (
+        &spec.y_positions,
+        &layout.index_temporal,
+        layout.chartjs_index_band,
+    ) {
+        (XPositions::Temporal { unix_millis }, Some((_, scale)), Some(band_width)) => {
+            let count = spec.categories.len();
+            (0..count)
+                .map(|index| {
+                    let (center, _, height) = crate::layout::common::temporal_position_band(
+                        unix_millis,
+                        scale,
+                        index,
+                        count,
+                        layout.plot_top,
+                        layout.plot_bottom,
+                        band_width,
+                    );
+                    (center, height)
+                })
+                .collect()
+        }
+        _ => horizontal_category_bands(spec, layout.plot_top, layout.plot_bottom),
     }
 }
 
@@ -2527,52 +2584,10 @@ fn lay_out_horizontal(
     let y_temporal_domain = y_temporal_positions.map(|positions| {
         temporal_index_domain(positions, &spec.y_axis, horizontal_index_offset(spec))
     });
-    let y_temporal_ticks = y_temporal_domain
+    let mut y_temporal_ticks = y_temporal_domain
         .map(|(min, max)| temporal_axis_ticks(&spec.y_axis, min, max, spec.height))
         .unwrap_or_default();
 
-    // インデックス軸ラベル幅(左軸): category なら各ラベル、temporal なら表示 tick の最大幅。
-    let mut max_cat_w = 0.0_f64;
-    let index_labels = if y_temporal_positions.is_some() {
-        y_temporal_ticks
-            .iter()
-            .map(|tick| tick.label.as_str())
-            .collect::<Vec<_>>()
-    } else {
-        spec.categories.iter().map(String::as_str).collect()
-    };
-    let y_font = crate::layout::common::tick_label_font(spec, &spec.y_axis);
-    let y_ink = crate::layout::common::tick_label_ink(spec, &spec.y_axis);
-    let y_labels_shown = !spec.y_axis.ticks.hide_labels;
-    match spec.y_axis.ticks.label_layout {
-        // Chart.js `_getLabelSizes` measures a sample of the labels (`sampleSize`,
-        // `maxTicksLimit`).
-        Some(layout)
-            if y_temporal_positions.is_none()
-                && (layout.sample_size.is_some()
-                    || spec.y_axis.ticks.auto_skip_limit.is_some()) =>
-        {
-            let ticks: Vec<usize> = (0..index_labels.len()).collect();
-            max_cat_w = crate::layout::common::chartjs_label_sizes(
-                m,
-                &index_labels,
-                &ticks,
-                y_font,
-                layout,
-                &spec.y_axis,
-            )
-            .widest;
-        }
-        _ => {
-            for c in index_labels {
-                let w = finite_text_width(m, c, y_font);
-                if w > max_cat_w {
-                    max_cat_w = w;
-                }
-            }
-        }
-    }
-    let cat_w = crate::layout::common::y_label_room(&spec.y_axis, max_cat_w);
     let x_font = crate::layout::common::tick_label_font(spec, &spec.x_axis);
     let x_ink = crate::layout::common::tick_label_ink(spec, &spec.x_axis);
     let x_band = crate::layout::common::x_label_band(spec);
@@ -2637,6 +2652,79 @@ fn lay_out_horizontal(
         .map(|title| crate::layout::common::y_axis_title_band(spec, title))
         .unwrap_or(0.0);
     let x_title_h = crate::layout::common::x_axis_title_band(spec);
+    let x_top = spec.x_axis.top;
+    let primary_box = x_band + x_tick_margin + x_title_h;
+    let (plot_top, plot_bottom) = if x_top {
+        crate::layout::common::plot_vertical_edges(
+            spec,
+            outer_pad(spec) + title_band + legend_top + extra_top + primary_box,
+            outer_pad(spec) + legend_bottom + extra_bottom,
+            legend_bottom,
+            0.0,
+        )
+    } else {
+        crate::layout::common::plot_vertical_edges(
+            spec,
+            outer_pad(spec) + title_band + legend_top + extra_top,
+            outer_pad(spec) + x_band + legend_bottom + x_tick_margin + extra_bottom,
+            legend_bottom,
+            x_title_h,
+        )
+    };
+    // A Chart.js time axis builds its ticks the way `TimeScale` does, over the plot's
+    // height, which the y labels' width does not change: the labels are measured on them.
+    let chartjs_y_time = {
+        let (_, top, _, bottom) = crate::layout::common::chartjs_auto_padded_edges(
+            spec,
+            (0.0, plot_top, spec.width, plot_bottom),
+        );
+        crate::layout::common::chartjs_y_time(spec, m, bottom - top)
+    };
+    if let Some(time) = &chartjs_y_time {
+        y_temporal_ticks = time.kept_ticks();
+    }
+    // インデックス軸ラベル幅(左軸): category なら各ラベル、temporal なら表示 tick の最大幅。
+    let mut max_cat_w = 0.0_f64;
+    let index_labels = if y_temporal_positions.is_some() {
+        y_temporal_ticks
+            .iter()
+            .map(|tick| tick.label.as_str())
+            .collect::<Vec<_>>()
+    } else {
+        spec.categories.iter().map(String::as_str).collect()
+    };
+    let y_font = crate::layout::common::tick_label_font(spec, &spec.y_axis);
+    let y_ink = crate::layout::common::tick_label_ink(spec, &spec.y_axis);
+    let y_labels_shown = !spec.y_axis.ticks.hide_labels;
+    match spec.y_axis.ticks.label_layout {
+        // Chart.js `_getLabelSizes` measures a sample of the labels (`sampleSize`,
+        // `maxTicksLimit`).
+        Some(layout)
+            if y_temporal_positions.is_none()
+                && (layout.sample_size.is_some()
+                    || spec.y_axis.ticks.auto_skip_limit.is_some()) =>
+        {
+            let ticks: Vec<usize> = (0..index_labels.len()).collect();
+            max_cat_w = crate::layout::common::chartjs_label_sizes(
+                m,
+                &index_labels,
+                &ticks,
+                y_font,
+                layout,
+                &spec.y_axis,
+            )
+            .widest;
+        }
+        _ => {
+            for c in index_labels {
+                let w = finite_text_width(m, c, y_font);
+                if w > max_cat_w {
+                    max_cat_w = w;
+                }
+            }
+        }
+    }
+    let cat_w = crate::layout::common::y_label_room(&spec.y_axis, max_cat_w);
     let base_left = outer_pad(spec) + cat_w + y_title_w + y_tick_margin + legend_left;
     // Tick label x relative to the plot's left edge, and its anchor.
     let (y_label_dx, y_label_anchor) = crate::layout::common::y_tick_label_anchor(
@@ -2693,25 +2781,6 @@ fn lay_out_horizontal(
     // The category (or temporal) labels nearest the ends stay inside the canvas too.
     // Chart.js `position: "top"` puts the x axis box (labels and title) between the top
     // boxes and the plot.
-    let x_top = spec.x_axis.top;
-    let primary_box = x_band + x_tick_margin + x_title_h;
-    let (plot_top, plot_bottom) = if x_top {
-        crate::layout::common::plot_vertical_edges(
-            spec,
-            outer_pad(spec) + title_band + legend_top + extra_top + primary_box,
-            outer_pad(spec) + legend_bottom + extra_bottom,
-            legend_bottom,
-            0.0,
-        )
-    } else {
-        crate::layout::common::plot_vertical_edges(
-            spec,
-            outer_pad(spec) + title_band + legend_top + extra_top,
-            outer_pad(spec) + x_band + legend_bottom + x_tick_margin + extra_bottom,
-            legend_bottom,
-            x_title_h,
-        )
-    };
     let (plot_left, plot_top, plot_right, plot_bottom) =
         crate::layout::common::chartjs_auto_padded_edges(
             spec,
@@ -2723,25 +2792,41 @@ fn lay_out_horizontal(
     } else {
         (plot_bottom, 1.0)
     };
-    let y_temporal_scale =
-        y_temporal_positions
+    let y_temporal_scale = match &chartjs_y_time {
+        Some(time) => Some(time.scale(spec.y_axis.scale_kind, plot_top, plot_bottom)),
+        None => y_temporal_positions
             .zip(y_temporal_domain)
             .map(|(positions, (min, max))| {
                 let (start, end) =
                     crate::layout::common::vega_time_range(&spec.y_axis, plot_top, plot_bottom);
                 TemporalScale::with_domain(spec.y_axis.scale_kind, positions, min, max, start, end)
-            });
+            }),
+    };
     let y_temporal_band_width =
         y_temporal_positions
             .zip(y_temporal_scale.as_ref())
             .map(|(positions, scale)| {
-                temporal_position_band_width(
+                let width = temporal_position_band_width(
                     positions,
                     scale,
                     spec.categories.len(),
                     plot_top,
                     plot_bottom,
-                )
+                );
+                // Chart.js `computeMinSampleSize` also measures the gaps between the
+                // ticks that auto-skip kept.
+                let tick_gap = chartjs_y_time.as_ref().and_then(|_| {
+                    y_temporal_ticks
+                        .windows(2)
+                        .map(|pair| {
+                            (scale.map_millis(pair[1].unix_millis)
+                                - scale.map_millis(pair[0].unix_millis))
+                            .abs()
+                        })
+                        .filter(|gap| gap.is_finite() && *gap > 0.0)
+                        .min_by(f64::total_cmp)
+                });
+                tick_gap.map_or(width, |gap| width.min(gap))
             });
 
     let (ticks, minor_ticks) = super::common::chartjs_log_horizontal_skip(
@@ -2824,6 +2909,7 @@ fn lay_out_horizontal(
         index_temporal: y_temporal_scale
             .clone()
             .map(|scale| (y_temporal_ticks.clone(), scale)),
+        chartjs_index_band: chartjs_y_time.as_ref().and(y_temporal_band_width),
         bars: Vec::new(),
         series_item_starts: Vec::new(),
         stacked_visual_values: std::collections::HashMap::new(),
@@ -2938,9 +3024,43 @@ fn lay_out_horizontal(
     if let Some(scale) = &y_temporal_scale {
         let y_grid_cfg = &spec.y_axis.grid;
         let y_grid_color = y_grid_cfg.color.unwrap_or(spec.theme.grid_color);
+        // Chart.js `grid.offset` (the bar default) puts the grid lines and tick marks
+        // between the ticks: they are drawn on their own, before the labels.
+        let offset_lines = (chartjs_y_time.is_some() && y_grid_cfg.offset).then(|| {
+            let tick_ys: Vec<f64> = y_temporal_ticks
+                .iter()
+                .map(|tick| scale.map_millis(tick.unix_millis))
+                .collect();
+            crate::layout::common::chartjs_offset_grid_lines(&tick_ys, plot_top, plot_bottom)
+        });
+        for &y in offset_lines.iter().flatten() {
+            if y_grid_cfg.display {
+                items.push(Prim::Line {
+                    x1: plot_left,
+                    y1: y,
+                    x2: plot_right,
+                    y2: y,
+                    stroke: y_grid_color,
+                    stroke_width: y_grid_cfg.line_width,
+                    dash: Vec::new(),
+                });
+            }
+            if y_grid_cfg.draws_tick_marks() {
+                items.push(Prim::Line {
+                    x1: plot_left - y_grid_cfg.tick_length,
+                    y1: y,
+                    x2: plot_left,
+                    y2: y,
+                    stroke: y_grid_cfg.resolved_tick_color(spec.theme.grid_color),
+                    stroke_width: y_grid_cfg.resolved_tick_width(),
+                    dash: Vec::new(),
+                });
+            }
+        }
+        let on_ticks = offset_lines.is_none();
         for tick in &y_temporal_ticks {
             let y = scale.map_millis(tick.unix_millis);
-            if y_grid_cfg.display {
+            if on_ticks && y_grid_cfg.display {
                 items.push(Prim::Line {
                     x1: plot_left,
                     y1: y,
@@ -2965,7 +3085,7 @@ fn lay_out_horizontal(
                     },
                 ));
             }
-            if y_grid_cfg.draws_tick_marks() {
+            if on_ticks && y_grid_cfg.draws_tick_marks() {
                 items.push(Prim::Line {
                     x1: plot_left - y_grid_cfg.tick_length,
                     y1: y,

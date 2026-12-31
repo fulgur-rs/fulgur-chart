@@ -296,3 +296,156 @@ fn an_unreadable_bound_names_the_index_scale_it_is_on() {
     let error = chartjs::parse(json, true).unwrap_err();
     assert!(error.contains("options.scales.x1.max"), "{error}");
 }
+
+/// A horizontal bar chart over `labels` on a time y axis (`y`), 800 × 400.
+fn horizontal(labels: &str, data: &str, y: &str) -> Scene {
+    scene(&format!(
+        r#"{{"type":"bar","width":800,"height":400,
+            "data":{{"labels":{labels},"datasets":[{{"label":"a","data":{data}}}]}},
+            "options":{{"indexAxis":"y","plugins":{{"legend":{{"display":false}}}},
+                "scales":{{"y":{y}}}}}}}"#
+    ))
+}
+
+/// The y tick labels (right-aligned texts left of the plot), top to bottom.
+fn y_labels(scene: &Scene) -> Vec<String> {
+    let mut items: Vec<(f64, String)> = scene
+        .items
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::Text {
+                y,
+                content,
+                anchor: fulgur_chart::scene::Anchor::End,
+                ..
+            } => Some((*y, content.clone())),
+            _ => None,
+        })
+        .collect();
+    items.sort_by(|a, b| a.0.total_cmp(&b.0));
+    items.into_iter().map(|item| item.1).collect()
+}
+
+#[test]
+fn horizontal_time_bars_run_up_from_the_earliest_date() {
+    // Chart.js: daily ticks Jan 1 (bottom) to Jan 6 (top), half a day of offset at each
+    // end, bars 43.37 high (0.72 of a day, the smallest tick gap) with tops at 319.80,
+    // 199.33 and 18.63, and the grid lines between the ticks.
+    let scene = horizontal(
+        r#"["2024-01-01","2024-01-03","2024-01-06"]"#,
+        "[3,5,2]",
+        r#"{"type":"time","time":{"unit":"day"}}"#,
+    );
+    assert_eq!(
+        y_labels(&scene),
+        ["Jan 6", "Jan 5", "Jan 4", "Jan 3", "Jan 2", "Jan 1"]
+    );
+    let bars: Vec<(f64, f64)> = scene
+        .items
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::Rect { y, h, w, .. } if *w > 100.0 && *h < 100.0 => Some((*y, *h)),
+            _ => None,
+        })
+        .collect();
+    let expected = [319.80, 199.33, 18.63];
+    assert_eq!(bars.len(), 3, "{bars:?}");
+    for ((y, h), top) in bars.iter().zip(expected) {
+        assert!((h - 43.37).abs() < 0.05, "{bars:?}");
+        assert!((y - top).abs() < 0.05, "{bars:?}");
+    }
+    let mut grid: Vec<f64> = scene
+        .items
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::Line { y1, y2, x1, x2, .. } if y1 == y2 && x2 - x1 > 500.0 => Some(*y1),
+            _ => None,
+        })
+        .collect();
+    grid.sort_by(f64::total_cmp);
+    // The x axis border runs along the bottom grid line.
+    grid.dedup_by(|a, b| (*a - *b).abs() < 0.01);
+    let expected = [10.2, 70.43, 130.67, 190.9, 251.13, 311.37, 371.6];
+    assert_eq!(grid.len(), expected.len(), "{grid:?}");
+    for (y, want) in grid.iter().zip(expected) {
+        assert!((y - want).abs() < 0.05, "{grid:?}");
+    }
+}
+
+#[test]
+fn horizontal_time_axes_auto_skip_by_the_labels_height() {
+    // 40 dates three days apart, from a date-string `suggestedMin` of Dec 1: Chart.js
+    // keeps every eighth day from Dec 1, bottom to top.
+    let labels: Vec<String> = (0..40)
+        .map(|i| format!("{}", (19_723 + i * 3) * 86_400_000_i64))
+        .collect();
+    let data: Vec<String> = (0..40).map(|i| ((i * 7) % 11 + 1).to_string()).collect();
+    let scene = horizontal(
+        &format!("[{}]", labels.join(",")),
+        &format!("[{}]", data.join(",")),
+        r#"{"type":"time","suggestedMin":"2023-12-01"}"#,
+    );
+    let mut labels = y_labels(&scene);
+    labels.reverse();
+    assert_eq!(
+        labels,
+        [
+            "Dec 1", "Dec 9", "Dec 17", "Dec 25", "Jan 2", "Jan 10", "Jan 18", "Jan 26", "Feb 3",
+            "Feb 11", "Feb 19", "Feb 27", "Mar 6", "Mar 14", "Mar 22", "Mar 30", "Apr 7", "Apr 15",
+            "Apr 23"
+        ]
+    );
+}
+
+#[test]
+fn an_unreadable_suggested_bound_names_its_scale() {
+    let json = r#"{"type":"bar","data":{"labels":["2024-01-01","2024-01-02"],
+        "datasets":[{"label":"s","data":[1,2]}]},
+        "options":{"indexAxis":"y","scales":{"y":{"type":"time","suggestedMax":"soon"}}}}"#;
+    let error = chartjs::parse(json, true).unwrap_err();
+    assert!(error.contains("options.scales.y.suggestedMax"), "{error}");
+    assert!(chartjs::parse(json, false).is_ok());
+}
+
+#[test]
+fn horizontal_time_labels_are_measured_on_the_ticks_the_plot_height_picks() {
+    // A tall x title leaves a short plot: Chart.js picks month labels over it, and the
+    // y label gutter fits them (nothing starts left of the canvas).
+    let labels: Vec<String> = (0..32)
+        .map(|i| format!("{}", (19_723 + i * 20) * 86_400_000_i64))
+        .collect();
+    let data: Vec<String> = (0..32).map(|i| ((i * 7) % 11 + 1).to_string()).collect();
+    let json = format!(
+        r#"{{"type":"bar","width":800,"height":400,
+            "data":{{"labels":[{}],"datasets":[{{"label":"a","data":[{}]}}]}},
+            "options":{{"indexAxis":"y","plugins":{{"legend":{{"display":false}}}},
+                "scales":{{"x":{{"title":{{"display":true,"text":"value","font":{{"size":100}}}}}},
+                    "y":{{"type":"time"}}}}}}}}"#,
+        labels.join(","),
+        data.join(",")
+    );
+    let scene = scene(&json);
+    let mut labels = y_labels(&scene);
+    labels.reverse();
+    assert_eq!(
+        labels,
+        [
+            "Jan 2024", "Mar 2024", "May 2024", "Jul 2024", "Sep 2024", "Nov 2024", "Jan 2025",
+            "Mar 2025", "May 2025", "Jul 2025", "Sep 2025"
+        ]
+    );
+    let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    for prim in &scene.items {
+        if let Prim::Text {
+            x,
+            size,
+            content,
+            anchor: fulgur_chart::scene::Anchor::End,
+            ..
+        } = prim
+        {
+            let width = f64::from(m.width(content, *size as f32));
+            assert!(x - width >= 0.0, "{content} starts at {}", x - width);
+        }
+    }
+}

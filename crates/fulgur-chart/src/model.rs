@@ -871,7 +871,17 @@ fn compute_axes(spec: &ChartSpec, m: &TextMeasurer) -> Option<(AxisModel, AxisMo
                 let model = numeric_axis(&spec.x_axis, &nt);
                 (nt, model)
             };
+            // A Chart.js time y axis: the ticks and limits the layout drew.
+            let chartjs_index = matches!(spec.y_positions, XPositions::Temporal { .. })
+                .then(|| crate::layout::bar::horizontal_bar_layout(spec, m))
+                .filter(|layout| layout.chartjs_index_band.is_some())
+                .and_then(|layout| layout.index_temporal);
             let index_axis = match &spec.y_positions {
+                XPositions::Temporal { .. } if chartjs_index.is_some() => {
+                    let (ticks, scale) = chartjs_index.expect("checked above");
+                    let (min, max) = scale.domain();
+                    temporal_axis_with_domain(Some(min as f64), Some(max as f64), &ticks)
+                }
                 XPositions::Temporal { unix_millis } => {
                     // The same offset as the horizontal layout (a horizontal line chart
                     // defaults to none).
@@ -1685,6 +1695,28 @@ mod tests {
     }
 
     #[test]
+    fn horizontal_time_axis_reports_the_drawn_ticks() {
+        // Chart.js draws daily ticks Jan 1 to Jan 6 over the limits Jan 1 to Jan 6.
+        let json = r#"{"type":"bar","data":{"labels":["2024-01-01","2024-01-03","2024-01-06"],
+          "datasets":[{"label":"a","data":[3,5,2]}]},
+          "options":{"indexAxis":"y","scales":{"y":{"type":"time","time":{"unit":"day"}}}}}"#;
+        let spec = chartjs::parse(json, true).unwrap();
+        let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        let axes = build_model(&spec, &m).axes.expect("axes");
+        // The model reports a horizontal chart's index axis as `x`.
+        assert_eq!(
+            axes.x.labels.unwrap(),
+            ["Jan 1", "Jan 2", "Jan 3", "Jan 4", "Jan 5", "Jan 6"]
+        );
+        let day = 86_400_000.0;
+        let jan1 = 19_723.0 * day;
+        assert_eq!(
+            (axes.x.min, axes.x.max),
+            (Some(jan1), Some(jan1 + 5.0 * day))
+        );
+    }
+
+    #[test]
     fn horizontal_temporal_bar_exposes_normalized_geometry() {
         let json = r#"{"type":"bar","data":{"labels":["1970-01-01","1970-01-02","1970-01-05"],
           "datasets":[{"data":["1970-01-02","1970-01-03","1970-01-05"]}]},
@@ -1704,8 +1736,9 @@ mod tests {
             .iter()
             .map(|element| element.ny + element.nh / 2.0)
             .collect::<Vec<_>>();
-        assert!((centers[1] - centers[0] - 0.2).abs() < 0.01);
-        assert!((centers[2] - centers[1] - 0.6).abs() < 0.01);
+        // Chart.js runs a vertical time scale up from its earliest date.
+        assert!((centers[0] - centers[1] - 0.2).abs() < 0.01, "{centers:?}");
+        assert!((centers[1] - centers[2] - 0.6).abs() < 0.01, "{centers:?}");
         assert!(geometry.elements.iter().all(|element| {
             element.nx >= 0.0
                 && element.nx <= 1.0
