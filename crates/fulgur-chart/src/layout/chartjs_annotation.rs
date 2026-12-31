@@ -1163,3 +1163,36 @@ pub(crate) fn draw_horizontal(
     };
     draw(spec, &scales, m)
 }
+
+/// The annotation layers of a scatter or bubble chart: x values on the linear (or time)
+/// x scale, y values on the y scale.
+pub(crate) fn draw_points(
+    spec: &ChartSpec,
+    layout: &super::scatter::ScatterLayout,
+    m: &TextMeasurer,
+) -> Layers {
+    if spec.chartjs_annotations.is_empty() {
+        return Layers::default();
+    }
+    let x_pixel = |value: f64| layout.xs.map_unfloored(value);
+    let y_pixel = |value: f64| layout.ys.map_unfloored(value);
+    let scales = Scales {
+        index: Scale {
+            pixel: &x_pixel,
+            horizontal: true,
+            reverse: spec.x_axis.ticks.reverse,
+        },
+        values: vec![Scale {
+            pixel: &y_pixel,
+            horizontal: false,
+            reverse: spec.y_axis.ticks.reverse,
+        }],
+        area: Area {
+            left: layout.plot_left,
+            top: layout.plot_top,
+            right: layout.plot_right,
+            bottom: layout.plot_bottom,
+        },
+    };
+    draw(spec, &scales, m)
+}

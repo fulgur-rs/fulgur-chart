@@ -160,8 +160,8 @@ pub(super) struct Parsed {
     /// For each value scale, the smallest and largest value its annotations name
     /// (`adjustScaleRange`).
     pub value_limits: Vec<(f64, f64)>,
-    /// The same for a time index scale (a category scale clamps the values it parses to
-    /// its labels, so annotations never widen it).
+    /// The same for a time or linear index scale (a category scale clamps the values it
+    /// parses to its labels, so annotations never widen it).
     pub index_limits: (f64, f64),
 }
 
@@ -327,10 +327,11 @@ fn widen_limits(
     let scale_id = options.get("scaleID").and_then(Value::as_str);
     let value_along = if scales.horizontal { 'x' } else { 'y' };
     let index_along = if scales.horizontal { 'y' } else { 'x' };
-    let temporal_index = matches!(scales.index, ScaleParser::Temporal(_));
+    // A category index scale clamps the values it parses to its labels.
+    let widens_index = !matches!(scales.index, ScaleParser::Category(_));
     let axes = (0..parsed.value_limits.len())
         .map(|index| (AnnotationAxis::Value(index), value_along))
-        .chain(temporal_index.then_some((AnnotationAxis::Index, index_along)));
+        .chain(widens_index.then_some((AnnotationAxis::Index, index_along)));
     for (axis, along) in axes.collect::<Vec<_>>() {
         let id = scales.id(axis);
         let keys: &[&str] = if scale_id == Some(id) {
@@ -435,7 +436,7 @@ pub(super) fn adjust_scale_ranges(spec: &mut ChartSpec, parsed: &Parsed, horizon
         };
         widen(axis, limits);
     }
-    // Only a time index scale collects limits (see `Parsed::index_limits`).
+    // Only a time or linear index scale collects limits (see `Parsed::index_limits`).
     let index_axis = if horizontal {
         &mut spec.y_axis
     } else {

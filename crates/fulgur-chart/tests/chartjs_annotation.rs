@@ -945,3 +945,53 @@ fn a_flat_or_thin_ellipse_still_strokes_a_line() {
     assert_close(values[1], a.y(0.75), 0.01);
     assert!(bounds[1].contains(" A 0 "), "{}", bounds[1]);
 }
+
+#[test]
+fn scatter_and_bubble_charts_place_annotations_on_their_linear_scales() {
+    // The plugin on a scatter chart: the annotations widen x to -10..15 and y to -2..16,
+    // a line at x = 4 sits 14/25 across, and a box spans x -8..0, y 6..10.
+    let json = r#"{"type":"scatter","data":{"datasets":[{"label":"pts","data":[{"x":-5,"y":2},{"x":3,"y":8},{"x":10,"y":5},{"x":14,"y":12}]}]},
+"options":{"plugins":{"legend":{"display":false},"annotation":{"annotations":[
+{"type":"line","scaleID":"x","value":4,"borderColor":"red"},
+{"type":"box","xMin":-8,"xMax":0,"yMin":6,"yMax":10,"backgroundColor":"rgba(54,162,235,0.2)"},
+{"type":"line","scaleID":"y","value":15}
+]}}}}"#;
+    let spec = chartjs::parse(json, true).unwrap();
+    assert_eq!(spec.x_axis.suggested_min, Some(-8.0));
+    assert_eq!(spec.y_axis.suggested_max, Some(15.0));
+    let scene = render(json);
+    let layer = &layers(&scene)[0];
+    let a = layer.area;
+    let lines: Vec<(f64, f64, f64, f64)> = layer
+        .children
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::Line { x1, y1, x2, y2, .. } => Some((*x1, *y1, *x2, *y2)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(lines.len(), 2, "{:?}", layer.children);
+    let frame = layer
+        .children
+        .iter()
+        .find_map(|prim| match prim {
+            Prim::Path { d, .. } => Some(frame_bounds(d)),
+            _ => None,
+        })
+        .unwrap();
+    // x runs -10..15 across the area: the box starts 2/25 in and ends 10/25 in.
+    assert_close(frame.0, a.x(2.0 / 25.0), 0.01);
+    assert_close(frame.2, a.x(10.0 / 25.0), 0.01);
+    // The line at x = 4 is half the box's width past its right edge.
+    assert_close(lines[0].0, frame.2 + (frame.2 - frame.0) / 2.0, 0.01);
+    assert_close(lines[0].2, lines[0].0, 1e-9);
+    // y = 15 is 5/4 of the box's height (6..10) above its top.
+    assert_close(lines[1].1, frame.1 - (frame.3 - frame.1) * 5.0 / 4.0, 0.05);
+    assert!(lines[1].1 > a.top);
+
+    // A bubble chart takes them too, and strict mode accepts the plugin there.
+    let bubble = r#"{"type":"bubble","data":{"datasets":[{"label":"b","data":[{"x":1,"y":2,"r":8}]}]},
+"options":{"plugins":{"annotation":{"annotations":[{"type":"point","xValue":1,"yValue":2}]}}}}"#;
+    let scene = render(bubble);
+    assert!(!layers(&scene).is_empty());
+}
