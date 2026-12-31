@@ -315,7 +315,7 @@ fn strict_mode_rejects_mark_properties_it_does_not_draw() {
         ("area", r#","strokeWidth":2"#, "mark.strokeWidth"),
         ("point", r#","aria":false"#, "mark.aria"),
         ("circle", r#","shape":"cross""#, "mark.shape"),
-        ("line", r#","fill":"red""#, "mark.fill"),
+        ("line", r#","aria":false"#, "mark.aria"),
     ] {
         let json = spec(mark, props, false);
         let error = vegalite::parse(&json, true).expect_err(&json);

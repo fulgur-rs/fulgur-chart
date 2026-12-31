@@ -380,6 +380,10 @@ pub struct DatasetLineStyle {
     /// Values of a Chart.js line dataset outside a category `min`/`max` window, which
     /// shape the line where it leaves the chart area. `None` without a window.
     pub window_context: Option<Box<CategoryWindowContext>>,
+    /// What fills the shape a Vega-Lite line encloses, whose ends meet.
+    pub fill: Option<Color>,
+    /// Pixels a Vega-Lite line, not its points, is moved to the right and down.
+    pub offset: (f64, f64),
 }
 
 /// Values a category `min`/`max` window cut off a Chart.js line dataset, in category order.
@@ -416,6 +420,8 @@ impl DatasetLineStyle {
             join: LineJoin::default(),
             clip: None,
             window_context: None,
+            fill: None,
+            offset: (0.0, 0.0),
         }
     }
 }
