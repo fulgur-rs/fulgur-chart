@@ -268,6 +268,11 @@ fn what_is_not_drawn_yet_is_an_error() {
             painted,
             "encoding.color.condition",
         ),
+        (
+            json!({"type": "rect", "filled": null}),
+            json!({"y2": {"field": "w"}}),
+            "mark.filled must be a boolean",
+        ),
     ] {
         let error = svg(&chart(mark, encoding)).unwrap_err();
         assert!(error.contains(message), "{error}");
