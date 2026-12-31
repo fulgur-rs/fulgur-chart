@@ -755,13 +755,15 @@ fn validate_style_source_type(
     };
     let field_type = super::channel_type(encoding, channel);
     let valid = match channel {
-        "color" => field_type.is_none_or(|kind| matches!(kind, "nominal" | "ordinal")),
+        "color" => {
+            field_type.is_none_or(|kind| matches!(kind, "nominal" | "ordinal" | "quantitative"))
+        }
         "size" | "opacity" => field_type.is_none_or(|kind| kind == "quantitative"),
         _ => false,
     };
     if !valid {
         let expected = if channel == "color" {
-            "nominal or ordinal"
+            "nominal, ordinal or quantitative"
         } else {
             "quantitative"
         };

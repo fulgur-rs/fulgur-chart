@@ -5,11 +5,11 @@
 //! with a path through those of each color. So are the trails with a color or a size that
 //! only points have ([`is_free_trail`]).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{Map, Value};
 
-use crate::ir::{ChartKind, ChartSpec, VegaPathOrder};
+use crate::ir::{ChartKind, ChartSpec, Series, VegaPathOrder};
 
 /// How the points of a line connect, to finish on the parsed chart.
 pub(super) struct FreePath {
@@ -149,7 +149,6 @@ pub(super) fn take_free_path(
     }
     let line_types = super::LineTypes {
         free_y: !has_measured_y,
-        numeric_color: is_trail,
     };
     super::validate_line_channel_types(encoding, line_types)?;
     if is_trail {
@@ -223,7 +222,7 @@ pub(super) fn take_free_path(
     // axes. The parser of points wants a color, so they take one of the others.
     let colored = color
         .as_deref()
-        .filter(|_| is_trail && super::channel_type(encoding, "color") == Some("quantitative"))
+        .filter(|_| super::channel_type(encoding, "color") == Some("quantitative"))
         .and_then(|field| {
             let value = filling(records.iter().map(|record| record.get(field)))?;
             Some(Map::from_iter([(field.to_owned(), value)]))
@@ -309,6 +308,41 @@ pub(super) fn take_free_path(
         points,
         is_trail,
     }))
+}
+
+/// Move the points of the `hidden` paths, which have no color, to an invisible series that
+/// keeps their places on the axes.
+fn take_undrawn(series: &mut Series, hidden: &HashSet<usize>, is_trail: bool) -> Option<Series> {
+    let hide = |series: &mut Series| {
+        series.name = super::missing::NULL_LABEL.into();
+        series.fill = vec![super::color_range::INVISIBLE];
+        series.stroke = series.fill.clone();
+        series.point_fill = None;
+    };
+    let groups = std::mem::take(&mut crate::layout::common::line_style(series).path_groups);
+    if !hidden.is_empty() && groups.iter().all(|group| hidden.contains(group)) {
+        crate::layout::common::line_style(series).path_groups = groups;
+        hide(series);
+        return None;
+    }
+    // Trails have no width there.
+    if hidden.is_empty() || is_trail {
+        crate::layout::common::line_style(series).path_groups = groups;
+        return None;
+    }
+    let points = std::mem::take(&mut series.points);
+    let mut undrawn = series.clone();
+    let (gone, kept): (Vec<_>, Vec<_>) = groups
+        .into_iter()
+        .zip(points)
+        .partition(|(group, _)| hidden.contains(group));
+    for (series, part) in [(&mut *series, kept), (&mut undrawn, gone)] {
+        let (groups, points) = part.into_iter().unzip();
+        series.points = points;
+        crate::layout::common::line_style(series).path_groups = groups;
+    }
+    hide(&mut undrawn);
+    Some(undrawn)
 }
 
 /// Give the size of a trail its own default widths.
@@ -490,6 +524,7 @@ impl FreePath {
         spec: &mut ChartSpec,
         styles: &super::channels::RecordStyles,
     ) -> Result<(), String> {
+        let mut undrawn = Vec::new();
         for (index, series) in spec.series.iter_mut().enumerate() {
             let places = self.places.remove(&series.name).unwrap_or_default();
             if places.len() != series.points.len() {
@@ -528,6 +563,10 @@ impl FreePath {
                     Ok(((group, rank), (point, width)))
                 })
                 .collect::<Result<_, String>>()?;
+            let hidden: HashSet<usize> = known
+                .into_iter()
+                .filter_map(|((is_undrawn, _), group)| is_undrawn.then_some(group))
+                .collect();
             // Stable: records of one rank keep the data order.
             points.sort_by_key(|(place, _)| *place);
             let groups = points.iter().map(|((group, _), _)| *group).collect();
@@ -546,7 +585,10 @@ impl FreePath {
             style.path_groups = groups;
             // The points have no outline.
             style.points.border_width = vec![0.0];
+            undrawn.extend(take_undrawn(series, &hidden, self.is_trail));
         }
+        // Behind the others, as the legend and the styles count the series.
+        spec.series.extend(undrawn);
         // Not one of bubbles: the sizes were widths.
         spec.kind = ChartKind::Scatter;
         Ok(())

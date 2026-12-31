@@ -308,7 +308,11 @@ pub(in crate::frontend) fn numbers_in(unit: &Value, channel: &str) -> Vec<f64> {
         return Vec::new();
     };
     rows.iter()
-        .filter_map(|row| row.get(field)?.as_f64())
+        .filter_map(|row| match row.get(field)? {
+            // Colors of paths may keep their text (vegalite_numbers.rs).
+            Value::String(text) => super::numbers::number(text)?.as_f64(),
+            value => value.as_f64(),
+        })
         .filter(|value| value.is_finite())
         .collect()
 }

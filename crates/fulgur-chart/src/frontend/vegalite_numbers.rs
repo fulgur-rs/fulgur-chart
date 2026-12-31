@@ -3,7 +3,8 @@
 //! The scales, bins and aggregates of Vega read such text as the number it spells. A field
 //! that only quantitative channels read is turned into numbers here. One that something else
 //! reads as well, such as a category axis or an expression, keeps its text, and so does one
-//! with any text that is no number: the marks report it.
+//! with any text that is no number: the marks report it. Vega splits and stacks paths by the text
+//! of their colors, so these keep it where that shows: `"5"` and `"5.0"` are two paths.
 
 use std::collections::BTreeSet;
 
@@ -17,6 +18,9 @@ const MAX_SEARCH: usize = 64 * 1024 * 1024;
 /// The keys that hold the views of a composition.
 const VIEWS: [&str; 5] = ["layer", "hconcat", "vconcat", "concat", "spec"];
 
+/// The channels of colors.
+const PAINTS: [&str; 3] = ["color", "fill", "stroke"];
+
 /// How the views below some data read its fields.
 #[derive(Default)]
 struct Uses {
@@ -25,6 +29,13 @@ struct Uses {
     /// The fields by channel, and the channels something is sorted by.
     fields: BTreeSet<(String, String)>,
     sorts: BTreeSet<String>,
+    /// The colors of paths, and those of areas among them.
+    paths: BTreeSet<String>,
+    /// Those of trails, which merge the texts of one number, have no others.
+    lines: BTreeSet<String>,
+    areas: BTreeSet<String>,
+    /// What must be numbers for more than the colors of paths.
+    values: BTreeSet<String>,
     /// The expressions, which may name any field.
     expressions: Vec<String>,
 }
@@ -35,6 +46,10 @@ impl Uses {
         self.others.append(&mut other.others);
         self.fields.append(&mut other.fields);
         self.sorts.append(&mut other.sorts);
+        self.paths.append(&mut other.paths);
+        self.lines.append(&mut other.lines);
+        self.areas.append(&mut other.areas);
+        self.values.append(&mut other.values);
         self.expressions.append(&mut other.expressions);
     }
 
@@ -88,8 +103,12 @@ impl Uses {
         match field {
             Some(field) if is_number => {
                 // An aggregate is a number whatever it reads.
-                if definition.get("aggregate").is_none_or(Value::is_null) {
+                let is_aggregate = definition.get("aggregate").is_some_and(|op| !op.is_null());
+                if !is_aggregate {
                     self.fields.insert((channel.to_owned(), field.to_owned()));
+                }
+                if is_aggregate || !PAINTS.contains(&channel) {
+                    self.values.insert(field.to_owned());
                 }
                 self.numbers.insert(field.to_owned());
             }
@@ -127,18 +146,27 @@ impl Around<'_> {
             .and_then(Value::as_str);
         own.or_else(|| self.outer?.kind(channel))
     }
+
+    fn field(&self, channel: &str) -> Option<&str> {
+        let own = self
+            .encoding
+            .and_then(|encoding| encoding.get(channel))
+            .and_then(|definition| definition.get("field"))
+            .and_then(Value::as_str);
+        own.or_else(|| self.outer?.field(channel))
+    }
 }
 
 /// Turn the text of quantitative fields into the numbers it spells.
-pub(super) fn read_numbers(spec: &mut Value) {
-    read_view(spec, None, 0);
+pub(super) fn read_numbers(spec: &mut Value) -> Result<(), String> {
+    read_view(spec, None, 0).map(|_| ())
 }
 
 /// Returns how the view reads the data around it.
-fn read_view(view: &mut Value, outer: Option<&Around<'_>>, depth: usize) -> Uses {
+fn read_view(view: &mut Value, outer: Option<&Around<'_>>, depth: usize) -> Result<Uses, String> {
     let mut uses = Uses::default();
     let Some(view) = view.as_object_mut().filter(|_| depth <= MAX_DEPTH) else {
-        return uses;
+        return Ok(uses);
     };
     let encoding = view.shift_remove("encoding");
     let around = Around {
@@ -152,6 +180,21 @@ fn read_view(view: &mut Value, outer: Option<&Around<'_>>, depth: usize) -> Uses
             .kind(channel)
             .or_else(|| main.and_then(|main| around.kind(main)));
         uses.add_channel(channel, definition, kind);
+    }
+    if let Some(mark @ ("line" | "area" | "trail" | "rule")) = super::read_mark_name(view) {
+        for field in PAINTS.iter().filter_map(|channel| around.field(channel)) {
+            let read = match mark {
+                "rule" => &mut uses.values,
+                _ => &mut uses.paths,
+            };
+            read.insert(field.to_owned());
+            if matches!(mark, "line" | "area") {
+                uses.lines.insert(field.to_owned());
+            }
+            if mark == "area" {
+                uses.areas.insert(field.to_owned());
+            }
+        }
     }
     // Vega-Lite reads the lengths of stacked bars and areas as numbers before it sorts by them.
     let is_stacked = around.encoding.is_some_and(|encoding| {
@@ -183,11 +226,11 @@ fn read_view(view: &mut Value, outer: Option<&Around<'_>>, depth: usize) -> Uses
         match view.get_mut(key) {
             Some(Value::Array(children)) => {
                 for child in children {
-                    uses.append(&mut read_view(child, Some(&around), depth + 1));
+                    uses.append(&mut read_view(child, Some(&around), depth + 1)?);
                 }
             }
             Some(child @ Value::Object(_)) => {
-                uses.append(&mut read_view(child, Some(&around), depth + 1));
+                uses.append(&mut read_view(child, Some(&around), depth + 1)?);
             }
             _ => {}
         }
@@ -220,12 +263,12 @@ fn read_view(view: &mut Value, outer: Option<&Around<'_>>, depth: usize) -> Uses
             replaced.extend(channels_with_fields(around.encoding));
             outer = around.outer;
         }
-        convert(records, &read);
+        convert(records, &read)?;
     }
     if let Some(encoding) = encoding {
         view.insert("encoding".into(), encoding);
     }
-    uses
+    Ok(uses)
 }
 
 fn channels_with_fields(encoding: Option<&Map<String, Value>>) -> impl Iterator<Item = &str> {
@@ -236,9 +279,9 @@ fn channels_with_fields(encoding: Option<&Map<String, Value>>) -> impl Iterator<
         .map(|(channel, _)| channel.as_str())
 }
 
-fn convert(records: &mut [Value], uses: &Uses) {
+fn convert(records: &mut [Value], uses: &Uses) -> Result<(), String> {
     if uses.numbers.is_empty() {
-        return;
+        return Ok(());
     }
     // Those with text in the data, and with nothing else that is no number.
     let mut fields = BTreeSet::new();
@@ -256,6 +299,10 @@ fn convert(records: &mut [Value], uses: &Uses) {
             }
         }
     }
+    fields.retain(|field| {
+        let colors_paths = uses.paths.contains(*field) && !uses.values.contains(*field);
+        !colors_paths || !shows_text(records, field, uses)
+    });
     let sorts = |field: &str| {
         let mut channels = uses.fields.iter().filter(|(_, name)| name == field);
         channels.any(|(channel, _)| uses.sorts.contains(channel))
@@ -263,20 +310,28 @@ fn convert(records: &mut [Value], uses: &Uses) {
     fields
         .retain(|field| !others.contains(field) && !uses.others.contains(*field) && !sorts(field));
     if fields.is_empty() {
-        return;
+        return Ok(());
     }
     let length: usize = uses.expressions.iter().map(String::len).sum();
     if length.saturating_mul(fields.len()) > MAX_SEARCH
         // An expression may put the name of a column together.
         || !uses.expressions.iter().all(|text| super::columns::names_its_columns(text))
     {
-        return;
+        return Ok(());
     }
     let fields: Vec<String> = fields
         .into_iter()
         .filter(|field| !uses.expressions.iter().any(|text| names(text, field)))
         .map(str::to_owned)
         .collect();
+    let merges = |field: &&String| uses.lines.contains(*field) && shows_text(records, field, uses);
+    if let Some(field) = fields.iter().find(merges) {
+        return Err(format!(
+            "encoding.color.field: {} holds numbers as text whose spelling tells the paths apart, \
+             and other channels read it as numbers too: write the data as numbers",
+            crate::temporal::bounded_error_fragment(field)
+        ));
+    }
     for record in records.iter_mut().filter_map(Value::as_object_mut) {
         for field in &fields {
             if let Some(value) = record.get_mut(field)
@@ -286,6 +341,32 @@ fn convert(records: &mut [Value], uses: &Uses) {
             }
         }
     }
+    Ok(())
+}
+
+/// Whether paths in the colors of `field` differ from those of the numbers its texts spell.
+fn shows_text(records: &[Value], field: &str, uses: &Uses) -> bool {
+    let texts = records
+        .iter()
+        .filter_map(|record| record.get(field)?.as_str());
+    let texts: BTreeSet<&str> = texts.collect();
+    let numbers = texts
+        .iter()
+        .filter_map(|text| number(text).and_then(|number| number.as_f64()));
+    let numbers: Vec<f64> = numbers.collect();
+    // Areas are stacked in the order of the texts.
+    if uses.areas.contains(field) && !numbers.is_sorted() {
+        return true;
+    }
+    let mut sorted = numbers;
+    let own = records
+        .iter()
+        .filter_map(|record| record.get(field)?.as_f64());
+    let own: BTreeSet<u64> = own.map(f64::to_bits).collect();
+    sorted.extend(own.into_iter().map(f64::from_bits));
+    sorted.sort_by(f64::total_cmp);
+    // Two texts of one number make two paths, and so do a text and the number itself.
+    sorted.windows(2).any(|pair| pair[0] == pair[1])
 }
 
 /// Whether an expression has the name, and not just as a part of a longer one.
@@ -300,7 +381,7 @@ fn names(expression: &str, field: &str) -> bool {
 }
 
 /// The finite decimal number that text spells, as JavaScript's `Number` reads it.
-fn number(text: &str) -> Option<Value> {
+pub(super) fn number(text: &str) -> Option<Value> {
     let text = text.trim();
     let is_decimal = |byte| matches!(byte, b'0'..=b'9' | b'+' | b'-' | b'.' | b'e' | b'E');
     if !text.bytes().all(is_decimal) {
@@ -351,7 +432,7 @@ mod tests {
                 {"mark": "point", "encoding": {"x": {"field": "d"}, "x2": {"field": "e"}}}
             ]
         });
-        read_numbers(&mut spec);
+        read_numbers(&mut spec).unwrap();
         assert_eq!(
             spec["data"]["values"],
             json!([{"a": 1, "b": "2", "c": "3", "d": "4", "e": 5},
@@ -384,7 +465,7 @@ mod tests {
             (json!({"field": "b"}), json!([{"a": 1, "b": "2"}])),
         ] {
             let mut spec = spec(sort);
-            read_numbers(&mut spec);
+            read_numbers(&mut spec).unwrap();
             assert_eq!(spec["layer"][0]["data"]["values"], values);
         }
     }
@@ -413,7 +494,7 @@ mod tests {
                 "mark": "bar",
                 "encoding": encoding
             });
-            read_numbers(&mut spec);
+            read_numbers(&mut spec).unwrap();
             assert_eq!(spec["data"]["values"][0]["b"], value, "{spec}");
         }
     }
@@ -424,7 +505,7 @@ mod tests {
             "encoding": {"x": {"field": "a", "type": "quantitative"}, "x2": {"field": "b"}},
             "layer": [{"mark": "rule", "data": {"values": [{"a": "1", "b": "2"}]}}]
         });
-        read_numbers(&mut spec);
+        read_numbers(&mut spec).unwrap();
         let values = json!([{"a": 1, "b": 2}]);
         assert_eq!(spec["layer"][0]["data"]["values"], values);
         let mut spec = json!({
@@ -433,7 +514,7 @@ mod tests {
             "encoding": {"x": {"field": "ab", "type": "quantitative"}}
         });
         let before = spec.clone();
-        read_numbers(&mut spec);
+        read_numbers(&mut spec).unwrap();
         assert_eq!(spec["data"], before["data"]);
     }
 }

@@ -1055,6 +1055,13 @@ impl LegendContext {
         !self.defaults.hides_shape
     }
 
+    /// Whether no record has a number for the continuous scale of the colors.
+    fn lacks_colors(&self, spec: &ChartSpec) -> bool {
+        self.color_field
+            && self.color_range.is_continuous()
+            && spec.legend_options.vega_color_ramp.is_none()
+    }
+
     pub(super) fn hides_color(&self) -> bool {
         self.color_hidden
     }
@@ -1180,6 +1187,8 @@ pub(super) fn apply_legends(
     if context.shape_channel.is_some()
         || context.shares_color_legend()
         || context.color_range.has_dates()
+        // Vega draws no bar for a scale that fills and strokes.
+        || context.paint == SymbolPaint::Both && context.color_range.is_continuous()
     {
         // The legend of the shapes or sizes may be that of the colors as well.
         let own = context.color_legend.clone().unwrap_or_default();
@@ -1195,6 +1204,9 @@ pub(super) fn apply_legends(
         let legends = take_composed_legends(spec, context, explicit, own, entries, None, config);
         spec.legend_options.vega_legends = draw(legends, config);
         return;
+    }
+    if context.lacks_colors(spec) {
+        spec.legend = LegendPos::None;
     }
     let bar_style = properties.bar_style();
     let LegendProperties {
@@ -1378,7 +1390,7 @@ pub(in crate::frontend) fn take_composed_legends(
     // What a view sets also depends on `config.legend`, which is not part of its legend yet.
     let symbols_of = |own: &LegendProperties| own.symbols.clone().or(config.symbols.clone());
     let mark_color = mark_color(spec, context);
-    if context.color_field {
+    if context.color_field && !context.lacks_colors(spec) {
         let shape = context.shape.clone();
         let values = if spec.legend == LegendPos::None && !explicit.hidden() {
             Default::default()

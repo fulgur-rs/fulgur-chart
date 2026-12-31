@@ -945,7 +945,7 @@ samples of a scheme and the first two colors of a `range` for dates. With a `tim
 cells take the color of the middle of the unit and the other marks that of its start. The legend is
 a gradient labelled with dates (symbols for a lone `month`, `day` or `quarter`); its `format` is one
 of dates, and `legend.values`, `scale.domain`, `domainMin` and `domainMax` take date strings,
-milliseconds or `DateTime` objects. `line`, `area`, `rule` and `tick` do not take such colors yet.
+milliseconds or `DateTime` objects.
 
 A bar on a `temporal` axis stands on a time scale, as in Vega-Lite. With a `timeUnit` it covers the
 unit from its start to the start of the next one, less `mark.binSpacing` (1 px); `bandPosition: 0`
@@ -959,8 +959,8 @@ unit the bar is 5 px wide, or as wide as `mark.size`. For one band per date, mak
 way Vega-Lite does. Units are `year`, `quarter`, `month`, `dayofyear`, `date`, `day`,
 `hours`, `minutes`, `seconds`, `milliseconds`, and the combinations Vega-Lite defines
 (`yearmonth`, `monthdate`, `dayhours`, `hoursminutes`, ...), with an optional `utc` prefix, or
-`{"unit": ..., "utc": ...}`. A channel that cannot be temporal (a line's `color`, a
-point's `size`, an image's `x` / `y`, ...) needs an explicit `type` with a time unit. Parts the
+`{"unit": ..., "utc": ...}`. A channel that cannot be temporal (a point's
+`size`, an image's `x` / `y`, ...) needs an explicit `type` with a time unit. Parts the
 unit leaves out come from 2012-01-01, so `month` folds every year together. A temporal channel
 encodes the truncated timestamp, a quantitative one its epoch milliseconds; a nominal or ordinal channel encodes its label (`Jan`,
 `Q1 2021`, `Aug 09, 2021`) (an hour alone is `07:00`) and sorts chronologically: `"ascending"` / `"descending"` order the dates, not the labels, while a custom `sort` array (which may name days and months, such as `"mon"` or `"January"`) or `null` is kept. That
