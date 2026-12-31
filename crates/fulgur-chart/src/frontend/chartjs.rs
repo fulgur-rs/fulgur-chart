@@ -2371,7 +2371,8 @@ fn raw_chart_value_to_number(
             let field = field();
             parse_temporal_string(&field, &value, options).map(|millis| millis as f64)
         }
-        (RawChartValue::String(_), None) => Err(format!("{} must be a number", field())),
+        // A linear scale reads a string with `+raw`: one that is not a number has no value.
+        (RawChartValue::String(value), None) => Ok(js_string_to_number(&value)),
     }
 }
 
@@ -5074,8 +5075,13 @@ fn parse_chart(
     );
     if !supports_null_data {
         for ds in &raw.data.datasets {
+            // Text that `+raw` does not read as a number has no value, like null.
             if let DataField::Nums(v) = &ds.data
-                && v.iter().any(Option::is_none)
+                && v.iter().any(|value| match value {
+                    None => true,
+                    Some(RawChartValue::String(text)) => js_string_to_number(text).is_nan(),
+                    Some(RawChartValue::Number(_)) => false,
+                })
             {
                 return Err(format!(
                     "{} は data 内の null を受け付けません",
