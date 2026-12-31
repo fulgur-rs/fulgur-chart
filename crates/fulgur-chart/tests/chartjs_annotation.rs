@@ -1919,10 +1919,12 @@ fn element_scopes_stay_within_the_limits() {
     assert!(error.contains("lineAnnotation"), "{error}");
     let lenient = render_lenient(&spec);
     assert!(!fulgur_chart::svg::render_svg(&lenient, "sans-serif").contains(&text[..100]));
-    // One annotation can still take it.
+    // One annotation can still take the same scope.
     let one = bar_with(
         r#"{"annotations":[{"type":"line","scaleID":"y","value":1}]}"#,
-        r#""elements":{"lineAnnotation":{"borderWidth":4,"label":{"display":true,"content":["a","b"]}}},"#,
+        &format!(
+            r#""elements":{{"lineAnnotation":{{"label":{{"display":true,"content":[{lines}]}}}}}},"#
+        ),
     );
     assert!(chartjs::parse(&one, true).is_ok());
 }
