@@ -18,7 +18,7 @@ use crate::schema::chartjs::{
 };
 use crate::schema::common::{
     AxisBorderOptions, AxisGraceOption, AxisOptions, AxisTitleAlign as SchemaAxisTitleAlign,
-    AxisTitleOptions, GridLineOptions, LegendPointStyle as SchemaLegendPointStyle,
+    AxisTitleOptions, GridLineOptions, IsoWeekday, LegendPointStyle as SchemaLegendPointStyle,
     NumberFormatNotation, NumberFormatOptions, ScaleBound, ScaleTicksOptions, TickAlignSpec,
     TickCrossAlignSpec, TimeDisplayFormats, TimeTickSourceSpec, TimeUnitOption as SchemaTimeUnit,
 };
@@ -217,15 +217,63 @@ struct RawTheme {
     font_size: Option<f64>,
 }
 
+/// `options.plugins`. Chart.js reads `false` for a plugin as "off" and `true` as its
+/// default options (`getOpts`), so those read here as the equivalent objects.
 #[derive(Deserialize, Default)]
 struct RawPlugins {
+    #[serde(default, deserialize_with = "plugin_switch")]
     title: Option<RawTitle>,
+    #[serde(default, deserialize_with = "plugin_switch")]
     subtitle: Option<RawTitle>,
+    #[serde(default, deserialize_with = "plugin_switch")]
     legend: Option<RawLegend>,
     datalabels: Option<serde_json::Value>,
     outlabels: Option<RawOutlabels>,
+    #[serde(default, deserialize_with = "plugin_switch")]
     decimation: Option<RawDecimation>,
     annotation: Option<serde_json::Value>,
+}
+
+/// The options a plugin set to `false` stands for.
+trait PluginOff {
+    fn off() -> serde_json::Value;
+}
+
+impl PluginOff for RawTitle {
+    fn off() -> serde_json::Value {
+        serde_json::json!({ "display": false })
+    }
+}
+
+impl PluginOff for RawLegend {
+    fn off() -> serde_json::Value {
+        serde_json::json!({ "display": false })
+    }
+}
+
+impl PluginOff for RawDecimation {
+    fn off() -> serde_json::Value {
+        serde_json::json!({ "enabled": false })
+    }
+}
+
+/// Reads a plugin's options, where `false` turns the plugin off and `true` keeps its
+/// defaults.
+fn plugin_switch<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: de::DeserializeOwned + PluginOff,
+{
+    use serde::de::Error;
+    let value = match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::Null => return Ok(None),
+        serde_json::Value::Bool(false) => T::off(),
+        serde_json::Value::Bool(true) => serde_json::Value::Object(serde_json::Map::new()),
+        value => value,
+    };
+    serde_json::from_value(value)
+        .map(Some)
+        .map_err(D::Error::custom)
 }
 
 #[derive(Deserialize)]
@@ -484,8 +532,7 @@ fn raw_plugins_from_value(value: Option<&serde_json::Value>) -> Result<RawPlugin
     let pick = |name: &str| -> Result<Option<RawTitle>, String> {
         value
             .get(name)
-            .map(|plugin| serde_json::from_value(plugin.clone()))
-            .transpose()
+            .map_or(Ok(None), |plugin| plugin_switch(plugin.clone()))
             .map_err(|error| format!("options.plugins.{name}: {error}"))
     };
     Ok(RawPlugins {
@@ -2483,9 +2530,7 @@ fn parse_epoch_millis(
         ));
     }
     let millis = value.trunc() as i64;
-    Ok(options.round.map_or(millis, |unit| {
-        crate::temporal::round_timestamp(millis, unit)
-    }))
+    Ok(round_time(millis, options))
 }
 
 fn parse_temporal_string(axis: &str, value: &str, options: &TimeOptions) -> Result<i64, String> {
@@ -2494,9 +2539,16 @@ fn parse_temporal_string(axis: &str, value: &str, options: &TimeOptions) -> Resu
     } else {
         crate::temporal::parse_rfc3339_millis(axis, value)?
     };
-    Ok(options.round.map_or(millis, |unit| {
-        crate::temporal::round_timestamp(millis, unit)
-    }))
+    Ok(round_time(millis, options))
+}
+
+/// `TimeScale.parse` rounding by `time.round`: weeks start on `isoWeekday` when it is set.
+fn round_time(millis: i64, options: &TimeOptions) -> i64 {
+    match (options.round, options.week_start) {
+        (Some(TimeUnit::Week), Some(day)) => crate::temporal::date_fns::start_of_week(millis, day),
+        (Some(unit), _) => crate::temporal::round_timestamp(millis, unit),
+        (None, _) => millis,
+    }
 }
 
 /// A scale's `min` / `max`. A time scale parses it like its data (`TimeScale.parse`):
@@ -2940,6 +2992,7 @@ fn time_options_from(opts: Option<&AxisOptions>) -> Option<TimeOptions> {
         parser: raw.parser.clone(),
         round: raw.round.map(time_unit_from_schema),
         display_formats,
+        week_start: raw.iso_weekday.and_then(IsoWeekday::week_start),
     })
 }
 
@@ -5189,7 +5242,10 @@ fn parse_chart(
             | ChartKind::Pie { .. }
             | ChartKind::PolarArea,
         ) => false,
-        (Some(dl), _) => dl.get("display") != Some(&serde_json::Value::Bool(false)),
+        (Some(dl), _) => {
+            dl != &serde_json::Value::Bool(false)
+                && dl.get("display") != Some(&serde_json::Value::Bool(false))
+        }
         (None, ChartKind::Progress) => true,
         (None, _) => false,
     };
@@ -7771,7 +7827,10 @@ fn resolve_data_label(
 ) -> Option<Box<crate::ir::DataLabelStyle>> {
     use serde_json::Value;
     let mut options = match (plugin, dataset) {
-        (_, Some(Value::Bool(false))) | (None, None) => return None,
+        // A plugin set to `false` is not loaded, whatever the datasets say.
+        (Some(Value::Bool(false)), _) | (_, Some(Value::Bool(false))) | (None, None) => {
+            return None;
+        }
         (Some(plugin @ Value::Object(_)), _) => plugin.clone(),
         _ => Value::Object(serde_json::Map::new()),
     };
@@ -8413,7 +8472,10 @@ fn check_unknown_keys(
                 allowed_plugins
             };
             check_object(plugins, allowed_plugins, "options.plugins")?;
-            if let Some(annotation) = plugins.get("annotation").filter(|a| !a.is_null()) {
+            if let Some(annotation) = plugins
+                .get("annotation")
+                .filter(|a| !a.is_null() && !a.is_boolean())
+            {
                 annotation::check(
                     annotation,
                     "options.plugins.annotation",
@@ -8429,7 +8491,10 @@ fn check_unknown_keys(
             check_colors_plugin(plugins.get("colors"))?;
             check_title_plugin_keys(plugins, "options.plugins")?;
             check_legend_plugin_keys(plugins)?;
-            if let Some(dl) = plugins.get("datalabels").filter(|dl| !dl.is_null()) {
+            if let Some(dl) = plugins
+                .get("datalabels")
+                .filter(|dl| !dl.is_null() && !dl.is_boolean())
+            {
                 if bar_root || line_root || scatter_root || radar_root || pie_root || polar_root {
                     check_data_labels(dl, "options.plugins.datalabels")?;
                 } else {
@@ -8621,7 +8686,15 @@ fn check_unknown_keys(
                         if let Some(time) = ax.get("time").and_then(|v| v.as_object()) {
                             check_object(
                                 time,
-                                &["unit", "minUnit", "parser", "round", "displayFormats"],
+                                &[
+                                    "unit",
+                                    "minUnit",
+                                    "parser",
+                                    "round",
+                                    "displayFormats",
+                                    "isoWeekday",
+                                    "tooltipFormat",
+                                ],
                                 &format!("options.scales.{axis}.time"),
                             )?;
                             if let Some(formats) =
@@ -8991,7 +9064,10 @@ fn check_unknown_keys_progress(value: &serde_json::Value) -> Result<(), String> 
                 "options.plugins",
             )?;
             check_title_plugin_keys(plugins, "options.plugins")?;
-            if let Some(dl) = plugins.get("datalabels").filter(|dl| !dl.is_null()) {
+            if let Some(dl) = plugins
+                .get("datalabels")
+                .filter(|dl| !dl.is_null() && !dl.is_boolean())
+            {
                 check_display_only_data_labels(dl, "options.plugins.datalabels")?;
             }
         }

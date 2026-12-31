@@ -2412,7 +2412,7 @@
         "title": {
           "anyOf": [
             {
-              "$ref": "#/$defs/TitlePlugin"
+              "$ref": "#/$defs/PluginOption"
             },
             {
               "type": "null"
@@ -2422,7 +2422,7 @@
         "subtitle": {
           "anyOf": [
             {
-              "$ref": "#/$defs/TitlePlugin"
+              "$ref": "#/$defs/PluginOption"
             },
             {
               "type": "null"
@@ -2432,7 +2432,7 @@
         "legend": {
           "anyOf": [
             {
-              "$ref": "#/$defs/LegendPlugin"
+              "$ref": "#/$defs/PluginOption2"
             },
             {
               "type": "null"
@@ -2442,7 +2442,7 @@
         "datalabels": {
           "anyOf": [
             {
-              "$ref": "#/$defs/DataLabelsOptions"
+              "$ref": "#/$defs/PluginOption3"
             },
             {
               "type": "null"
@@ -2452,7 +2452,7 @@
         "decimation": {
           "anyOf": [
             {
-              "$ref": "#/$defs/DecimationPlugin"
+              "$ref": "#/$defs/PluginOption4"
             },
             {
               "type": "null"
@@ -2473,7 +2473,7 @@
           "description": "chartjs-plugin-annotation: line, box, label, point, ellipse and polygon annotations.",
           "anyOf": [
             {
-              "$ref": "#/$defs/AnnotationPlugin"
+              "$ref": "#/$defs/PluginOption5"
             },
             {
               "type": "null"
@@ -2482,6 +2482,17 @@
         }
       },
       "additionalProperties": false
+    },
+    "PluginOption": {
+      "description": "A plugin's options, or `false` to turn the plugin off and `true` for its defaults\n(Chart.js reads plugin options that way).",
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/TitlePlugin"
+        }
+      ]
     },
     "TitlePlugin": {
       "description": "options.plugins.title and options.plugins.subtitle configuration.",
@@ -2612,6 +2623,17 @@
         }
       },
       "additionalProperties": false
+    },
+    "PluginOption2": {
+      "description": "A plugin's options, or `false` to turn the plugin off and `true` for its defaults\n(Chart.js reads plugin options that way).",
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/LegendPlugin"
+        }
+      ]
     },
     "LegendPlugin": {
       "description": "options.plugins.legend configuration.",
@@ -2850,6 +2872,28 @@
       },
       "additionalProperties": false
     },
+    "PluginOption3": {
+      "description": "A plugin's options, or `false` to turn the plugin off and `true` for its defaults\n(Chart.js reads plugin options that way).",
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/DataLabelsOptions"
+        }
+      ]
+    },
+    "PluginOption4": {
+      "description": "A plugin's options, or `false` to turn the plugin off and `true` for its defaults\n(Chart.js reads plugin options that way).",
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/DecimationPlugin"
+        }
+      ]
+    },
     "DecimationPlugin": {
       "description": "options.plugins.decimation（Chart.js 互換）。",
       "type": "object",
@@ -2926,6 +2970,17 @@
         }
       },
       "additionalProperties": false
+    },
+    "PluginOption5": {
+      "description": "A plugin's options, or `false` to turn the plugin off and `true` for its defaults\n(Chart.js reads plugin options that way).",
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/AnnotationPlugin"
+        }
+      ]
     },
     "AnnotationPlugin": {
       "description": "chartjs-plugin-annotation options (`options.plugins.annotation`) for bar, line and mixed\ncharts: line, box, label, point, ellipse and polygon annotations. Events, animations and\nscriptable options are not supported.",
@@ -4789,7 +4844,14 @@
         "tickBorderDash": {
           "description": "Chart.js `grid.tickBorderDash` / `tickBorderDashOffset` (tick 短線の破線)。v1 では受理のみ。"
         },
-        "tickBorderDashOffset": true
+        "tickBorderDashOffset": true,
+        "drawBorder": {
+          "description": "Chart.js 3 `grid.drawBorder`. Chart.js 4 moved it to `border.display` and ignores\nit here, so it is accepted and ignored.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
       },
       "additionalProperties": false
     },
@@ -4884,6 +4946,24 @@
               "type": "null"
             }
           ]
+        },
+        "isoWeekday": {
+          "description": "Chart.js `time.isoWeekday`: with the `week` unit (ticks, or `round`), weeks start\non Monday for `true`, or on the given day (0 Sunday to 6 Saturday). Default `false`:\nSunday.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IsoWeekday"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tooltipFormat": {
+          "description": "Chart.js `time.tooltipFormat`: only tooltips read it. Accepted and ignored.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false
@@ -4963,6 +5043,21 @@
         }
       },
       "additionalProperties": false
+    },
+    "IsoWeekday": {
+      "description": "Chart.js `time.isoWeekday`: `true` (Monday), `false` (Sunday) or a day of the week.",
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "description": "0 (Sunday) to 6 (Saturday), as date-fns `weekStartsOn`.",
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 6
+        }
+      ]
     },
     "ScaleTicksOptions": {
       "description": "Numeric tick generation options for `options.scales.{x,y}.ticks`.",
@@ -6634,7 +6729,7 @@
         "title": {
           "anyOf": [
             {
-              "$ref": "#/$defs/TitlePlugin"
+              "$ref": "#/$defs/PluginOption"
             },
             {
               "type": "null"
@@ -6644,7 +6739,7 @@
         "subtitle": {
           "anyOf": [
             {
-              "$ref": "#/$defs/TitlePlugin"
+              "$ref": "#/$defs/PluginOption"
             },
             {
               "type": "null"
@@ -6654,7 +6749,7 @@
         "legend": {
           "anyOf": [
             {
-              "$ref": "#/$defs/LegendPlugin"
+              "$ref": "#/$defs/PluginOption2"
             },
             {
               "type": "null"
@@ -6664,7 +6759,7 @@
         "datalabels": {
           "anyOf": [
             {
-              "$ref": "#/$defs/DataLabelsPlugin"
+              "$ref": "#/$defs/PluginOption6"
             },
             {
               "type": "null"
@@ -6674,7 +6769,7 @@
         "decimation": {
           "anyOf": [
             {
-              "$ref": "#/$defs/DecimationPlugin"
+              "$ref": "#/$defs/PluginOption4"
             },
             {
               "type": "null"
@@ -6693,6 +6788,17 @@
         }
       },
       "additionalProperties": false
+    },
+    "PluginOption6": {
+      "description": "A plugin's options, or `false` to turn the plugin off and `true` for its defaults\n(Chart.js reads plugin options that way).",
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/DataLabelsPlugin"
+        }
+      ]
     },
     "DataLabelsPlugin": {
       "description": "options.plugins.datalabels configuration.",
@@ -8473,7 +8579,7 @@
         "title": {
           "anyOf": [
             {
-              "$ref": "#/$defs/TitlePlugin"
+              "$ref": "#/$defs/PluginOption"
             },
             {
               "type": "null"
@@ -8483,7 +8589,7 @@
         "subtitle": {
           "anyOf": [
             {
-              "$ref": "#/$defs/TitlePlugin"
+              "$ref": "#/$defs/PluginOption"
             },
             {
               "type": "null"
@@ -8493,7 +8599,7 @@
         "legend": {
           "anyOf": [
             {
-              "$ref": "#/$defs/LegendPlugin"
+              "$ref": "#/$defs/PluginOption2"
             },
             {
               "type": "null"
@@ -8503,7 +8609,7 @@
         "decimation": {
           "anyOf": [
             {
-              "$ref": "#/$defs/DecimationPlugin"
+              "$ref": "#/$defs/PluginOption4"
             },
             {
               "type": "null"
@@ -8736,7 +8842,7 @@
         "title": {
           "anyOf": [
             {
-              "$ref": "#/$defs/TitlePlugin"
+              "$ref": "#/$defs/PluginOption"
             },
             {
               "type": "null"
@@ -8746,7 +8852,7 @@
         "subtitle": {
           "anyOf": [
             {
-              "$ref": "#/$defs/TitlePlugin"
+              "$ref": "#/$defs/PluginOption"
             },
             {
               "type": "null"
@@ -8757,7 +8863,7 @@
           "description": "The legend lists the dataset (shown by default, as in Chart.js).",
           "anyOf": [
             {
-              "$ref": "#/$defs/LegendPlugin"
+              "$ref": "#/$defs/PluginOption2"
             },
             {
               "type": "null"
@@ -8880,7 +8986,7 @@
         "title": {
           "anyOf": [
             {
-              "$ref": "#/$defs/TitlePlugin"
+              "$ref": "#/$defs/PluginOption"
             },
             {
               "type": "null"
@@ -8890,7 +8996,7 @@
         "subtitle": {
           "anyOf": [
             {
-              "$ref": "#/$defs/TitlePlugin"
+              "$ref": "#/$defs/PluginOption"
             },
             {
               "type": "null"
@@ -8900,7 +9006,7 @@
         "datalabels": {
           "anyOf": [
             {
-              "$ref": "#/$defs/DataLabelsPlugin"
+              "$ref": "#/$defs/PluginOption6"
             },
             {
               "type": "null"
@@ -9347,7 +9453,7 @@
         "title": {
           "anyOf": [
             {
-              "$ref": "#/$defs/TitlePlugin"
+              "$ref": "#/$defs/PluginOption"
             },
             {
               "type": "null"
@@ -9357,7 +9463,7 @@
         "subtitle": {
           "anyOf": [
             {
-              "$ref": "#/$defs/TitlePlugin"
+              "$ref": "#/$defs/PluginOption"
             },
             {
               "type": "null"
@@ -9367,7 +9473,7 @@
         "decimation": {
           "anyOf": [
             {
-              "$ref": "#/$defs/DecimationPlugin"
+              "$ref": "#/$defs/PluginOption4"
             },
             {
               "type": "null"
@@ -9553,7 +9659,7 @@
         "title": {
           "anyOf": [
             {
-              "$ref": "#/$defs/TitlePlugin"
+              "$ref": "#/$defs/PluginOption"
             },
             {
               "type": "null"
@@ -9563,7 +9669,7 @@
         "subtitle": {
           "anyOf": [
             {
-              "$ref": "#/$defs/TitlePlugin"
+              "$ref": "#/$defs/PluginOption"
             },
             {
               "type": "null"
@@ -10045,7 +10151,7 @@
         "title": {
           "anyOf": [
             {
-              "$ref": "#/$defs/TitlePlugin"
+              "$ref": "#/$defs/PluginOption"
             },
             {
               "type": "null"
@@ -10055,7 +10161,7 @@
         "subtitle": {
           "anyOf": [
             {
-              "$ref": "#/$defs/TitlePlugin"
+              "$ref": "#/$defs/PluginOption"
             },
             {
               "type": "null"
@@ -10065,7 +10171,7 @@
         "legend": {
           "anyOf": [
             {
-              "$ref": "#/$defs/LegendPlugin"
+              "$ref": "#/$defs/PluginOption2"
             },
             {
               "type": "null"
@@ -10413,7 +10519,7 @@
         "title": {
           "anyOf": [
             {
-              "$ref": "#/$defs/TitlePlugin"
+              "$ref": "#/$defs/PluginOption"
             },
             {
               "type": "null"
@@ -10423,7 +10529,7 @@
         "subtitle": {
           "anyOf": [
             {
-              "$ref": "#/$defs/TitlePlugin"
+              "$ref": "#/$defs/PluginOption"
             },
             {
               "type": "null"
@@ -10433,7 +10539,7 @@
         "legend": {
           "anyOf": [
             {
-              "$ref": "#/$defs/LegendPlugin"
+              "$ref": "#/$defs/PluginOption2"
             },
             {
               "type": "null"
@@ -10810,7 +10916,7 @@
         "title": {
           "anyOf": [
             {
-              "$ref": "#/$defs/TitlePlugin"
+              "$ref": "#/$defs/PluginOption"
             },
             {
               "type": "null"
@@ -10820,7 +10926,7 @@
         "subtitle": {
           "anyOf": [
             {
-              "$ref": "#/$defs/TitlePlugin"
+              "$ref": "#/$defs/PluginOption"
             },
             {
               "type": "null"
