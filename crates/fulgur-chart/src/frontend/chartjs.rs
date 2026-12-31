@@ -2034,7 +2034,8 @@ impl<'de> Deserialize<'de> for RawPoint {
 
 /// JavaScript `+text` for a value, NaN when it is not a finite number.
 pub(super) fn js_string_to_number(text: &str) -> f64 {
-    let text = text.trim();
+    // ECMAScript's StrWhiteSpaceChar: Rust's `trim` set without U+0085, plus U+FEFF.
+    let text = text.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}');
     if text.is_empty() {
         return 0.0;
     }
@@ -4621,17 +4622,36 @@ fn unresponsive_canvas_size(
     let height = height.unwrap_or_else(|| {
         let ratio = match &canvas.aspect_ratio {
             None => default_aspect_ratio(chart_type),
-            Some(value) => value.as_f64().unwrap_or(0.0),
+            Some(value) => js_aspect_ratio(value),
         };
         let ratio = if ratio == 0.0 || ratio.is_nan() {
             INITIAL_CANVAS_ASPECT_RATIO
         } else {
             ratio
         };
-        // A canvas height attribute is an unsigned integer: the DOM truncates it.
-        (width / ratio).trunc().max(0.0)
+        canvas_dimension(width / ratio, INITIAL_CANVAS_HEIGHT)
     });
     (width, height)
+}
+
+/// Height of a canvas element without a `height` attribute.
+const INITIAL_CANVAS_HEIGHT: f64 = 150.0;
+
+/// What a canvas `width` / `height` reads back after a script sets it to `value`: Web IDL
+/// turns the number into an `unsigned long` (NaN and infinities are 0, others truncate and
+/// wrap modulo 2^32), and HTML stores the element default for a result above 2^31 - 1, so
+/// a negative height falls back to 150 rather than 0.
+fn canvas_dimension(value: f64, default: f64) -> f64 {
+    if !value.is_finite() {
+        return 0.0;
+    }
+    let wrapped = value.trunc().rem_euclid(4_294_967_296.0);
+    if wrapped > 2_147_483_647.0 {
+        default
+    } else {
+        // `rem_euclid` keeps the sign of a zero; the attribute reads back as 0.
+        wrapped + 0.0
+    }
 }
 
 /// Chart types whose controller overrides `aspectRatio` to 1 (Chart.js doughnut, pie,
@@ -4647,12 +4667,12 @@ fn default_aspect_ratio(chart_type: Option<&str>) -> f64 {
     }
 }
 
-/// The aspect ratio the canvas keeps (Chart.js `chart.aspectRatio` when
-/// `maintainAspectRatio` is truthy), or `None` to fill the container. Values of other
-/// types than JS number / boolean read as unset outside strict mode.
 /// Width / height of a canvas element without size attributes (300×150).
 const INITIAL_CANVAS_ASPECT_RATIO: f64 = 2.0;
 
+/// The aspect ratio the canvas keeps (Chart.js `chart.aspectRatio` when
+/// `maintainAspectRatio` is truthy), or `None` to fill the container. Outside strict mode
+/// a value of another type is read as JS reads it ([`js_aspect_ratio`]).
 fn canvas_aspect_ratio(canvas: &CanvasOptions, chart_type: Option<&str>) -> Option<f64> {
     let maintain = match &canvas.maintain_aspect_ratio {
         Some(serde_json::Value::Bool(value)) => *value,
@@ -4671,12 +4691,57 @@ fn canvas_aspect_ratio(canvas: &CanvasOptions, chart_type: Option<&str>) -> Opti
         // An explicit null masks the chart type's override, so Chart.js falls back to the
         // initial canvas ratio (300×150, the canvas element default).
         Some(serde_json::Value::Null) => INITIAL_CANVAS_ASPECT_RATIO,
-        value => value
-            .as_ref()
-            .and_then(|v| v.as_f64())
-            .unwrap_or_else(|| default_aspect_ratio(chart_type)),
+        Some(value) => js_aspect_ratio(value),
+        None => default_aspect_ratio(chart_type),
     };
     Some(ratio)
+}
+
+/// An `options.aspectRatio` as Chart.js uses it: its JS truthiness decides whether the
+/// canvas keeps a ratio (a falsy value gives 0, which keeps none), and the division
+/// coerces it like JS `Number()` ("3" works like 3, `true` like 1). A truthy value that is
+/// no number ("wide") leaves Chart.js a NaN height, which it replaces with half the
+/// width; that is ratio 2 (where the container is lower than that, Chart.js goes on to a
+/// NaN width and draws nothing; on a canvas that is not responsive the NaN height is 0).
+/// A truthy value whose number is 0 ("0", `[0]`) also gives 0 here and fills the
+/// container, where Chart.js ends with a canvas 0 wide.
+fn js_aspect_ratio(value: &serde_json::Value) -> f64 {
+    use serde_json::Value;
+    let truthy = match value {
+        Value::Null => false,
+        Value::Bool(value) => *value,
+        Value::Number(n) => n.as_f64().is_some_and(|v| v != 0.0),
+        Value::String(s) => !s.is_empty(),
+        Value::Array(_) | Value::Object(_) => true,
+    };
+    if !truthy {
+        return 0.0;
+    }
+    let ratio = js_number(value);
+    if ratio.is_nan() {
+        INITIAL_CANVAS_ASPECT_RATIO
+    } else {
+        ratio
+    }
+}
+
+/// JS `Number(value)` for a JSON value.
+fn js_number(value: &serde_json::Value) -> f64 {
+    use serde_json::Value;
+    match value {
+        Value::Null => 0.0,
+        Value::Bool(value) => f64::from(u8::from(*value)),
+        Value::Number(n) => n.as_f64().unwrap_or(f64::NAN),
+        Value::String(s) => js_string_to_number(s),
+        // `Number([x])` is `Number(String(x))`; `[]` is "" and `[null]` is "" too.
+        Value::Array(items) => match items.as_slice() {
+            [] | [Value::Null] => 0.0,
+            [Value::Bool(_)] | [Value::Object(_)] => f64::NAN,
+            [item] => js_number(item),
+            _ => f64::NAN,
+        },
+        Value::Object(_) => f64::NAN,
+    }
 }
 
 fn check_canvas_options(canvas: &CanvasOptions) -> Result<(), String> {
