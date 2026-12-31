@@ -347,7 +347,7 @@ impl EntryOptions {
         shown: impl Fn(usize) -> usize,
     ) -> Vec<(f64, String)> {
         let values = self.numbers().unwrap_or_else(|| {
-            let first = std::iter::once(f64::NEG_INFINITY);
+            let first = std::iter::once(classes.start());
             first.chain(classes.bounds.iter().copied()).collect()
         });
         let fits = shown(values.len());
@@ -358,11 +358,24 @@ impl EntryOptions {
             values.len()
         };
         let format = self.scale_format();
-        let text = |value: f64| value.is_finite().then(|| classes.label(value, format));
+        let text = |value: f64| {
+            value
+                .is_finite()
+                .then(|| classes.label(value, format, self.tick_count))
+        };
+        // Only the whole list tells where the last bin ends.
+        let is_whole = self.values.is_none() && named == values.len();
+        let end = classes.span.1;
+        let end = (classes.is_binned && is_whole)
+            .then_some(end)
+            .and_then(text);
         (0..values.len())
             .map(|index| {
                 let next = values[..named].get(index + 1);
-                let next = next.and_then(|value| text(*value));
+                let next = match next {
+                    Some(value) => text(*value),
+                    None => end.clone().filter(|_| index + 1 == values.len()),
+                };
                 let label = match (text(values[index]), next) {
                     (Some(low), Some(high)) => format!("{low} \u{2013} {high}"),
                     (None, Some(high)) => format!("< {high}"),

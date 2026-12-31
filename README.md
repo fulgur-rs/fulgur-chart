@@ -455,8 +455,12 @@ rendering. See the [tick mark example](examples/specs/vegalite-tick.json).
 `scheme` gives the first two five colors, or its `count`, and `range` lists the color of each class.
 Their legend is a bar of blocks with the numbers between them.
 
-Views that share a color scale share these settings. Scales of dates and `unionWith` are errors for
-now.
+`encoding.color.bin` gives each bin of a field of numbers one color, with the options of `x.bin` and
+`maxbins` 6 by default. Its scale takes `scheme`, `range` and `reverse`; a `range` that is too short
+starts over, as in Vega-Lite. Views with different bins cannot share the scale, and a `type` other than
+`"quantitative"` is an error for now.
+
+Views that share a color scale share these settings. `unionWith` is an error for now.
 
 ### Sorting discrete scales
 

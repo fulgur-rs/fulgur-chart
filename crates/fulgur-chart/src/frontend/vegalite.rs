@@ -48,6 +48,8 @@ pub(super) mod bin;
 pub(super) mod channels;
 #[path = "vegalite_classes.rs"]
 pub(super) mod classes;
+#[path = "vegalite_color_bins.rs"]
+mod color_bins;
 #[path = "vegalite_color_dates.rs"]
 pub(crate) mod color_dates;
 #[path = "vegalite_color_range.rs"]
@@ -291,6 +293,8 @@ fn parse_prepared_value(
     // config.legend sets the defaults of every legend (vegalite_legend.rs).
     // The colors of dates are a scale of numbers (vegalite_color_dates.rs).
     color_dates::write_color_dates(&mut value)?;
+    // Those of bins are one of classes (vegalite_color_bins.rs).
+    color_bins::write_color_bins(&mut value)?;
     let mut legend_config = legend::take_legend_config(&mut value, strict)?;
     legend_config.entries.default_format = facets.formats().number_format();
     legend_config.entries.default_time_format = facets.formats().time_format();
