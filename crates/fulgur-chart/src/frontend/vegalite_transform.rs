@@ -23,6 +23,7 @@ use super::transform_reshape as reshape;
 use super::transform_statistics as statistics;
 use super::transform_table::{Definition, InParts, Operation};
 use super::{expr_date, read_mark_name};
+use crate::d3time::TimeText;
 use crate::temporal::bounded_error_fragment;
 use serde_json::{Map, Value};
 use std::cmp::Ordering;
@@ -38,6 +39,8 @@ const MAX_PREDICATE_DEPTH: usize = 64;
 
 /// Work to look at a channel or at one of its definitions.
 const DEFINITION_WORK: usize = 16;
+/// Work to read a date in a format of its own.
+const DATE_TEXT_WORK: usize = 40;
 /// Work to look at a view or at one of its steps, which every enclosing view repeats.
 const VIEW_WORK: usize = 8;
 /// Work to follow one key of a path.
@@ -53,6 +56,27 @@ pub(super) fn apply_transforms(spec: &mut Value, strict: bool) -> Result<(), Str
     apply_within(spec, strict, Meter::new())
 }
 
+fn facet_fields(view: &Value, depth: usize, fields: &mut Vec<String>) {
+    let Some(view) = view.as_object().filter(|_| depth <= MAX_DEPTH) else {
+        return;
+    };
+    let channels = view.get("facet").and_then(|facet| facet.get("channels"));
+    let channels = channels.and_then(Value::as_object);
+    for definition in channels.into_iter().flat_map(Map::values) {
+        let sort = definition.get("sort").filter(|sort| {
+            let operation = sort.get("op").and_then(Value::as_str);
+            matches!(operation, None | Some("min" | "max"))
+        });
+        for source in [Some(definition), sort] {
+            let field = source.and_then(|source| source.get("field")?.as_str());
+            fields.extend(field.map(str::to_owned));
+        }
+    }
+    for child in child_views(view) {
+        facet_fields(child, depth + 1, fields);
+    }
+}
+
 fn apply_within(spec: &mut Value, strict: bool, meter: Meter) -> Result<(), String> {
     // Charts without transforms have no budget.
     if !has_transform(spec, 0, &Meter::with(u64::MAX, u64::MAX))? {
@@ -60,7 +84,10 @@ fn apply_within(spec: &mut Value, strict: bool, meter: Meter) -> Result<(), Stri
         return Ok(());
     }
     check_self_lookups(spec, &meter)?;
+    let mut parts = Vec::new();
+    facet_fields(spec, 0, &mut parts);
     let context = Context {
+        parts,
         strict,
         meter: Rc::new(meter),
     };
@@ -207,6 +234,8 @@ impl Table {
 }
 
 struct Context {
+    /// The fields that divide facets or sort their parts, which compare texts as texts.
+    parts: Vec<String>,
     strict: bool,
     meter: Rc<Meter>,
 }
@@ -223,6 +252,7 @@ impl Tests {
     pub(super) fn new(strict: bool, meter: &Rc<Meter>) -> Self {
         Self {
             context: Context {
+                parts: Vec::new(),
                 strict,
                 meter: Rc::clone(meter),
             },
@@ -302,7 +332,14 @@ impl Tests {
 
 type Encodings = Vec<Map<String, Value>>;
 
-/// Whether `node` or a view in it has a transform step to apply.
+/// Whether the view tells how to read fields of its data.
+fn has_parse(view: &Map<String, Value>) -> bool {
+    let format = view.get("data").and_then(|data| data.get("format"));
+    let parse = format.and_then(|format| format.get("parse"));
+    parse.is_some_and(Value::is_object)
+}
+
+/// Whether `node` or a view in it has a transform step or a conversion to apply.
 fn has_transform(node: &Value, depth: usize, meter: &Meter) -> Result<bool, String> {
     meter.charge(VIEW_WORK)?;
     let Some(object) = node.as_object().filter(|_| depth <= MAX_DEPTH) else {
@@ -312,7 +349,7 @@ fn has_transform(node: &Value, depth: usize, meter: &Meter) -> Result<bool, Stri
         Value::Null => false,
         Value::Array(steps) => !steps.is_empty(),
         _ => true,
-    });
+    }) || has_parse(object);
     Ok(own || any_has_transform(object, depth + 1, meter)?)
 }
 
@@ -391,6 +428,10 @@ impl Context {
             depth,
             &self.meter,
         )?;
+        for field in &self.parts {
+            let field = uses.flat_name(field);
+            uses.compared.insert(field);
+        }
         let Some(object) = node.as_object_mut() else {
             return Ok(());
         };
@@ -506,9 +547,32 @@ impl Context {
         let explicit = explicit_parses(data, path)?;
         let parse_nothing = explicit.is_none();
         let explicit = explicit.unwrap_or_default();
+        let is_parsed = parse_nothing || !explicit.is_empty();
         let Some(values) = data.get_mut("values").filter(|values| values.is_array()) else {
+            if data.contains_key("values") && is_parsed {
+                return Err(format!(
+                    "{}.format.parse is only supported for an array of records",
+                    join_path(path, "data")
+                ));
+            }
             return Ok(None);
         };
+        // The parts of a map read the nested members, which a conversion does not change.
+        let is_feature = |record: &Value| {
+            record
+                .get("geometry")
+                .is_some_and(|geometry| geometry.is_object() || record["type"] == "Feature")
+        };
+        if !explicit.is_empty()
+            && values
+                .as_array()
+                .is_some_and(|all| all.iter().any(is_feature))
+        {
+            return Err(format!(
+                "{}.format.parse is not supported for GeoJSON features yet",
+                join_path(path, "data")
+            ));
+        }
         let values = if keep {
             self.meter.allocate(json_bytes(values))?;
             values.clone()
@@ -544,13 +608,36 @@ impl Context {
             parse_nothing: false,
         };
         for (field, parse) in explicit {
-            if let Some(parse) = parse {
-                self.apply_parses(&mut table, &Parses::from([(field.clone(), parse)]))?;
+            match parse {
+                Explicit::Keep => {}
+                Explicit::Convert(parse) => {
+                    self.apply_parses(&mut table, &Parses::from([(field.clone(), parse)]))?;
+                }
+                Explicit::Dates(format) => self.parse_dates(&mut table, &field, &format)?,
             }
             table.known.insert(field, Known::Fixed);
         }
         table.parse_nothing = parse_nothing;
         Ok(Some(table))
+    }
+
+    /// Read a field of dates in a format of their own.
+    fn parse_dates(&self, table: &mut Table, field: &str, format: &TimeText) -> Result<(), String> {
+        let access = split_access_path(field)?;
+        let flat: Rc<str> = access.join(".").into();
+        for record in &mut table.records {
+            self.meter.charge(DATE_TEXT_WORK + flat.len() / 8)?;
+            let value = access_path(record, &access, &self.meter)?;
+            let text = match &value {
+                V::Undefined | V::Null => None,
+                value => Some(value.to_text(&self.meter)?),
+            };
+            let millis = text.as_deref().and_then(|text| format.read(text));
+            // Texts in another format are no dates.
+            let date = millis.map_or(V::Null, |millis| V::Date(millis as f64));
+            record.set(&flat, date, false, &self.meter)?;
+        }
+        Ok(())
     }
 
     /// Convert the fields that need it, and tell whether any did.
@@ -824,6 +911,20 @@ impl Context {
                     let value = match value {
                         V::Num(millis) if uses.is_time(&field) => V::Date(expr_date::clip(millis)),
                         V::Date(millis) if is_number => V::Num(millis),
+                        // Scales of numbers read these as JavaScript does.
+                        V::Bool(value) if uses.is_only_scaled(&field) => {
+                            V::Num(f64::from(u8::from(value)))
+                        }
+                        V::Str(ref text)
+                            if uses.is_only_scaled(&field) && !text.trim().is_empty() =>
+                        {
+                            let number = value.to_number(&self.meter)?;
+                            if number.is_finite() {
+                                V::Num(number)
+                            } else {
+                                value
+                            }
+                        }
                         value => value,
                     };
                     let value = value.to_json(&self.meter)?;
@@ -928,7 +1029,7 @@ fn produced(step: &Value) -> (Produced, Known) {
 }
 
 /// The memory of a copy of `value` below its root.
-fn json_bytes(value: &Value) -> usize {
+pub(super) fn json_bytes(value: &Value) -> usize {
     match value {
         Value::String(text) => BLOCK_BYTES + text.len(),
         Value::Array(items) => {
@@ -960,7 +1061,15 @@ pub(super) fn shown(field: &str) -> String {
 }
 
 /// The fields of `data.format.parse`, `None` for a field to leave as it is.
-type ExplicitParses = BTreeMap<String, Option<Parse>>;
+type ExplicitParses = BTreeMap<String, Explicit>;
+
+/// What `data.format.parse` does to a field.
+enum Explicit {
+    Keep,
+    Convert(Parse),
+    /// Dates written in this d3 time format.
+    Dates(TimeText),
+}
 
 /// `data.format.parse`. It is `None` when null, which leaves all fields as they are.
 fn explicit_parses(
@@ -977,24 +1086,44 @@ fn explicit_parses(
     let path = format!("{}.format.parse", join_path(path, "data"));
     let fields = parse
         .as_object()
-        .ok_or_else(|| format!("{path} must be an object to use a transform"))?;
+        .ok_or_else(|| format!("{path} must be an object"))?;
     for (field, kind) in fields {
+        let place = || format!("{path}.{}", bounded(field));
         let parse = match kind.as_str() {
-            None if kind.is_null() => None,
-            Some("number") => Some(Parse::Number),
-            Some("string") => Some(Parse::Text),
-            Some("boolean") => Some(Parse::Boolean),
-            Some("date") => Some(Parse::Date { encoded: true }),
-            _ => {
-                return Err(format!(
-                    "{path}.{} is not supported with a transform yet",
-                    bounded(field)
-                ));
-            }
+            None if kind.is_null() => Explicit::Keep,
+            Some("number") => Explicit::Convert(Parse::Number),
+            Some("string") => Explicit::Convert(Parse::Text),
+            Some("boolean") => Explicit::Convert(Parse::Boolean),
+            Some("date") => Explicit::Convert(Parse::Date { encoded: true }),
+            // `date` is local time, which is UTC here.
+            kind => match kind.and_then(|kind| {
+                kind.strip_prefix("date:")
+                    .or_else(|| kind.strip_prefix("utc:"))
+            }) {
+                Some(format) => Explicit::Dates(
+                    TimeText::new(unquoted(format))
+                        .map_err(|error| format!("{}: {error}", place()))?,
+                ),
+                None => {
+                    return Err(format!(
+                        "{} must be \"number\", \"string\", \"boolean\", \"date\", \
+                         \"date:'<format>'\", \"utc:'<format>'\" or null",
+                        place()
+                    ));
+                }
+            },
         };
         parses.insert(field.clone(), parse);
     }
     Ok(Some(parses))
+}
+
+/// The text within quotes, or all of it if there are none.
+fn unquoted(text: &str) -> &str {
+    ['"', '\'']
+        .into_iter()
+        .find_map(|quote| text.strip_prefix(quote)?.strip_suffix(quote))
+        .unwrap_or(text)
 }
 
 /// Remove the applied `data.format.parse`; some marks refuse a `format`.
@@ -1341,6 +1470,7 @@ fn check_lookup_views<'a>(
 }
 
 /// The conversions of the view's own records before all of its transforms.
+/// `None` stands for dates in a format of their own.
 fn source_parses(
     node: &Value,
     data: &Map<String, Value>,
@@ -1348,7 +1478,11 @@ fn source_parses(
     path: &str,
     depth: usize,
     meter: &Meter,
-) -> Result<Parses, String> {
+) -> Result<BTreeMap<String, Option<Parse>>, String> {
+    let some = |parses: Parses| -> BTreeMap<_, _> {
+        let parses = parses.into_iter();
+        parses.map(|(field, parse)| (field, Some(parse))).collect()
+    };
     let Some(explicit) = explicit_parses(data, path)? else {
         // Only `timeUnit` still converts its input.
         let mut plan = Plan::new(meter);
@@ -1362,20 +1496,25 @@ fn source_parses(
             }
             plan.step(produced(step).0)?;
         }
-        return Ok(plan.parses.swap_remove(0));
+        return Ok(some(plan.parses.swap_remove(0)));
     };
-    let mut parses = collect_parses(node, encodings, depth, meter)?.swap_remove(0);
+    let mut parses = some(collect_parses(node, encodings, depth, meter)?.swap_remove(0));
     for (field, parse) in explicit {
         match parse {
-            Some(parse) => parses.insert(field, parse),
-            None => parses.remove(&field),
+            Explicit::Convert(parse) => parses.insert(field, Some(parse)),
+            Explicit::Dates(_) => parses.insert(field, None),
+            Explicit::Keep => parses.remove(&field),
         };
     }
     Ok(parses)
 }
 
 /// The keys whose values `parses` change. Nested fields are copied, not changed.
-fn converted_keys(values: &[Value], parses: &Parses, meter: &Meter) -> Result<Vec<String>, String> {
+fn converted_keys(
+    values: &[Value],
+    parses: &BTreeMap<String, Option<Parse>>,
+    meter: &Meter,
+) -> Result<Vec<String>, String> {
     let mut keys = Vec::new();
     for (field, parse) in parses {
         meter.charge(VIEW_WORK + field.len() * PATH_WORK)?;
@@ -1387,10 +1526,11 @@ fn converted_keys(values: &[Value], parses: &Parses, meter: &Meter) -> Result<Ve
         let mut values = values.iter().filter_map(|record| record.get(&key));
         let changes = values.any(|value| match parse {
             _ if value.is_null() => false,
-            Parse::Number | Parse::Date { .. } | Parse::TimeUnitInput => !value.is_number(),
-            Parse::Text => !value.is_string(),
-            Parse::Boolean => !value.is_boolean(),
-            Parse::Flatten => false,
+            None => true,
+            Some(Parse::Number | Parse::Date { .. } | Parse::TimeUnitInput) => !value.is_number(),
+            Some(Parse::Text) => !value.is_string(),
+            Some(Parse::Boolean) => !value.is_boolean(),
+            Some(Parse::Flatten) => false,
         });
         if changes {
             keys.push(key);
@@ -1409,6 +1549,10 @@ struct Uses {
     exact: BTreeSet<String>,
     /// Where only an infinity or an invalid date does.
     bounded: BTreeSet<String>,
+    /// What compares texts as texts, such as the largest of them.
+    compared: BTreeSet<String>,
+    /// The tests of conditions, which tell a text from a number.
+    tests: String,
     /// The other ways to write a field, such as `n['x']` for `n.x`. The chart parsers look
     /// a field up as it is written.
     spellings: BTreeMap<String, BTreeSet<String>>,
@@ -1444,6 +1588,44 @@ impl Uses {
             || self.bounded.contains(field)
                 && !self.temporal.contains(field)
                 && !self.exact.contains(field)
+    }
+
+    /// Whether the test of a condition may read the field.
+    fn is_tested(&self, field: &str) -> bool {
+        // An escape or a computed name may stand for any field.
+        if self.tests.contains('\\') || self.tests.contains("datum[") {
+            return true;
+        }
+        let key = field.rsplit('.').next().unwrap_or(field);
+        let key: String = key.split_whitespace().collect();
+        let is_part = |next: Option<char>| {
+            next.is_some_and(|next| next.is_alphanumeric() || matches!(next, '_' | '$'))
+        };
+        let mut found = self.tests.match_indices(&key);
+        found.any(|(start, _)| {
+            !is_part(self.tests[..start].chars().next_back())
+                && !is_part(self.tests[start + key.len()..].chars().next())
+        })
+    }
+
+    fn collect_tests(&mut self, definition: &Value, meter: &Meter) -> Result<(), String> {
+        let conditions = definition.get("condition").map_or(&[][..], definitions);
+        for test in conditions.iter().filter_map(|branch| branch.get("test")) {
+            let bytes = json_bytes(test);
+            meter.charge(bytes)?;
+            meter.allocate(bytes)?;
+            self.tests.extend(test.to_string().split_whitespace());
+        }
+        Ok(())
+    }
+
+    /// Whether only scales and sums of numbers read the field.
+    fn is_only_scaled(&self, field: &str) -> bool {
+        self.quantitative.contains(field)
+            && !self.exact.contains(field)
+            && !self.compared.contains(field)
+            && !self.is_tested(field)
+            && !self.temporal.contains(field)
     }
 
     fn collect(
@@ -1484,12 +1666,75 @@ impl Uses {
             read_mark_name(object),
             Some("boxplot" | "errorbar" | "errorband")
         );
+        // Stacks sort their categories by the sum of what they stack, and by the smallest
+        // value of any other field, as other marks do.
+        let is_stacked = |axis: &&str| {
+            let axis = effective.get(*axis).copied().unwrap_or(&Value::Null);
+            let is_given = |key: &str| {
+                axis.get(key)
+                    .is_some_and(|value| !value.is_null() && value != false)
+            };
+            axis["type"] == "quantitative"
+                && !is_given("bin")
+                && axis.get("stack").is_none_or(|_| is_given("stack"))
+        };
+        let field_of = |definition: &Value| -> Option<String> {
+            let field = definition.get("field").and_then(Value::as_str);
+            field.map(str::to_owned)
+        };
+        let is_position = |channel: &str| {
+            matches!(
+                channel,
+                "x" | "y" | "xOffset" | "yOffset" | "tooltip" | "order"
+            )
+        };
+        // With an aggregate, only parts within a category stack.
+        let is_aggregated = effective.iter().any(|(_, definition)| {
+            let mut definitions = definitions(definition).iter();
+            definitions.any(|definition| definition.get("aggregate").is_some())
+        });
+        let has_parts = effective.iter().any(|(channel, definition)| {
+            !is_position(channel)
+                && definitions(definition).iter().any(|part| {
+                    let field = field_of(part);
+                    let is_place = |place: &str| {
+                        effective
+                            .get(place)
+                            .is_some_and(|place| field_of(place) == field)
+                    };
+                    field.is_some()
+                        && part.get("aggregate").is_none()
+                        && !["x", "y", "xOffset", "yOffset"].into_iter().any(is_place)
+                })
+        });
+        let stacks = matches!(read_mark_name(object), Some("bar" | "area"))
+            && !effective.contains_key("x2")
+            && !effective.contains_key("y2")
+            && (has_parts || !is_aggregated)
+            // Of two measures, it is not known here which one is stacked.
+            && !["x", "y"].iter().all(&is_stacked);
+        let axes = ["x", "y"]
+            .into_iter()
+            .filter(|axis| stacks && is_stacked(axis));
+        let measures = axes.filter_map(|axis| effective.get(axis)?.get("field")?.as_str());
+        // A field that also groups the stack is not summed.
+        let measures: Vec<_> = measures
+            .filter(|field| {
+                let all = effective.values().flat_map(|channel| definitions(channel));
+                all.filter(|channel| channel.get("field").and_then(Value::as_str) == Some(field))
+                    .count()
+                    == 1
+            })
+            .map(|field| self.flat_name(field))
+            .collect();
         for (channel, definition) in &effective {
             if matches!(*channel, "tooltip" | "href" | "url" | "description" | "key") {
                 continue;
             }
             for definition in definitions(definition) {
                 self.collect_aggregates(definition);
+                self.collect_tests(definition, meter)?;
+                self.collect_smallest(definition, &effective, &measures);
                 let Some(field) = definition.get("field").and_then(Value::as_str) else {
                     continue;
                 };
@@ -1515,8 +1760,12 @@ impl Uses {
                 if !counts && (kind == Some("quantitative") || has("bin")) {
                     self.quantitative.insert(field.into());
                 }
+                if *channel == "order" {
+                    self.compared.insert(field.into());
+                }
                 if summarizes {
                     self.bounded.insert(field.into());
+                    self.compared.insert(field.into());
                 }
                 match kind {
                     Some("temporal") => self.temporal.insert(field.into()),
@@ -1527,6 +1776,34 @@ impl Uses {
             }
         }
         Ok(())
+    }
+
+    /// The field whose smallest value sorts the categories of a channel.
+    fn collect_smallest(
+        &mut self,
+        definition: &Value,
+        encoding: &Channels<'_>,
+        measures: &[String],
+    ) {
+        let Some(sort) = definition.get("sort") else {
+            return;
+        };
+        if sort.get("op").is_some_and(|operation| !operation.is_null()) {
+            return;
+        }
+        let channel = sort.as_str().or_else(|| sort.get("encoding")?.as_str());
+        let channel = channel.map(|channel| channel.strip_prefix('-').unwrap_or(channel));
+        let sorted = channel.and_then(|channel| encoding.get(channel)).copied();
+        if sorted.is_some_and(|sorted| sorted.get("aggregate").is_some()) {
+            return; // It sorts by the aggregate.
+        }
+        let field = sorted.unwrap_or(sort).get("field").and_then(Value::as_str);
+        if let Some(field) = field {
+            let field = self.flat_name(field);
+            if !measures.contains(&field) {
+                self.compared.insert(field);
+            }
+        }
     }
 
     /// The fields that aggregates of a channel and of its sort read.
@@ -1544,13 +1821,19 @@ impl Uses {
                         "missing" | "distinct" => self.exact.insert(field.into()),
                         _ => self.bounded.insert(field.into()),
                     };
+                    if matches!(name.as_str(), "min" | "max") {
+                        self.compared.insert(field.into());
+                    }
                 }
                 // {"argmax": "field"}
                 (Some(Value::Object(argument)), field) => {
                     let by = argument.values().filter_map(Value::as_str);
                     let by: Vec<_> = by.map(|field| self.flat_name(field)).collect();
-                    self.bounded
-                        .extend(by.into_iter().chain(field.map(String::from)));
+                    let all = by.into_iter().chain(field.map(String::from));
+                    for field in all {
+                        self.compared.insert(field.clone());
+                        self.bounded.insert(field);
+                    }
                 }
                 // A sort without an operation still summarizes each category.
                 (None, Some(field)) if operation == "op" => {
@@ -2248,6 +2531,13 @@ mod tests {
                 // Text has no fractions of a millisecond.
                 let millis = millis.as_f64().unwrap();
                 expr_date::parse(text).is_ok_and(|time| (time - millis).abs() < 1.0)
+            }
+            // A quantitative field has numbers, where Vega's scales read the text.
+            (Value::Number(number), Value::String(text)) => {
+                text.parse() == Ok(number.as_f64().unwrap())
+            }
+            (Value::Number(number), Value::Bool(value)) => {
+                number.as_f64() == Some(f64::from(u8::from(*value)))
             }
             _ => actual == expected,
         }

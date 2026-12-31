@@ -4063,6 +4063,8 @@ fn expand_node(
         super::vegalite::stroke_dash::reject_composed_line_stroke(&effective)?;
         super::vegalite::shape::reject_composed_shape(&effective)?;
         super::vegalite::mark::drop_overridden_color(&mut effective);
+        super::vegalite::mark::write_line_size(&mut effective)
+            .map_err(|error| prefix_path(path, error))?;
         super::vegalite::aggregate::write_position_types(&mut effective);
         ColorRange::take_scale(&mut effective).map_err(|error| prefix_path(path, error))?;
         let position_axes = PositionAxes::take(&mut effective, color_time_keys, strict)

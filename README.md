@@ -331,6 +331,20 @@ below the data, while Vega-Lite 6.5.0 resumes them two levels down. See the
 [table example](examples/specs/vegalite-transform-table.json), and the
 [lookup and density example](examples/specs/vegalite-density.json).
 
+### Data sources
+
+Besides `data.values`, the data of a view can be
+
+- the name of one of the top-level `datasets` (`"data": {"name": "sales"}`),
+- numbers that are counted out (`"data": {"sequence": {"start": 0, "stop": 10, "step": 0.5, "as": "x"}}`).
+
+Values that are not objects, as in `"values": [3, 1, 2]`, are records with the field `data`.
+`data.format.parse` tells how to read a field: `"number"`, `"string"`, `"boolean"`, `"date"`, or a
+[d3 time format](https://d3js.org/d3-time-format#locale_format) such as `"date:'%d.%m.%Y'"` or
+`"utc:'%d.%m.%Y'"`, which are both read as UTC. Views that read one of the `datasets` have to agree
+on it. The directives `%U`, `%V`, `%W`, `%c`, `%x` and `%X`
+are not supported there.
+
 ### Layer and concat composition
 
 `layer`, `hconcat`, and `vconcat` can combine nested views while keeping the order of marks in

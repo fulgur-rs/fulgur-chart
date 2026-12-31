@@ -358,8 +358,9 @@ pub struct DatasetLineStyle {
     /// for: its line passes over them instead of breaking there. A Vega-Lite stacked area has
     /// the value 0 there and draws no point. Empty when every category has a datum.
     pub absent_categories: Vec<bool>,
-    /// Category of each entry of [`Series::values`] for a Vega-Lite path that visits a
-    /// category more than once or, with `ordered`, not in ascending order: `values`, `trail_widths` and
+    /// Category of each entry of [`Series::values`] for a Vega-Lite path, or a Chart.js line's
+    /// object data, that visits a category more than once or, with `ordered`, not in
+    /// ascending order: `values`, `trail_widths` and
     /// `absent_categories` then hold one entry per vertex. Empty when `values` holds one entry per category.
     pub row_categories: Vec<usize>,
     /// `encoding.order` decides on the order of `row_categories`, not the category domain.

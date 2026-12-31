@@ -191,6 +191,201 @@ fn iso_year(date: OffsetDateTime) -> i64 {
     i64::from(date.to_iso_week_date().0)
 }
 
+/// Reads dates that are written in a d3 time format, as `utcParse` of d3 does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TimeText(Vec<TextPart>);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TextPart {
+    Character(char),
+    Directive(char),
+}
+
+impl TimeText {
+    pub(crate) fn new(specifier: &str) -> Result<Self, String> {
+        if specifier.len() > MAX_SPECIFIER_BYTES {
+            return Err(format!(
+                "a time format must have at most {MAX_SPECIFIER_BYTES} bytes"
+            ));
+        }
+        let mut parts = Vec::new();
+        let mut chars = specifier.chars();
+        while let Some(character) = chars.next() {
+            if character != '%' {
+                parts.push(TextPart::Character(character));
+                continue;
+            }
+            // Numbers are read with any padding.
+            let name = match chars.next() {
+                Some('-' | '_' | '0') => chars.next(),
+                name => name,
+            };
+            match name {
+                Some(name) if "aAbBdefgGHIjLmMpqQsSyYZ%".contains(name) => {
+                    parts.push(TextPart::Directive(name));
+                }
+                Some(name) => return Err(format!("reading dates with %{name} is not supported")),
+                None => return Err("the time format ends within a directive".into()),
+            }
+        }
+        Ok(Self(parts))
+    }
+
+    /// The Unix milliseconds of a date. `None` if the text has another format.
+    pub(crate) fn read(&self, text: &str) -> Option<i64> {
+        let mut rest = text;
+        let mut date = TextDate::default();
+        for part in &self.0 {
+            // As in d3, no part matches an empty text.
+            let first = rest.chars().next()?;
+            rest = match part {
+                TextPart::Character(character) => rest
+                    .strip_prefix(*character)
+                    .filter(|_| first == *character)?,
+                TextPart::Directive(name) => date.take(*name, rest)?,
+            };
+        }
+        if rest.is_empty() { date.millis() } else { None }
+    }
+}
+
+/// The parts of a date, of which some may be out of range as in JavaScript's `Date.UTC`.
+#[derive(Default)]
+struct TextDate {
+    year: Option<i64>,
+    /// From 0.
+    month: Option<i64>,
+    /// The first month of the quarter.
+    quarter: Option<i64>,
+    day: Option<i64>,
+    hour: i64,
+    is_afternoon: Option<bool>,
+    minute: i64,
+    second: i64,
+    milli: i64,
+    /// Hours and minutes to add, as one decimal number.
+    zone: i64,
+    unix_millis: Option<i64>,
+    unix_seconds: Option<i64>,
+}
+
+impl TextDate {
+    /// Read a directive at the start of `text` and return what follows.
+    fn take<'a>(&mut self, name: char, text: &'a str) -> Option<&'a str> {
+        let number = |width: usize| {
+            let end = text.char_indices().nth(width).map_or(text.len(), |at| at.0);
+            let digits = text[..end].trim_start();
+            let start = end - digits.len();
+            let count = digits.bytes().take_while(u8::is_ascii_digit).count();
+            let value = digits[..count].parse::<i64>().ok()?;
+            Some((value, &text[start + count..]))
+        };
+        let short = |names: &[&str]| {
+            let start = text.get(..3)?;
+            let index = names
+                .iter()
+                .position(|name| name[..3].eq_ignore_ascii_case(start))?;
+            Some((index as i64, &text[3..]))
+        };
+        let full = |names: &[&str]| {
+            names.iter().enumerate().find_map(|(index, name)| {
+                let start = text.get(..name.len())?;
+                start
+                    .eq_ignore_ascii_case(name)
+                    .then(|| (index as i64, &text[name.len()..]))
+            })
+        };
+        let (value, rest) = match name {
+            'a' => short(&DAYS)?,
+            'A' => full(&DAYS)?,
+            'b' => short(&MONTHS)?,
+            'B' => full(&MONTHS)?,
+            'p' => full(&["AM", "PM"])?,
+            'q' => number(1)?,
+            'j' | 'L' => number(3)?,
+            'Y' | 'G' => number(4)?,
+            'f' => number(6)?,
+            'Q' | 's' => number(usize::MAX)?,
+            'Z' => zone(text)?,
+            '%' => (0, text.strip_prefix('%')?),
+            _ => number(2)?,
+        };
+        match name {
+            'b' | 'B' => self.month = Some(value),
+            'm' => self.month = Some(value - 1),
+            'q' => self.quarter = Some(value * 3 - 3),
+            'd' | 'e' => self.day = Some(value),
+            'j' => (self.month, self.day) = (Some(0), Some(value)),
+            'y' | 'g' => self.year = Some(value + if value > 68 { 1900 } else { 2000 }),
+            'Y' | 'G' => self.year = Some(value),
+            'H' | 'I' => self.hour = value,
+            'p' => self.is_afternoon = Some(value == 1),
+            'M' => self.minute = value,
+            'S' => self.second = value,
+            'L' => self.milli = value,
+            'f' => self.milli = value / 1_000,
+            'Z' => self.zone = value,
+            'Q' => self.unix_millis = Some(value),
+            's' => self.unix_seconds = Some(value),
+            _ => {}
+        }
+        Some(rest)
+    }
+
+    fn millis(&self) -> Option<i64> {
+        const LIMIT: i64 = 8_640_000_000_000_000;
+        let millis = if let Some(millis) = self.unix_millis {
+            millis
+        } else if let Some(seconds) = self.unix_seconds {
+            seconds.checked_mul(1_000)?.checked_add(self.milli)?
+        } else {
+            let hour = match self.is_afternoon {
+                Some(is_afternoon) => self.hour % 12 + i64::from(is_afternoon) * 12,
+                None => self.hour,
+            };
+            let month = self.month.or(self.quarter).unwrap_or(0);
+            let year = self.year.unwrap_or(1900) + month.div_euclid(12);
+            let first = time::Date::from_calendar_date(
+                i32::try_from(year).ok()?,
+                Month::try_from(month.rem_euclid(12) as u8 + 1).ok()?,
+                1,
+            );
+            let days = i64::from(first.ok()?.to_julian_day())
+                - i64::from(OffsetDateTime::UNIX_EPOCH.date().to_julian_day())
+                + self.day.unwrap_or(1)
+                - 1;
+            let hours = days * 24 + hour + self.zone / 100;
+            let minutes = hours * 60 + self.minute + self.zone % 100;
+            (minutes * 60 + self.second) * 1_000 + self.milli
+        };
+        (millis.abs() <= LIMIT).then_some(millis)
+    }
+}
+
+/// A zone such as `Z`, `+01`, `+0130` or `+01:30`, as what to add to get UTC.
+fn zone(text: &str) -> Option<(i64, &str)> {
+    if let Some(rest) = text.strip_prefix('Z') {
+        return Some((0, rest));
+    }
+    let digits = |text: &str| -> Option<i64> {
+        let digits = text.get(..2)?;
+        let is_number = digits.bytes().all(|byte| byte.is_ascii_digit());
+        digits.parse().ok().filter(|_| is_number)
+    };
+    let sign = match text.chars().next()? {
+        '+' => -1,
+        '-' => 1,
+        _ => return None,
+    };
+    let hours = digits(&text[1..])?;
+    let rest = &text[3..];
+    let after = rest.strip_prefix(':').unwrap_or(rest);
+    Some(match digits(after) {
+        Some(minutes) => (sign * (hours * 100 + minutes), &after[2..]),
+        None => (sign * hours * 100, rest),
+    })
+}
+
 /// How round a date is, which decides how Vega writes it on a time axis.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Precision {
@@ -326,6 +521,61 @@ mod tests {
             "04 PM 4 43"
         );
         assert!(TimeFormat::parse(&"%Y".repeat(200)).is_err());
+    }
+
+    /// Expected dates are those of d3-time-format 4 (`utcParse`).
+    #[test]
+    fn reads_dates_in_a_format() {
+        for (specifier, text, expected) in [
+            ("%Y", "1875", Some(-2_997_907_200_000)),
+            ("%Y", "75", Some(-59_800_377_600_000)),
+            ("%Y", "0050", Some(-60_589_296_000_000)),
+            ("%Y", "18755", None),
+            ("%Y", " 187", Some(-56_266_012_800_000)),
+            ("%Y-%m-%d", "1958-03-01", Some(-373_593_600_000)),
+            ("%Y-%m-%d", "2021-2-31", Some(1_614_729_600_000)),
+            ("%m/%d/%y", "1/2/69", Some(-31_449_600_000)),
+            ("%m/%d/%y", "1/2/68", Some(3_092_688_000_000)),
+            ("%b %d, %Y", "Mar 5, 2020", Some(1_583_366_400_000)),
+            ("%B %-d %Y", "march 5 2020", Some(1_583_366_400_000)),
+            ("%a %A", "Sun sunday", Some(-2_208_988_800_000)),
+            ("%H:%M:%S.%L", "01:02:03.004", Some(-2_208_985_076_996)),
+            ("%I:%M %p", "12:30 am", Some(-2_208_987_000_000)),
+            ("%I %p", "12 PM", Some(-2_208_945_600_000)),
+            ("%Y %j", "2020 60", Some(1_582_934_400_000)),
+            ("%Y Q%q", "2020 Q3", Some(1_593_561_600_000)),
+            ("%Q", "123456789", Some(123_456_789)),
+            ("%s.%L", "12.5", Some(12_005)),
+            (
+                "%Y-%m-%dT%H:%M%Z",
+                "2020-01-01T00:00+01:30",
+                Some(1_577_831_400_000),
+            ),
+            ("%H%Z", "5-02", Some(-2_208_963_600_000)),
+            ("%H%Z", "5Z", Some(-2_208_970_800_000)),
+            ("%Y%Z", "2020+0130", Some(1_577_831_400_000)),
+            ("%d%%", "7%", Some(-2_208_470_400_000)),
+            ("%Y-%m", "2020", None),
+            ("%Y", "é020", None),
+            ("%f", "123456", Some(-2_208_988_799_877)),
+            ("%m %Y", "14 2020", Some(1_612_137_600_000)),
+            ("%m %Y", "0 2020", Some(1_575_158_400_000)),
+            ("%d", "99", Some(-2_200_521_600_000)),
+            ("%Y ", "2020 ", Some(1_577_836_800_000)),
+            ("%b", "ja", None),
+            ("%e", "é", None),
+            ("%Q", "99999999999999999", None),
+            ("%M", "ab", None),
+            ("", "x", None),
+            ("", "", Some(-2_208_988_800_000)),
+            ("%H", "30", Some(-2_208_880_800_000)),
+        ] {
+            let read = TimeText::new(specifier).unwrap().read(text);
+            assert_eq!(read, expected, "{specifier:?} {text:?}");
+        }
+        for specifier in ["%U", "%c", "%k", "%", "%-"] {
+            assert!(TimeText::new(specifier).is_err(), "{specifier}");
+        }
     }
 
     #[test]

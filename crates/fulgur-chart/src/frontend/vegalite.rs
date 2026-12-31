@@ -122,6 +122,8 @@ pub(super) mod scale_config;
 pub(super) mod shape;
 #[path = "vegalite_sort.rs"]
 pub(in crate::frontend) mod sort;
+#[path = "vegalite_sources.rs"]
+mod sources;
 #[path = "vegalite_stack_order.rs"]
 pub(super) mod stack_order;
 #[path = "vegalite_stroke_dash.rs"]
@@ -205,6 +207,8 @@ pub fn parse_value_with_limits(
     strict: bool,
     limits: &crate::guard::InputLimits,
 ) -> Result<ChartSpec, String> {
+    // Named, counted and plain data becomes inline records (vegalite_sources.rs).
+    sources::inline_sources(&mut value, strict, limits)?;
     // `repeat` is only a short way to write a composition (vegalite_repeat.rs).
     repeat::expand_repeats(&mut value, limits)?;
     // Selections that move the scales clip the marks (vegalite_scale_binding.rs).
@@ -234,6 +238,7 @@ fn parse_prepared_value(
     }
     // `filter` and `calculate` are applied to the data first (vegalite_transform.rs).
     transform::apply_transforms(&mut value, strict)?;
+    sources::drop_names(&mut value, 0);
     // Columns that nothing reads are not copied from here on (vegalite_columns.rs).
     columns::drop_unread_columns(&mut value);
     // A `fill` or `stroke` field that colors the mark is its `color` (vegalite_channels.rs).
@@ -313,6 +318,7 @@ fn parse_prepared_value(
     let view_box = color_time_keys.view_config.take_unit(&mut value)?;
     // An explicit fill / stroke value replaces the color encoding (vegalite_mark.rs).
     mark::drop_overridden_color(&mut value);
+    mark::write_line_size(&mut value)?;
     fields::drop_empty_positions(&mut value);
     bar_look::write_range_orientation(&mut value);
     aggregate::write_position_types(&mut value);
@@ -366,6 +372,7 @@ fn parse_preprocessed_unit(
 ) -> Result<ChartSpec, String> {
     // An arc under text layers comes here directly.
     mark::drop_overridden_color(&mut value);
+    mark::write_line_size(&mut value)?;
     // The legend context holds encoding.color.scale (vegalite_color_range.rs).
     color_range::ColorRange::take_scale(&mut value)?;
     // encoding.<x|y>.scale is applied to the parsed axes (vegalite_scale.rs).
