@@ -899,4 +899,29 @@ mod tests {
         );
         assert!((y - py).abs() < 1e-9, "{y} {py}");
     }
+
+    #[test]
+    fn a_scatter_point_past_the_axis_range_keeps_its_label() {
+        // Chart.js keeps the element of a point beyond `max` (it only skips NaN pixels), so
+        // the plugin labels it where the point would be, above the chart area.
+        let spec = parse(
+            r#"{"type":"scatter","data":{"datasets":[
+                {"label":"a","data":[{"x":1,"y":2},{"x":2,"y":8}]}]},
+              "options":{"scales":{"y":{"min":0,"max":4}},
+                "plugins":{"legend":{"display":false},"datalabels":{}}}}"#,
+        );
+        let scene = scene(&spec);
+        let points = circles(&scene.items);
+        assert_eq!(
+            points.len(),
+            1,
+            "only the point in range is drawn: {points:?}"
+        );
+        let (_, low) = label_at(&scene.items, "x: 1, y: 2").expect("in range");
+        let (_, high) = label_at(&scene.items, "x: 2, y: 8").expect("past max, still labelled");
+        // y 2 is half way up 0..4, so y 8 sits one and a half plot heights above it.
+        assert!((low - points[0].1).abs() < 1e-9);
+        let plot_height = 2.0 * (low - high) / 3.0;
+        assert!(plot_height > 100.0, "{low} {high}");
+    }
 }

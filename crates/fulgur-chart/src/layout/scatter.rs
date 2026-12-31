@@ -1371,24 +1371,48 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         }
         // chartjs-plugin-datalabels draws after the datasets (`afterDatasetsDraw`). Its
         // `point` positioner spans the marker's radius; with no scale centre the direction
-        // is up (`orient` with a null x origin).
+        // is up (`orient` with a null x origin). Chart.js keeps the element of a point past
+        // the axis range (only `PointElement.draw` hides it), so its label stays where the
+        // point would be.
         if spec.series.iter().any(|series| series.data_label.is_some()) {
-            let targets: Vec<super::datalabels::LabelTarget> = scatter_points_iter(spec, &layout)
-                .filter(|point| {
-                    spec.series
-                        .get(point.series)
-                        .is_some_and(|series| series.data_label.is_some())
-                })
-                .map(|point| super::datalabels::LabelTarget {
-                    series: point.series,
-                    index: point.index,
-                    geometry: super::datalabels::LabelGeometry::Point {
-                        x: point.cx,
-                        y: point.cy,
-                        radius: point.r,
-                    },
-                })
-                .collect();
+            let pixel = |scale: &crate::scale::ValueScale, value: f64, canvas: f64| {
+                if matches!(scale, crate::scale::ValueScale::Log { .. }) && value <= 0.0 {
+                    return None;
+                }
+                super::datalabels::unclipped_pixel(scale.map_unfloored(value), canvas)
+            };
+            let mut targets = Vec::new();
+            for (series_index, ser) in spec.series.iter().enumerate() {
+                if ser.data_label.is_none() {
+                    continue;
+                }
+                let bubble = is_bubble_series(&spec.kind, ser);
+                for (index, point) in ser.points.iter().enumerate() {
+                    if !point.x.is_finite() || !point.y.is_finite() {
+                        continue;
+                    }
+                    let (Some(x), Some(y)) = (
+                        pixel(&layout.xs, point.x, spec.width),
+                        pixel(&layout.ys, point.y, spec.height),
+                    ) else {
+                        continue;
+                    };
+                    targets.push(super::datalabels::LabelTarget {
+                        series: series_index,
+                        index,
+                        geometry: super::datalabels::LabelGeometry::Point {
+                            x,
+                            y,
+                            radius: point_radius(
+                                &spec.kind,
+                                bubble,
+                                point,
+                                ser.marker_radius_at(index),
+                            ),
+                        },
+                    });
+                }
+            }
             items.extend(super::datalabels::draw(
                 spec,
                 &targets,

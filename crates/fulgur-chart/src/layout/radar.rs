@@ -325,7 +325,8 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
                 continue;
             };
             let (x, y) = scale.value_position(index, value);
-            // Chart.js keeps the point element of a hidden (radius 0) point.
+            // Chart.js keeps the point element of a hidden (radius 0) point; `max` also turns
+            // a NaN radius into 0.
             let radius = ser.marker_radius_at(index).unwrap_or(MARKER_R).max(0.0);
             targets.push(datalabels::LabelTarget {
                 series: series_index,
@@ -333,7 +334,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
                 geometry: datalabels::LabelGeometry::RadialPoint {
                     x,
                     y,
-                    radius: if radius.is_nan() { 0.0 } else { radius },
+                    radius,
                     center_x: scale.x_center,
                     center_y: scale.y_center,
                 },
