@@ -3,7 +3,8 @@
 //! The scales, bins and aggregates of Vega read such text as the number it spells. A field
 //! that only quantitative channels read is turned into numbers here. One that something else
 //! reads as well, such as a category axis or an expression, keeps its text, and so does one
-//! with any text that is no number: the marks report it.
+//! with any text that is no number: the marks report it. Vega splits and stacks paths by the text
+//! of their colors, so these keep it where that shows: `"5"` and `"5.0"` are two paths.
 
 use std::collections::BTreeSet;
 
@@ -25,6 +26,9 @@ struct Uses {
     /// The fields by channel, and the channels something is sorted by.
     fields: BTreeSet<(String, String)>,
     sorts: BTreeSet<String>,
+    /// The colors of paths, and those of areas among them.
+    paths: BTreeSet<String>,
+    areas: BTreeSet<String>,
     /// The expressions, which may name any field.
     expressions: Vec<String>,
 }
@@ -35,6 +39,8 @@ impl Uses {
         self.others.append(&mut other.others);
         self.fields.append(&mut other.fields);
         self.sorts.append(&mut other.sorts);
+        self.paths.append(&mut other.paths);
+        self.areas.append(&mut other.areas);
         self.expressions.append(&mut other.expressions);
     }
 
@@ -127,6 +133,15 @@ impl Around<'_> {
             .and_then(Value::as_str);
         own.or_else(|| self.outer?.kind(channel))
     }
+
+    fn field(&self, channel: &str) -> Option<&str> {
+        let own = self
+            .encoding
+            .and_then(|encoding| encoding.get(channel))
+            .and_then(|definition| definition.get("field"))
+            .and_then(Value::as_str);
+        own.or_else(|| self.outer?.field(channel))
+    }
 }
 
 /// Turn the text of quantitative fields into the numbers it spells.
@@ -152,6 +167,16 @@ fn read_view(view: &mut Value, outer: Option<&Around<'_>>, depth: usize) -> Uses
             .kind(channel)
             .or_else(|| main.and_then(|main| around.kind(main)));
         uses.add_channel(channel, definition, kind);
+    }
+    if let Some(mark @ ("line" | "area" | "trail")) = super::read_mark_name(view) {
+        for channel in ["color", "fill", "stroke"] {
+            if let Some(field) = around.field(channel) {
+                uses.paths.insert(field.to_owned());
+                if mark == "area" {
+                    uses.areas.insert(field.to_owned());
+                }
+            }
+        }
     }
     // Vega-Lite reads the lengths of stacked bars and areas as numbers before it sorts by them.
     let is_stacked = around.encoding.is_some_and(|encoding| {
@@ -256,6 +281,7 @@ fn convert(records: &mut [Value], uses: &Uses) {
             }
         }
     }
+    fields.retain(|field| !uses.paths.contains(*field) || !shows_text(records, field, uses));
     let sorts = |field: &str| {
         let mut channels = uses.fields.iter().filter(|(_, name)| name == field);
         channels.any(|(channel, _)| uses.sorts.contains(channel))
@@ -288,6 +314,23 @@ fn convert(records: &mut [Value], uses: &Uses) {
     }
 }
 
+/// Whether paths in the colors of `field` differ from those of the numbers its texts spell.
+fn shows_text(records: &[Value], field: &str, uses: &Uses) -> bool {
+    let texts = records
+        .iter()
+        .filter_map(|record| record.get(field)?.as_str());
+    let texts: BTreeSet<&str> = texts.collect();
+    let numbers = texts
+        .iter()
+        .filter_map(|text| number(text).and_then(|number| number.as_f64()));
+    let is_plain = |(text, number): (&&str, f64)| number.to_string() == **text;
+    if !texts.iter().zip(numbers.clone()).all(is_plain) {
+        return true;
+    }
+    // Areas are stacked in the order of the texts.
+    uses.areas.contains(field) && !numbers.is_sorted()
+}
+
 /// Whether an expression has the name, and not just as a part of a longer one.
 fn names(expression: &str, field: &str) -> bool {
     let is_name = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$');
@@ -300,7 +343,7 @@ fn names(expression: &str, field: &str) -> bool {
 }
 
 /// The finite decimal number that text spells, as JavaScript's `Number` reads it.
-fn number(text: &str) -> Option<Value> {
+pub(super) fn number(text: &str) -> Option<Value> {
     let text = text.trim();
     let is_decimal = |byte| matches!(byte, b'0'..=b'9' | b'+' | b'-' | b'.' | b'e' | b'E');
     if !text.bytes().all(is_decimal) {

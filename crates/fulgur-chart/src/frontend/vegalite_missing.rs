@@ -280,6 +280,27 @@ fn drop_missing_values(top: &mut Map<String, Value>, max_records: usize) -> Resu
             let Some(field) = definition.get("field").and_then(Value::as_str) else {
                 continue;
             };
+            if matches!(channel.as_str(), "color" | "fill" | "stroke")
+                && definition.get("type").and_then(Value::as_str) == Some("quantitative")
+                && definition.get("aggregate").is_none_or(Value::is_null)
+            {
+                check_color_numbers(mark, rows, channel, field)?;
+                // Vega stacks zeros where an area has no record, and colors by them.
+                let is_length = encoding.get("y").is_some_and(|y| {
+                    y.get("field") == definition.get("field")
+                        && y.get("aggregate").is_none_or(Value::is_null)
+                });
+                if mark == "area"
+                    && is_length
+                    && !super::y_stack_disabled(encoding)
+                    && !super::is_ranged_area(top)
+                {
+                    return Err(format!(
+                        "encoding.{channel}.field: the numbers that an area stacks cannot color \
+                         it yet"
+                    ));
+                }
+            }
             // These aggregates have a value whatever they count.
             let counts = definition
                 .get("aggregate")
@@ -334,7 +355,8 @@ fn drop_missing_values(top: &mut Map<String, Value>, max_records: usize) -> Resu
                 required.push(field.to_owned());
             } else if (is_path && channel == "y")
                 || (is_free_path && channel == "x")
-                || (is_trail && matches!(channel.as_str(), "size" | "color"))
+                || (is_trail && channel == "size")
+                || ((is_trail || is_free_path) && channel == "color")
                 || (ranged_path
                     && matches!(channel.as_str(), "x" | "y")
                     && has_range(channel)
@@ -342,6 +364,9 @@ fn drop_missing_values(top: &mut Map<String, Value>, max_records: usize) -> Resu
                     && !(channel == "x" && mark == "area"))
             {
                 breaking.insert(field.to_owned());
+            } else if is_path && matches!(channel.as_str(), "color" | "fill" | "stroke") {
+                // Such a path is not painted, but keeps its place in stacks and domains.
+                categories.push((field.to_owned(), UNDEFINED_LABEL));
             } else {
                 required.push(field.to_owned());
             }
@@ -380,6 +405,32 @@ fn drop_missing_values(top: &mut Map<String, Value>, max_records: usize) -> Resu
         }
     }
     Ok(())
+}
+
+/// The colors of these marks are numbers, text that spells one, or missing. JavaScript reads more
+/// than that as a number, such as `true`.
+fn check_color_numbers(
+    mark: &str,
+    rows: &[Value],
+    channel: &str,
+    field: &str,
+) -> Result<(), String> {
+    if !matches!(mark, "line" | "area" | "trail" | "rule" | "tick") {
+        return Ok(());
+    }
+    let is_number = |value: &Value| match value {
+        Value::Null | Value::Number(_) => true,
+        Value::String(text) => is_missing_label(text) || super::numbers::number(text).is_some(),
+        _ => false,
+    };
+    let mut values = rows.iter().filter_map(|row| row.get(field));
+    if values.all(is_number) {
+        return Ok(());
+    }
+    Err(format!(
+        "encoding.{channel}.field: a value of {} is not a number",
+        bounded_error_fragment(field)
+    ))
 }
 
 /// Write the category of a missing value into the records that lack `field`.

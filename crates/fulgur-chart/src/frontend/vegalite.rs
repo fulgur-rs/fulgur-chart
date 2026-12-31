@@ -4816,10 +4816,7 @@ fn check_geoshape_keys(top: &Map<String, Value>) -> Result<(), String> {
 /// line 専用のキーと値だけをここで型検査する。
 fn check_line_keys(top: &Map<String, Value>, encoding: &Map<String, Value>) -> Result<(), String> {
     let is_free = free_path::is_free(encoding);
-    let types = LineTypes {
-        free_y: is_free,
-        numeric_color: false,
-    };
+    let types = LineTypes { free_y: is_free };
     validate_line_channel_types(encoding, types)?;
     let temporal_line = path::PathScale::of(encoding).is_some();
     let line_shape_known = encoding.get("x").and_then(Value::as_object).is_some();
@@ -4957,7 +4954,6 @@ fn check_line_keys(top: &Map<String, Value>, encoding: &Map<String, Value>) -> R
 struct LineTypes {
     /// The y is not a measure.
     free_y: bool,
-    numeric_color: bool,
 }
 
 fn validate_line_channel_types(
@@ -4969,15 +4965,10 @@ fn validate_line_channel_types(
     } else {
         &["quantitative"]
     };
-    let color: &[&str] = if types.numeric_color {
-        &["nominal", "ordinal", "quantitative"]
-    } else {
-        &["nominal", "ordinal"]
-    };
     for (channel_name, supported) in [
         ("x", &["temporal", "quantitative", "nominal", "ordinal"][..]),
         ("y", y),
-        ("color", color),
+        ("color", &["nominal", "ordinal", "quantitative"][..]),
     ] {
         let Some(field_type) = encoding
             .get(channel_name)
