@@ -96,21 +96,25 @@ fn write(
             None => {}
         }
     }
-    if is_placed {
-        let fields = ["x", "y"].map(|channel| category_field(&around, channel, data, columns));
-        for (channel, field) in ["x", "y"].into_iter().zip(fields) {
-            let Some(field) = field else { continue };
-            let encoding = encoding.get_or_insert_with(|| Value::Object(Map::new()));
-            let definition = encoding.as_object_mut().map(|encoding| {
-                encoding
-                    .entry(channel)
-                    .or_insert_with(|| Value::Object(Map::new()))
-            });
-            if let Some(Value::Object(definition)) = definition {
-                // A definition without a field would replace the inherited one.
-                definition.insert("field".into(), field.into());
-                definition.insert("type".into(), "nominal".into());
-            }
+    let types = if is_placed {
+        ["x", "y"].map(|channel| category_field(&around, channel, data, columns))
+    } else if super::read_mark_name(view) == Some("line") {
+        [free_line_category(&around), None]
+    } else {
+        [None, None]
+    };
+    for (channel, found) in ["x", "y"].into_iter().zip(types) {
+        let Some(field) = found else { continue };
+        let encoding = encoding.get_or_insert_with(|| Value::Object(Map::new()));
+        let definition = encoding.as_object_mut().map(|encoding| {
+            encoding
+                .entry(channel)
+                .or_insert_with(|| Value::Object(Map::new()))
+        });
+        if let Some(Value::Object(definition)) = definition {
+            // A definition without a field would replace the inherited one.
+            definition.insert("field".into(), field.into());
+            definition.insert("type".into(), "nominal".into());
         }
     }
     for (key, value) in [("data", own_data), ("encoding", encoding)] {
@@ -120,6 +124,16 @@ fn write(
     }
 }
 
+/// The field of x on a line whose y is not a measure (vegalite_free_path.rs), if it names
+/// categories. Numbers do as well, as the type tells the direction of the line.
+fn free_line_category(around: &Around<'_>) -> Option<String> {
+    let kind = around.member("y", "type").and_then(Value::as_str);
+    let is_free = matches!(kind, Some("nominal" | "ordinal" | "temporal"));
+    plain_field(around, "x")
+        .filter(|_| is_free)
+        .map(str::to_owned)
+}
+
 /// The field of a position that names categories.
 fn category_field(
     around: &Around<'_>,
@@ -127,6 +141,12 @@ fn category_field(
     data: Option<&Value>,
     columns: &mut TextColumns,
 ) -> Option<String> {
+    let field = plain_field(around, channel)?;
+    columns.has(data, field).then(|| field.to_owned())
+}
+
+/// The field of a position without anything that tells its type.
+fn plain_field<'a>(around: &Around<'a>, channel: &str) -> Option<&'a str> {
     if around.lacks_field(channel) {
         return None;
     }
@@ -138,5 +158,5 @@ fn category_field(
         .member(channel, "scale")
         .is_some_and(|scale| scale.get("type").is_some());
     let field = around.member(channel, "field").and_then(Value::as_str)?;
-    (is_plain && !has_scale_type && columns.has(data, field)).then(|| field.to_owned())
+    (is_plain && !has_scale_type).then_some(field)
 }

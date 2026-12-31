@@ -185,3 +185,84 @@ fn a_missing_number_breaks_the_line_and_keeps_its_name() {
     );
     assert!(svg(json).contains(">r</text>"));
 }
+
+/// A line over `rows` with a quantitative `a` on x and a nominal `b` on y.
+fn line_of(rows: &str, x: &str, y: &str, rest: &str) -> String {
+    format!(
+        r#"{{"data":{{"values":{rows}}},"width":120,"height":100,"mark":"line","encoding":{{
+            "x":{{"field":"a"{x}}},"y":{{"field":"b","type":"nominal"{y}}}}}{rest}}}"#
+    )
+}
+
+const THREE: &str = r#"[{"a":4,"b":"p"},{"a":1,"b":"q"},{"a":3,"b":"r"}]"#;
+const GAP: &str = r#"[{"a":1,"b":"p"},{"a":null,"b":"r"},{"a":2,"b":"q"},{"a":3,"b":"r"}]"#;
+const NUMBER: &str = r#","type":"quantitative""#;
+
+#[test]
+fn bins_and_categories_on_x_connect_from_left_to_right() {
+    // The middles of six bins of 20 px.
+    let bins = r#","type":"quantitative","bin":true"#;
+    assert_eq!(
+        lines(&line_of(THREE, bins, "", "")),
+        [vec![(0, 0), (80, 33), (100, -33)]]
+    );
+    // Numbers without a type name categories.
+    assert_eq!(
+        lines(&line_of(THREE, "", "", "")),
+        [vec![(0, 0), (40, 33), (80, -33)]]
+    );
+}
+
+#[test]
+fn the_configuration_tells_the_direction() {
+    for place in ["mark", "line"] {
+        let config = format!(r#","config":{{"{place}":{{"orient":"vertical"}}}}"#);
+        assert_eq!(
+            lines(&line_of(THREE, NUMBER, "", &config)),
+            [vec![(0, 0), (80, 33), (120, -33)]]
+        );
+    }
+}
+
+#[test]
+fn a_gap_is_no_zero_for_sorts_and_logarithms() {
+    // p, q and r by their least number, which is not that of the gap.
+    let by_x = r#","sort":"x""#;
+    assert_eq!(
+        lines(&line_of(GAP, NUMBER, by_x, "")),
+        [vec![(0, 0), (40, 33)]]
+    );
+    let log = r#","type":"quantitative","scale":{"type":"log"}"#;
+    assert_eq!(lines(&line_of(GAP, log, "", "")).len(), 1);
+}
+
+#[test]
+fn a_count_on_x_needs_no_field() {
+    let count = r#"{"aggregate":"count","type":"quantitative"}"#;
+    let teams = r#"{"field":"team","type":"nominal"}"#;
+    assert_eq!(
+        lines(&spec(r#""line""#, count, teams, "")),
+        [vec![(0, 0), (-33, 50)]]
+    );
+    // Groups in their own order.
+    let days = r#"{"aggregate":"mean","field":"day","type":"quantitative"}"#;
+    let order = r#","order":{"field":"team","type":"nominal","sort":"descending"}"#;
+    assert_eq!(lines(&spec(r#""line""#, days, teams, order)).len(), 1);
+}
+
+#[test]
+fn errors_name_what_is_missing() {
+    let error = |json: &str| vegalite::parse(json, false).err().unwrap_or_default();
+    let none = line_of(THREE, NUMBER, "", "").replace(r#""field":"b""#, r#""field":"z""#);
+    assert!(error(&none).contains("encoding.y.field: no record has a value of z"));
+    let no_x = line_of(THREE, NUMBER, "", "").replace(r#""field":"a","#, "");
+    assert!(error(&no_x).starts_with("encoding.x: a line needs a field"));
+    let diagonal = spec(
+        r#"{"type":"line","orient":"diag"}"#,
+        r#"{"field":"team","type":"nominal"}"#,
+        r#"{"field":"day","type":"quantitative"}"#,
+        "",
+    );
+    let error = vegalite::parse(&diagonal, true).err().unwrap_or_default();
+    assert!(error.contains("mark.orient"), "{error}");
+}

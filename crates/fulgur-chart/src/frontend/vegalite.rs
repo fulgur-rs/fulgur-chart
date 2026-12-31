@@ -4711,6 +4711,7 @@ fn check_line_keys(top: &Map<String, Value>, encoding: &Map<String, Value>) -> R
         check_line_object(mark, &["type", "point", "interpolate", "orient"], "mark")?;
         check_line_string(mark, "type", "mark.type")?;
         check_line_optional_bool(mark, "point", "mark.point")?;
+        free_path::mark_orient(top)?;
         if let Some(interpolate) = mark.get("interpolate").filter(|value| !value.is_null()) {
             match interpolate {
                 Value::String(value) if value == "linear" || value == "monotone" => {}

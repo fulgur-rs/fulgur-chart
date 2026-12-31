@@ -613,6 +613,10 @@ fn axis_scale(
 }
 
 pub(crate) fn map_scatter_line_axis(scale: &ValueScale, value: f64) -> Option<f64> {
+    if !value.is_finite() {
+        // A logarithm would place it like the smallest number.
+        return None;
+    }
     let pixel = match scale {
         ValueScale::Linear(inner) => inner.map(value),
         ValueScale::Temporal(inner) => inner.map_value(value),

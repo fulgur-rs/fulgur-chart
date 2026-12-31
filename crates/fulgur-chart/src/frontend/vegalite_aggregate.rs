@@ -298,7 +298,7 @@ pub(super) fn apply_encoding_aggregate(
             }),
             _ => false,
         };
-        if is_path && name == "order" && is_along_x(encoding, channel) {
+        if is_path && name == "order" && is_along_group(encoding, mark, channel) {
             continue;
         }
         if has_field {
@@ -688,10 +688,12 @@ fn renderer_group_channels(mark: &str, encoding: &Map<String, Value>) -> &'stati
     }
 }
 
-/// Whether `encoding.order` sorts by the field of x.
-fn is_along_x(encoding: &Map<String, Value>, order: &Value) -> bool {
-    let x = encoding.get("x").and_then(|x| x.get("field"));
-    x.is_some() && order.get("field") == x
+/// Whether `encoding.order` sorts by the field of the axis whose places are the groups.
+fn is_along_group(encoding: &Map<String, Value>, mark: &str, order: &Value) -> bool {
+    let is_free = mark == "line" && super::free_path::is_free(encoding);
+    let axis = encoding.get(if is_free { "y" } else { "x" });
+    let field = axis.and_then(|axis| axis.get("field"));
+    field.is_some() && order.get("field") == field
 }
 
 /// aggregate を持たない field チャネルを encoding 順に返す。
@@ -706,8 +708,8 @@ fn group_by_keys(
         if measures.iter().any(|measure| &measure.channel == name) {
             continue;
         }
-        // An order along x reads the groups of x, whose key knows equal dates.
-        if name == "order" && is_along_x(encoding, channel) {
+        // An order along the axis reads its groups, whose key knows equal dates.
+        if name == "order" && is_along_group(encoding, mark, channel) {
             continue;
         }
         let definitions: Vec<&Value> = match channel {
