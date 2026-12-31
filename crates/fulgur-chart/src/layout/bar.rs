@@ -962,9 +962,10 @@ pub(crate) fn actual_base(ser: &crate::ir::Series) -> f64 {
 /// Chart.js keeps a bar's real pixel ends and only clips the drawing to the chart area, and
 /// the datalabels plugin anchors on those ends. `drawn` are the drawn `(base, head)` pixels of
 /// a bar spanning the values `start..end`: each end that the scale's hard bounds cut goes
-/// back to its unclipped pixel. `None` when neither end was cut, or when `minBarLength`
-/// (`minimum`) applied: Chart.js then clamps the base into the axis span and grows the bar
-/// from there, as drawn.
+/// back to its unclipped pixel. When `minBarLength` (`minimum`) applies, Chart.js clamps the
+/// base into the axis span (as drawn) and puts the head `minimum` pixels from it, unclamped,
+/// where the drawn bar stops at the area edge. `None` when the drawn ends are the real ones.
+/// Far away pixels are pulled in to stay finite (they stay off the canvas).
 pub(crate) fn unclipped_bar_ends(
     (base, head): (f64, f64),
     (start, end): (f64, f64),
@@ -972,16 +973,28 @@ pub(crate) fn unclipped_bar_ends(
     scale: &crate::scale::ValueScale,
     ticks: &crate::scale::NiceTicks,
 ) -> Option<(f64, f64)> {
-    let unclipped = (scale.map(end) - scale.map(start)).abs();
-    if minimum.is_some_and(|minimum| unclipped.is_nan() || unclipped < minimum) {
-        return None;
-    }
-    let unclip = |value: f64| {
-        (super::common::clip_axis_value(value, ticks) != value)
-            .then(|| scale.map(value))
-            .filter(|pixel| pixel.is_finite())
+    const FAR: f64 = 1e6;
+    let (low, high) = {
+        let (a, b) = (scale.map(ticks.min), scale.map(ticks.max));
+        (a.min(b) - FAR, a.max(b) + FAR)
     };
-    match (unclip(start), unclip(end)) {
+    let real = |value: f64| {
+        let pixel = scale.map_unfloored(value);
+        (!pixel.is_nan()).then(|| pixel.clamp(low, high))
+    };
+    let (real_base, real_head) = (real(start)?, real(end)?);
+    if let Some(minimum) = minimum.filter(|&minimum| (real_head - real_base).abs() < minimum) {
+        let direction = [head - base, real_head - real_base]
+            .into_iter()
+            .find(|delta| *delta != 0.0 && delta.is_finite())?
+            .signum();
+        let ends = (base, base + direction * minimum);
+        return (ends != (base, head)).then_some(ends);
+    }
+    let unclip = |value: f64, pixel: f64| {
+        (super::common::clip_axis_value(value, ticks) != value).then_some(pixel)
+    };
+    match (unclip(start, real_base), unclip(end, real_head)) {
         (None, None) => None,
         (new_base, new_head) => Some((new_base.unwrap_or(base), new_head.unwrap_or(head))),
     }
