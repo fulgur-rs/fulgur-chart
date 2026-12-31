@@ -4621,7 +4621,7 @@ fn unresponsive_canvas_size(
     let height = height.unwrap_or_else(|| {
         let ratio = match &canvas.aspect_ratio {
             None => default_aspect_ratio(chart_type),
-            Some(value) => value.as_f64().unwrap_or(0.0),
+            Some(value) => js_aspect_ratio(value),
         };
         let ratio = if ratio == 0.0 || ratio.is_nan() {
             INITIAL_CANVAS_ASPECT_RATIO
@@ -4671,12 +4671,55 @@ fn canvas_aspect_ratio(canvas: &CanvasOptions, chart_type: Option<&str>) -> Opti
         // An explicit null masks the chart type's override, so Chart.js falls back to the
         // initial canvas ratio (300×150, the canvas element default).
         Some(serde_json::Value::Null) => INITIAL_CANVAS_ASPECT_RATIO,
-        value => value
-            .as_ref()
-            .and_then(|v| v.as_f64())
-            .unwrap_or_else(|| default_aspect_ratio(chart_type)),
+        Some(value) => js_aspect_ratio(value),
+        None => default_aspect_ratio(chart_type),
     };
     Some(ratio)
+}
+
+/// An `options.aspectRatio` as Chart.js uses it: its JS truthiness decides whether the
+/// canvas keeps a ratio (a falsy value gives 0, which keeps none), and the division
+/// coerces it like JS `Number()` ("3" works like 3, `true` like 1). A truthy value that is
+/// no number ("wide", `{}`) leaves Chart.js a NaN height, which it replaces with half the
+/// width; that is ratio 2 (where the container is lower than that, Chart.js goes on to a
+/// NaN width and draws nothing).
+fn js_aspect_ratio(value: &serde_json::Value) -> f64 {
+    use serde_json::Value;
+    let truthy = match value {
+        Value::Null => false,
+        Value::Bool(value) => *value,
+        Value::Number(n) => n.as_f64().is_some_and(|v| v != 0.0),
+        Value::String(s) => !s.is_empty(),
+        Value::Array(_) | Value::Object(_) => true,
+    };
+    if !truthy {
+        return 0.0;
+    }
+    let ratio = js_number(value);
+    if ratio.is_nan() {
+        INITIAL_CANVAS_ASPECT_RATIO
+    } else {
+        ratio
+    }
+}
+
+/// JS `Number(value)` for a JSON value.
+fn js_number(value: &serde_json::Value) -> f64 {
+    use serde_json::Value;
+    match value {
+        Value::Null => 0.0,
+        Value::Bool(value) => f64::from(u8::from(*value)),
+        Value::Number(n) => n.as_f64().unwrap_or(f64::NAN),
+        Value::String(s) => js_string_to_number(s),
+        // `Number([x])` is `Number(String(x))`; `[]` is "" and `[null]` is "" too.
+        Value::Array(items) => match items.as_slice() {
+            [] | [Value::Null] => 0.0,
+            [Value::Bool(_)] | [Value::Object(_)] => f64::NAN,
+            [item] => js_number(item),
+            _ => f64::NAN,
+        },
+        Value::Object(_) => f64::NAN,
+    }
 }
 
 fn check_canvas_options(canvas: &CanvasOptions) -> Result<(), String> {

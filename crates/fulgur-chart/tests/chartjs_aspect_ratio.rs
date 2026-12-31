@@ -349,3 +349,34 @@ fn responsive_false_keeps_the_canvas_attribute_size() {
     let spec = chart("bar", json!({"responsive": false}));
     assert!(serde_json::from_value::<fulgur_chart::schema::ChartJsSpec>(spec).is_ok());
 }
+
+// Outside strict mode `aspectRatio` is used as JS uses it (checked with Chart.js 4.6.2): a
+// falsy value keeps no ratio, the division coerces like `Number()`, and a truthy value that
+// is no number leaves a NaN height that Chart.js replaces with half the width.
+#[test]
+fn lenient_mode_coerces_aspect_ratio_like_js() {
+    let sized = |ratio: Value| size(&parse(&chart("line", json!({"aspectRatio": ratio})), false));
+    for (value, same_as) in [
+        (json!("3"), json!(3)),
+        (json!(" 2 "), json!(2)),
+        (json!("0x3"), json!(3)),
+        (json!(true), json!(1)),
+        (json!([4]), json!(4)),
+        (json!(["1.5"]), json!(1.5)),
+        (json!("abc"), json!(2)),
+        (json!(false), json!(0)),
+        (json!(""), json!(0)),
+    ] {
+        assert_eq!(sized(value.clone()), sized(same_as), "{value}");
+    }
+    assert_eq!(sized(json!(false)), (800.0, 450.0));
+    // The canvas of a chart that is not responsive divides the same way.
+    let unresponsive = |ratio: Value| {
+        size(&parse(
+            &chart("line", json!({"aspectRatio": ratio, "responsive": false})),
+            false,
+        ))
+    };
+    assert_eq!(unresponsive(json!("3")), (300.0, 100.0));
+    assert_eq!(unresponsive(json!("")), (300.0, 150.0));
+}
