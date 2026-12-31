@@ -911,3 +911,37 @@ fn strict_mode_accepts_the_shape_options_it_draws() {
     let scene = render(&json);
     assert_eq!(text(&layers(&scene)[0], "E").rotate_deg, None);
 }
+
+#[test]
+fn a_flat_or_thin_ellipse_still_strokes_a_line() {
+    // Canvas strokes a zero-height or zero-width ellipse as a line across the box.
+    let json = bar_with(
+        r#"{"annotations":[
+{"type":"ellipse","xMin":0,"xMax":1,"yMin":2,"yMax":2},
+{"type":"ellipse","xMin":2,"xMax":2,"yMin":1,"yMax":3}
+]}"#,
+        "",
+    );
+    let scene = render(&json);
+    let layer = &layers(&scene)[0];
+    let a = layer.area;
+    let bounds: Vec<_> = layer
+        .children
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::Path { d, .. } => Some(d.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(bounds.len(), 2, "{:?}", layer.children);
+    let (x0, y0, x1, y1) = path_bounds(bounds[0]);
+    assert_close(x0, a.x(0.125), 0.01);
+    assert_close(x1, a.x(0.375), 0.01);
+    assert_close(y0, a.y(0.5), 0.01);
+    assert_close(y1, a.y(0.5), 0.01);
+    // The thin one is an arc of zero x radius between the turned bottom and top.
+    let values = numbers(bounds[1]);
+    assert_close(values[0], a.x(0.625), 0.01);
+    assert_close(values[1], a.y(0.75), 0.01);
+    assert!(bounds[1].contains(" A 0 "), "{}", bounds[1]);
+}

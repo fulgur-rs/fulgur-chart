@@ -444,18 +444,31 @@ fn ellipse_prims(annotation: &ChartJsAnnotation, rect: Rect, rotation: f64) -> V
     let (sin, cos) = rotation.to_radians().sin_cos();
     let (x0, y0) = (cx - ry * sin, cy + ry * cos);
     let (x1, y1) = (cx + ry * sin, cy - ry * cos);
-    let d = format!(
-        "M {} {} A {rx} {ry} {phi} 1 1 {} {} A {rx} {ry} {phi} 1 1 {} {} Z",
-        fmt_num(x0),
-        fmt_num(y0),
-        fmt_num(x1),
-        fmt_num(y1),
-        fmt_num(x0),
-        fmt_num(y0),
-        rx = fmt_num(rx),
-        ry = fmt_num(ry),
-        phi = fmt_num(rotation),
-    );
+    let d = if ry == 0.0 {
+        // A flat ellipse: canvas strokes its width from the centre out and back.
+        format!(
+            "M {} {} L {} {} L {} {} Z",
+            fmt_num(cx),
+            fmt_num(cy),
+            fmt_num(cx - rx * cos),
+            fmt_num(cy - rx * sin),
+            fmt_num(cx + rx * cos),
+            fmt_num(cy + rx * sin),
+        )
+    } else {
+        format!(
+            "M {} {} A {rx} {ry} {phi} 1 1 {} {} A {rx} {ry} {phi} 1 1 {} {} Z",
+            fmt_num(x0),
+            fmt_num(y0),
+            fmt_num(x1),
+            fmt_num(y1),
+            fmt_num(x0),
+            fmt_num(y0),
+            rx = fmt_num(rx),
+            ry = fmt_num(ry),
+            phi = fmt_num(rotation),
+        )
+    };
     let mut prims = Vec::new();
     fill_and_outline(
         annotation,
