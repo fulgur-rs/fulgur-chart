@@ -832,7 +832,14 @@ that is not a finite number, are rejected.
 ### Arc marks
 
 `arc` marks are drawn as Vega draws them: slices stack clockwise from 12 o'clock, the outer
-radius defaults to half the smaller side of the plot area, and slices have no outline.
+radius defaults to half the smaller side of the plot area, and slices have no outline by default.
+Every record is a slice of its own, so records of one color lie next to each other; a `theta`
+with an `aggregate` draws one slice per color. Negative values stack counterclockwise from zero.
+The mark (or `config.arc`) takes `color`, `fill`, `stroke`, `strokeWidth` (1 with a `stroke`),
+`opacity`, `fillOpacity`, `strokeOpacity` and `filled`, and the encoding takes a constant
+`{"value": ...}` for `color`, `fill`, `stroke`, `strokeWidth` and the three opacities.
+`filled: false` draws the outlines in the colors of the slices. A `stroke` that reads a field,
+`strokeDash` and `strokeJoin` are not supported on arcs yet.
 `mark.innerRadius` (donut charts), `mark.outerRadius`, `mark.padAngle` (the gap between slices,
 in radians) and `mark.cornerRadius` follow Vega's d3-shape arc geometry; `mark.radius` and
 `mark.radius2` stand in for an unset `outerRadius` and `innerRadius`. Radii and corner radii take
@@ -852,16 +859,17 @@ stack on each other. Stacked slices are ordered as in
 Vega-Lite: by the color values ascending (whatever `color.sort` says, which orders the legend), or by
 `encoding.order` (any field, `sort` ascending or descending), or in data order without a color
 field, when every slice takes the default mark color and no legend is drawn. `radius`, `theta2`
-and `order` need one record per slice and no `aggregate`. `encoding.color.legend` styles or hides
+and `order` take no `aggregate`. The views of a facet share the scale of `radius`. `encoding.color.legend` styles or hides
 the legend as on other marks. `thetaOffset` and `radiusOffset` on arcs are not supported yet.
 
 A top-level `layer` of one `arc` and `text` marks draws pie labels in the arc's polar frame, as
 in Vega-Lite: one label per slice, at the middle of its slice with `theta.stack: true` (which needs
-the `color` and `order` of the arc on the text too) and else at
+the `color` and `order` of the arc on the text too; as in Vega-Lite, the labels of one color stack
+in the order of their texts, not of the data, unless `order` or `color.scale.domain` is set) and else at
 the angle of its own value (texts do not stack by default, unlike arcs),
 `mark.radius` pixels from the centre, or on the arc's `radius` scale when the text encodes the
 same `radius` field, plus `mark.radiusOffset`, then `dx` / `dy`. A `color` field colors each
-label like its slice; otherwise `mark.fill` / `mark.color` or black. Text layers take
+label like its slice; `mark.fill` wins over it, and without it `mark.color` or black counts. Text layers take
 `encoding.text` (field or value) or `mark.text`, `fontSize`, `font`, `fontWeight`, `fontStyle`,
 `align` and `baseline`, and must share the arc's data, `theta` field and `order`, `theta2` and `radius2` fields. Labels count against the same text budgets as `text` marks. Such layers
 inside concatenations are not supported yet.

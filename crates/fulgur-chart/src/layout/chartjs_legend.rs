@@ -619,9 +619,14 @@ impl<'a> Placed<'a> {
         let canvas_width = spec.width + inset_left + inset_right;
         let canvas_height = spec.height + inset_top + inset_bottom;
         let full_size = chartjs.is_none_or(|legend| legend.full_size);
+        let refit_extent = chartjs.and_then(|legend| legend.refit_extent);
         let (extent, limit) = if horizontal {
             (
-                if full_size { canvas_width } else { spec.width },
+                if full_size {
+                    canvas_width
+                } else {
+                    refit_extent.unwrap_or(spec.width)
+                },
                 canvas_height / 2.0,
             )
         } else {
@@ -629,7 +634,7 @@ impl<'a> Placed<'a> {
                 if full_size {
                     canvas_height
                 } else {
-                    spec.height
+                    refit_extent.unwrap_or(spec.height)
                 },
                 canvas_width / 2.0 / vertical_box_count(spec) as f64,
             )
@@ -687,13 +692,14 @@ impl<'a> Placed<'a> {
             }
         };
         // A legend that is not full-size spans the chart area, which is only known once the
-        // band is reserved. Chart.js refits it against that area; here the band keeps the
-        // thickness it reserved and the rows or columns are refit to the span, so wrapping
-        // and alignment agree with what is drawn (what no longer fits is clipped).
+        // band is reserved. [`refit_to_chart_area`] reserves the band from a first drawing's
+        // chart area; the rows or columns are refit to the final span with that thickness,
+        // so wrapping and alignment agree with what is drawn (what no longer fits is clipped).
         let refitted;
         let fitted = if self.full_size() {
             &self.fitted
         } else {
+            record_chart_area_side(span.1 - span.0);
             let mut fitted = fit(
                 &self.spec.legend_options,
                 self.title,
@@ -728,6 +734,54 @@ impl<'a> Placed<'a> {
             .as_ref()
             .is_none_or(|chartjs| chartjs.full_size)
     }
+}
+
+thread_local! {
+    /// `None` outside [`refit_to_chart_area`]; while it draws a chart, `Some` of the chart
+    /// area's side that its legend spans (`Some(None)` until a legend that is not
+    /// `fullSize` reports one).
+    static CHART_AREA_SIDE: std::cell::Cell<Option<Option<f64>>> =
+        const { std::cell::Cell::new(None) };
+}
+
+fn record_chart_area_side(side: f64) {
+    CHART_AREA_SIDE.with(|cell| {
+        if cell.get().is_some() {
+            cell.set(Some(Some(side)));
+        }
+    });
+}
+
+/// Draws a chart with `build`, refitting a Chart.js legend that is not `fullSize` against
+/// the chart area like Chart.js's layout: the box is fitted against the canvas side (less
+/// the full-size boxes) first, and once the scales have taken their room it is fitted
+/// again against the chart area's side, which sets its final thickness. The chart area is
+/// only known after a drawing, so such a chart is drawn once to learn it and again with
+/// the legend refitted.
+pub(crate) fn refit_to_chart_area<T>(
+    spec: &ChartSpec,
+    mut build: impl FnMut(&ChartSpec) -> T,
+) -> T {
+    let refits = !matches!(spec.legend, crate::ir::LegendPos::None)
+        && spec
+            .legend_options
+            .chartjs
+            .as_deref()
+            .is_some_and(|legend| !legend.full_size && legend.refit_extent.is_none());
+    if !refits {
+        return build(spec);
+    }
+    let outer = CHART_AREA_SIDE.with(|cell| cell.replace(Some(None)));
+    let first = build(spec);
+    let side = CHART_AREA_SIDE.with(|cell| cell.replace(outer)).flatten();
+    let Some(side) = side.filter(|side| side.is_finite()) else {
+        return first;
+    };
+    let mut refit = spec.clone();
+    if let Some(legend) = refit.legend_options.chartjs.as_deref_mut() {
+        legend.refit_extent = Some(side.max(0.0));
+    }
+    build(&refit)
 }
 
 /// `visibleVerticalBoxCount`: the left and right layout boxes whose `display` is not

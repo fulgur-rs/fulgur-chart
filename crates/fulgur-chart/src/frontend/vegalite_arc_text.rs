@@ -15,7 +15,8 @@ use super::text::{
 };
 use super::timeunit::ColorTimeKeys;
 use crate::ir::{
-    ChartKind, ChartSpec, Color, TextBaseline, VegaArcLabel, VegaLabelRadius, VegaTextAlign,
+    ChartKind, ChartSpec, Color, TextBaseline, VegaArcLabel, VegaArcSlice, VegaLabelRadius,
+    VegaTextAlign,
 };
 use serde_json::{Map, Value};
 
@@ -150,6 +151,8 @@ pub(super) fn parse_polar_layer(
         unit.insert("mark".into(), mark.clone());
     }
     unit.insert("encoding".into(), Value::Object(arc_encoding.clone()));
+    // The labels belong to the slices that are drawn, so both leave the same records out.
+    super::missing::normalize_missing_values(&mut unit, limits.max_total_data_points)?;
     // The arc is parsed as a single view: its time-unit color keys move to the root path.
     let arc_path = format!("layer[{arc_index}]");
     let mut unit_time_keys = color_time_keys.clone();
@@ -158,13 +161,24 @@ pub(super) fn parse_polar_layer(
             key.leaves.push(String::new());
         }
     }
+    let records = super::parse_data_values(unit.get("data"))?;
     let unit = Value::Object(unit);
-    let legends = super::guides::LegendContext::capture(
+    let labelled = texts.iter().any(|(_, text)| text.contains_key("encoding"))
+        || top
+            .get("encoding")
+            .is_some_and(|shared| shared.get("text").is_some());
+    let relabelled = labelled.then(|| unit.clone());
+    let mut legends = super::guides::LegendContext::capture(
         &unit,
         legend_config,
         &color_time_keys.titles,
         Some(color_time_keys),
     );
+    for (_, text) in &texts {
+        if super::channel_field(&merged_encoding(top, text)?, "color").is_some() {
+            legends.fill_with_colors();
+        }
+    }
     let mut spec = super::parse_preprocessed_unit(
         unit,
         strict,
@@ -174,18 +188,44 @@ pub(super) fn parse_polar_layer(
         (20.0, 20.0),
     )?;
 
-    let records = super::parse_data_values(data)?;
     let frame = ArcFrame::new(&arc_encoding);
     let mut labels = Vec::new();
     let mut budget = crate::guard::ArcLabelBudget::default();
+    // Where labels stand that Vega-Lite stacks in another order than the slices.
+    let mut places = std::collections::HashMap::<String, Vec<_>>::new();
     for (index, text) in texts {
         // A text layer without its own data inherits the top-level data, not the arc's.
         if text.get("data").or_else(|| top.get("data")) != data {
             return Err(format!("layer[{index}] must use the arc layer's data"));
         }
         let encoding = merged_encoding(top, text)?;
+        let field = label_order(&spec, &frame, &encoding);
+        if let (Some(field), Some(unit)) = (&field, &relabelled)
+            && !places.contains_key(field)
+        {
+            let mut keys = unit_time_keys.clone();
+            keys.arc_labels = Some(field.clone());
+            let spec = super::parse_preprocessed_unit(
+                unit.clone(),
+                strict,
+                limits,
+                &keys,
+                &legends,
+                (20.0, 20.0),
+            )?;
+            if let ChartKind::Pie {
+                vega: Some(geometry),
+                ..
+            } = spec.kind
+            {
+                places.insert(field.clone(), geometry.slices);
+            }
+        }
         text_labels(
             &spec,
+            field
+                .and_then(|field| places.get(&field))
+                .map(Vec::as_slice),
             &frame,
             &records,
             text,
@@ -206,6 +246,30 @@ pub(super) fn parse_polar_layer(
         geometry.labels = labels;
     }
     Ok(Some(spec))
+}
+
+/// The field that orders the texts of one color, where it can place them unlike the slices.
+fn label_order(
+    spec: &ChartSpec,
+    frame: &ArcFrame,
+    encoding: &Map<String, Value>,
+) -> Option<String> {
+    let ChartKind::Pie {
+        vega: Some(geometry),
+        ..
+    } = &spec.kind
+    else {
+        return None;
+    };
+    let field = super::channel_field(encoding, "text")?;
+    let repeats = frame.color.is_none()
+        || geometry
+            .slice_categories
+            .windows(2)
+            .any(|pair| pair[0] == pair[1]);
+    let is_sorted = !matches!(StackSort::new(encoding), StackSort::Order(_))
+        && theta_stack(encoding) == Some(true);
+    (repeats && is_sorted && frame.color.as_ref() != Some(&field)).then_some(field)
 }
 
 /// The shared encoding with the layer's own channels on top. A field takes the options that it
@@ -419,6 +483,7 @@ fn theta_stack(encoding: &Map<String, Value>) -> Option<bool> {
 #[allow(clippy::too_many_arguments)]
 fn text_labels(
     spec: &ChartSpec,
+    places: Option<&[Option<VegaArcSlice>]>,
     frame: &ArcFrame,
     records: &[Map<String, Value>],
     layer: &Map<String, Value>,
@@ -489,6 +554,8 @@ fn text_labels(
         StackSort::Color(field) => {
             frame.color == Some(field) && !matches!(frame.stack_sort, StackSort::Order(_))
         }
+        // Slices of one color stack in data order, and their texts by what they write.
+        StackSort::Text(_) if frame.stack_sort == StackSort::Data => frame.category.is_none(),
         sort => sort == frame.stack_sort,
     };
     if text_stacked && !sorts_alike {
@@ -552,9 +619,14 @@ fn text_labels(
         .map(parse_baseline)
         .transpose()?
         .unwrap_or(TextBaseline::Middle);
-    let mark_fill = property("fill")
-        .or_else(|| property("color"))
+    // `mark.fill` wins over the colors of the encoding, and those over `mark.color`.
+    let constant = encoding.get("color").and_then(|color| color.get("value"));
+    let own_fill = property("fill")
+        .or(constant.filter(|value| !value.is_null()))
         .map(|value| parse_css_color(value, "mark.fill"))
+        .transpose()?;
+    let mark_color = property("color")
+        .map(|value| parse_css_color(value, "mark.color"))
         .transpose()?;
 
     // The text of each slice: a field read per record, or one literal.
@@ -597,45 +669,61 @@ fn text_labels(
 
     let default_format = crate::d3format::NumberFormat::parse("")?;
 
-    // One record per slice, indexed once by its category.
-    let by_category = match &source {
-        Source::Literal(_) => None,
+    // The record of each slice. Those of a category are in data order.
+    let slice_records: Vec<&Map<String, Value>> = match &source {
+        Source::Literal(_) => Vec::new(),
         Source::Field { .. } => {
-            let mut index = std::collections::HashMap::with_capacity(records.len());
-            for record in records {
-                let category = super::field_category(record, frame.category.as_deref());
-                if index.insert(category.clone(), record).is_some() {
-                    return Err(format!(
-                        "{path} needs one record per arc slice; {category:?} has several"
-                    ));
+            let mut by_category = std::collections::HashMap::<String, Vec<_>>::new();
+            for (index, record) in records.iter().enumerate() {
+                // Without a category every record has its own.
+                let category = match &frame.category {
+                    Some(field) => super::field_category(record, Some(field)),
+                    None => index.to_string(),
+                };
+                by_category.entry(category).or_default().push(record);
+            }
+            let slots: Vec<usize> = (0..geometry.slices.len())
+                .map(|index| geometry.category_of(index))
+                .collect();
+            let mut found = Vec::with_capacity(slots.len());
+            for part in slots.chunk_by(|a, b| a == b) {
+                let category = spec.categories.get(part[0]);
+                let own = category.and_then(|category| by_category.get(category));
+                match own {
+                    Some(own) if own.len() == part.len() => found.extend(own),
+                    // Aggregates and missing values leave fewer slices.
+                    _ => {
+                        return Err(format!(
+                            "{path} needs one record per arc slice; {:?} has {} for {}",
+                            category.map_or("", String::as_str),
+                            own.map_or(0, Vec::len),
+                            part.len()
+                        ));
+                    }
                 }
             }
-            Some(index)
+            found
         }
     };
     let series = spec.series.first();
     // Labels follow the arcs' data paint order, so overlapping labels stack as in Vega.
-    let order: Vec<usize> = if geometry.paint_order.len() == spec.categories.len() {
+    let order: Vec<usize> = if geometry.paint_order.len() == geometry.slices.len() {
         geometry.paint_order.clone()
     } else {
-        (0..spec.categories.len()).collect()
+        (0..geometry.slices.len()).collect()
     };
     for index in order {
-        let Some(category) = spec.categories.get(index) else {
-            continue;
-        };
-        let Some(Some(slice)) = geometry.slices.get(index) else {
+        let slot = geometry.category_of(index);
+        let Some(Some(slice)) = places.unwrap_or(&geometry.slices).get(index) else {
             continue;
         };
         let text = match &source {
             Source::Literal(text) => text.clone(),
             Source::Field { field, is_number } => {
-                let record = by_category
-                    .as_ref()
-                    .and_then(|by_category| by_category.get(category))
-                    .ok_or_else(|| format!("arc slice {category:?} has no record"))?;
+                let record = slice_records[index];
                 match record.get(field) {
-                    None | Some(Value::Null) => String::new(),
+                    None => super::missing::UNDEFINED_LABEL.to_owned(),
+                    Some(Value::Null) => super::missing::NULL_LABEL.to_owned(),
                     // d3's default format, as on other text marks.
                     Some(Value::Number(number)) if *is_number => {
                         default_format.format(number.as_f64().unwrap_or(f64::NAN))
@@ -653,10 +741,10 @@ fn text_labels(
             (true, Some(t)) => VegaLabelRadius::Scaled(t),
             _ => VegaLabelRadius::Pixels(mark_radius.unwrap_or(0.0)),
         };
-        let fill = if text_color.is_some() {
-            series.map_or(BLACK, |series| series.fill_at(index))
-        } else {
-            mark_fill.unwrap_or(BLACK)
+        let fill = match own_fill {
+            Some(fill) => fill,
+            None if text_color.is_some() => series.map_or(BLACK, |series| series.fill_at(slot)),
+            None => mark_color.unwrap_or(BLACK),
         };
         let label = VegaArcLabel {
             text,

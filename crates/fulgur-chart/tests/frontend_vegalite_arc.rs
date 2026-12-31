@@ -1,7 +1,7 @@
 //! Vega-Lite `arc` mark geometry: innerRadius, outerRadius, padAngle and cornerRadius.
 
 use fulgur_chart::frontend::vegalite;
-use fulgur_chart::ir::{ChartKind, ChartSpec, VegaArcGeometry};
+use fulgur_chart::ir::{ChartKind, ChartSpec, VegaArcGeometry, VegaCompositionNode};
 use fulgur_chart::render::render_chart;
 use fulgur_chart::schema::VegaLiteSpec;
 
@@ -455,12 +455,13 @@ fn invalid_radius_encodings_are_rejected() {
 }
 
 #[test]
-fn radius_needs_one_record_per_slice() {
+fn each_record_has_its_own_radius() {
     let json = r#"{"data":{"values":[{"c":"a","v":1},{"c":"a","v":2}]},"mark":"arc",
-        "encoding":{"theta":{"field":"v","type":"quantitative"},"radius":{"field":"v"},
+        "encoding":{"theta":{"field":"v","type":"quantitative"},"radius":{"field":"v","type":"quantitative"},
         "color":{"field":"c","type":"nominal"}}}"#;
-    let error = vegalite::parse(json, false).expect_err(json);
-    assert!(error.contains("one record per arc slice"), "{error}");
+    let slices = geometry(&parse_both(json)).slices;
+    let outer: Vec<_> = slices.iter().map(|slice| slice.unwrap().outer).collect();
+    assert_eq!(outer, [Some(0.5), Some(1.0)]);
 }
 
 #[test]
@@ -646,15 +647,13 @@ fn invalid_theta2_and_order_are_rejected() {
             assert!(error.contains(message), "{json}: {error}");
         }
     }
-    // order and theta2 read one record per slice.
-    let json = r#"{"data":{"values":[{"c":"a","v":1,"n":1},{"c":"a","v":2,"n":2}]},"mark":"arc",
-        "encoding":{"theta":{"field":"v","type":"quantitative"},"order":{"field":"n"},
+    // Every record of a color takes its own place in the order.
+    let json = r#"{"data":{"values":[{"c":"a","v":1,"n":2},{"c":"a","v":3,"n":1}]},"mark":"arc",
+        "encoding":{"theta":{"field":"v","type":"quantitative"},"order":{"field":"n","type":"quantitative"},
         "color":{"field":"c","type":"nominal"}}}"#;
-    let error = vegalite::parse(json, false).expect_err(json);
-    assert!(
-        error.contains("encoding.order needs one record per arc slice"),
-        "{error}"
-    );
+    let turn = std::f64::consts::TAU;
+    let expected = [(turn, 0.75 * turn), (0.75 * turn, 0.0)];
+    assert_angles(&angles(&parse_both(json)), &expected, "order");
 }
 
 const LABEL_ROWS: &str = r#"[{"c":"a","v":12},{"c":"b","v":23},{"c":"c","v":47},{"c":"d","v":6}]"#;
@@ -1121,12 +1120,18 @@ fn zero_slices_keep_their_text_labels() {
 }
 
 #[test]
-fn unstacked_theta_rejects_duplicate_categories() {
+fn unstacked_records_of_one_category_overlap() {
     let json = r#"{"data":{"values":[{"c":"b","v":3},{"c":"a","v":1},{"c":"a","v":2}]},
         "mark":"arc","encoding":{"theta":{"field":"v","type":"quantitative","stack":false},
         "color":{"field":"c","type":"nominal"}}}"#;
-    let err = vegalite::parse(json, true).unwrap_err().to_string();
-    assert!(err.contains("one record per arc slice"), "{err}");
+    // The slices of a color are next to each other, but paint in data order.
+    let spec = parse_both(json);
+    let turn = std::f64::consts::TAU;
+    let expected = [(turn / 3.0, 0.0), (turn / 1.5, 0.0), (turn, 0.0)];
+    assert_angles(&angles(&spec), &expected, "unstacked");
+    let arc = geometry(&spec);
+    assert_eq!(arc.slice_categories, [0, 0, 1]);
+    assert_eq!(arc.paint_order, [2, 0, 1]);
 }
 
 #[test]
@@ -1165,12 +1170,22 @@ fn text_layers_accept_a_shared_count_theta() {
 }
 
 #[test]
-fn radius_only_rings_reject_duplicate_categories() {
+fn rings_of_one_category_stack() {
     let json = r#"{"data":{"values":[{"c":"a","v":1},{"c":"a","v":2},{"c":"b","v":3}]},
         "mark":"arc","encoding":{"radius":{"field":"v","type":"quantitative"},
         "color":{"field":"c","type":"nominal"}}}"#;
-    let err = vegalite::parse(json, true).unwrap_err().to_string();
-    assert!(err.contains("one record per arc slice"), "{err}");
+    let slices = geometry(&parse_both(json)).slices;
+    let rings: Vec<_> = slices.iter().map(|slice| slice.unwrap()).collect();
+    let rings: Vec<_> = rings.iter().map(|ring| (ring.inner, ring.outer)).collect();
+    let [third, half] = [1.0 / 6.0, 0.5];
+    assert_eq!(
+        rings,
+        [
+            (Some(0.0), Some(third)),
+            (Some(third), Some(half)),
+            (Some(half), Some(1.0))
+        ]
+    );
 }
 
 #[test]
@@ -1408,11 +1423,21 @@ fn negative_values_stack_below_zero() {
         )
     };
     let zero = angles(&parse_both(&json("true", 0)));
-    assert_angles(&zero, &[(7.0, 3.0), (0.0, 3.0), (9.0, 7.0)], "zero");
+    assert_angles(
+        &zero,
+        &[(7.0, 3.0), (0.0, 3.0), (9.0, 7.0), (9.0, 9.0)],
+        "zero",
+    );
     let share = angles(&parse_both(&json("\"normalize\"", 0)));
-    assert_angles(&share, &[(4.0, 0.0), (7.0, 4.0), (9.0, 7.0)], "normalize");
-    let error = vegalite::parse(&json("true", -1), false).expect_err("mixed");
-    assert!(error.contains("both negative and positive"), "{error}");
+    assert_angles(
+        &share,
+        &[(4.0, 0.0), (7.0, 4.0), (9.0, 7.0), (9.0, 9.0)],
+        "normalize",
+    );
+    // A category may have values on both sides: -4 to 6 here.
+    let mixed = angles(&parse_both(&json("true", -1)));
+    let expected = [(7.2, 3.6), (0.9, 3.6), (9.0, 7.2), (0.0, 0.9)];
+    assert_angles(&mixed, &expected, "mixed");
 }
 
 #[test]
@@ -1541,6 +1566,359 @@ fn a_nearly_full_slice_keeps_its_place() {
                 .collect();
             assert_eq!(arcs, [1, 2], "{svg}");
             assert_eq!(size(&svg), expected, "{value} {scale}");
+        }
+    }
+}
+
+/// The `fill`, `fill-opacity`, `stroke`, `stroke-width` and `stroke-opacity` of each slice.
+fn slice_looks(json: &str) -> Vec<[Option<String>; 5]> {
+    let svg = render_chart(&parse_both(json));
+    let marks = svg.split("<path d=\"").skip(1);
+    marks
+        .map(|rest| {
+            let tag = &rest[..rest.find("/>").expect("an empty element")];
+            [
+                "fill",
+                "fill-opacity",
+                "stroke",
+                "stroke-width",
+                "stroke-opacity",
+            ]
+            .map(|name| {
+                let value = tag.split(&format!(" {name}=\"")).nth(1)?;
+                Some(value[..value.find('"')?].to_owned())
+            })
+        })
+        .collect()
+}
+
+/// A pie of two slices without the outline of its view.
+fn looking(mark: &str, encoding: &str, config: &str) -> String {
+    format!(
+        r#"{{"data":{{"values":[{{"c":"a","v":1}},{{"c":"b","v":2}}]}},
+        "config":{{"view":{{"stroke":null}}{config}}},"mark":{{"type":"arc"{mark}}},
+        "encoding":{{"theta":{{"field":"v","type":"quantitative"}}{encoding}}}}}"#
+    )
+}
+
+#[test]
+fn arcs_take_their_looks_from_the_mark_the_encoding_and_the_config() {
+    const COLOR: &str = r#","color":{"field":"c","type":"nominal","legend":null}"#;
+    let text = |value: &str| Some(value.to_owned());
+    // The mark, more channels, more config, and the look of the first slice.
+    for (mark, encoding, config, expected) in [
+        (
+            r##","stroke":"#fff""##,
+            COLOR.to_owned(),
+            "",
+            [text("#4c78a8"), None, text("#ffffff"), text("1"), None],
+        ),
+        (
+            "",
+            COLOR.to_owned(),
+            r#","arc":{"stroke":"white","strokeWidth":2}"#,
+            [text("#4c78a8"), None, text("#ffffff"), text("2"), None],
+        ),
+        (
+            r#","fill":"red","stroke":"black","strokeOpacity":0.5"#,
+            COLOR.to_owned(),
+            "",
+            [
+                text("#ff0000"),
+                None,
+                text("#000000"),
+                text("1"),
+                text("0.5"),
+            ],
+        ),
+        (
+            "",
+            format!(
+                r#"{COLOR},"stroke":{{"value":"black"}},"strokeWidth":{{"value":3}},"fillOpacity":{{"value":0.25}}"#
+            ),
+            "",
+            [
+                text("#4c78a8"),
+                text("0.25"),
+                text("#000000"),
+                text("3"),
+                None,
+            ],
+        ),
+        (
+            r#","filled":false"#,
+            COLOR.to_owned(),
+            "",
+            [text("none"), None, text("#4c78a8"), text("1"), None],
+        ),
+        (
+            "",
+            r#","color":{"value":"red"}"#.to_owned(),
+            "",
+            [text("#ff0000"), None, text("none"), None, None],
+        ),
+    ] {
+        let json = looking(mark, &encoding, config);
+        let looks = slice_looks(&json);
+        assert_eq!(looks.len(), 2, "{json}");
+        assert_eq!(looks[0], expected, "{json}");
+    }
+}
+
+#[test]
+fn the_legend_of_hollow_arcs_is_outlined() {
+    let color = r#","color":{"field":"c","type":"nominal"}"#;
+    let symbols = |mark: &str, config: &str| {
+        let svg = render_chart(&parse_both(&looking(mark, color, config)));
+        let symbols: Vec<String> = svg
+            .split("<circle ")
+            .skip(1)
+            .map(|part| part[..part.find("/>").unwrap()].to_owned())
+            .collect();
+        assert_eq!(symbols.len(), 2, "{svg}");
+        symbols
+    };
+    let hollow = symbols(r#","filled":false"#, "");
+    assert!(
+        hollow[0].contains(r##"stroke="#4c78a8" stroke-width="1.5" fill-opacity="0""##),
+        "{hollow:?}"
+    );
+    let solid = symbols("", "");
+    assert!(
+        solid[0].contains(r##"fill="#4c78a8""##) && !solid[0].contains("fill-opacity"),
+        "{solid:?}"
+    );
+}
+
+#[test]
+fn colored_labels_paint_the_legend_of_hollow_arcs_too() {
+    let symbol = |arc: &str, text: &str, color: &str| {
+        let theta = r#""theta":{"field":"v","type":"quantitative"}"#;
+        let svg = render_chart(&parse_both(&format!(
+            r#"{{"data":{{"values":[{{"c":"a","v":1}},{{"c":"b","v":2}}]}},"layer":[
+            {{"mark":{{"type":"arc"{arc}}},"encoding":{{{theta},"color":{{"field":"c","type":"nominal"}}}}}},
+            {{"mark":{{"type":"text","radius":160{text}}},"encoding":{{{theta},"text":{{"field":"c"}}{color}}}}}]}}"#
+        )));
+        let part = svg.split("<circle ").nth(1).expect("a legend");
+        let part = &part[..part.find("/>").unwrap()];
+        let hollow = part.contains(r#"fill-opacity="0""#);
+        (!hollow, part.contains(r##"stroke="#4c78a8""##))
+    };
+    let color = r#","color":{"field":"c","type":"nominal"}"#;
+    let hollow = r#","filled":false"#;
+    // Whether the first color fills and outlines the symbol, as in Vega.
+    assert_eq!(symbol(hollow, "", color), (true, true));
+    // `mark.fill` paints the labels, but not the legend.
+    assert_eq!(symbol(hollow, r#","fill":"red""#, color), (true, true));
+    assert_eq!(symbol("", "", color), (true, false));
+    assert_eq!(symbol(hollow, "", ""), (false, true));
+    assert_eq!(
+        symbol(hollow, "", r#","color":{"value":"red"}"#),
+        (false, true)
+    );
+}
+
+#[test]
+fn an_outline_makes_room_for_its_miters() {
+    let size = |mark: &str| {
+        let svg = render_chart(&parse_both(&looking(
+            mark,
+            r#","color":{"value":"red"}"#,
+            "",
+        )));
+        let width = svg.split("width=\"").nth(1).unwrap();
+        width[..width.find('"').unwrap()].parse::<f64>().unwrap()
+    };
+    // Vega counts four half-widths on each side.
+    assert_eq!(
+        size(r#","stroke":"black","strokeWidth":10"#),
+        size("") + 40.0
+    );
+}
+
+#[test]
+fn records_without_a_color_are_slices_of_the_default_color() {
+    let rows = r#"[{"v":1},{"v":1},{"v":2}]"#;
+    let json = |theta: &str| {
+        format!(
+            r#"{{"data":{{"values":{rows}}},"mark":"arc","encoding":{{"theta":{{"field":"v","type":"quantitative"{theta}}}}}}}"#
+        )
+    };
+    let turn = std::f64::consts::TAU;
+    let spec = parse_both(&json(""));
+    let expected = [
+        (0.25 * turn, 0.0),
+        (0.5 * turn, 0.25 * turn),
+        (turn, 0.5 * turn),
+    ];
+    assert_angles(&angles(&spec), &expected, "records");
+    assert_eq!(spec.legend, fulgur_chart::ir::LegendPos::None);
+    let whole = angles(&parse_both(&json(r#","aggregate":"sum""#)));
+    assert_angles(&whole, &[(turn, 0.0)], "aggregate");
+}
+
+#[test]
+fn a_shared_radius_scale_takes_all_facets() {
+    let json = |resolve: &str| {
+        format!(
+            r#"{{"data":{{"values":[{{"g":"x","v":1,"r":1}},{{"g":"y","v":1,"r":4}}]}},"mark":"arc",
+            "encoding":{{"column":{{"field":"g","type":"nominal"}},"theta":{{"field":"v","type":"quantitative"}},
+            "radius":{{"field":"r","type":"quantitative"}}}}{resolve}}}"#
+        )
+    };
+    let outer = |json: &str| -> Vec<Option<f64>> {
+        let ChartKind::VegaComposition(root) = parse_both(json).kind else {
+            panic!("facets: {json}");
+        };
+        let VegaCompositionNode::Concat(facets) = *root else {
+            panic!("facets: {json}");
+        };
+        let views = facets.children.iter().map(|view| match view {
+            VegaCompositionNode::Unit(leaf) => geometry(&leaf.spec).slices[0],
+            other => panic!("a view: {other:?}"),
+        });
+        views.map(|slice| slice.unwrap().outer).collect()
+    };
+    assert_eq!(outer(&json("")), [Some(0.25), Some(1.0)]);
+    // Records that are not drawn do not count.
+    let hidden = json("").replace(
+        r#""r":4}"#,
+        r#""r":4},{"g":"y","v":null,"r":8},{"g":"z","v":null,"r":9}"#,
+    );
+    assert_eq!(outer(&hidden), [Some(0.25), Some(1.0)]);
+    let own = json(r#","resolve":{"scale":{"radius":"independent"}}"#);
+    let error = vegalite::parse(&own, false).expect_err(&own);
+    assert!(error.contains("resolve.scale.radius"), "{error}");
+}
+
+#[test]
+fn labels_of_one_color_stack_by_what_they_write() {
+    // Vega-Lite sorts the slices by color and data, the texts by color and text.
+    let json = |color: &str, order: &str| {
+        format!(
+            r#"{{"data":{{"values":[{{"c":"a","v":3}},{{"c":"b","v":4}},{{"c":"a","v":1}}]}},
+            "encoding":{{"theta":{{"field":"v","type":"quantitative","stack":true}}{color}{order}}},
+            "layer":[{{"mark":"arc"}},{{"mark":{{"type":"text","radius":90}},
+            "encoding":{{"text":{{"field":"v","type":"quantitative"}}}}}}]}}"#
+        )
+    };
+    let turn = std::f64::consts::TAU;
+    let color = r#","color":{"field":"c","type":"nominal"}"#;
+    let listed = r#","color":{"field":"c","type":"nominal","scale":{"domain":["b","a"]}}"#;
+    let order = r#","order":{"field":"c","type":"nominal"}"#;
+    // In eighths of a turn, of the texts 3, 4 and 1.
+    for (json, places) in [
+        (json(color, ""), [2.5, 6.0, 0.5]),
+        (json(color, order), [1.5, 6.0, 3.5]),
+        (json(listed, ""), [1.5, 6.0, 3.5]),
+        (json("", ""), [2.5, 6.0, 0.5]),
+        (json(r#","color":{"value":"red"}"#, ""), [2.5, 6.0, 0.5]),
+    ] {
+        let labels = labels(&parse_both(&json));
+        let texts: Vec<_> = labels.iter().map(|label| label.text.as_str()).collect();
+        assert_eq!(texts, ["3", "4", "1"], "{json}");
+        for (label, eighths) in labels.iter().zip(places) {
+            let expected = eighths * turn / 8.0;
+            assert!((label.angle - expected).abs() < 1e-9, "{json}: {label:?}");
+        }
+    }
+}
+
+#[test]
+fn label_colors_come_from_the_fill_the_encoding_and_the_color() {
+    let shared =
+        r#""theta":{"field":"v","type":"quantitative"},"color":{"field":"c","type":"nominal"}"#;
+    let fill = |mark: &str, color: &str| {
+        let layers = format!(
+            r#"{{"mark":"arc"}},{{"mark":{{"type":"text","text":"x"{mark}}},"encoding":{{{color}}}}}"#
+        );
+        let color = labels(&parse_both(&labelled(shared, &layers)))[0].fill;
+        (color.r, color.g, color.b)
+    };
+    let red = r#""color":{"value":"red"}"#;
+    assert_eq!(fill(r#","fill":"blue""#, red), (0, 0, 255));
+    assert_eq!(fill(r#","fill":"blue""#, ""), (0, 0, 255));
+    assert_eq!(fill(r#","color":"blue""#, red), (255, 0, 0));
+    assert_eq!(fill(r#","color":"blue""#, ""), (76, 120, 168));
+}
+
+#[test]
+fn labels_leave_out_the_records_that_are_not_drawn() {
+    let json = r#"{"data":{"values":[{"c":"a","v":3,"t":"p"},{"c":"a","v":null,"t":"no"},{"c":"b","v":2,"t":"q"}]},
+        "encoding":{"theta":{"field":"v","type":"quantitative","stack":true},"color":{"field":"c","type":"nominal"}},
+        "layer":[{"mark":"arc"},{"mark":{"type":"text","radius":90},"encoding":{"text":{"field":"t","type":"nominal"}}}]}"#;
+    let spec = parse_both(json);
+    assert_eq!(geometry(&spec).slices.len(), 2);
+    let labels = labels(&spec);
+    let texts: Vec<_> = labels.iter().map(|label| label.text.as_str()).collect();
+    assert_eq!(texts, ["p", "q"]);
+}
+
+#[test]
+fn missing_values_come_first_in_a_stack() {
+    let turn = std::f64::consts::TAU;
+    let json = |sort: &str| {
+        format!(
+            r#"{{"data":{{"values":[{{"c":"a","v":1,"o":2}},{{"c":"a","v":2,"o":null}},{{"c":"b","v":3,"o":1}}]}},
+            "mark":"arc","encoding":{{"theta":{{"field":"v","type":"quantitative"}},"color":{{"field":"c","type":"nominal"}},
+            "order":{{"field":"o","type":"quantitative"{sort}}}}}}}"#
+        )
+    };
+    // In sixths of a turn: the order values are 2, null and 1.
+    let sixths = |ends: [(f64, f64); 3]| ends.map(|(a, b)| (a * turn / 6.0, b * turn / 6.0));
+    let up = angles(&parse_both(&json("")));
+    assert_angles(
+        &up,
+        &sixths([(6.0, 5.0), (2.0, 0.0), (5.0, 2.0)]),
+        "ascending",
+    );
+    let down = angles(&parse_both(&json(r#","sort":"descending""#)));
+    assert_angles(
+        &down,
+        &sixths([(1.0, 0.0), (6.0, 4.0), (4.0, 1.0)]),
+        "descending",
+    );
+}
+
+#[test]
+fn rings_of_all_facets_share_the_largest_stack() {
+    let json = r#"{"data":{"values":[{"g":"x","r":2},{"g":"x","r":3},{"g":"y","r":1}]},"mark":"arc",
+        "encoding":{"column":{"field":"g","type":"nominal"},"radius":{"field":"r","type":"quantitative"}}}"#;
+    let ChartKind::VegaComposition(root) = parse_both(json).kind else {
+        panic!("facets");
+    };
+    let VegaCompositionNode::Concat(facets) = *root else {
+        panic!("facets");
+    };
+    let VegaCompositionNode::Unit(last) = &facets.children[1] else {
+        panic!("a view");
+    };
+    let ring = geometry(&last.spec).slices[0].unwrap();
+    assert_eq!((ring.inner, ring.outer), (Some(0.0), Some(0.2)));
+}
+
+#[test]
+fn a_missing_color_comes_first_in_a_stack() {
+    let turn = std::f64::consts::TAU;
+    let encoding = r#""encoding":{"theta":{"field":"v","type":"quantitative","stack":true},"color":{"field":"c","type":"nominal"}}"#;
+    for colors in [[r#""b""#, r#""a""#], ["2", "1"]] {
+        let missing = [r#""c":null,"#, ""];
+        for missing in missing {
+            let data = format!(
+                r#""data":{{"values":[{{"c":{},"v":1}},{{{missing}"v":2}},{{"c":{},"v":3}}]}}"#,
+                colors[0], colors[1]
+            );
+            let unit = format!(r#"{{{data},"mark":"arc",{encoding}}}"#);
+            let layer = format!(
+                r#"{{{data},{encoding},"layer":[{{"mark":"arc"}},{{"mark":{{"type":"text","text":"x","radius":90}}}}]}}"#
+            );
+            for json in [unit, layer] {
+                let mut found = angles(&parse_both(&json));
+                found.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let sixths = [(2.0, 0.0), (5.0, 2.0), (6.0, 5.0)];
+                let expected = sixths.map(|(start, end)| (start * turn / 6.0, end * turn / 6.0));
+                assert_angles(&found, &expected, &json);
+            }
         }
     }
 }

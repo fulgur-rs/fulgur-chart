@@ -350,8 +350,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     }
 }
 
-/// Vega-Lite `arc` slices, resolved by the frontend and drawn by d3-shape without an
-/// outline. `view_radius` is Vega-Lite's default outer radius, `min(width, height) / 2`.
+/// Vega-Lite `arc` slices, resolved by the frontend and drawn by d3-shape. `view_radius` is Vega-Lite's default outer radius, `min(width, height) / 2`.
 fn draw_vega_arcs(
     items: &mut Vec<Prim>,
     spec: &ChartSpec,
@@ -394,6 +393,19 @@ fn draw_vega_arcs(
         let Some(Some(slice)) = geometry.slices.get(index) else {
             continue;
         };
+        let category = geometry.category_of(index);
+        let own = dataset.fill_at(category);
+        let (fill, stroke, stroke_width) = match &geometry.look {
+            None => (Some(own), None, 0.0),
+            Some(look) => {
+                let fill = look.is_filled.then(|| look.fill.unwrap_or(own));
+                (
+                    fill.map(|fill| fill.faded(look.fill_opacity)),
+                    Some(look.stroke.unwrap_or(own).faded(look.stroke_opacity)),
+                    finite_or(look.stroke_width, 0.0),
+                )
+            }
+        };
         let inner_radius = slice.inner.map_or(inner_radius, scaled);
         let outer = slice.outer.map_or(outer_radius, scaled);
         let arc = D3Arc {
@@ -408,12 +420,12 @@ fn draw_vega_arcs(
         };
         items.push(Prim::Path {
             d: arc_path(&arc),
-            fill: Some(dataset.fill_at(index)),
-            stroke: None,
-            stroke_width: 0.0,
+            fill,
+            stroke: stroke.filter(|_| stroke_width > 0.0),
+            stroke_width,
         });
         if spec.data_labels
-            && let Some(&value) = dataset.values.get(index)
+            && let Some(&value) = dataset.values.get(category)
         {
             let radius = (inner_radius + outer) / 2.0;
             let angle = (slice.start_angle + slice.end_angle) / 2.0 - PI / 2.0;

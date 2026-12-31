@@ -49,10 +49,14 @@ struct ArcEncoding {
     /// `theta2`: each slice spans `theta` to `theta2`, unstacked.
     theta2: Option<String>,
     theta_field: Option<String>,
+    /// What the slices show: `theta`, or `y` without it.
+    value_field: Option<String>,
     /// `theta.aggregate`: the values are per-category aggregates, not per-record.
     theta_aggregated: bool,
     /// `encoding.order`: the stack order field.
     order: Option<OrderChannel>,
+    /// The field that orders the slices of one color where they stand for labels.
+    label_field: Option<String>,
     color_field: Option<String>,
     color_temporal: bool,
     /// The values that the color scale lists, which order the stack.
@@ -123,6 +127,7 @@ pub(super) fn take_arc_geometry(
     if super::read_mark_name(top) != Some("arc") {
         return Ok(None);
     }
+    name_slices(top);
     let mut geometry = ArcGeometry::default();
     if let Some(Value::Object(mark)) = top.get_mut("mark") {
         let mut take = |key: &str, max: f64| take_number(mark, key, max, "mark");
@@ -137,6 +142,122 @@ pub(super) fn take_arc_geometry(
     }
     geometry.encoding = take_arc_encoding(top, strict)?;
     Ok(Some(geometry))
+}
+
+/// Give the radii of a facet's arc views the domain of them all: the views share the scale of
+/// `radius`, but not that of `theta`. Rings (`radius` without `theta`) stack, so theirs ends at
+/// the largest stack.
+pub(super) fn share_radius(views: &mut [Value]) {
+    let mut domain: Option<(f64, f64)> = None;
+    for view in views.iter() {
+        let is_arc = view.as_object().and_then(super::read_mark_name) == Some("arc");
+        let encoding = view.get("encoding").and_then(Value::as_object);
+        let Some(encoding) = encoding.filter(|_| is_arc) else {
+            return;
+        };
+        let Some(radius) = super::channel_field(encoding, "radius") else {
+            return;
+        };
+        let has_theta = encoding.get("theta").is_some_and(|theta| !theta.is_null());
+        // A record that misses one of its values is not drawn.
+        let needed = ["theta", "theta2", "radius2"]
+            .iter()
+            .filter_map(|channel| super::channel_field(encoding, channel))
+            .collect::<Vec<_>>();
+        let rows = view
+            .get("data")
+            .and_then(|data| data.get("values")?.as_array());
+        let radii = rows
+            .into_iter()
+            .flatten()
+            .filter(|row| {
+                let is_set = |field: &String| row.get(field).is_some_and(|value| !value.is_null());
+                needed.iter().all(is_set)
+            })
+            .filter_map(|row| row.get(&radius)?.as_f64());
+        let own = if has_theta {
+            super::extent_of(radii)
+        } else {
+            Some(radii.fold((0.0, 0.0), |(low, high), value| {
+                if value < 0.0 {
+                    (low + value, high)
+                } else {
+                    (low, high + value)
+                }
+            }))
+        };
+        domain = match (domain, own) {
+            (Some(all), Some(own)) => Some((all.0.min(own.0), all.1.max(own.1))),
+            (all, own) => all.or(own),
+        };
+    }
+    let Some((low, high)) = domain.filter(|(low, high)| low.is_finite() && high.is_finite()) else {
+        return;
+    };
+    for view in views {
+        write_radius_domain(view, [low, high]);
+    }
+}
+
+/// Set `encoding.radius.scale.domain`, unless the spec does.
+fn write_radius_domain(view: &mut Value, domain: [f64; 2]) {
+    let scale = view["encoding"]["radius"]
+        .as_object_mut()
+        .map(|radius| radius.entry("scale").or_insert(Value::Null));
+    let Some(scale) = scale else {
+        return;
+    };
+    if scale.is_null() {
+        *scale = Map::new().into();
+    }
+    let Some(scale) = scale.as_object_mut() else {
+        return;
+    };
+    let is_set = |value: Option<&Value>| value.is_some_and(|value| !value.is_null());
+    if is_set(scale.get("domain")) {
+        return;
+    }
+    if !is_set(scale.get("zero")) {
+        scale.insert("zero".into(), true.into());
+    }
+    scale.insert("domain".into(), serde_json::json!(domain));
+}
+
+/// Without a field that tells the slices apart, every record is one: number them. An
+/// aggregate takes all of them for one slice.
+fn name_slices(top: &mut Map<String, Value>) {
+    const NUMBER: &str = "\u{1}slice";
+    let Some(Value::Object(encoding)) = top.get_mut("encoding") else {
+        return;
+    };
+    let has_value = ["theta", "radius", "y"].iter().any(|channel| {
+        let channel = encoding.get(*channel);
+        ["field", "aggregate"]
+            .iter()
+            .any(|key| channel.is_some_and(|channel| channel.get(key).is_some()))
+    });
+    let is_named = ["color", "x"].iter().any(|channel| {
+        encoding
+            .get(*channel)
+            .is_some_and(|channel| !channel.is_null())
+    });
+    if !has_value || is_named {
+        return;
+    }
+    let is_whole = encoding
+        .get("theta")
+        .and_then(|theta| theta.get("aggregate"))
+        .is_some_and(|aggregate| !aggregate.is_null());
+    let number = serde_json::json!({"field": NUMBER, "type": "nominal", "sort": null});
+    encoding.insert("x".into(), number);
+    let rows = top
+        .get_mut("data")
+        .and_then(|data| data.get_mut("values")?.as_array_mut());
+    let rows = rows.into_iter().flatten().filter_map(Value::as_object_mut);
+    for (index, row) in rows.enumerate() {
+        let number = if is_whole { 0 } else { index };
+        row.insert(NUMBER.into(), number.into());
+    }
 }
 
 fn take_number(
@@ -286,6 +407,9 @@ fn take_arc_encoding(
         );
     }
     let theta_field = super::channel_field(encoding, "theta");
+    let value_field = theta_field
+        .clone()
+        .or_else(|| super::channel_field(encoding, "y"));
     let theta_aggregated = encoding
         .get("theta")
         .and_then(Value::as_object)
@@ -308,27 +432,6 @@ fn take_arc_encoding(
         // Vega-Lite draws the records without a value too when there is no scale.
         return Err("encoding.theta.scale: null needs a value in every record".into());
     }
-    if !theta_aggregated
-        && let Some(field) = &theta_field
-        && let Some(category) = &category_field
-    {
-        // Vega stacks the parts of such a slice on both sides of zero.
-        let mut signs = std::collections::HashMap::new();
-        for record in &records {
-            let value = record.get(field).and_then(Value::as_f64).unwrap_or(0.0);
-            let sign: &mut (bool, bool) = signs
-                .entry(super::field_category(record, Some(category)))
-                .or_default();
-            sign.0 |= value < 0.0;
-            sign.1 |= value > 0.0;
-        }
-        if signs.values().any(|sign| sign.0 && sign.1) {
-            return Err(
-                "an arc slice of both negative and positive theta values is not supported yet"
-                    .into(),
-            );
-        }
-    }
     Ok(Some(ArcEncoding {
         radius,
         radius2,
@@ -338,8 +441,10 @@ fn take_arc_encoding(
         theta_aggregated,
         radius_only,
         theta2,
+        value_field,
         theta_field,
         order,
+        label_field: None,
         color_field,
         color_temporal,
         listed: None,
@@ -600,6 +705,7 @@ impl ArcGeometry {
         let Some(encoding) = &mut self.encoding else {
             return;
         };
+        encoding.label_field.clone_from(&keys.arc_labels);
         let Some(field) = &encoding.color_field else {
             return;
         };
@@ -633,28 +739,25 @@ pub(super) fn apply_arc_geometry(
         }
         spec.legend = crate::ir::LegendPos::None;
     }
-    let (slices, radius_range) = match &geometry.encoding {
-        Some(encoding) => resolve_slices(spec, encoding, geometry.inner_radius.is_some())?,
-        None => (Vec::new(), VegaRadiusRange::default()),
-    };
-    // Vega paints the arcs in data order, whatever order the categories take, except that
-    // `order` sorts arcs that are not stacked.
-    let paint_order = match &geometry.encoding {
+    let (slices, radius_range, slice_categories, paint_order) = match &geometry.encoding {
         Some(encoding) => {
-            let groups = records_by_category(spec, encoding);
-            if encoding.order.is_some() && !encoding.is_stacked() && !encoding.radius_only {
-                stack_order(spec, encoding, &groups)?
-            } else {
-                let mut order: Vec<usize> = (0..groups.len()).collect();
-                order.sort_by_key(|&index| {
-                    groups[index]
-                        .first()
-                        .map_or(usize::MAX, |(position, _)| *position)
-                });
-                order
-            }
+            let parts = parts_of(spec, encoding);
+            let (slices, range) =
+                resolve_slices(spec, encoding, &parts, geometry.inner_radius.is_some())?;
+            // Vega paints the arcs in data order, whatever order the categories take, except
+            // that `order` sorts arcs that are not stacked.
+            let order =
+                if encoding.order.is_some() && !encoding.is_stacked() && !encoding.radius_only {
+                    stack_order(spec, encoding, &parts)?
+                } else {
+                    let mut order: Vec<usize> = (0..parts.len()).collect();
+                    order.sort_by_key(|&index| parts[index].position);
+                    order
+                };
+            let categories = parts.iter().map(|part| part.category).collect();
+            (slices, range, categories, order)
         }
-        None => Vec::new(),
+        None => Default::default(),
     };
     if let ChartKind::Pie {
         vega: Some(vega), ..
@@ -669,6 +772,8 @@ pub(super) fn apply_arc_geometry(
             radius_range,
             labels: Vec::new(),
             paint_order,
+            slice_categories,
+            look: None,
         };
     }
     Ok(())
@@ -676,11 +781,18 @@ pub(super) fn apply_arc_geometry(
 
 type Resolved = (Vec<Option<VegaArcSlice>>, VegaRadiusRange);
 
-/// The records of each slice category, in data order.
-fn records_by_category<'a>(
-    spec: &ChartSpec,
-    encoding: &'a ArcEncoding,
-) -> Vec<Vec<(usize, &'a Map<String, Value>)>> {
+/// What one slice is drawn from: a record, or all of a category that `theta` aggregates.
+struct Part<'a> {
+    /// The index of its category, which decides its color.
+    category: usize,
+    /// Its place in the data.
+    position: usize,
+    record: &'a Map<String, Value>,
+    value: f64,
+}
+
+/// The parts of every category in turn, each in data order.
+fn parts_of<'a>(spec: &ChartSpec, encoding: &'a ArcEncoding) -> Vec<Part<'a>> {
     let field = encoding.category_field.as_deref();
     let index: std::collections::HashMap<&str, usize> = spec
         .categories
@@ -688,32 +800,30 @@ fn records_by_category<'a>(
         .enumerate()
         .map(|(index, category)| (category.as_str(), index))
         .collect();
-    let mut groups = vec![Vec::new(); spec.categories.len()];
-    for (position, record) in encoding.records.iter().enumerate() {
-        if let Some(&slot) = index.get(super::field_category(record, field).as_str()) {
-            groups[slot].push((position, record));
+    let mut parts: Vec<Part> = encoding
+        .records
+        .iter()
+        .enumerate()
+        .filter_map(|(position, record)| {
+            Some(Part {
+                category: *index.get(super::field_category(record, field).as_str())?,
+                position,
+                record,
+                value: super::field_f64(record, encoding.value_field.as_deref()),
+            })
+        })
+        .collect();
+    parts.sort_by_key(|part| part.category);
+    if encoding.theta_aggregated {
+        parts.dedup_by_key(|part| part.category);
+        let values = spec.series.first().map(|series| &series.values);
+        for part in &mut parts {
+            part.value = values
+                .and_then(|values| values.get(part.category).copied())
+                .unwrap_or(0.0);
         }
     }
-    groups
-}
-
-type Groups<'a> = [Vec<(usize, &'a Map<String, Value>)>];
-
-/// The single record of a slice, for channels Vega reads per record.
-fn single_record<'a>(
-    groups: &Groups<'a>,
-    categories: &[String],
-    index: usize,
-    channel: &str,
-) -> Result<&'a Map<String, Value>, String> {
-    match groups[index].as_slice() {
-        [(_, record)] => Ok(record),
-        [] => Err(format!("arc slice {:?} has no record", categories[index])),
-        _ => Err(format!(
-            "encoding.{channel} needs one record per arc slice; {:?} has several",
-            categories[index]
-        )),
-    }
+    parts
 }
 
 fn finite_number(record: &Map<String, Value>, field: &str, channel: &str) -> Result<f64, String> {
@@ -728,6 +838,8 @@ fn finite_number(record: &Map<String, Value>, field: &str, channel: &str) -> Res
 /// everything else as strings.
 #[derive(Clone, Debug, PartialEq, PartialOrd)]
 enum SortKey {
+    /// A missing value, before every other one.
+    Missing,
     Number(f64),
     Text(String),
 }
@@ -742,33 +854,33 @@ fn sort_key(value: Option<&Value>, temporal: bool) -> SortKey {
             ),
         Some(Value::String(text)) => SortKey::Text(text.clone()),
         Some(Value::Bool(flag)) => SortKey::Number(f64::from(u8::from(*flag))),
-        _ => SortKey::Text(String::new()),
+        _ => SortKey::Missing,
     }
 }
 
-/// Category indices in Vega-Lite's stack order: by `encoding.order`, else ascending by
+/// The indices of `parts` in Vega-Lite's stack order: by `encoding.order`, else ascending by
 /// the color values (whatever `color.sort` says), else in data order.
 fn stack_order(
     spec: &ChartSpec,
     encoding: &ArcEncoding,
-    groups: &Groups<'_>,
+    parts: &[Part<'_>],
 ) -> Result<Vec<usize>, String> {
     let listed = encoding.listed.as_ref();
     let listed = listed
         .filter(|_| encoding.order.is_none())
         .map(|listed| super::stack_order::listed_places(listed));
-    let mut keyed = Vec::with_capacity(spec.categories.len());
-    for index in 0..spec.categories.len() {
-        let first = groups[index].first();
+    // An explicit order, of the slices or the colors, leaves ties in data order.
+    let key_is_free = encoding.order.is_none() && listed.is_none();
+    let mut keyed = Vec::with_capacity(parts.len());
+    for (index, part) in parts.iter().enumerate() {
         let key = if let Some(order) = &encoding.order {
-            let record = single_record(groups, &spec.categories, index, "order")?;
-            Some(sort_key(record.get(&order.field), order.temporal))
+            Some(sort_key(part.record.get(&order.field), order.temporal))
         } else if let Some(places) = &listed {
-            let place = places.get(&spec.categories[index]);
+            let place = places.get(&spec.categories[part.category]);
             Some(SortKey::Number(place.map_or(-1.0, |place| place.0 as f64)))
-        } else if let Some(field) = &encoding.color_field {
-            first.map(|(_, record)| {
-                let value = record.get(field);
+        } else {
+            encoding.color_field.as_ref().map(|field| {
+                let value = part.record.get(field);
                 let date = encoding
                     .color_dates
                     .as_ref()
@@ -778,17 +890,20 @@ fn stack_order(
                     Some(date) => SortKey::Number(
                         (date.assume_utc().unix_timestamp_nanos() / 1_000_000) as f64,
                     ),
+                    // Missing categories have a label by now.
+                    None if value
+                        .and_then(Value::as_str)
+                        .is_some_and(super::missing::is_missing_label) =>
+                    {
+                        SortKey::Missing
+                    }
                     None => sort_key(value, encoding.color_temporal),
                 }
             })
-        } else {
-            None
         };
-        keyed.push((
-            index,
-            key,
-            first.map_or(usize::MAX, |(position, _)| *position),
-        ));
+        let label = encoding.label_field.as_ref().filter(|_| key_is_free);
+        let label = label.map(|field| sort_key(part.record.get(field), false));
+        keyed.push((index, key, (label, part.position)));
     }
     // The first of the listed values ends the stack.
     let descending = encoding
@@ -801,7 +916,11 @@ fn stack_order(
             _ => std::cmp::Ordering::Equal,
         };
         let by_key = if descending { by_key.reverse() } else { by_key };
-        by_key.then(a_seen.cmp(b_seen))
+        by_key.then(
+            a_seen
+                .partial_cmp(b_seen)
+                .unwrap_or(std::cmp::Ordering::Equal),
+        )
     });
     Ok(keyed.into_iter().map(|(index, _, _)| index).collect())
 }
@@ -841,12 +960,10 @@ impl Angles {
 fn resolve_slices(
     spec: &ChartSpec,
     encoding: &ArcEncoding,
+    parts: &[Part<'_>],
     mark_inner_radius: bool,
 ) -> Result<Resolved, String> {
-    let values: &[f64] = spec
-        .series
-        .first()
-        .map_or(&[], |series| series.values.as_slice());
+    let values: Vec<f64> = parts.iter().map(|part| part.value).collect();
     // Stack in units of the largest value when the plain sum would overflow; angles are
     // ratios and the radius scale positions are unchanged when domain and values share it.
     let sizes = || {
@@ -861,7 +978,6 @@ fn resolve_slices(
     } else {
         largest
     };
-    let groups = records_by_category(spec, encoding);
     let theta = &encoding.theta_scale;
 
     // Angles, before the radii.
@@ -881,7 +997,7 @@ fn resolve_slices(
     let mut units: std::collections::HashMap<u64, f64> = std::collections::HashMap::new();
     if let Some(radius) = layered.filter(|_| encoding.theta_normalized && unit != 1.0) {
         for (index, value) in values.iter().enumerate().filter(|(_, v)| v.is_finite()) {
-            let record = single_record(&groups, &spec.categories, index, "radius")?;
+            let record = parts[index].record;
             let layer = (finite_number(record, &radius.field, "radius")? + 0.0).to_bits();
             let largest = units.entry(layer).or_default();
             *largest = largest.max(value.abs());
@@ -889,13 +1005,13 @@ fn resolve_slices(
         units.retain(|_, largest| *largest > 0.0);
     }
     if stacked || encoding.radius_only {
-        for index in stack_order(spec, encoding, &groups)? {
+        for index in stack_order(spec, encoding, parts)? {
             let Some(&value) = values.get(index) else {
                 continue;
             };
             let layer = match layered {
                 Some(radius) => {
-                    let record = single_record(&groups, &spec.categories, index, "radius")?;
+                    let record = parts[index].record;
                     // `+ 0.0` turns -0 into 0.
                     (finite_number(record, &radius.field, "radius")? + 0.0).to_bits()
                 }
@@ -903,7 +1019,7 @@ fn resolve_slices(
             };
             // A zero value keeps a zero-width extent at its stack boundary, as in Vega,
             // so that its text label still has a position.
-            if value.is_finite() && largest > 0.0 {
+            if value.is_finite() {
                 let value = value / units.get(&layer).unwrap_or(&unit);
                 let (below, above) = stacks.entry(layer).or_default();
                 let end = if encoding.theta_normalized {
@@ -977,19 +1093,12 @@ fn resolve_slices(
             let field = encoding.theta_field.as_deref().unwrap_or_default();
             (0..values.len())
                 .map(|index| {
-                    let record = single_record(&groups, &spec.categories, index, "theta2")?;
+                    let record = parts[index].record;
                     finite_number(record, field, "theta")
                 })
                 .collect::<Result<_, String>>()?
         } else {
-            // Vega draws one arc per record; the per-category sums only match that when
-            // each slice has a single record, unless theta aggregates them explicitly.
-            if !encoding.theta_aggregated {
-                for index in 0..values.len() {
-                    single_record(&groups, &spec.categories, index, "theta")?;
-                }
-            }
-            values.to_vec()
+            values.clone()
         };
         let finite = theta_values
             .iter()
@@ -1008,7 +1117,7 @@ fn resolve_slices(
             }
             let end = match &encoding.theta2 {
                 Some(field) => {
-                    let record = single_record(&groups, &spec.categories, index, "theta2")?;
+                    let record = parts[index].record;
                     angle(finite_number(record, field, "theta2")?)?
                 }
                 None => angle(baseline)?,
@@ -1031,10 +1140,6 @@ fn resolve_slices(
     };
 
     if encoding.radius_only {
-        // Vega stacks one ring per record, so the per-category sums need one record each.
-        for index in 0..spec.categories.len() {
-            single_record(&groups, &spec.categories, index, "radius")?;
-        }
         // Concentric rings: each value spans its stacked extent along the radius.
         // The stacked extents are in units of `unit`; so must an explicit domain be.
         let domain = if scale.domain.is_some() {
@@ -1054,9 +1159,9 @@ fn resolve_slices(
         return Ok((slices, range));
     }
 
-    let mut radii = Vec::with_capacity(spec.categories.len());
-    for index in 0..spec.categories.len() {
-        let record = single_record(&groups, &spec.categories, index, "radius")?;
+    let mut radii = Vec::with_capacity(parts.len());
+    for part in parts {
+        let record = part.record;
         let outer = finite_number(record, &radius.field, "radius")?;
         let inner = encoding
             .radius2

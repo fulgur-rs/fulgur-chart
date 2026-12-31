@@ -535,6 +535,9 @@ pub(in crate::frontend) struct ColorTimeKeys {
     /// What the categories of all position channels stand for that are no strings in the
     /// data, by label. Views that share a scale show each other's.
     pub(super) categories: super::axis::CategoryValues,
+    /// The field that orders the slices of one color in a stack that places labels: Vega-Lite
+    /// stacks texts by color and then by what they write, but arcs by color alone.
+    pub(super) arc_labels: Option<String>,
     /// The budget for the tests of the conditions and the label expressions of the whole spec.
     pub(super) test_meter: Rc<super::expr::Meter>,
 }
