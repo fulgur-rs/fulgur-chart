@@ -1257,3 +1257,29 @@ fn render_lenient(json: &str) -> Scene {
     let m = TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
     build_scene(&spec, &m)
 }
+
+#[test]
+fn a_box_turns_clockwise_and_its_label_can_keep_its_own_angle() {
+    // 30 degrees clockwise around the centre: the top-left corner (no radius) moves to
+    // (cx - w/2·cos + h/2·sin, cy - w/2·sin - h/2·cos). A label `rotation` of its own,
+    // `null` included, stops the fallback to the box's.
+    let json = bar_with(
+        r#"{"annotations":[{"type":"box","xMin":0,"xMax":2,"yMin":1,"yMax":2,"rotation":30,"label":{"display":true,"content":"B","rotation":null}}]}"#,
+        "",
+    );
+    let scene = render(&json);
+    let layer = &layers(&scene)[0];
+    let a = layer.area;
+    let Prim::Path { d, .. } = &layer.children[0] else {
+        panic!("{:?}", layer.children[0]);
+    };
+    let (cx, cy) = (a.x(0.375), a.y(0.625));
+    let (w, h) = (a.width / 2.0, a.height / 4.0);
+    let (sin, cos) = 30f64.to_radians().sin_cos();
+    let (x, y) = start(d);
+    assert_close(x, cx - w / 2.0 * cos + h / 2.0 * sin, 0.02);
+    assert_close(y, cy - w / 2.0 * sin - h / 2.0 * cos, 0.02);
+    assert_eq!(text(layer, "B").rotate_deg, None);
+    let strict = bar_with(r#"{"annotations":[{"type":"box","rotation":"auto"}]}"#, "");
+    assert!(chartjs::parse(&strict, true).is_err());
+}

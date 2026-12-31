@@ -961,9 +961,8 @@ fn resolve(
             let rotation = shape_number(options, "rotation", 0.0);
             // The label falls back to its box's or ellipse's options (`_fallback`), so it
             // turns with it unless it sets its own `rotation`.
-            let own_rotation = options
-                .pointer("/label/rotation")
-                .is_some_and(|value| !value.is_null());
+            // A `null` of its own stops the lookup too.
+            let own_rotation = options.pointer("/label/rotation").is_some();
             let label = label.map(|mut label| {
                 if !own_rotation {
                     label.rotation = Some(rotation % 360.0);
