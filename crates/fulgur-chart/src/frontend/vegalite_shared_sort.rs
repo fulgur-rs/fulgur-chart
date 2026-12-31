@@ -14,7 +14,7 @@ use crate::frontend::vegalite::{distinct_categories, is_aggregate, stack_by_fiel
 use crate::frontend::vegalite_boxplot::DEFAULT_EXTENT;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::hash::{DefaultHasher, Hasher};
 use std::rc::Rc;
 
 /// One view's contribution to a shared discrete scale.
