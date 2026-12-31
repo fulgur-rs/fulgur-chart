@@ -379,11 +379,10 @@ impl ColorRange {
             return Ok(());
         };
         // Grouped and stacked marks follow the listed values, as in Vega-Lite.
-        let given =
-            |channel: &Value, key: &str| channel.get(key).is_some_and(|value| !value.is_null());
         let is_offset = |channel: &&str| {
-            let channel = encoding.get(*channel);
-            channel.is_some_and(|channel| given(channel, "field"))
+            // A constant has no order to take.
+            let field = super::channel_field(encoding, channel);
+            field.is_some_and(|field| !super::fields::is_constant(&field))
         };
         let offset = ["xOffset", "yOffset"].into_iter().find(is_offset);
         if let Some(offset) = offset

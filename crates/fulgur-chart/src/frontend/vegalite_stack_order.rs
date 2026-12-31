@@ -67,6 +67,7 @@ pub(in crate::frontend) fn take_stack_order(
     let Some(top) = value.as_object_mut() else {
         return Ok(StackOrder::default());
     };
+    super::bar_rows::drop_nothing(top);
     if !takes_order(top) {
         // The rule parser reads the order of bars over time.
         if super::time_bars::across(top).is_some() {
@@ -89,7 +90,7 @@ pub(in crate::frontend) fn take_stack_order(
         .and_then(|field| super::timeunit::color_time_key(color_time_keys, field, leaf));
     let time_source = time_keys.map(|keys| keys.source.clone());
     let time_keys = time_keys.filter(|keys| keys.has_dates()).cloned();
-    let removed = encoding.remove("order");
+    let removed = encoding.remove("order").filter(|order| !order.is_null());
     let numeric = color_field
         .as_deref()
         .and_then(|field| numeric_names(top, field));

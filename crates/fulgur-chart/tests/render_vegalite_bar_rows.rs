@@ -337,6 +337,9 @@ fn listed_colors_order_a_stack_unless_an_order_or_an_offset_does() {
     let mut sorted = detail();
     sorted["sort"] = json!("ascending");
     let kept = heights(&beside(sorted));
+    // A constant has no order to take.
+    let constant = heights(&beside(json!({"datum": "u"})));
+    assert_eq!(constant, heights(&plain));
     // p and the last r share a place, and so do q and the first r.
     assert_eq!(taken, [[100, 120], [100, 140], [140, 200], [120, 200]]);
     assert_eq!(kept, [[180, 200], [160, 200], [100, 160], [100, 180]]);
@@ -377,6 +380,14 @@ fn hidden_places_and_too_many_details_are_errors() {
     let mut spec = listed(json!("bar"), json!({"opacity": faded}));
     let text = "encoding.opacity with missing values in field w is not supported yet";
     assert!(error(&spec).starts_with(text), "{}", error(&spec));
+    // The same over time.
+    let time = spec.clone();
+    spec["encoding"]["x"] = json!({"field": "t", "type": "temporal", "timeUnit": "year"});
+    for record in spec["data"]["values"].as_array_mut().unwrap() {
+        record["t"] = json!("2024-02-03");
+    }
+    assert!(error(&spec).starts_with(text), "{}", error(&spec));
+    let mut spec = time;
     // At the end of a stack, nothing is missing.
     spec["encoding"].as_object_mut().unwrap().remove("color");
     assert_eq!(heights(&spec).len(), 3);
@@ -432,10 +443,17 @@ fn no_record_with_a_value_leaves_an_empty_chart() {
     let mut spec = chart(json!("bar"), json!({}));
     spec["encoding"]["y"]["stack"] = json!(null);
     spec["data"]["values"] = json!([{"c": "a", "v": null}, {"c": "a", "v": null}]);
-    assert_eq!(bars(&svg(&spec)), []);
+    // The axes stay, whatever would divide the bars.
+    spec["encoding"]["x"]["axis"] = json!({"title": "categories"});
+    let plain = svg(&spec);
+    assert_eq!(bars(&plain), []);
+    assert!(plain.contains(">categories</text>"));
     spec["encoding"]["detail"] = detail();
+    spec["encoding"]["xOffset"] = detail();
+    spec["encoding"]["order"] = json!({"field": "d"});
+    assert_eq!(svg(&spec), plain);
     spec["data"]["values"] = json!([]);
-    assert_eq!(bars(&svg(&spec)), []);
+    assert_eq!(svg(&spec), plain);
 }
 
 #[test]

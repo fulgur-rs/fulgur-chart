@@ -14,6 +14,16 @@ use serde_json::{Map, Value};
 
 const MAX_DEPTH: usize = 64;
 
+/// The channels that give the records of a category bars of their own.
+const DIVIDING_CHANNELS: [&str; 6] = [
+    "detail",
+    "order",
+    "opacity",
+    "fillOpacity",
+    "xOffset",
+    "yOffset",
+];
+
 /// Marks the channel of the categories in [`write_rows`].
 pub(super) const ROWS_KEY: &str = "\u{0}rows";
 
@@ -55,25 +65,30 @@ pub(super) fn stacked_by(encoding: &Map<String, Value>) -> Vec<String> {
 /// Whether Vega keeps the places of the records that `channel`, an opacity, hides for want of a
 /// number: in their stack, unless they are at its end, and among sorted categories.
 pub(super) fn keeps_hidden_places(
-    encoding: &Map<String, Value>,
+    view: &Map<String, Value>,
     channel: &str,
 ) -> Result<bool, String> {
-    let Some(category) = across(encoding) else {
+    let Some(encoding) = view.get("encoding").and_then(Value::as_object) else {
+        return Ok(false);
+    };
+    let is_bar = super::read_mark_name(view) == Some("bar");
+    let measure = super::rule::channel_along(view, encoding)
+        .filter(|measure| is_bar && super::channel_type(encoding, measure) == Some("quantitative"));
+    let Some(measure) = measure else {
         return Ok(false);
     };
     let given = |channel: &str, key: &str| {
         let value = encoding.get(channel).and_then(|channel| channel.get(key));
         value.is_some_and(|value| !value.is_null())
     };
-    if given(category, "sort") {
+    if across(encoding).is_some_and(|category| given(category, "sort")) {
         return Ok(true);
     }
-    let measure = if category == "x" { "y" } else { "x" };
     Ok(match super::value_stack(encoding, measure)? {
         super::StackMode::Overlay => false,
         // Missing values sort first, and the first is the last on y.
         super::StackMode::Zero => {
-            category == "y"
+            measure == "x"
                 || given("color", "field")
                 || given("order", "field")
                 || channel == "fillOpacity" && given("opacity", "field")
@@ -110,6 +125,7 @@ fn faded(encoding: &Map<String, Value>) -> Option<Found> {
         definition,
         stacked_by,
         has_rows: false,
+        is_empty: false,
     })
 }
 
@@ -121,6 +137,8 @@ struct Found {
     definition: Map<String, Value>,
     stacked_by: Vec<String>,
     has_rows: bool,
+    /// Whether no record has a value.
+    is_empty: bool,
 }
 
 /// Mark the categories of the bars whose records show.
@@ -133,6 +151,7 @@ pub(super) fn write_rows(spec: &mut Value, keys: &ColorTimeKeys) {
         mut definition,
         stacked_by,
         has_rows,
+        is_empty,
     } in found
     {
         let Some(view) = super::bin::object_at_path_mut(spec, &path) else {
@@ -145,6 +164,12 @@ pub(super) fn write_rows(spec: &mut Value, keys: &ColorTimeKeys) {
             definition.insert(STACK_KEY.to_owned(), Value::from(stacked_by));
             if has_rows {
                 definition.insert(ROWS_KEY.to_owned(), Value::from(true));
+            }
+            if is_empty {
+                // Nothing to divide. The parser of plain bars draws the axes.
+                let nothing = DIVIDING_CHANNELS.map(|channel| (channel.to_owned(), Value::Null));
+                encoding.extend(nothing);
+                continue;
             }
             encoding.insert(channel.to_owned(), Value::Object(definition));
         }
@@ -163,6 +188,19 @@ pub(super) fn write_rows(spec: &mut Value, keys: &ColorTimeKeys) {
             Some(mark) => *mark = serde_json::json!({"type": "bar", "orient": orient}),
             None => {}
         }
+    }
+}
+
+/// Take out the channels of a bar that hold a null, as [`write_rows`] leaves them where there is
+/// nothing to divide. The parser of plain bars does not know them.
+pub(super) fn drop_nothing(view: &mut Map<String, Value>) {
+    if super::read_mark_name(view) != Some("bar") {
+        return;
+    }
+    if let Some(encoding) = view.get_mut("encoding").and_then(Value::as_object_mut) {
+        encoding.retain(|name, channel| {
+            !channel.is_null() || !DIVIDING_CHANNELS.contains(&name.as_str())
+        });
     }
 }
 
@@ -282,12 +320,21 @@ fn shown_rows(
         .as_ref()
         .is_some_and(|beside| color.as_ref().is_some_and(|color| color != beside));
     let shows = is_faded || ordered || is_split || given("detail").is_some();
+    let value = field_of(measure);
+    let has_value = |record: &Map<String, Value>| {
+        let value = value.as_ref().and_then(|value| record.get(value.as_str()));
+        value.is_some_and(|value| !value.is_null())
+    };
+    let aggregate = given(measure)?.get("aggregate").and_then(Value::as_str);
+    let counts = matches!(aggregate, Some("count" | "valid" | "missing" | "distinct"));
+    let is_empty = records.is_empty() || !counts && !rows().any(has_value);
     let found = Found {
         path: Vec::new(),
         channel: category,
         definition: given(category)?.as_object()?.clone(),
         stacked_by,
-        has_rows: true,
+        has_rows: !is_empty,
+        is_empty,
     };
     if shows {
         return Some(found);
@@ -295,7 +342,7 @@ fn shown_rows(
     if aggregates {
         return None;
     }
-    let value = field_of(measure)?;
+    let value = value.as_ref()?;
     let mode = super::value_stack(encoding, measure).ok()?;
     let own = |key: &str| {
         let channel = given(key).and_then(|channel| channel.get("value"));
@@ -307,7 +354,7 @@ fn shown_rows(
     // Whether each bar starts below zero, if it has a value.
     let mut seen: HashMap<Vec<String>, Option<bool>> = HashMap::with_capacity(records.len());
     // Records without a value have no bar, whose chart keeps its axes if all are like that.
-    for record in rows().filter(|record| record.get(&value).is_some_and(|value| !value.is_null())) {
+    for record in rows().filter(|record| has_value(record)) {
         let key: Vec<String> = names
             .iter()
             .flatten()
@@ -317,7 +364,7 @@ fn shown_rows(
                     .map_or_else(String::new, Value::to_string)
             })
             .collect();
-        let negative = record.get(&value).and_then(Value::as_f64);
+        let negative = record.get(value).and_then(Value::as_f64);
         let negative = negative.map(|number| number < 0.0);
         match seen.entry(key) {
             Entry::Occupied(_) if overlaid || outlined => return Some(found),

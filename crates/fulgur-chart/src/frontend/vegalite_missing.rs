@@ -322,7 +322,7 @@ fn drop_missing_values(top: &mut Map<String, Value>, max_records: usize) -> Resu
                 ));
             }
             if matches!(channel.as_str(), "opacity" | "fillOpacity")
-                && super::bar_rows::keeps_hidden_places(encoding, channel)?
+                && super::bar_rows::keeps_hidden_places(top, channel)?
             {
                 return Err(format!(
                     "encoding.{channel} with missing values in field {} is not supported yet on \

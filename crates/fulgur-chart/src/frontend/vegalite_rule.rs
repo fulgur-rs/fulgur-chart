@@ -794,6 +794,22 @@ pub(super) fn parse_rule_spec(
     })
 }
 
+/// The channel along which a bar with one range across it stands.
+pub(super) fn channel_along(
+    top: &Map<String, Value>,
+    encoding: &Map<String, Value>,
+) -> Option<&'static str> {
+    let across = own_rows(top);
+    match (
+        channel_present(encoding, "x2") || across == Some("x"),
+        channel_present(encoding, "y2") || across == Some("y"),
+    ) {
+        (true, false) => Some("y"),
+        (false, true) => Some("x"),
+        _ => None,
+    }
+}
+
 /// The value channel a ranged bar stacks along, as `parse_rule_spec` decides it:
 /// a bar ranged on one axis whose other axis is quantitative stands on the zero
 /// baseline and stacks there unless `stack` overlays it. Composition uses this to
@@ -808,14 +824,8 @@ pub(super) fn ranged_stacked_channel(
     let Some(encoding) = top.get("encoding").and_then(Value::as_object) else {
         return Ok(None);
     };
-    let across = own_rows(top);
-    let value_channel = match (
-        channel_present(encoding, "x2") || across == Some("x"),
-        channel_present(encoding, "y2") || across == Some("y"),
-    ) {
-        (true, false) => "y",
-        (false, true) => "x",
-        _ => return Ok(None),
+    let Some(value_channel) = channel_along(top, encoding) else {
+        return Ok(None);
     };
     let Some(field) = super::channel_field(encoding, value_channel) else {
         return Ok(None);
