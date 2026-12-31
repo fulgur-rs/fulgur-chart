@@ -535,7 +535,7 @@ pub(in crate::frontend) fn apply_line_stroke_width(
 }
 
 /// Composed views resolve shared scales across leaves, which a synthesized color field
-/// would join, so these channels are rejected there for now.
+/// would join, so fields on these channels are rejected there for now.
 pub(in crate::frontend) fn reject_composed_line_stroke(value: &Value) -> Result<(), String> {
     let Some(top) = value.as_object() else {
         return Ok(());
@@ -544,17 +544,13 @@ pub(in crate::frontend) fn reject_composed_line_stroke(value: &Value) -> Result<
         return Ok(());
     }
     let encoding = top.get("encoding").and_then(Value::as_object);
-    let dash = encoding
-        .and_then(|encoding| encoding.get("strokeDash"))
-        .is_some_and(|dash| !dash.is_null())
-        || top
-            .get("mark")
-            .and_then(Value::as_object)
-            .and_then(|mark| mark.get("strokeDash"))
-            .is_some_and(|dash| !dash.is_null());
-    if dash {
+    let dash_field = encoding
+        .and_then(|encoding| encoding.get("strokeDash")?.get("field"))
+        .is_some_and(|field| !field.is_null());
+    if dash_field {
         return Err(
-            "strokeDash on lines is not supported in layered or concatenated views yet".into(),
+            "a strokeDash field on lines is not supported in layered or concatenated views yet"
+                .into(),
         );
     }
     let width_field = encoding

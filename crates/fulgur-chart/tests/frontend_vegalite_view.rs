@@ -229,7 +229,7 @@ fn null_view_properties_are_ignored() {
 fn unsupported_view_properties_are_rejected() {
     for (view, expected) in [
         (r#","title":{"text":"T","dx":3}"#, "title.dx"),
-        (r#","title":{"text":"T","frame":"group"}"#, "title.frame"),
+        (r#","title":{"text":"T","frame":"view"}"#, "title.frame"),
         (r#","title":{"subtitle":"S"}"#, "title.text"),
         (r#","title":{"text":3}"#, "title.text"),
         (r#","title":{"text":["A",3]}"#, "title.text"),

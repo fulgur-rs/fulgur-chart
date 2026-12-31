@@ -12,8 +12,8 @@
 use super::common::OUTER_PAD;
 use super::vega_composition::{self, AxisPart, PlotRect, ViewParts};
 use super::vega_frame::{
-    Bounds, CornerRoom, MIN_TITLED_SHARE, Strokes, clipped, side, title_items, titles_run_upright,
-    view_rectangle,
+    Bounds, CornerRoom, MIN_TITLED_SHARE, Strokes, clipped, side, title_items, title_span,
+    titles_run_upright, view_rectangle,
 };
 use super::{ChartSize, vega_axes, vega_facet, vega_frame, vega_grid, vega_legend, vega_view};
 use crate::guard::InputLimits;
@@ -1232,32 +1232,26 @@ fn add_legends(
     cell.items = vec![group(back, scene.items)];
 }
 
-/// Draw the title beside everything drawn so far: along the view, or along everything for a
-/// concatenation. `cut` tells for the title of a concatenated node whether one along
+/// Draw the title of a view or a concatenation (`concat`) beside everything drawn so far, along
+/// what its `frame` names. `cut` tells for the title of a concatenated node whether one along
 /// `(x, y)` ends where the rest of the node does.
 fn add_titles(
     cell: &mut Cell,
-    along_all: bool,
+    concat: bool,
     title: &crate::ir::VegaTitle,
     cut: Option<(bool, bool)>,
     m: &TextMeasurer,
 ) {
     let titles: Vec<&ChartJsTitle> = title.visible().collect();
-    let along = if along_all {
-        PlotRect {
-            left: cell.bounds.left,
-            top: cell.bounds.top,
-            right: cell.bounds.right,
-            bottom: cell.bounds.bottom,
-        }
-    } else {
-        PlotRect {
-            left: 0.0,
-            top: 0.0,
-            right: cell.view.0,
-            bottom: cell.view.1,
-        }
+    // The group of a concatenation has no size of its own in Vega.
+    let (right, bottom) = if concat { (0.0, 0.0) } else { cell.view };
+    let group = PlotRect {
+        left: 0.0,
+        top: 0.0,
+        right,
+        bottom,
     };
+    let along = title_span(&titles, group, cell.bounds);
     let mut items = title_items(&titles, along, cell.bounds);
     if items.is_empty() {
         return;

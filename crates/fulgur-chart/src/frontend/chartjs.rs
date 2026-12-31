@@ -379,6 +379,7 @@ fn resolve_chartjs_title(
         line_height,
         padding,
         full_size: raw.full_size.unwrap_or(true),
+        along_view: true,
     }))
 }
 

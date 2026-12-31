@@ -215,6 +215,7 @@ struct Context {
 pub(super) struct Tests {
     context: Context,
     compiled: Vec<Predicate>,
+    expressions: Vec<Expression>,
 }
 
 impl Tests {
@@ -226,7 +227,15 @@ impl Tests {
                 meter: Rc::clone(meter),
             },
             compiled: Vec::new(),
+            expressions: Vec::new(),
         }
+    }
+
+    /// Add an expression, whose place in the results of [`Self::values`] is returned.
+    pub(super) fn add_expression(&mut self, source: &str) -> Result<usize, String> {
+        self.expressions
+            .push(Expression::parse(source, &self.context.meter)?);
+        Ok(self.expressions.len() - 1)
     }
 
     /// Add a test, and return the index to run it by.
@@ -253,6 +262,28 @@ impl Tests {
         record: &Map<String, Value>,
         dates: &[Rc<str>],
     ) -> Result<Vec<bool>, String> {
+        let datum = self.datum(record, dates)?;
+        self.compiled
+            .iter()
+            .map(|test| test.test(&datum, &self.context.meter))
+            .collect()
+    }
+
+    /// The results of every expression on `record`, likewise.
+    pub(super) fn values(
+        &self,
+        record: &Map<String, Value>,
+        dates: &[Rc<str>],
+    ) -> Result<Vec<Value>, String> {
+        let meter = &self.context.meter;
+        let datum = self.datum(record, dates)?;
+        self.expressions
+            .iter()
+            .map(|expression| expression.evaluate(&datum, meter)?.to_json(meter))
+            .collect()
+    }
+
+    fn datum(&self, record: &Map<String, Value>, dates: &[Rc<str>]) -> Result<Record, String> {
         let meter = &self.context.meter;
         meter.charge(record.len())?;
         meter.allocate(object_bytes(record))?;
@@ -265,10 +296,7 @@ impl Tests {
             let date = Parse::Date { encoded: true }.convert(&value, meter)?;
             datum.set(field, date, true, meter)?;
         }
-        self.compiled
-            .iter()
-            .map(|test| test.test(&datum, meter))
-            .collect()
+        Ok(datum)
     }
 }
 

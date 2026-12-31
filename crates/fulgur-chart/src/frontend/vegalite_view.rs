@@ -47,6 +47,7 @@ const TITLE_KEYS: &[&str] = &[
     "subtitle",
     "anchor",
     "orient",
+    "frame",
     "color",
     "fontSize",
     "fontWeight",
@@ -223,6 +224,16 @@ pub(in crate::frontend) fn resolve_title(
         },
         Some(_) => return Err("title.anchor must be \"start\", \"middle\" or \"end\"".to_string()),
     };
+    // Vega-Lite names the group for the middle of a single view only. Vega takes a title
+    // without a frame along the bounds.
+    let along_view = match object.get("frame") {
+        None | Some(Value::Null) => {
+            default_align == ChartJsTitleAlign::Center && align == ChartJsTitleAlign::Center
+        }
+        Some(Value::String(frame)) if frame == "group" => true,
+        Some(Value::String(frame)) if frame == "bounds" => false,
+        Some(_) => return Err("title.frame must be \"group\" or \"bounds\"".to_string()),
+    };
     let position = match object.get("orient") {
         None | Some(Value::Null) => ChartJsTitlePosition::Top,
         Some(Value::String(orient)) => match orient.as_str() {
@@ -275,6 +286,7 @@ pub(in crate::frontend) fn resolve_title(
         line_height: font_size + 2.0,
         padding,
         full_size: false,
+        along_view,
     };
     // Title boxes are stacked from the canvas edge inwards, and `padding.top` faces the
     // canvas edge on the top, left and right (as in Chart.js). Vega puts the subtitle below
