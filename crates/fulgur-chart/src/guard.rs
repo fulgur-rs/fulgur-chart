@@ -1679,6 +1679,10 @@ pub(crate) fn validate_vega_tick(spec: &ChartSpec, limits: &InputLimits) -> Resu
         ] {
             let valid = match position {
                 crate::ir::VegaTickPosition::Center => true,
+                crate::ir::VegaTickPosition::Fixed(place) => match place {
+                    crate::ir::VegaFixedPosition::Pixels(pixels) => pixels.is_finite(),
+                    _ => true,
+                },
                 crate::ir::VegaTickPosition::Category(category) => category < categories.len(),
                 crate::ir::VegaTickPosition::Quantitative(value) => value.is_finite(),
                 crate::ir::VegaTickPosition::Temporal(value) => {
@@ -2097,6 +2101,15 @@ fn validate_path_rows(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
         {
             return Err(format!(
                 "series {index}: row categories do not match the values and the category domain"
+            ));
+        }
+        let groups = series
+            .line_style
+            .as_deref()
+            .map_or(&[][..], |style| style.path_groups.as_slice());
+        if !groups.is_empty() && groups.len() != rows.len() {
+            return Err(format!(
+                "series {index}: path groups do not match the values"
             ));
         }
         vertices = vertices.saturating_add(rows.len());

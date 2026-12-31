@@ -423,7 +423,8 @@ See the [text mark example](examples/specs/vegalite_text.json).
 
 `tick` accepts inline `data.values` and draws one short rectangle per record. Use `orient: "horizontal"`
 or `"vertical"`, and encode at least one of `x` or `y` as quantitative, temporal, nominal, or ordinal;
-an omitted position is centered in the plot. Mark and encoding color, size, and opacity are supported.
+an omitted position is centered in the plot, and `{"value": ...}` is a number of pixels from the left or
+the top, or `"width"` or `"height"`. Mark and encoding color, size, and opacity are supported.
 Quantitative size fields map to the tick size range, and opacity fields map to 0.3–0.8 by default.
 The length is 3/4 of the oriented discrete step unless `size` is given, whatever `config.tick.bandSize`
 says, as in Vega-Lite. `thickness` defaults to 1 px. Inline values are required; URL data, aggregation,
@@ -726,10 +727,11 @@ selection without one holds for every record unless `empty` is `false`.
 
 ### Detail
 
-`encoding.detail` on `line`, `area`, and `trail` draws one line, trail, or stacked area per
-field value in the single mark color, without a legend, as in Vega-Lite. It also groups
-encoding-level aggregates. Groups may cover different x values (see [Missing values](#missing-values)). `detail` together with a `color` field, and
-`detail` inside layered or concatenated views, are rejected for now.
+`encoding.detail` on `line`, `trail` and `area` draws one line, trail, or stacked area per field value
+without a color or a legend of its own, as in Vega-Lite. It also groups encoding-level aggregates.
+Groups may cover different x values (see [Missing values](#missing-values)). On lines and trails it takes
+one field or a list, divides the lines of each `color` further, and works in composed views. On areas,
+`detail` together with a `color` field, and in layered or concatenated views, is rejected for now.
 
 ### Stroke dash and stroke width
 
@@ -744,7 +746,7 @@ merged legend; strokes still follow the sorted values whatever `color.sort` says
 none. A constant `{"value": [...]}` or `mark.strokeDash` dashes every line, the encoding winning; a
 constant `strokeWidth` is a mark style. A quantitative `strokeWidth`, a color field or the two
 channels on different fields, `scale` / `sort` on the channels, `color.scale` or two legends with a
-same-field channel, `detail` with a field channel, field values of different types with the same
+same-field channel, field values of different types with the same
 label (`2` and `"2"`), integers beyond 2^53 that a double cannot hold exactly, `timeUnit` on the
 channels, and fields on these channels in layered or concatenated views are rejected for now.
 
@@ -910,7 +912,7 @@ without `y`, or `y` / `y2` without `x`; its missing orthogonal position is place
 When both `x` and `y` are supplied without an end, the rule runs along `mark.orient` from the baseline.
 Positions can be categorical, quantitative, or temporal, a `{"datum": ...}`, or an `aggregate`:
 `"y": {"aggregate": "mean", "field": "price"}` draws a line at the mean, one for each group of the
-other fields (`detail` included). Rules are black and 1 px wide by default.
+other fields (`detail` included, whose own aggregate only asks for the grouping). Rules are black and 1 px wide by default.
 `mark.color`, `mark.stroke`, `mark.opacity`, `mark.strokeOpacity`, `mark.strokeWidth`, `mark.size`,
 `mark.strokeDash`, `mark.clip` and the offsets, plus a categorical `encoding.color`, are supported. Rule
 marks reject category values of different JSON types that stringify to the same label (for example,

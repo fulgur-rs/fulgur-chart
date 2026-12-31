@@ -1112,9 +1112,11 @@ fn parse_unit_after_aggregate(
         vega_color_ramp = color_ramp;
     }
 
-    let path_order = match kind {
-        ChartKind::Line { .. } | ChartKind::Trail => path::PathOrder::of(encoding, &records)?,
-        _ => None,
+    let path_plan = match kind {
+        ChartKind::Line { .. } | ChartKind::Trail => {
+            path::PathPlan::of(encoding, &records, strict, limits)?
+        }
+        _ => path::PathPlan::default(),
     };
     // A stacked area in one part of a facet drops to zero where only other parts have records,
     // and bars side by side leave room for the groups of the other parts.
@@ -1148,7 +1150,7 @@ fn parse_unit_after_aggregate(
             &orders,
             scale_overrides.color_categories.as_deref(),
             scale_overrides.size_numeric_domain,
-            path_order.as_ref(),
+            &path_plan,
         )?)
     } else {
         None
@@ -1220,7 +1222,7 @@ fn parse_unit_after_aggregate(
                     limits,
                     scale_overrides.color_categories.as_deref(),
                     scale_overrides.size_numeric_domain,
-                    path_order.as_ref(),
+                    &path_plan,
                     whole_rows,
                     value_stack_mode,
                 )?;
@@ -3330,7 +3332,7 @@ fn build_categorical(
     limits: &crate::guard::InputLimits,
     color_palette_domain: Option<&[String]>,
     size_domain_override: Option<(f64, f64)>,
-    path_order: Option<&path::PathOrder>,
+    path_plan: &path::PathPlan,
     whole_rows: Option<&[Map<String, Value>]>,
     stack_mode: Option<StackMode>,
 ) -> Result<CategoricalData, String> {
@@ -3401,9 +3403,11 @@ fn build_categorical(
             0
         };
         if !is_bar {
+            let (group, rank) = path_plan.place(index);
             paths[series_index].push(path::PathRow {
                 category: category_index,
-                rank: path::PathOrder::rank(path_order, index),
+                group,
+                rank,
                 value: measure_value(record, y_field.as_deref()).unwrap_or(f64::NAN),
                 size: measure_value(record, trail_size_field).unwrap_or(f64::NAN),
             });
@@ -3448,7 +3452,7 @@ fn build_categorical(
                 std::mem::take(&mut paths[series_index]),
                 categories.len(),
                 fill_absent,
-                path_order.is_some(),
+                path_plan,
             )
         };
         let color = palette_pick(
@@ -3490,7 +3494,12 @@ fn build_categorical(
         });
         if let Some(series) = series.last_mut() {
             crate::layout::common::set_absent_categories(series, vertices.absent);
-            path::set_row_categories(series, vertices.row_categories, vertices.ordered);
+            path::set_row_categories(
+                series,
+                vertices.row_categories,
+                vertices.ordered,
+                vertices.groups,
+            );
         }
         size_values.push(vertices.sizes);
     }
@@ -3602,6 +3611,9 @@ enum TemporalGroupKey {
     Bool(bool),
 }
 
+/// The x key of a record, its path and place there, its y and its trail size.
+type KeyedRow = (i64, (usize, usize), f64, f64);
+
 struct TemporalGroup {
     key: TemporalGroupKey,
     name: String,
@@ -3657,7 +3669,7 @@ fn build_temporal_line(
         &sort::CategoryOrders::default(),
         None,
         None,
-        None,
+        &path::PathPlan::default(),
     )
 }
 
@@ -3680,7 +3692,7 @@ fn build_temporal_line_with_overrides(
     orders: &sort::CategoryOrders,
     color_palette_domain: Option<&[String]>,
     size_domain_override: Option<(f64, f64)>,
-    path_order: Option<&path::PathOrder>,
+    path_plan: &path::PathPlan,
 ) -> Result<TemporalLineData, String> {
     let x_field = require_field(x_field, "x")?;
     let y_field = require_field(y_field, "y")?;
@@ -3707,8 +3719,8 @@ fn build_temporal_line_with_overrides(
     // The label `color.sort` knows each group by.
     let mut group_labels = Vec::new();
     let mut group_indexes = HashMap::<TemporalGroupKey, usize>::new();
-    // The records of each group in data order: x key, place in the path, y and trail size.
-    let mut paths: Vec<Vec<(i64, usize, f64, f64)>> = vec![Vec::new(); group_names.len()];
+    // The records of each group in data order.
+    let mut paths: Vec<Vec<KeyedRow>> = vec![Vec::new(); group_names.len()];
     preflight_temporal_shape(0, group_names.len(), limits)?;
 
     for row in whole_rows.into_iter().flatten() {
@@ -3791,7 +3803,7 @@ fn build_temporal_line_with_overrides(
         };
         paths[group_index].push((
             millis,
-            path::PathOrder::rank(path_order, index),
+            path_plan.place(index),
             value.unwrap_or(f64::NAN),
             measure_value(record, trail_size_field).unwrap_or(f64::NAN),
         ));
@@ -3817,14 +3829,15 @@ fn build_temporal_line_with_overrides(
     for (palette_index, (name, group_index)) in ordered_groups.into_iter().enumerate() {
         let rows = std::mem::take(&mut paths[group_index])
             .into_iter()
-            .map(|(millis, rank, value, size)| path::PathRow {
+            .map(|(millis, (group, rank), value, size)| path::PathRow {
                 category: domain.partition_point(|(instant, _)| *instant < millis),
+                group,
                 rank,
                 value,
                 size,
             })
             .collect();
-        let vertices = path::path_vertices(rows, domain.len(), fill_absent, path_order.is_some());
+        let vertices = path::path_vertices(rows, domain.len(), fill_absent, path_plan);
         let color = palette_pick(
             &theme.palette,
             category_palette_index(&name, palette_index, color_palette_domain),
@@ -3864,7 +3877,12 @@ fn build_temporal_line_with_overrides(
         });
         if let Some(series) = series.last_mut() {
             crate::layout::common::set_absent_categories(series, vertices.absent);
-            path::set_row_categories(series, vertices.row_categories, vertices.ordered);
+            path::set_row_categories(
+                series,
+                vertices.row_categories,
+                vertices.ordered,
+                vertices.groups,
+            );
         }
         trail_size_values.push(vertices.sizes);
     }
@@ -4427,7 +4445,7 @@ pub(super) fn check_unknown_value(value: &Value) -> Result<(), String> {
         let allowed: &[&str] = match read_mark_name(top) {
             Some("bar") => &["x", "y", "color", "xOffset", "yOffset"],
             Some("line" | "circle" | "point" | "square" | "area") => &["x", "y", "color"],
-            Some("trail") => &["x", "y", "color", "size", "order"],
+            Some("trail") => &["x", "y", "color", "size", "order", "detail"],
             Some("arc") => &["theta", "color", "x", "y"],
             Some("rect") => &["x", "y", "color"],
             _ => return Ok(()),
@@ -4695,7 +4713,11 @@ fn check_line_keys(top: &Map<String, Value>, encoding: &Map<String, Value>) -> R
         }
     }
 
-    check_line_object(encoding, &["x", "y", "color", "order"], "encoding")?;
+    check_line_object(
+        encoding,
+        &["x", "y", "color", "order", "detail"],
+        "encoding",
+    )?;
     for channel in ["x", "y"] {
         if let Some(value) = encoding.get(channel) {
             let channel_object = value

@@ -380,3 +380,20 @@ fn rules_with_both_positions_run_along_their_orientation() {
     // Without a direction it runs along both.
     assert_eq!(size("", nominal, nominal), (100.0, 50.0));
 }
+
+#[test]
+fn an_aggregate_on_detail_draws_one_rule_per_group() {
+    let json = r#"{"data":{"values":[{"k":"a"},{"k":"b"},{"k":"a"}]},
+        "mark":{"type":"rule","color":"red"},"encoding":{
+        "x":{"field":"k","type":"nominal"},"detail":{"aggregate":"count"}}}"#;
+    serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(json).expect("typed schema");
+    let count = |json: &str| {
+        let spec = vegalite::parse(json, true).unwrap_or_else(|error| panic!("{error}"));
+        let ChartKind::VegaRule(data) = &spec.kind else {
+            panic!("a rule");
+        };
+        data.segments.len()
+    };
+    assert_eq!(count(json), 2);
+    assert_eq!(count(&json.replace(r#"{"aggregate":"count"}"#, "null")), 3);
+}

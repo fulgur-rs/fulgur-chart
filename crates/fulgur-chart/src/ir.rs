@@ -368,6 +368,10 @@ pub struct DatasetLineStyle {
     pub row_categories: Vec<usize>,
     /// `encoding.order` decides on the order of `row_categories`, not the category domain.
     pub ordered: bool,
+    /// The path that each entry of `row_categories` belongs to, for a series of several paths
+    /// (Vega-Lite `encoding.detail`): one after the other, and not connected. Empty for a
+    /// single path.
+    pub path_groups: Vec<usize>,
     /// Chart.js point element colors and outline widths (`pointBackgroundColor`, ...).
     pub points: PointMarkerOptions,
     /// Chart.js `borderCapStyle` of the dataset line.
@@ -415,6 +419,7 @@ impl DatasetLineStyle {
             absent_categories: Vec::new(),
             row_categories: Vec::new(),
             ordered: false,
+            path_groups: Vec::new(),
             points: PointMarkerOptions::default(),
             cap: LineCap::default(),
             join: LineJoin::default(),
@@ -2099,6 +2104,17 @@ pub enum VegaFixedPosition {
     End,
 }
 
+impl VegaFixedPosition {
+    /// The pixel in a view that runs from `start` to `end`.
+    pub(crate) fn between(self, start: f64, end: f64) -> f64 {
+        match self {
+            Self::Middle => start / 2.0 + end / 2.0,
+            Self::Pixels(pixels) => start + pixels,
+            Self::End => end,
+        }
+    }
+}
+
 /// How a numeric Vega scale spreads its domain.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum VegaScaleCurve {
@@ -3625,6 +3641,8 @@ pub enum VegaTickOrient {
 pub enum VegaTickPosition {
     /// Position channel omitted; use the center of the orthogonal plot dimension.
     Center,
+    /// A constant place in the view, without a scale.
+    Fixed(VegaFixedPosition),
     Category(usize),
     Quantitative(f64),
     Temporal(i64),

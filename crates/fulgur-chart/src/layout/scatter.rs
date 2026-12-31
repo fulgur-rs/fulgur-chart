@@ -350,11 +350,7 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
         plot_bottom - plot_top,
     );
     let fixed = |axis: &AxisSpec, start: f64, end: f64| {
-        let pixel = match axis.ticks.vega_fixed? {
-            crate::ir::VegaFixedPosition::Middle => start / 2.0 + end / 2.0,
-            crate::ir::VegaFixedPosition::Pixels(pixels) => start + pixels,
-            crate::ir::VegaFixedPosition::End => end,
-        };
+        let pixel = axis.ticks.vega_fixed?.between(start, end);
         Some(ValueScale::Linear(LinearScale::new(0.0, 1.0, pixel, pixel)))
     };
     ScatterLayout {

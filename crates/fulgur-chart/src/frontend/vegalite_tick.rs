@@ -91,9 +91,21 @@ pub(super) fn parse_tick_spec(
         .and_then(Value::as_object)
         .ok_or_else(|| "tick mark requires an encoding object".to_string())?;
     let records = super::parse_data_values(top.get("data"))?;
-    let x_channel = position_channel(encoding, "x", &records)?;
-    let y_channel = position_channel(encoding, "y", &records)?;
-    if x_channel.is_none() && y_channel.is_none() {
+    let place = |channel: &str| match encoding.get(channel) {
+        Some(definition) => super::point_scale::constant_place(definition, channel),
+        None => Ok(None),
+    };
+    let (x_place, y_place) = (place("x")?, place("y")?);
+    let x_channel = match x_place {
+        Some(_) => None,
+        None => position_channel(encoding, "x", &records)?,
+    };
+    let y_channel = match y_place {
+        Some(_) => None,
+        None => position_channel(encoding, "y", &records)?,
+    };
+    let places = [x_place, y_place];
+    if x_channel.is_none() && y_channel.is_none() && places.iter().all(Option::is_none) {
         return Err("tick mark requires encoding.x or encoding.y".into());
     }
 
@@ -192,12 +204,12 @@ pub(super) fn parse_tick_spec(
         let x = if let Some(channel) = &x_channel {
             position(record, channel, &mut x_categories, row, "x")?
         } else {
-            VegaTickPosition::Center
+            x_place.map_or(VegaTickPosition::Center, VegaTickPosition::Fixed)
         };
         let y = if let Some(channel) = &y_channel {
             position(record, channel, &mut y_categories, row, "y")?
         } else {
-            VegaTickPosition::Center
+            y_place.map_or(VegaTickPosition::Center, VegaTickPosition::Fixed)
         };
 
         let mut fill = if let Some(color) = color_constant {
@@ -416,11 +428,12 @@ fn check_unknown_keys(top: &Map<String, Value>) -> Result<(), String> {
     )?;
     for key in ["x", "y"] {
         if let Some(channel) = encoding.get(key).and_then(Value::as_object) {
-            super::check_object(
-                channel,
-                &["field", "type", "sort"],
-                &format!("encoding.{key}"),
-            )?;
+            let allowed: &[&str] = if channel.contains_key("field") {
+                &["field", "type", "sort"]
+            } else {
+                &["field", "type", "sort", "value"]
+            };
+            super::check_object(channel, allowed, &format!("encoding.{key}"))?;
         }
     }
     for key in ["color", "size", "opacity"] {

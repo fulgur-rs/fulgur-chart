@@ -380,18 +380,9 @@ fn fixed_position(
     encoding: &Map<String, Value>,
     channel: &str,
 ) -> Result<Option<VegaFixedPosition>, String> {
-    let end = if channel == "x" { "width" } else { "height" };
-    let parse = |value: &Value, path: String| match value {
-        Value::String(name) if name == end => Ok(VegaFixedPosition::End),
-        value => value
-            .as_f64()
-            .filter(|pixels| pixels.is_finite())
-            .map(VegaFixedPosition::Pixels)
-            .ok_or_else(|| format!("{path} must be a number or \"{end}\"")),
-    };
     let of_mark = match top.get("mark").and_then(|mark| mark.get(channel)) {
         None | Some(Value::Null) => VegaFixedPosition::Middle,
-        Some(value) => parse(value, format!("mark.{channel}"))?,
+        Some(value) => place_of(value, channel, &format!("mark.{channel}"))?,
     };
     match encoding.get(channel) {
         None | Some(Value::Null) => {
@@ -407,14 +398,36 @@ fn fixed_position(
                 None => Ok(Some(of_mark)),
             }
         }
-        Some(Value::Object(object))
-            if object.contains_key("value") && !object.contains_key("field") =>
-        {
-            super::check_object(object, &["value"], &format!("encoding.{channel}"))?;
-            parse(&object["value"], format!("encoding.{channel}.value")).map(Some)
-        }
-        Some(_) => Ok(None),
+        Some(definition) => constant_place(definition, channel),
     }
+}
+
+/// The place that a position channel gives as `{"value": ...}`.
+pub(super) fn constant_place(
+    definition: &Value,
+    channel: &str,
+) -> Result<Option<VegaFixedPosition>, String> {
+    let Some(object) = definition
+        .as_object()
+        .filter(|object| object.contains_key("value") && !object.contains_key("field"))
+    else {
+        return Ok(None);
+    };
+    super::check_object(object, &["value"], &format!("encoding.{channel}"))?;
+    let path = format!("encoding.{channel}.value");
+    place_of(&object["value"], channel, &path).map(Some)
+}
+
+fn place_of(value: &Value, channel: &str, path: &str) -> Result<VegaFixedPosition, String> {
+    let end = if channel == "x" { "width" } else { "height" };
+    if value.as_str() == Some(end) {
+        return Ok(VegaFixedPosition::End);
+    }
+    value
+        .as_f64()
+        .filter(|pixels| pixels.is_finite())
+        .map(VegaFixedPosition::Pixels)
+        .ok_or_else(|| format!("{path} must be a number or \"{end}\""))
 }
 
 /// A field name no record uses, holding a channel's numeric positions.

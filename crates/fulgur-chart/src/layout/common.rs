@@ -6959,6 +6959,7 @@ pub(crate) fn line_style(series: &mut crate::ir::Series) -> &mut crate::ir::Data
             absent_categories: Vec::new(),
             row_categories: Vec::new(),
             ordered: false,
+            path_groups: Vec::new(),
             points: Default::default(),
             cap: Default::default(),
             join: Default::default(),
