@@ -258,7 +258,8 @@ fn render_chart_to_png_with_options(
     crate::guard::validate_spec_before_layout(spec, limits, &measurer)?;
     crate::guard::validate_marker_radii(spec)?;
     let scene = crate::layout::build_scene_checked_with_limits(spec, &measurer, limits)?;
-    scene_to_png_with_face(&scene, scale, &measurer, compression)
+    let miter_limit = crate::layout::common::stroke_miter_limit(spec) as f32;
+    scene_to_png_with_face(&scene, scale, &measurer, compression, miter_limit)
 }
 
 /// ChartSpec を PNG バイト列に直接ラスタライズする（デフォルトフォント）。
@@ -309,7 +310,15 @@ pub fn render_chart_to_webp_with_limits(
     crate::guard::validate_marker_radii(spec)?;
     let scene = crate::layout::build_scene_checked_with_limits(spec, &measurer, limits)?;
     // WebP 専用の上限(軸・面積)で pixmap 確保前に弾き OOM を防ぐ(→ WEBP_LIMITS)。
-    let mut pixmap = scene_to_pixmap(&scene, scale, &measurer, &WEBP_LIMITS)?;
+    let miter_limit = crate::layout::common::stroke_miter_limit(spec) as f32;
+    let mut pixmap = scene_to_pixmap_with(
+        &scene,
+        scale,
+        &measurer,
+        &WEBP_LIMITS,
+        STAMP_MIN_RUN,
+        miter_limit,
+    )?;
 
     // WebPEncoder は straight alpha を要求する。全画素 α==255 が保証される
     // (不透明背景・完全被覆)ときは premult==straight のため demultiply を省く。
@@ -398,7 +407,13 @@ fn encode_pixmap_webp(pixmap: &Pixmap) -> Result<Vec<u8>, String> {
 pub fn scene_to_png(scene: &Scene, scale: f32, font_bytes: &[u8]) -> Result<Vec<u8>, String> {
     let face = crate::text::TextMeasurer::new(font_bytes)
         .map_err(|e| format!("font parse failed: {e}"))?;
-    scene_to_png_with_face(scene, scale, &face, PngCompression::default())
+    scene_to_png_with_face(
+        scene,
+        scale,
+        &face,
+        PngCompression::default(),
+        SVG_MITER_LIMIT,
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -417,7 +432,8 @@ const STAMP_MIN_RUN: usize = 128;
 const STAMP_MAX_DEVICE_R: f64 = 64.0;
 
 fn validate_clipped_path_device_bounds(scene: &Scene, scale: f32) -> Result<(), String> {
-    const MAX_MITER_STROKE_EXTENSION: f64 = 2.0;
+    // A miter tip reaches half the stroke width times the miter limit, 10 at most (Chart.js).
+    const MAX_MITER_STROKE_EXTENSION: f64 = 5.0;
     let scale = scale as f64;
     let mut error = None;
     visit_prims(
@@ -568,6 +584,7 @@ fn validate_circle_device_bounds(scene: &Scene, scale: f32) -> Result<(), String
     error.map_or(Ok(()), Err)
 }
 
+#[cfg(test)]
 /// Scene を RGBA Pixmap にラスタライズする（PNG/WebP 共通）。
 fn scene_to_pixmap(
     scene: &Scene,
@@ -575,7 +592,7 @@ fn scene_to_pixmap(
     face: &crate::text::TextMeasurer<'_>,
     limits: &RasterLimits,
 ) -> Result<Pixmap, String> {
-    scene_to_pixmap_with(scene, scale, face, limits, STAMP_MIN_RUN)
+    scene_to_pixmap_with(scene, scale, face, limits, STAMP_MIN_RUN, SVG_MITER_LIMIT)
 }
 
 /// `scene_to_pixmap` の本体。`min_run` で stamp cache を使う最小 run 長を指定する。
@@ -587,6 +604,7 @@ fn scene_to_pixmap_with(
     face: &crate::text::TextMeasurer<'_>,
     limits: &RasterLimits,
     min_run: usize,
+    miter_limit: f32,
 ) -> Result<Pixmap, String> {
     validate_raster_supported_prims(&scene.items)?;
     // scale が 0 以下/非有限なら 1.0 にフォールバック。+Inf 等は u32 で飽和し、
@@ -623,7 +641,10 @@ fn scene_to_pixmap_with(
         &mut glyph_cache,
         &mut clip_masks,
         min_run,
-        StrokeCapJoin::default(),
+        StrokeCapJoin {
+            miter_limit,
+            ..StrokeCapJoin::default()
+        },
     );
 
     Ok(pixmap)
@@ -809,6 +830,7 @@ fn render_items(
                     StrokeCapJoin {
                         cap: *cap,
                         join: *join,
+                        ..cap_join
                     },
                 );
                 index += 1;
@@ -965,8 +987,10 @@ fn scene_to_png_with_face(
     scale: f32,
     face: &crate::text::TextMeasurer<'_>,
     compression: PngCompression,
+    miter_limit: f32,
 ) -> Result<Vec<u8>, String> {
-    let mut pixmap = scene_to_pixmap(scene, scale, face, &PNG_LIMITS)?;
+    let mut pixmap =
+        scene_to_pixmap_with(scene, scale, face, &PNG_LIMITS, STAMP_MIN_RUN, miter_limit)?;
     let skip = all_pixels_opaque(scene, &pixmap, scale);
     encode_png_fast(&mut pixmap, compression, skip)
 }
@@ -2549,11 +2573,26 @@ fn make_stroke(width: f64) -> Stroke {
     }
 }
 
-/// Line cap and join for strokes under a `Prim::StrokeStyle` (butt / miter elsewhere).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// The SVG default `stroke-miterlimit`, kept by PNGs of scenes without a chart spec.
+const SVG_MITER_LIMIT: f32 = 4.0;
+
+/// Line cap and join for strokes under a `Prim::StrokeStyle` (butt / miter elsewhere),
+/// and the miter limit of the whole chart.
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct StrokeCapJoin {
     cap: LineCap,
     join: LineJoin,
+    miter_limit: f32,
+}
+
+impl Default for StrokeCapJoin {
+    fn default() -> Self {
+        Self {
+            cap: LineCap::default(),
+            join: LineJoin::default(),
+            miter_limit: SVG_MITER_LIMIT,
+        }
+    }
 }
 
 fn make_styled_stroke(width: f64, cap_join: StrokeCapJoin) -> Stroke {
@@ -2569,6 +2608,7 @@ fn make_styled_stroke(width: f64, cap_join: StrokeCapJoin) -> Stroke {
             LineJoin::Round => tiny_skia::LineJoin::Round,
             LineJoin::Bevel => tiny_skia::LineJoin::Bevel,
         },
+        miter_limit: cap_join.miter_limit,
         ..Stroke::default()
     }
 }
@@ -4428,8 +4468,12 @@ mod tests {
     fn fallback_per_point_color_is_byte_identical() {
         let scene = scene_for(&percolor_scatter_json(200));
         let f = face();
-        let stamp = scene_to_pixmap_with(&scene, 1.0, &f, &PNG_LIMITS, STAMP_MIN_RUN).unwrap();
-        let reference = scene_to_pixmap_with(&scene, 1.0, &f, &PNG_LIMITS, usize::MAX).unwrap();
+        let stamp =
+            scene_to_pixmap_with(&scene, 1.0, &f, &PNG_LIMITS, STAMP_MIN_RUN, SVG_MITER_LIMIT)
+                .unwrap();
+        let reference =
+            scene_to_pixmap_with(&scene, 1.0, &f, &PNG_LIMITS, usize::MAX, SVG_MITER_LIMIT)
+                .unwrap();
         assert_eq!(
             stamp.data(),
             reference.data(),
@@ -4444,8 +4488,12 @@ mod tests {
     fn fallback_bubble_per_point_radius_is_byte_identical() {
         let scene = scene_for(&bubble_json(200));
         let f = face();
-        let stamp = scene_to_pixmap_with(&scene, 1.0, &f, &PNG_LIMITS, STAMP_MIN_RUN).unwrap();
-        let reference = scene_to_pixmap_with(&scene, 1.0, &f, &PNG_LIMITS, usize::MAX).unwrap();
+        let stamp =
+            scene_to_pixmap_with(&scene, 1.0, &f, &PNG_LIMITS, STAMP_MIN_RUN, SVG_MITER_LIMIT)
+                .unwrap();
+        let reference =
+            scene_to_pixmap_with(&scene, 1.0, &f, &PNG_LIMITS, usize::MAX, SVG_MITER_LIMIT)
+                .unwrap();
         assert_eq!(
             stamp.data(),
             reference.data(),
@@ -4458,8 +4506,12 @@ mod tests {
     fn fallback_short_uniform_run_is_byte_identical() {
         let scene = scene_for(&uniform_scatter_json(100));
         let f = face();
-        let stamp = scene_to_pixmap_with(&scene, 1.0, &f, &PNG_LIMITS, STAMP_MIN_RUN).unwrap();
-        let reference = scene_to_pixmap_with(&scene, 1.0, &f, &PNG_LIMITS, usize::MAX).unwrap();
+        let stamp =
+            scene_to_pixmap_with(&scene, 1.0, &f, &PNG_LIMITS, STAMP_MIN_RUN, SVG_MITER_LIMIT)
+                .unwrap();
+        let reference =
+            scene_to_pixmap_with(&scene, 1.0, &f, &PNG_LIMITS, usize::MAX, SVG_MITER_LIMIT)
+                .unwrap();
         assert_eq!(
             stamp.data(),
             reference.data(),
@@ -4475,8 +4527,12 @@ mod tests {
     fn stamp_uniform_scatter_within_tolerance() {
         let scene = scene_for(&uniform_scatter_json(200));
         let f = face();
-        let stamp = scene_to_pixmap_with(&scene, 1.0, &f, &PNG_LIMITS, STAMP_MIN_RUN).unwrap();
-        let reference = scene_to_pixmap_with(&scene, 1.0, &f, &PNG_LIMITS, usize::MAX).unwrap();
+        let stamp =
+            scene_to_pixmap_with(&scene, 1.0, &f, &PNG_LIMITS, STAMP_MIN_RUN, SVG_MITER_LIMIT)
+                .unwrap();
+        let reference =
+            scene_to_pixmap_with(&scene, 1.0, &f, &PNG_LIMITS, usize::MAX, SVG_MITER_LIMIT)
+                .unwrap();
 
         assert_ne!(
             stamp.data(),
@@ -4499,8 +4555,12 @@ mod tests {
     fn stamp_uniform_scatter_within_tolerance_at_scale_2() {
         let scene = scene_for(&uniform_scatter_json(200));
         let f = face();
-        let stamp = scene_to_pixmap_with(&scene, 2.0, &f, &PNG_LIMITS, STAMP_MIN_RUN).unwrap();
-        let reference = scene_to_pixmap_with(&scene, 2.0, &f, &PNG_LIMITS, usize::MAX).unwrap();
+        let stamp =
+            scene_to_pixmap_with(&scene, 2.0, &f, &PNG_LIMITS, STAMP_MIN_RUN, SVG_MITER_LIMIT)
+                .unwrap();
+        let reference =
+            scene_to_pixmap_with(&scene, 2.0, &f, &PNG_LIMITS, usize::MAX, SVG_MITER_LIMIT)
+                .unwrap();
 
         assert_ne!(
             stamp.data(),
@@ -4530,8 +4590,12 @@ mod tests {
         );
         let scene = scene_for(&json);
         let f = face();
-        let stamp = scene_to_pixmap_with(&scene, 1.0, &f, &PNG_LIMITS, STAMP_MIN_RUN).unwrap();
-        let reference = scene_to_pixmap_with(&scene, 1.0, &f, &PNG_LIMITS, usize::MAX).unwrap();
+        let stamp =
+            scene_to_pixmap_with(&scene, 1.0, &f, &PNG_LIMITS, STAMP_MIN_RUN, SVG_MITER_LIMIT)
+                .unwrap();
+        let reference =
+            scene_to_pixmap_with(&scene, 1.0, &f, &PNG_LIMITS, usize::MAX, SVG_MITER_LIMIT)
+                .unwrap();
         assert_eq!(
             stamp.data(),
             reference.data(),
@@ -4780,8 +4844,12 @@ mod tests {
         );
         let scene = scene_for(&json);
         let f = face();
-        let stamp = scene_to_pixmap_with(&scene, 1.0, &f, &PNG_LIMITS, STAMP_MIN_RUN).unwrap();
-        let reference = scene_to_pixmap_with(&scene, 1.0, &f, &PNG_LIMITS, usize::MAX).unwrap();
+        let stamp =
+            scene_to_pixmap_with(&scene, 1.0, &f, &PNG_LIMITS, STAMP_MIN_RUN, SVG_MITER_LIMIT)
+                .unwrap();
+        let reference =
+            scene_to_pixmap_with(&scene, 1.0, &f, &PNG_LIMITS, usize::MAX, SVG_MITER_LIMIT)
+                .unwrap();
 
         assert_ne!(
             stamp.data(),
@@ -5104,8 +5172,18 @@ mod tests {
             }],
         };
         let face = crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
-        let stamped = scene_to_pixmap_with(&scene, 1.0, &face, &PNG_LIMITS, STAMP_MIN_RUN).unwrap();
-        let reference = scene_to_pixmap_with(&scene, 1.0, &face, &PNG_LIMITS, usize::MAX).unwrap();
+        let stamped = scene_to_pixmap_with(
+            &scene,
+            1.0,
+            &face,
+            &PNG_LIMITS,
+            STAMP_MIN_RUN,
+            SVG_MITER_LIMIT,
+        )
+        .unwrap();
+        let reference =
+            scene_to_pixmap_with(&scene, 1.0, &face, &PNG_LIMITS, usize::MAX, SVG_MITER_LIMIT)
+                .unwrap();
         assert_eq!(stamped.data(), reference.data());
     }
 
