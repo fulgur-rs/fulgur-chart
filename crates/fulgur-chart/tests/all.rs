@@ -120,6 +120,7 @@ mod render_vegalite_bar_rows;
 mod render_vegalite_bin;
 mod render_vegalite_boxplot;
 mod render_vegalite_color_dates;
+mod render_vegalite_color_paths;
 mod render_vegalite_color_scale;
 mod render_vegalite_composed_legend;
 mod render_vegalite_composition;
