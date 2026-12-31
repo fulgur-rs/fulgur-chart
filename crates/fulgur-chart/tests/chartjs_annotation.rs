@@ -1118,3 +1118,82 @@ fn strict_mode_checks_arrow_heads_and_control_points() {
         assert!(error.contains(needle), "{annotation}: {error}");
     }
 }
+
+#[test]
+fn curves_with_heads_keep_their_control_point_and_clipped_curves_bend_from_the_uncut_centre() {
+    // `drawCurve` draws `quadraticCurveTo(cp, pe)` from `ps`: the stroke between the
+    // heads keeps the original control point.
+    let json = bar_with(
+        r#"{"annotations":[{"type":"line","scaleID":"y","value":2,"curve":true,"borderWidth":8,"arrowHeads":{"display":true,"length":40,"width":6}}]}"#,
+        "",
+    );
+    let scene = render(&json);
+    let layer = &layers(&scene)[0];
+    let a = layer.area;
+    let y = a.y(0.5);
+    let cp = ((a.left + a.right()) / 2.0, y - a.width / 2.0);
+    let curve = numbers(styled_paths(layer)[0]);
+    let (ps, c1) = ((curve[0], curve[1]), (curve[2], curve[3]));
+    assert_close(c1.0, ps.0 + 2.0 / 3.0 * (cp.0 - ps.0), 0.02);
+    assert_close(c1.1, ps.1 + 2.0 / 3.0 * (cp.1 - ps.1), 0.02);
+    // ps sits `getLineAdjust` = 40 · 4 / 6 along the curve's length from the start.
+    let t = 40.0 * 4.0 / 6.0 / a.width;
+    let expected = (
+        (1.0 - t) * (1.0 - t) * a.left + 2.0 * (1.0 - t) * t * cp.0 + t * t * a.right(),
+        (1.0 - t) * (1.0 - t) * y + 2.0 * (1.0 - t) * t * cp.1 + t * t * y,
+    );
+    assert_close(ps.0, expected.0, 0.02);
+    assert_close(ps.1, expected.1, 0.02);
+
+    // A vertical line from y = -4 (below the area) to y = 4 is cut at y = 0; its control
+    // point is half the cut length to the side of the uncut line's centre (y = 0).
+    let json = bar_with(
+        r#"{"annotations":[{"type":"line","xMin":1,"xMax":1,"yMin":-4,"yMax":4,"curve":true,"adjustScaleRange":false}]}"#,
+        "",
+    );
+    let scene = render(&json);
+    let layer = &layers(&scene)[0];
+    let a = layer.area;
+    let curve = numbers(styled_paths(layer)[0]);
+    let (start, c1) = ((curve[0], curve[1]), (curve[2], curve[3]));
+    assert_close(start.1, a.y(1.0), 0.01);
+    let x = a.x(0.375);
+    // Upwards line (angle -90°): `y: -50%` turns to -x.
+    let cp = (x - a.height / 2.0, a.y(1.0));
+    assert_close(c1.0, start.0 + 2.0 / 3.0 * (cp.0 - start.0), 0.02);
+    assert_close(c1.1, start.1 + 2.0 / 3.0 * (cp.1 - start.1), 0.02);
+}
+
+#[test]
+fn a_head_without_a_border_width_keeps_the_canvas_stroke() {
+    // On a straight line there is no save / restore between the heads: the end head
+    // (borderWidth 0) strokes with the start head's blue 4px; its fill is its own
+    // border color.
+    let json = bar_with(
+        r#"{"annotations":[{"type":"line","scaleID":"y","value":2,"borderColor":"black","arrowHeads":{"start":{"display":true,"borderColor":"blue","borderWidth":4},"end":{"display":true,"borderWidth":0,"fill":true,"borderColor":"red"}}}]}"#,
+        "",
+    );
+    let scene = render(&json);
+    let layer = &layers(&scene)[0];
+    let strokes: Vec<_> = layer
+        .children
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::StyledPath {
+                stroke,
+                stroke_width,
+                ..
+            } => Some((stroke.r, stroke.g, stroke.b, *stroke_width)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        strokes,
+        vec![(0, 0, 0, 2.0), (0, 0, 255, 4.0), (0, 0, 255, 4.0)]
+    );
+    let fill = layer.children.iter().find_map(|prim| match prim {
+        Prim::Path { fill, .. } => *fill,
+        _ => None,
+    });
+    assert_eq!(fill.map(|c| (c.r, c.g, c.b)), Some((255, 0, 0)));
+}

@@ -217,7 +217,7 @@ fn annotation_drawables(
             let Some(line) = line_segment(annotation, scales, *scale, *value, *end_value) else {
                 return;
             };
-            let control = curve.map(|point| control_point(line.points, point));
+            let control = curve.map(|point| control_point(line.points, line.center, point));
             push(
                 out,
                 annotation.z,
@@ -613,6 +613,8 @@ struct LineSegment {
     points: Rect,
     /// Whether the line crosses the chart area; its label is drawn only then.
     inside: bool,
+    /// The middle of the line before it is cut to the chart area (`centerX` / `centerY`).
+    center: (f64, f64),
 }
 
 fn line_segment(
@@ -671,6 +673,7 @@ fn line_segment(
         || (line.x > area.right && line.x2 > area.right)
         || (line.y < area.top && line.y2 < area.top)
         || (line.y > area.bottom && line.y2 > area.bottom));
+    let center = ((line.x + line.x2) / 2.0, (line.y + line.y2) / 2.0);
     if inside {
         let (x, y) = limit_point_to_area((line.x, line.y), (line.x2, line.y2), &area);
         let (x2, y2) = limit_point_to_area((line.x2, line.y2), (line.x, line.y), &area);
@@ -679,6 +682,7 @@ fn line_segment(
     Some(LineSegment {
         points: line,
         inside,
+        center,
     })
 }
 
@@ -779,31 +783,38 @@ fn line_prims(
             };
             let (t0, t1) = (start_adjust / length, 1.0 - end_adjust / length);
             let (ps, pe) = (at(t0), at(t1));
-            if [ps.0, ps.1, pe.0, pe.1].iter().all(|v| v.is_finite()) {
-                // The part of the curve between t0 and t1, as a cubic.
-                let (q0, q1, q2) = quadratic_part(p1, cp, p2, t0, t1);
+            // `quadraticCurveTo(cp, pe)` from `ps`: a new curve that keeps the original
+            // control point, written as the equivalent cubic.
+            if [ps.0, ps.1, pe.0, pe.1, cp.0, cp.1]
+                .iter()
+                .all(|v| v.is_finite())
+            {
                 stroke(
                     format!(
                         "M {} {} C {} {} {} {} {} {}",
-                        fmt_num(q0.0),
-                        fmt_num(q0.1),
-                        fmt_num(q0.0 + 2.0 / 3.0 * (q1.0 - q0.0)),
-                        fmt_num(q0.1 + 2.0 / 3.0 * (q1.1 - q0.1)),
-                        fmt_num(q2.0 + 2.0 / 3.0 * (q1.0 - q2.0)),
-                        fmt_num(q2.1 + 2.0 / 3.0 * (q1.1 - q2.1)),
-                        fmt_num(q2.0),
-                        fmt_num(q2.1),
+                        fmt_num(ps.0),
+                        fmt_num(ps.1),
+                        fmt_num(ps.0 + 2.0 / 3.0 * (cp.0 - ps.0)),
+                        fmt_num(ps.1 + 2.0 / 3.0 * (cp.1 - ps.1)),
+                        fmt_num(pe.0 + 2.0 / 3.0 * (cp.0 - pe.0)),
+                        fmt_num(pe.1 + 2.0 / 3.0 * (cp.1 - pe.1)),
+                        fmt_num(pe.0),
+                        fmt_num(pe.1),
                     ),
                     &mut prims,
                 );
             }
-            // `drawArrowHeadOnCurve`: `drawArrowHead(ctx, 0, -adjust)` at the curve's end.
+            // `drawArrowHeadOnCurve`: `drawArrowHead(ctx, 0, -adjust)` at the curve's end,
+            // each between `save` and `restore`.
+            let state = line_stroke(annotation);
             if let Some(head) = start {
+                let angle = tangent(0.0);
                 arrow_prims(
                     annotation,
                     head,
+                    state.clone(),
                     ps,
-                    tangent(0.0),
+                    angle,
                     0.0,
                     -start_adjust,
                     &mut prims,
@@ -811,7 +822,16 @@ fn line_prims(
             }
             if let Some(head) = end {
                 let angle = tangent(1.0) - std::f64::consts::PI;
-                arrow_prims(annotation, head, pe, angle, 0.0, -end_adjust, &mut prims);
+                arrow_prims(
+                    annotation,
+                    head,
+                    state,
+                    pe,
+                    angle,
+                    0.0,
+                    -end_adjust,
+                    &mut prims,
+                );
             }
         }
         None => {
@@ -832,10 +852,14 @@ fn line_prims(
                 );
             }
             let origin = (line.x, line.y);
+            // No save / restore between the two heads: an end head without a border width
+            // strokes with what the start head set.
+            let mut state = line_stroke(annotation);
             if let Some(head) = start {
-                arrow_prims(
+                state = arrow_prims(
                     annotation,
                     head,
+                    state,
                     origin,
                     angle,
                     0.0,
@@ -847,6 +871,7 @@ fn line_prims(
                 arrow_prims(
                     annotation,
                     head,
+                    state,
                     origin,
                     angle,
                     length,
@@ -871,18 +896,59 @@ fn arrow_adjust(annotation: &ChartJsAnnotation, head: Option<&AnnotationArrowHea
     (head.length + t * (0.0 - head.length)).abs()
 }
 
+/// The canvas stroke style: color, width, dash and dash offset.
+#[derive(Clone)]
+struct StrokeState {
+    color: Color,
+    width: f64,
+    dash: Vec<f64>,
+    dash_offset: f64,
+}
+
+fn line_stroke(annotation: &ChartJsAnnotation) -> StrokeState {
+    StrokeState {
+        color: annotation.border_color.unwrap_or(DEFAULT_COLOR),
+        width: annotation.border_width,
+        dash: annotation.border_dash.clone(),
+        dash_offset: annotation.border_dash_offset,
+    }
+}
+
 /// `drawArrowHead(ctx, offset, adjust, opts)` in the frame turned by `angle` at `origin`:
 /// the sides from `|offset - length| + adjust` (±`width`) to the tip at `offset + adjust`.
+/// `setBorderStyle` sets the head's own stroke only when its border width (else the
+/// line's) is not 0; otherwise the canvas keeps `state`. Returns the stroke style the
+/// canvas is left with.
 #[allow(clippy::too_many_arguments)]
 fn arrow_prims(
     annotation: &ChartJsAnnotation,
     head: &AnnotationArrowHead,
+    state: StrokeState,
     origin: (f64, f64),
     angle: f64,
     offset: f64,
     adjust: f64,
     out: &mut Vec<Prim>,
-) {
+) -> StrokeState {
+    let head_color = head
+        .border_color
+        .unwrap_or(annotation.border_color.unwrap_or(DEFAULT_COLOR));
+    let width = head.border_width.unwrap_or(annotation.border_width);
+    let state = if width > 0.0 {
+        StrokeState {
+            color: head_color,
+            width,
+            dash: head
+                .border_dash
+                .clone()
+                .unwrap_or_else(|| annotation.border_dash.clone()),
+            dash_offset: head
+                .border_dash_offset
+                .unwrap_or(annotation.border_dash_offset),
+        }
+    } else {
+        state
+    };
     let (sin, cos) = angle.sin_cos();
     let at = |x: f64, y: f64| (origin.0 + x * cos - y * sin, origin.1 + x * sin + y * cos);
     let back = (offset - head.length).abs() + adjust;
@@ -892,27 +958,8 @@ fn arrow_prims(
         at(back, head.width),
     ];
     if !points.iter().all(|(x, y)| x.is_finite() && y.is_finite()) {
-        return;
+        return state;
     }
-    let line_color = annotation.border_color.unwrap_or(DEFAULT_COLOR);
-    // `setBorderStyle` with no width leaves the line's stroke style in place.
-    let (stroke, width, dash, dash_offset) = match head.border_width {
-        Some(width) if width > 0.0 => (
-            head.border_color.unwrap_or(line_color),
-            width,
-            head.border_dash
-                .clone()
-                .unwrap_or_else(|| annotation.border_dash.clone()),
-            head.border_dash_offset
-                .unwrap_or(annotation.border_dash_offset),
-        ),
-        _ => (
-            line_color,
-            annotation.border_width,
-            annotation.border_dash.clone(),
-            annotation.border_dash_offset,
-        ),
-    };
     let mut d = format!(
         "M {} {} L {} {} L {} {}",
         fmt_num(points[0].0),
@@ -924,10 +971,11 @@ fn arrow_prims(
     );
     if head.fill {
         d.push_str(" Z");
+        // `backgroundColor || borderColor`: the head's own resolved colors.
         let fill = head
             .background_color
             .or(annotation.background_color)
-            .unwrap_or(stroke);
+            .unwrap_or(head_color);
         out.push(Prim::Path {
             d: d.clone(),
             fill: Some(fill),
@@ -937,18 +985,22 @@ fn arrow_prims(
     }
     out.push(Prim::StyledPath {
         d,
-        stroke,
-        stroke_width: width,
-        dash,
-        dash_offset,
+        stroke: state.color,
+        stroke_width: state.width,
+        dash: state.dash.clone(),
+        dash_offset: state.dash_offset,
     });
+    state
 }
 
-/// `getControlPoint`: the control point, offset from the line's centre by sizes of its
-/// length, turned with the line.
-fn control_point(line: Rect, (x, y): (AnnotationSize, AnnotationSize)) -> (f64, f64) {
+/// `getControlPoint`: the control point, offset from the centre of the uncut line by sizes
+/// of the drawn line's length, turned with the line.
+fn control_point(
+    line: Rect,
+    (cx, cy): (f64, f64),
+    (x, y): (AnnotationSize, AnnotationSize),
+) -> (f64, f64) {
     let length = (line.x2 - line.x).hypot(line.y2 - line.y);
-    let (cx, cy) = ((line.x + line.x2) / 2.0, (line.y + line.y2) / 2.0);
     let (dx, dy) = (x.of(length), y.of(length));
     let (sin, cos) = (line.y2 - line.y).atan2(line.x2 - line.x).sin_cos();
     (cx + dx * cos - dy * sin, cy + dx * sin + dy * cos)
@@ -959,25 +1011,6 @@ fn quadratic_point(p1: (f64, f64), cp: (f64, f64), p2: (f64, f64), t: f64) -> (f
     let at =
         |a: f64, c: f64, b: f64| (1.0 - t) * (1.0 - t) * a + 2.0 * (1.0 - t) * t * c + t * t * b;
     (at(p1.0, cp.0, p2.0), at(p1.1, cp.1, p2.1))
-}
-
-/// The control points of the part of a quadratic curve between `t0` and `t1`.
-fn quadratic_part(
-    p1: (f64, f64),
-    cp: (f64, f64),
-    p2: (f64, f64),
-    t0: f64,
-    t1: f64,
-) -> ((f64, f64), (f64, f64), (f64, f64)) {
-    let start = quadratic_point(p1, cp, p2, t0);
-    let end = quadratic_point(p1, cp, p2, t1);
-    // The tangent line at t0, followed for (t1 - t0): B'(t0) / 2 * (t1 - t0).
-    let derivative = |a: f64, c: f64, b: f64| (1.0 - t0) * (c - a) + t0 * (b - c);
-    let middle = (
-        start.0 + derivative(p1.0, cp.0, p2.0) * (t1 - t0),
-        start.1 + derivative(p1.1, cp.1, p2.1) * (t1 - t0),
-    );
-    (start, middle, end)
 }
 
 /// `drawBox`: a rectangle, rounded by `radius`, filled and outlined. The path is centred on

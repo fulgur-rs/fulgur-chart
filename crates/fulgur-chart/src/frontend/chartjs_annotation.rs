@@ -498,19 +498,23 @@ fn arrow_heads(options: &Value) -> Option<Box<AnnotationArrows>> {
 }
 
 /// A curved line's `controlPoint` (`toPosition(controlPoint, 0)` over the default
-/// `{y: "-50%"}`): offsets from the line's centre along and across it.
+/// `{y: "-50%"}`): offsets from the line's centre along and across it. `getSize` reads a
+/// number as pixels, a string ending in `%` as a share of the length (`parseFloat`, so
+/// what does not start with a number draws nothing), and anything else, `null` included,
+/// as the whole length.
 fn control_point(value: Option<&Value>) -> (AnnotationSize, AnnotationSize) {
+    let maximum = crate::guard::DEFAULT_MAX_DIMENSION_PX;
     let size = |value: Option<&Value>, default: AnnotationSize| match value {
-        None | Some(Value::Null) => default,
+        None => default,
         Some(Value::Number(number)) => number
             .as_f64()
             .filter(|n| n.is_finite())
-            .map_or(AnnotationSize::Whole, AnnotationSize::Pixels),
-        Some(Value::String(text)) => text
-            .strip_suffix('%')
-            .and_then(|percent| percent.trim().parse::<f64>().ok())
-            .filter(|percent| percent.is_finite())
-            .map_or(AnnotationSize::Whole, AnnotationSize::Percent),
+            .map_or(AnnotationSize::Whole, |n| {
+                AnnotationSize::Pixels(n.clamp(-maximum, maximum))
+            }),
+        Some(Value::String(text)) if text.ends_with('%') => {
+            AnnotationSize::Percent(parse_float(text).clamp(-1e6, 1e6))
+        }
         Some(_) => AnnotationSize::Whole,
     };
     match value {
@@ -524,6 +528,44 @@ fn control_point(value: Option<&Value>) -> (AnnotationSize, AnnotationSize) {
             (one, one)
         }
     }
+}
+
+/// JavaScript `parseFloat`: the longest number at the start of `text` (after spaces),
+/// `NaN` when there is none.
+fn parse_float(text: &str) -> f64 {
+    let text = text.trim_start();
+    let bytes = text.as_bytes();
+    let mut end = 0;
+    if matches!(bytes.first(), Some(b'+' | b'-')) {
+        end = 1;
+    }
+    let digits_start = end;
+    while bytes.get(end).is_some_and(u8::is_ascii_digit) {
+        end += 1;
+    }
+    if bytes.get(end) == Some(&b'.') {
+        end += 1;
+        while bytes.get(end).is_some_and(u8::is_ascii_digit) {
+            end += 1;
+        }
+    }
+    if end == digits_start || (end == digits_start + 1 && bytes[digits_start] == b'.') {
+        return f64::NAN;
+    }
+    // An exponent counts only with digits after it.
+    if matches!(bytes.get(end), Some(b'e' | b'E')) {
+        let mut exponent = end + 1;
+        if matches!(bytes.get(exponent), Some(b'+' | b'-')) {
+            exponent += 1;
+        }
+        if bytes.get(exponent).is_some_and(u8::is_ascii_digit) {
+            while bytes.get(exponent).is_some_and(u8::is_ascii_digit) {
+                exponent += 1;
+            }
+            end = exponent;
+        }
+    }
+    text[..end].parse().unwrap_or(f64::NAN)
 }
 
 /// A shape's size or angle: finite, clamped to the pixel limit, `default` when unset.
@@ -1191,6 +1233,12 @@ pub(super) fn check(plugin: &Value, path: &str) -> Result<(), String> {
             check_object(merged_map, &allowed, &item_path)?;
         }
         check_values(&merged, &item_path)?;
+        // The plugin reads `controlPoint.x` of a `null` control point and fails.
+        if merged.get("controlPoint").is_some_and(Value::is_null) {
+            return Err(format!(
+                "{item_path}.controlPoint: expected a number, a percentage or an object"
+            ));
+        }
         if let Some(heads) = merged.get("arrowHeads").filter(|heads| !heads.is_null()) {
             let heads_path = format!("{item_path}.arrowHeads");
             let Some(map) = heads.as_object() else {
@@ -1249,8 +1297,7 @@ fn check_values(options: &Value, path: &str) -> Result<(), String> {
             "fill" | "curve" => value.is_boolean(),
             "controlPoint" => {
                 let one = |value: &Value| {
-                    value.is_null()
-                        || finite(value)
+                    finite(value)
                         || value.as_str().is_some_and(|text| {
                             text.strip_suffix('%')
                                 .is_some_and(|p| p.trim().parse::<f64>().is_ok_and(f64::is_finite))
@@ -1259,7 +1306,8 @@ fn check_values(options: &Value, path: &str) -> Result<(), String> {
                 match value {
                     Value::Object(point) => {
                         check_object(point, &["x", "y"], &format!("{path}.controlPoint"))?;
-                        point.values().all(one)
+                        // `null` is the whole length (`getSize`).
+                        point.values().all(|side| side.is_null() || one(side))
                     }
                     other => one(other),
                 }
