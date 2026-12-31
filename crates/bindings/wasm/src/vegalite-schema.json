@@ -14080,7 +14080,9 @@
       "properties": {
         "value": {
           "type": "number",
-          "format": "double"
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 65536.0
         }
       },
       "additionalProperties": false,
