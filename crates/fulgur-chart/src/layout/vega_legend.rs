@@ -168,7 +168,8 @@ fn measure_gradient<'a>(
     let label_start = thickness + style.label_offset.unwrap_or(GRADIENT_LABEL_OFFSET);
     let VegaColorRamp { min, max, .. } = gradient.ramp;
     let fitted = (2.0 * (length / 100.0).floor()).max(2.0);
-    let ticks = D3Ticks::new(min, max, gradient.tick_count.unwrap_or(fitted));
+    let format = gradient.format.as_ref();
+    let ticks = D3Ticks::new(min, max, gradient.tick_count.unwrap_or(fitted)).with_format(format);
     let values = if let Some(values) = &gradient.values {
         let mut seen = std::collections::HashSet::with_capacity(values.len());
         values
@@ -177,7 +178,7 @@ fn measure_gradient<'a>(
             .filter(|value| seen.insert((**value + 0.0).to_bits()))
             .map(|&value| {
                 let label = if min == max {
-                    single_value_label(value)
+                    single_value_label(value, format)
                 } else {
                     ticks.label(value)
                 };
@@ -185,7 +186,7 @@ fn measure_gradient<'a>(
             })
             .collect()
     } else if min == max {
-        vec![(0.5, single_value_label(min))]
+        vec![(0.5, single_value_label(min, format))]
     } else {
         // With fewer than three ticks Vega labels the ends of the scale.
         let ends = [min, max];
@@ -304,7 +305,13 @@ pub(crate) fn fraction(value: f64, min: f64, max: f64) -> f64 {
 }
 
 /// d3 has no step to round the only value of a scale by and keeps six digits.
-pub(crate) fn single_value_label(value: f64) -> String {
+pub(crate) fn single_value_label(
+    value: f64,
+    format: Option<&crate::d3format::NumberFormat>,
+) -> String {
+    if let Some(format) = format {
+        return format.for_single(value).format(value);
+    }
     crate::d3format::NumberFormat::parse(",.6f").map_or_else(
         |_| crate::d3format::js_to_string(value),
         |format| format.format(value),

@@ -463,3 +463,53 @@ fn a_category_without_a_datum_neither_starts_nor_breaks_the_line() {
     };
     assert_eq!(points.len(), 3, "A, C, D: {points:?}");
 }
+
+#[test]
+fn box_plots_keep_that_range_and_take_the_scale_labels() {
+    // chartjs-chart-boxplot draws on the same category scale: `min`/`max` keep B..C, and
+    // `getMinMax` (run per stat) fits the value scale to the boxes inside.
+    let rows = r#"[[1,2,3,4,5],[2,3,4,5,6],[3,4,5,6,7],[10,20,30,40,50]]"#;
+    let chart = |x: &str| {
+        parse(&format!(
+            r#"{{"type":"boxplot","data":{{"labels":["A","B","C","D"],
+                "datasets":[{{"label":"s","data":{rows}}}]}},
+                "options":{{"scales":{{"x":{x}}}}}}}"#
+        ))
+    };
+    let spec = chart(r#"{"min":"B","max":"C"}"#);
+    assert_eq!(categories(&spec), ["B", "C"]);
+    let maxes: Vec<f64> = spec.series[0].box_points.iter().map(|b| b.max).collect();
+    assert_eq!(maxes, [6.0, 7.0]);
+    assert!(texts(&spec).iter().all(|text| text != "50"));
+    let spec = chart(r#"{"labels":["P","Q","R"]}"#);
+    assert_eq!(categories(&spec), ["P", "Q", "R"]);
+    // A numeric index bound works too, and `min` past `max` leaves no box.
+    assert_eq!(categories(&chart(r#"{"min":2}"#)), ["C", "D"]);
+    assert!(
+        chart(r#"{"min":3,"max":1}"#).series[0]
+            .box_points
+            .is_empty()
+    );
+}
+
+#[test]
+fn box_colors_stay_with_their_boxes() {
+    // Element options are indexed by data index, so box B keeps the second color.
+    let spec = parse(
+        r##"{"type":"boxplot","data":{"labels":["A","B","C"],
+            "datasets":[{"label":"s","data":[[1,2,3],[2,3,4],[3,4,5]],
+              "backgroundColor":["#ff0000","#00ff00","#0000ff"]}]},
+            "options":{"plugins":{"legend":{"display":false}},"scales":{"x":{"min":"B"}}}}"##,
+    );
+    let scene = build_scene(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap());
+    let fills: Vec<(u8, u8, u8)> = scene
+        .items
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::Rect { fill, .. } => Some((fill.r, fill.g, fill.b)),
+            _ => None,
+        })
+        .filter(|&rgb| rgb != (255, 255, 255))
+        .collect();
+    assert_eq!(fills, [(0, 255, 0), (0, 0, 255)], "{fills:?}");
+}

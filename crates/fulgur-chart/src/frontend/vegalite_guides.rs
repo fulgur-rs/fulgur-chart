@@ -14,6 +14,7 @@ use super::field_titles::FieldTitles;
 use super::legend::{ExplicitLegend, LegendProperties, parse_legend};
 use super::timeunit::ColorTimeKeys;
 use crate::color::parse_color;
+use crate::d3format::NumberFormat;
 use crate::ir::{
     ChartKind, ChartSpec, Color, DatasetPointStyle, LegendPos, VegaColorRamp, VegaLegend,
     VegaLegendEntry, VegaLegendGradient, VegaLegendShape, VegaLegendSymbol, VegaNumberScale,
@@ -193,6 +194,10 @@ pub(in crate::frontend) struct EntryOptions {
     pub(super) values: Option<Vec<LegendValue>>,
     pub(super) tick_count: Option<f64>,
     pub(super) gradient_opacity: Option<f64>,
+    /// How the labels that are numbers are written.
+    pub(super) format: Option<NumberFormat>,
+    /// `config.numberFormat`, which is only for scales of numbers.
+    pub(super) default_format: Option<NumberFormat>,
 }
 
 impl EntryOptions {
@@ -208,7 +213,31 @@ impl EntryOptions {
             values: self.values.or(other.values),
             tick_count: self.tick_count.or(other.tick_count),
             gradient_opacity: self.gradient_opacity.or(other.gradient_opacity),
+            format: self.format.or(other.format),
+            default_format: self.default_format.or(other.default_format),
         }
+    }
+
+    /// The format of the labels on a scale of numbers.
+    fn scale_format(&self) -> Option<&NumberFormat> {
+        self.format.as_ref().or(self.default_format.as_ref())
+    }
+
+    /// The label of the only value of a scale of numbers.
+    pub(super) fn single_label(&self, value: f64) -> String {
+        single_value_label(value, self.scale_format())
+    }
+
+    /// The label of a category. Like in Vega, a format takes it for a number.
+    fn category_label(&self, label: String) -> String {
+        let Some(format) = &self.format else {
+            return label;
+        };
+        format.format(match label.as_str() {
+            "false" | "null" => 0.0,
+            "true" => 1.0,
+            text => super::expr::string_to_number(text),
+        })
     }
 
     /// The `values` of a scale of numbers, also those outside its domain.
@@ -228,14 +257,15 @@ impl EntryOptions {
     /// `count` of them by default.
     pub(super) fn labeled(&self, min: f64, max: f64, count: f64) -> Vec<(f64, String)> {
         let count = self.tick_count.unwrap_or(count);
-        let ticks = (count > 0.0).then(|| crate::scale::D3Ticks::new(min, max, count));
+        let ticks = (count > 0.0)
+            .then(|| crate::scale::D3Ticks::new(min, max, count).with_format(self.scale_format()));
         match (self.numbers(), ticks) {
             (Some(values), ticks) => values
                 .into_iter()
                 .map(|value| {
                     let label = ticks.as_ref().map_or_else(
                         // Without ticks there is no step to round by.
-                        || single_value_label(value),
+                        || self.single_label(value),
                         |ticks| ticks.label(value),
                     );
                     (value, label)
@@ -1004,6 +1034,7 @@ pub(super) fn gradient(
         // Vega falls back to its own count for zero.
         tick_count: options.tick_count.filter(|count| *count > 0.0),
         values: options.numbers(),
+        format: options.scale_format().cloned(),
         ramp,
     }
 }
@@ -1165,7 +1196,7 @@ pub(super) fn color_legend(
             label: if hidden > 0 && place + 1 == shown {
                 more_entries(hidden + 1)
             } else {
-                entry.label
+                options.category_label(entry.label)
             },
             symbol: symbol(
                 entry.scaled.map(|(index, _)| index),

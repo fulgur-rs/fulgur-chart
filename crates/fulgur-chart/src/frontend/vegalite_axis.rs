@@ -133,6 +133,10 @@ pub(super) struct ChannelAxis {
     /// Whether all layers have a time unit for which Vega chooses the number of ticks, once
     /// there is a layer.
     ten_ticks: Option<bool>,
+    /// Whether the first layer, once there is one, and whether any shows the percents of
+    /// `stack: "normalize"`.
+    is_share: Option<bool>,
+    has_share: bool,
     /// What the categories stand for that are no strings in the data, if the labels need it:
     /// where that is not what the whole spec says, and what that says.
     own_values: Arc<BTreeMap<String, VegaLabelValue>>,
@@ -158,6 +162,7 @@ impl PositionAxes {
         strict: bool,
     ) -> Result<Self, String> {
         let titles = AxisTitles::take(value, keys, strict)?;
+        let [x_share, y_share] = axis_defaults::share_axes(value);
         let Some(top) = value.as_object_mut() else {
             return Ok(Self::default());
         };
@@ -182,8 +187,8 @@ impl PositionAxes {
         axis("y2")?;
         let axes = Self {
             titles,
-            x: axis("x")?,
-            y: axis("y")?,
+            x: axis("x")?.with_share(x_share),
+            y: axis("y")?.with_share(y_share),
             config: keys.axes.clone(),
         };
         if let Some(encoding) = encoding {
@@ -838,6 +843,8 @@ impl ChannelAxis {
             vec![orient.map(str::to_owned)]
         };
         Ok(Self {
+            is_share: None,
+            has_share: false,
             orients,
             // A constant `value` is a position in pixels and has no scale.
             absent: !["field", "aggregate", "datum"]
@@ -855,6 +862,14 @@ impl ChannelAxis {
         })
     }
 
+    fn with_share(self, is_share: bool) -> Self {
+        Self {
+            is_share: Some(is_share),
+            has_share: is_share,
+            ..self
+        }
+    }
+
     fn merge(mut self, other: Self) -> Self {
         if self.absent {
             return other;
@@ -862,6 +877,8 @@ impl ChannelAxis {
         if other.absent {
             return self;
         }
+        self.is_share = self.is_share.or(other.is_share);
+        self.has_share |= other.has_share;
         let sides = (
             self.properties.get("orient"),
             other.properties.get("orient"),
@@ -1008,6 +1025,15 @@ impl ChannelAxis {
             if applies {
                 own.properties.entry(key).or_insert(value);
             }
+        }
+        if continuous
+            && axis.time.is_none()
+            && self.is_quantitative()
+            && !own.properties.contains_key("format")
+            && own.properties.get("formatType").and_then(Value::as_str) != Some("time")
+            && let Some(format) = config.number_format(self.is_share == Some(true), self.has_share)
+        {
+            own.properties.insert("format".to_owned(), format.into());
         }
         own
     }

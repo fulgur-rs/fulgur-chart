@@ -3666,7 +3666,7 @@
           ]
         },
         "min": {
-          "description": "Lower bound of the scale. A category scale also takes a label, or a label index;\nother scales read a string as a number.",
+          "description": "Lower bound of the scale. A category scale also takes a label, or a label index;\na time scale takes epoch milliseconds or a date string; other scales read a string\nas a number.",
           "anyOf": [
             {
               "$ref": "#/$defs/ScaleBound"
@@ -3677,7 +3677,7 @@
           ]
         },
         "max": {
-          "description": "Upper bound of the scale. A category scale also takes a label, or a label index;\nother scales read a string as a number.",
+          "description": "Upper bound of the scale. A category scale also takes a label, or a label index;\na time scale takes epoch milliseconds or a date string; other scales read a string\nas a number.",
           "anyOf": [
             {
               "$ref": "#/$defs/ScaleBound"
@@ -3801,7 +3801,7 @@
       ]
     },
     "ScaleBound": {
-      "description": "A scale's `min` / `max`: a number, or a string (a category label, or a number written\nas text on other scales).",
+      "description": "A scale's `min` / `max`: a number, or a string (a category label, a date on a time\nscale, or a number written as text on other scales).",
       "anyOf": [
         {
           "type": "number",

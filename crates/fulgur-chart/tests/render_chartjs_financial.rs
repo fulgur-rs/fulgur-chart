@@ -491,17 +491,33 @@ fn stacked_scales_are_rejected_in_strict_mode_and_dropped_otherwise() {
 }
 
 #[test]
-fn string_x_bounds_leave_the_value_range_whole() {
-    // The time scale does not read string bounds yet; the value range stays consistent.
-    let scene = scene(&financial(
-        "candlestick",
-        "",
-        r#","scales":{"x":{"max":"2024-03-03T00:00:00Z"}}"#,
-    ));
+fn date_string_x_bounds_narrow_the_value_range_like_numbers() {
+    // `TimeScale.parse` reads a date string bound like epoch milliseconds, so "2024-03-03"
+    // keeps Mar 1 and Mar 2 like the numeric bound above: Chart.js 96..102.
+    let ends = |x: &str| {
+        let labels = y_labels(&scene(&financial(
+            "candlestick",
+            "",
+            &format!(r#","scales":{{"x":{x}}}"#),
+        )));
+        (labels.first().cloned(), labels.last().cloned())
+    };
+    let narrow = (Some("102".to_string()), Some("96".to_string()));
+    assert_eq!(ends(r#"{"max":"2024-03-03T00:00:00Z"}"#), narrow);
+    // `time.round` rounds the bound down to Mar 3 even with parsing off; without it the
+    // noon bound keeps Mar 3 as well.
     assert_eq!(
-        y_labels(&scene),
-        ["102", "100", "98", "96", "94", "92", "90"]
+        ends(r#"{"max":"2024-03-03T12:00:00Z","time":{"round":"day"}}"#),
+        narrow
     );
+    assert_ne!(ends(r#"{"max":"2024-03-03T12:00:00Z"}"#), narrow);
+    // `round: false` is Chart.js's default and rounds nothing.
+    assert_eq!(
+        ends(r#"{"max":1709424000000,"time":{"round":false}}"#),
+        narrow
+    );
+    // Without `time.round` a numeric bound keeps its fraction, so Mar 3 stays in.
+    assert_ne!(ends(r#"{"max":1709424000000.5}"#), narrow);
 }
 
 #[test]

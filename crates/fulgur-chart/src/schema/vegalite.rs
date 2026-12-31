@@ -2877,6 +2877,9 @@ pub struct VlLegendColorChannel {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct VlLegend {
+    /// The d3 format of labels that are numbers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub orient: Option<VlLegendOrient>,
     #[serde(
@@ -3211,6 +3214,20 @@ macro_rules! config_with_axes {
             /// How the default titles name fields.
             #[serde(rename = "fieldTitle", skip_serializing_if = "Option::is_none")]
             pub field_title: Option<VlFieldTitle>,
+            /// The d3 format of numbers without one of their own.
+            #[serde(rename = "numberFormat", skip_serializing_if = "Option::is_none")]
+            pub number_format: Option<String>,
+            /// That of the axes of `stack: "normalize"`, ".0%" if absent.
+            #[serde(
+                rename = "normalizedNumberFormat",
+                default,
+                deserialize_with = "present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            pub normalized_number_format: Option<Option<String>>,
+            /// The d3 format of dates in texts and headers, "%b %d, %Y" if absent.
+            #[serde(rename = "timeFormat", skip_serializing_if = "Option::is_none")]
+            pub time_format: Option<String>,
             #[serde(skip_serializing_if = "Option::is_none")]
             pub axis: Option<Box<VlAxisConfig>>,
             #[serde(rename = "axisBand", skip_serializing_if = "Option::is_none")]

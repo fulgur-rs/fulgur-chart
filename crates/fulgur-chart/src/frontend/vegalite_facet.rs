@@ -46,6 +46,8 @@ struct Config {
     channels: [Map<String, Value>; 3],
     /// How the default titles name the fields, of axes and legends too.
     titles: super::field_titles::FieldTitles,
+    /// How numbers and dates are written, likewise.
+    formats: super::format_config::FormatConfig,
 }
 
 /// The facets of a spec between [`prepare`] and [`split`].
@@ -124,6 +126,7 @@ fn take_config(spec: &mut Value, strict: bool) -> Result<Config, String> {
         return Ok(taken);
     };
     taken.titles = super::field_titles::FieldTitles::take(config)?;
+    taken.formats = super::format_config::FormatConfig::take(config, strict)?;
     let mut object = |key: &str| match config.remove(key) {
         None | Some(Value::Null) => Ok(Map::new()),
         Some(Value::Object(object)) => Ok(object),
@@ -180,6 +183,11 @@ impl Prepared {
     /// The names that the default titles of the whole spec use.
     pub(super) fn titles(&self) -> &super::field_titles::FieldTitles {
         &self.config.titles
+    }
+
+    /// The formats of the whole spec.
+    pub(super) fn formats(&self) -> &super::format_config::FormatConfig {
+        &self.config.formats
     }
 
     fn visit(
@@ -1607,6 +1615,7 @@ impl Header {
                 .map(str::to_owned)
         };
         let (format, label_expr) = (text("format"), text("labelExpr"));
+        let format = format.or_else(|| Some(config.formats.of_text(definition)?.to_owned()));
         let is_date = definition
             .get("timeUnit")
             .is_some_and(|unit| !unit.is_null())

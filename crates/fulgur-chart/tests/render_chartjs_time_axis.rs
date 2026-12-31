@@ -231,3 +231,68 @@ fn long_day_axes_keep_every_month_start_as_a_major_candidate() {
     assert_eq!(labels[1], "Mar 2021", "{labels:?}");
     assert_eq!(labels.last().map(String::as_str), Some("Jan 2024"));
 }
+
+/// Five daily labels from 2024-01-01 with the scale `x` options given.
+fn january(x: &str) -> String {
+    format!(
+        r#"{{"type":"line","data":{{"labels":["2024-01-01","2024-01-02","2024-01-03","2024-01-04","2024-01-05"],
+            "datasets":[{{"label":"s","data":[1,3,2,5,4]}}]}},
+            "options":{{"plugins":{{"legend":{{"display":false}}}},"scales":{{"x":{x}}}}}}}"#
+    )
+}
+
+#[test]
+fn date_string_bounds_limit_a_time_scale() {
+    // Chart.js 4.6.2 + date-fns (TZ=UTC): min Jan 2 (epoch ms) and max "2024-01-04" leave
+    // the ticks Jan 2, Jan 3 and Jan 4.
+    let labels = |x: &str| x_labels(&scene(&january(x)));
+    let expected = ["Jan 2", "Jan 3", "Jan 4"];
+    assert_eq!(
+        labels(r#"{"type":"time","min":1704153600000,"max":"2024-01-04","time":{"unit":"day"}}"#),
+        expected
+    );
+    assert_eq!(
+        labels(
+            r#"{"type":"time","min":"2024-01-02T00:00:00Z","max":"2024-01-04","time":{"unit":"day"}}"#
+        ),
+        expected
+    );
+}
+
+#[test]
+fn an_unreadable_time_bound_leaves_the_scale_unbounded() {
+    // The adapter returns null, so Chart.js keeps the data range; strict mode rejects it.
+    let json = january(r#"{"type":"time","max":"soon","time":{"unit":"day"}}"#);
+    let spec = chartjs::parse(&json, false).unwrap();
+    let labels = x_labels(&build_scene(
+        &spec,
+        &TextMeasurer::new(DEFAULT_FONT).unwrap(),
+    ));
+    assert_eq!(
+        labels.last().map(String::as_str),
+        Some("Jan 5"),
+        "{labels:?}"
+    );
+    let error = chartjs::parse(&json, true).unwrap_err();
+    assert!(error.contains("options.scales.x.max"), "{error}");
+}
+
+#[test]
+fn an_unreadable_bound_names_the_scale_it_is_on() {
+    // The only value scale is `y1`, so strict mode points at its option path.
+    let json = r#"{"type":"line","data":{"labels":["a","b","c"],
+        "datasets":[{"label":"s","yAxisID":"y1","data":["2024-01-01","2024-01-03","2024-01-02"]}]},
+        "options":{"scales":{"y1":{"type":"time","max":"soon","time":{"unit":"day"}}}}}"#;
+    let error = chartjs::parse(json, true).unwrap_err();
+    assert!(error.contains("options.scales.y1.max"), "{error}");
+}
+
+#[test]
+fn an_unreadable_bound_names_the_index_scale_it_is_on() {
+    // Without a scale `x` the first declared x scale, `x1`, becomes the index scale.
+    let json = r#"{"type":"line","data":{"labels":["2024-01-01","2024-01-02","2024-01-03"],
+        "datasets":[{"label":"s","xAxisID":"x1","data":[1,3,2]}]},
+        "options":{"scales":{"x1":{"type":"time","max":"soon","time":{"unit":"day"}}}}}"#;
+    let error = chartjs::parse(json, true).unwrap_err();
+    assert!(error.contains("options.scales.x1.max"), "{error}");
+}

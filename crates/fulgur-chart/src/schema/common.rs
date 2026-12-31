@@ -1016,8 +1016,8 @@ where
     Ok(serde_json::from_value(value).ok())
 }
 
-/// A scale's `min` / `max`: a number, or a string (a category label, or a number written
-/// as text on other scales).
+/// A scale's `min` / `max`: a number, or a string (a category label, a date on a time
+/// scale, or a number written as text on other scales).
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
 #[serde(untagged)]
 pub enum ScaleBound {
@@ -1084,11 +1084,13 @@ pub struct AxisOptions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stacked: Option<bool>,
     /// Lower bound of the scale. A category scale also takes a label, or a label index;
-    /// other scales read a string as a number.
+    /// a time scale takes epoch milliseconds or a date string; other scales read a string
+    /// as a number.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub min: Option<ScaleBound>,
     /// Upper bound of the scale. A category scale also takes a label, or a label index;
-    /// other scales read a string as a number.
+    /// a time scale takes epoch milliseconds or a date string; other scales read a string
+    /// as a number.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max: Option<ScaleBound>,
     /// Labels of a category scale, in place of `data.labels` (or `data.xLabels` /

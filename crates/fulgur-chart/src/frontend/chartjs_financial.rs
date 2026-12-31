@@ -174,8 +174,7 @@ pub(super) fn rewrite(
             "options.plugins.datalabels is not supported for {type_name} charts"
         ));
     }
-    let x_bounds = x_user_bounds(options);
-    apply_scale_overrides(options, type_name, strict)?;
+    let x_bounds = apply_scale_overrides(options, type_name, strict)?;
 
     let data = object_entry(root, "data", "data")?;
     if data.get("labels").is_some_and(|labels| !labels.is_null()) {
@@ -357,17 +356,6 @@ fn take_parsing_flag(
     }
 }
 
-/// Numeric `options.scales.x.min` / `max`. The time scale does not read string bounds yet,
-/// so they leave the value range unfiltered too and both axes stay consistent.
-fn x_user_bounds(options: &Map<String, Value>) -> (Option<f64>, Option<f64>) {
-    let x = options
-        .get("scales")
-        .and_then(|scales| scales.get("x"))
-        .and_then(Value::as_object);
-    let bound = |key: &str| x?.get(key)?.as_f64();
-    (bound("min"), bound("max"))
-}
-
 /// The object at `key`, inserted when missing.
 fn object_entry<'a>(
     parent: &'a mut Map<String, Value>,
@@ -388,11 +376,13 @@ fn object_entry<'a>(
 /// `FinancialController.overrides.scales`, under the options the spec sets itself: a
 /// `timeseries` x scale with offset bars and data ticks, and a linear y scale (the bar
 /// controller's `beginAtZero` does not apply).
+/// Returns the x scale's `min` / `max` in epoch milliseconds, read by the time scale
+/// (`TimeScale.parse`: dates, `time.parser`, `time.round`).
 fn apply_scale_overrides(
     options: &mut Map<String, Value>,
     type_name: &str,
     strict: bool,
-) -> Result<(), String> {
+) -> Result<(Option<f64>, Option<f64>), String> {
     let scales = object_entry(options, "scales", "options.scales")?;
     // The plugin's overrides name the `x` and `y` scales only; other scales are not
     // supported (a dataset would land on the first of them).
@@ -455,8 +445,22 @@ fn apply_scale_overrides(
     object_entry(x, "grid", "options.scales.x.grid")?
         .entry("offset")
         .or_insert(Value::Bool(false));
-    // With parsing off the data keep their timestamps; `time.round` would only round the
-    // scale's own bounds, which are read as given.
+    // `TimeScale.parse` still reads and rounds the scale's own bounds with parsing off.
+    // They are kept as epoch milliseconds, so the axis and the value range below
+    // (`FinancialController.getMinMax`) use the same numbers once `time.round` is gone.
+    // `round: false` is Chart.js's default (no rounding); read it as unset.
+    if let Some(time) = x.get_mut("time").and_then(Value::as_object_mut)
+        && time.get("round") == Some(&Value::Bool(false))
+    {
+        time.remove("round");
+    }
+    let bounds = super::time_scale_bounds(x, "options.scales.x", strict)?;
+    for (key, bound) in [("min", bounds.0), ("max", bounds.1)] {
+        if let Some(millis) = bound {
+            x.insert(key.to_string(), Value::from(millis));
+        }
+    }
+    // With parsing off the data keep their timestamps; `time.round` would round them.
     if let Some(time) = x.get_mut("time").and_then(Value::as_object_mut) {
         time.remove("round");
     }
@@ -473,7 +477,7 @@ fn apply_scale_overrides(
     let y = object_entry(scales, "y", "options.scales.y")?;
     y.entry("type").or_insert_with(|| Value::from("linear"));
     y.entry("beginAtZero").or_insert(Value::Bool(false));
-    Ok(())
+    Ok(bounds)
 }
 
 /// A dataset's data as the plugin reads it with parsing off. `None` entries draw nothing.
