@@ -517,8 +517,8 @@ cuts them at the edges of the view. Interval selections with `bind: "scales"`, w
 pan and zoom, clip the marks of their scales too. Their `value` is the first domain in a single
 view and in its layers; as in Vega-Lite, concatenated and faceted views do not start with it.
 
-Other scale types and properties, `scale: null`, a `domain` that leaves out categories of the
-data, and scales on the temporal axis of a bar chart are rejected for now.
+Other scale types and properties, `scale: null`, and a `domain` that leaves out categories of the
+data are rejected for now. A field without a `type` takes it from the type of its scale.
 
 Examples: [a fixed domain](examples/specs/vegalite-scale.json),
 [a log scale](examples/specs/vegalite-scale-log.json),
@@ -902,8 +902,14 @@ A Vega-Lite `temporal` field takes epoch milliseconds or a date string. Strings 
 `Date.parse` in Chrome and Node.js: ISO 8601, and also forms such as `2001/01/14 21:55`,
 `Jun 12 1998`, `01/31/2015` (month first) or a bare year `"1933"`. A date with no time zone is
 UTC, never the time zone of the machine, so the output is the same everywhere. A string that is
-not a date is an error. A bar's position and a `color` channel still treat a `temporal` field as
-text categories unless they have a `timeUnit`.
+not a date is an error. A `color` channel still treats a `temporal` field as text categories
+unless it has a `timeUnit`.
+
+A bar on a `temporal` axis stands on a time scale, as in Vega-Lite. With a `timeUnit` it covers the
+unit from its start to the start of the next one, less `mark.binSpacing` (1 px); `bandPosition: 0`
+centers it on the start of the unit. `xOffset` and `yOffset` split the unit. At a date without a
+unit the bar is 5 px wide, or as wide as `mark.size`. For one band per date, make the field
+`ordinal`.
 
 ### Time units
 

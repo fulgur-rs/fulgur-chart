@@ -86,6 +86,7 @@ pub(in crate::frontend) fn write_range_orientation(view: &mut Value) {
     if super::read_mark_name(view) != Some("bar") {
         return;
     }
+    let across_time = super::time_bars::across(view);
     let Some(Value::Object(encoding)) = view.get("encoding") else {
         return;
     };
@@ -95,7 +96,7 @@ pub(in crate::frontend) fn write_range_orientation(view: &mut Value) {
     };
     let reads_field = |channel: &str| set(channel, "field");
     let (has_x2, has_y2) = (reads_field("x2"), reads_field("y2"));
-    if !has_x2 && !has_y2 {
+    if !has_x2 && !has_y2 && across_time.is_none() {
         return;
     }
     let measures = |own: &str, other: &str| set(own, "aggregate") && !set(other, "aggregate");
@@ -117,7 +118,13 @@ pub(in crate::frontend) fn write_range_orientation(view: &mut Value) {
     } else {
         None
     };
-    let orient = if reads_field("x") && set("x", "bin") {
+    let orient = if let Some(across) = across_time {
+        if across == "x" {
+            "vertical"
+        } else {
+            "horizontal"
+        }
+    } else if reads_field("x") && set("x", "bin") {
         "vertical"
     } else if by_aggregate.is_none() && reads_field("y") && set("y", "bin") {
         "horizontal"
@@ -136,9 +143,14 @@ pub(in crate::frontend) fn write_range_orientation(view: &mut Value) {
         .and_then(|definition| definition.get("type"))
         .and_then(Value::as_str)
         == Some("temporal");
-    let is_padded =
-        (is_number(across) || is_time) && !set(across, "bin") && !set(across, "timeUnit");
-    let by_aggregate = by_aggregate.map(Value::from);
+    let is_padded = (is_number(across) || is_time)
+        && !set(across, "bin")
+        && !set(across, "timeUnit")
+        && !super::time_bars::covers_units(encoding, across);
+    let given = across_time
+        .filter(|_| specified.is_none())
+        .and(Some(orient));
+    let by_aggregate = by_aggregate.or(given).map(Value::from);
     if is_padded
         && let Some(Value::Object(definition)) = view
             .get_mut("encoding")
@@ -162,37 +174,6 @@ pub(in crate::frontend) fn write_range_orientation(view: &mut Value) {
             mark.insert("orient".into(), orient);
         }
     }
-}
-
-/// Bars over time units take equal shares of the axis here, without a gap to set. `inherited`
-/// tells whether `x` and `y` of the views around have a time unit.
-pub(super) fn reject_time_spacing(view: &Value, inherited: [bool; 2]) -> Result<(), String> {
-    let mut has_unit = inherited;
-    for (has_unit, channel) in has_unit.iter_mut().zip(["x", "y"]) {
-        let definition = view
-            .get("encoding")
-            .and_then(|encoding| encoding.get(channel));
-        if let Some(definition) = definition {
-            let is_discrete = matches!(
-                definition.get("type").and_then(Value::as_str),
-                Some("ordinal" | "nominal")
-            );
-            *has_unit = !is_discrete && definition.get("timeUnit").is_some_and(|it| !it.is_null());
-        }
-    }
-    let spacing = view.get("mark").and_then(|mark| mark.get("binSpacing"));
-    if spacing.is_some_and(|spacing| !spacing.is_null()) && has_unit != [false; 2] {
-        return Err("mark.binSpacing is not supported on bars over time units yet".into());
-    }
-    // The JSON parser bounds the depth of a spec.
-    for operator in ["layer", "hconcat", "vconcat", "concat"] {
-        let children = view.get(operator).and_then(Value::as_array);
-        for child in children.into_iter().flatten() {
-            reject_time_spacing(child, has_unit)?;
-        }
-    }
-    view.get("spec")
-        .map_or(Ok(()), |spec| reject_time_spacing(spec, has_unit))
 }
 
 /// Take the properties out of the mark of a unit.
@@ -256,6 +237,10 @@ pub(super) fn take_bar_look(top: &mut Map<String, Value>) -> Result<Option<BarLo
         definition.is_some_and(|definition| !definition.is_null())
     });
     let result = look.read(&mut mark, &mut encoded, own_colors, has_color);
+    let units = ["x", "y"].map(|channel| {
+        let encoding = top.get("encoding").and_then(Value::as_object);
+        encoding.is_some_and(|encoding| super::time_bars::covers_units(encoding, channel))
+    });
     // A share of a bin does not count where the data lists both of its ends, and neither
     // does one of the whole view.
     let is_rect = !is_bar && is_ranged;
@@ -268,7 +253,8 @@ pub(super) fn take_bar_look(top: &mut Map<String, Value>) -> Result<Option<BarLo
         // Bins made here are named after the field.
         let field = definition.and_then(|definition| definition.get("field")?.as_str());
         let is_binned = look.ends[usize::from(channel == "y")] == End::Bin
-            && field.is_none_or(|field| super::bin::binned_source(field).is_none());
+            && field.is_none_or(|field| super::bin::binned_source(field).is_none())
+            && !units[usize::from(channel == "y")];
         let is_whole = is_rect && definition.is_none();
         match extent {
             Some(VegaBarSize::Band(_)) if is_binned || is_whole => *extent = None,
@@ -342,7 +328,11 @@ fn end_of(top: &Map<String, Value>, channel: &str) -> End {
     let is_bin = definition(channel)
         .and_then(|definition| definition.get("bin"))
         .is_some_and(|bin| !matches!(bin, Value::Null | Value::Bool(false)));
-    if is_bin {
+    let covers_units = top
+        .get("encoding")
+        .and_then(Value::as_object)
+        .is_some_and(|encoding| super::time_bars::covers_units(encoding, channel));
+    if is_bin || covers_units {
         End::Bin
     } else if definition(&format!("{channel}2")).is_some() {
         End::Encoded

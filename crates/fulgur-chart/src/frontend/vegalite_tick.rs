@@ -366,6 +366,7 @@ pub(super) fn parse_tick_spec(
         value_axes: None,
         layout_padding: None,
         chartjs_auto_padding: None,
+        vega_bar_rows: Vec::new(),
         chartjs_declaration_indices: Vec::new(),
         chartjs_canvas_fit: None,
         index_axes: None,

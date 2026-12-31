@@ -12176,6 +12176,15 @@
             }
           ]
         },
+        "bandPosition": {
+          "description": "Where the middle of a bar over a time unit stands between the start (0) and the end\n(1) of the unit. At 0.5, the default, the bar covers it.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
         "scale": {
           "description": "Scale of the channel's type (see [`VlAnyPositionScale`]).",
           "anyOf": [
@@ -22060,7 +22069,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlRangedColorChannel"
+              "$ref": "#/$defs/VlRangedBarColorChannel"
             },
             {
               "type": "null"
@@ -22421,6 +22430,17 @@
         "aggregate"
       ]
     },
+    "VlRangedBarColorChannel": {
+      "description": "Color of a ranged bar: names, constants, or a field of numbers on a continuous scale.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlRangedColorChannel"
+        },
+        {
+          "$ref": "#/$defs/VlRectColorQuantitativeChannel"
+        }
+      ]
+    },
     "VlRangedColorChannel": {
       "description": "Color of a ranged bar: a categorical field (optionally sorted, which orders the colors and\nthe legend), a constant, or constants for the records that pass a test.",
       "anyOf": [
@@ -22596,7 +22616,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlRangedColorChannel"
+              "$ref": "#/$defs/VlRangedBarColorChannel"
             },
             {
               "type": "null"
@@ -22703,7 +22723,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlRangedColorChannel"
+              "$ref": "#/$defs/VlRangedBarColorChannel"
             },
             {
               "type": "null"
@@ -22880,7 +22900,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlRangedColorChannel"
+              "$ref": "#/$defs/VlRangedBarColorChannel"
             },
             {
               "type": "null"
@@ -23451,7 +23471,7 @@
       ]
     },
     "VlRangedRectColorChannel": {
-      "description": "Color of a ranged rect: like that of a bar, or a number.",
+      "description": "Color of a ranged rect: names, constants, or numbers.",
       "anyOf": [
         {
           "$ref": "#/$defs/VlRangedColorChannel"

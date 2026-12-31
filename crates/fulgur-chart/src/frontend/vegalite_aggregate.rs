@@ -301,6 +301,14 @@ pub(super) fn apply_encoding_aggregate(
         if is_path && name == "order" && is_along_group(encoding, mark, channel) {
             continue;
         }
+        // The colors that split the bars tell them apart too.
+        let is_series = || {
+            let color = encoding.get("color").and_then(|color| color.get("field"));
+            color.is_some() && channel.get("field") == color
+        };
+        if mark == "bar" && name == "order" && is_series() {
+            continue;
+        }
         if has_field {
             return Err(format!(
                 "encoding.{name}.field cannot be combined with aggregate on {mark} marks"
@@ -801,7 +809,7 @@ fn group_by_keys(
         };
         let has_dates = match mark {
             "point" | "circle" | "square" | "rect" | "text" => true,
-            "bar" => is_ranged,
+            "bar" => is_ranged || super::time_bars::has_date(encoding),
             _ => false,
         };
         let position_is_temporal = has_dates

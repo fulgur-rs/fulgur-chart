@@ -109,6 +109,9 @@ fn write(
     let data = own_data.as_ref().or(data);
     let is_placed = super::read_mark_name(view).is_some_and(|mark| MARKS.contains(&mark));
     let mut encoding = view.shift_remove("encoding");
+    if let Some(Value::Object(encoding)) = &mut encoding {
+        encoding.values_mut().for_each(write_scale_type);
+    }
     let around = Around {
         encoding: encoding.as_ref().and_then(Value::as_object),
         outer,
@@ -156,6 +159,31 @@ fn write(
             view.insert(key.into(), value);
         }
     }
+}
+
+/// A field without a type takes it from the type of its own scale.
+fn write_scale_type(definition: &mut Value) {
+    let Some(definition) = definition.as_object_mut() else {
+        return;
+    };
+    let given = |key: &str| definition.get(key).filter(|value| !value.is_null());
+    let tells = ["type", "aggregate", "bin", "timeUnit"];
+    if given("field").is_none()
+        || tells.iter().any(|key| given(key).is_some())
+        || given("sort").is_some_and(Value::is_array)
+    {
+        return;
+    }
+    let scale = given("scale").and_then(|scale| scale.get("type")?.as_str());
+    let kind = match scale {
+        Some(
+            "linear" | "log" | "pow" | "sqrt" | "symlog" | "identity" | "sequential" | "quantile"
+            | "quantize" | "threshold",
+        ) => "quantitative",
+        Some("time" | "utc") => "temporal",
+        _ => return,
+    };
+    definition.insert("type".into(), kind.into());
 }
 
 /// The field of x on a line whose y is not a measure (vegalite_free_path.rs), if it names

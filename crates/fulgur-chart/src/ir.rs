@@ -3715,6 +3715,28 @@ pub struct VegaRuleData {
     pub clip: bool,
     pub shape: VegaRuleShape,
     pub look: VegaBarLook,
+    /// Bars side by side over a unit of time.
+    pub slots: Option<VegaRuleSlots>,
+}
+
+/// The places of bars that share a unit of time, across their values.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VegaRuleSlots {
+    /// The place of each segment.
+    pub places: Vec<usize>,
+    pub count: usize,
+    /// How long the unit lasts in milliseconds. A tenth stays free on both sides.
+    pub length: f64,
+}
+
+impl VegaRuleSlots {
+    /// The milliseconds from the start of the unit to both sides of a segment.
+    pub fn sides(&self, segment: usize) -> (f64, f64) {
+        let place = self.places.get(segment).copied().unwrap_or(0) as f64;
+        let width = 0.8 / self.count.max(1) as f64;
+        let side = |place: f64| (0.1 + place * width) * self.length;
+        (side(place), side(place + 1.0))
+    }
 }
 
 /// Orientation of a Vega-Lite `tick` mark. Horizontal ticks use width for their length;
@@ -4365,6 +4387,10 @@ pub struct ChartSpec {
     /// dataset overflow (`getMaxOverflow`) from each edge of the chart. `None` keeps no
     /// such room.
     pub chartjs_auto_padding: Option<ChartJsAutoPadding>,
+    /// The place in the data of each bar, by series and category, where the bars of a
+    /// category lie over each other (Vega-Lite `stack: null`): Vega paints them in this
+    /// order. Empty for other charts.
+    pub vega_bar_rows: Vec<Vec<usize>>,
     /// Each series' index in Chart.js `data.datasets`, where dataset `order` sorted the
     /// series. Empty when the series keep their declaration order. Chart.js updates
     /// controllers in declaration order, so a stacked dataset sees the `minBarLength`
@@ -5014,6 +5040,7 @@ mod radial_axis_tests {
             value_axes: None,
             layout_padding: None,
             chartjs_auto_padding: None,
+            vega_bar_rows: Vec::new(),
             chartjs_declaration_indices: Vec::new(),
             chartjs_canvas_fit: None,
             index_axes: None,

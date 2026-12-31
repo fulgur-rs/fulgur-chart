@@ -140,7 +140,8 @@ pub(super) fn parse_rule_spec(
     if has_y2 && !has_y {
         return Err("encoding.y2 requires encoding.y".into());
     }
-    if range_mark && !has_x2 && !has_y2 {
+    let across_time = super::time_bars::across(top);
+    if range_mark && !has_x2 && !has_y2 && across_time.is_none() {
         return Err(format!(
             "ranged {mark_name} mark requires encoding.x2 or encoding.y2"
         ));
@@ -166,21 +167,24 @@ pub(super) fn parse_rule_spec(
     let orient = mark
         .and_then(|mark| mark.get("orient"))
         .and_then(Value::as_str);
-    let from_base =
-        |ranged: &str, along: &str| is_binned(encoding, ranged) || orient == Some(along);
+    let from_base = |ranged: &str, along: &str| {
+        is_binned(encoding, ranged) || across_time == Some(ranged) || orient == Some(along)
+    };
     let x_baseline = mark_name == "bar"
-        && has_y2
+        && (has_y2 || across_time == Some("y"))
         && !has_x2
         && y_field.is_some()
         && x_kind == Some(PositionKind::Quantitative)
         && from_base("y", "horizontal");
     let y_baseline = mark_name == "bar"
-        && has_x2
+        && (has_x2 || across_time == Some("x"))
         && !has_y2
         && x_field.is_some()
         && y_kind == Some(PositionKind::Quantitative)
         && from_base("x", "vertical");
-    check_bar_orient(mark, has_x2, has_y2, x_baseline, y_baseline)?;
+    if across_time.is_none() || x_baseline || y_baseline {
+        check_bar_orient(mark, has_x2, has_y2, x_baseline, y_baseline)?;
+    }
     // A rule with both positions and no range runs along its orientation, from the baseline
     // of a number or the start of any other axis.
     let base = |baseline: bool| baseline.then_some(VegaRulePosition::Baseline);
@@ -347,13 +351,16 @@ pub(super) fn parse_rule_spec(
     }
 
     let continuous_color = has_continuous_color(mark_name, encoding);
-    let (color_field, color_value) = parse_color_channel(encoding, continuous_color)?;
+    // Numbers split bars into series like names, in the colors of their scale.
+    let is_bar = mark_name == "bar";
+    let number_series = is_bar && super::channel_type(encoding, "color") == Some("quantitative");
+    let (color_field, color_value) = parse_color_channel(encoding, continuous_color || is_bar)?;
     if color_field.is_some() && color_value.is_some() {
         return Err("encoding.color must specify field or value, not both".into());
     }
     let legend_title = color_field.clone();
     let number_field = color_field.as_deref().filter(|_| continuous_color);
-    let (number_colors, color_ramp) = match number_field {
+    let (number_colors, mut color_ramp) = match number_field {
         Some(field) => {
             // The color range knows a descending scale.
             if encoding["color"].get("sort").and_then(Value::as_str) != Some("descending") {
@@ -410,6 +417,10 @@ pub(super) fn parse_rule_spec(
         .color_range
         .palette(color_domain, scale_overrides.color_numeric_domain);
     let palette_color = |index: usize| palette[index % palette.len()];
+    if number_series {
+        let domain = scale_overrides.color_numeric_domain;
+        color_ramp = scale_overrides.color_range.ramp(color_domain, domain);
+    }
     let mark_color = mark
         .and_then(|mark| mark.get("color"))
         .filter(|value| !value.is_null())
@@ -507,6 +518,15 @@ pub(super) fn parse_rule_spec(
         });
     }
 
+    let slots = unit_slots(encoding, across_time, &records, &orders);
+    if let Some(slots) = &slots
+        && slots.count > limits.max_series
+    {
+        return Err(format!(
+            "bar offset count {} exceeds max_series limit {}",
+            slots.count, limits.max_series
+        ));
+    }
     let mut stacks = false;
     if x_baseline || y_baseline {
         let value_channel = if y_baseline { "y" } else { "x" };
@@ -515,7 +535,9 @@ pub(super) fn parse_rule_spec(
         let explicit = encoding
             .get(value_channel)
             .and_then(Value::as_object)
-            .is_some_and(|channel| channel.contains_key("stack"));
+            .is_some_and(|channel| channel.contains_key("stack"))
+            // The records of a date stand on each other.
+            || across_time.is_some();
         if series.is_empty() && explicit {
             series = vec![0; segments.len()];
         }
@@ -546,7 +568,19 @@ pub(super) fn parse_rule_spec(
                         .map_or(0, |rank| *rank)
                 })
                 .collect();
-            stack_baseline_bars(&mut segments, &ranks, y_baseline, stack, whole_total)?;
+            let descending = stack_direction(encoding, color_field.as_deref(), color_time_key)?;
+            let direction = PileOrder {
+                vertical: y_baseline,
+                descending: descending.unwrap_or(y_baseline),
+            };
+            let places = slots.as_ref().map(|slots| slots.places.as_slice());
+            stack_baseline_bars(
+                &mut segments,
+                (&ranks, places),
+                direction,
+                stack,
+                whole_total,
+            )?;
         }
     }
 
@@ -618,15 +652,20 @@ pub(super) fn parse_rule_spec(
             }
         }
         // config.bar.binSpacing: 1px between adjacent bins (rect has none).
+        let units = ["x", "y"].map(|channel| super::time_bars::covers_units(encoding, channel));
         let bin_spacing =
             |binned: bool| binned.then_some(if mark_name == "bar" { 1.0 } else { 0.0 });
         VegaRuleShape::Rect {
             continuous_size: 5.0,
-            whole_share: if mark_name == "bar" { 0.9 } else { 1.0 },
+            whole_share: if mark_name == "bar" && across_time.is_none() {
+                0.9
+            } else {
+                1.0
+            },
             x_ranged: has_x2 || x_baseline,
             y_ranged: has_y2 || y_baseline,
-            x_spacing: bin_spacing(x_binned),
-            y_spacing: bin_spacing(y_binned),
+            x_spacing: bin_spacing(x_binned || units[0]),
+            y_spacing: bin_spacing(y_binned || units[1]),
         }
     } else {
         VegaRuleShape::Line
@@ -653,6 +692,7 @@ pub(super) fn parse_rule_spec(
         clip,
         shape,
         look: crate::ir::VegaBarLook::default(),
+        slots,
     };
 
     Ok(ChartSpec {
@@ -690,6 +730,7 @@ pub(super) fn parse_rule_spec(
         value_axes: None,
         layout_padding: None,
         chartjs_auto_padding: None,
+        vega_bar_rows: Vec::new(),
         chartjs_declaration_indices: Vec::new(),
         chartjs_canvas_fit: None,
         index_axes: None,
@@ -711,9 +752,10 @@ pub(super) fn ranged_stacked_channel(
     let Some(encoding) = top.get("encoding").and_then(Value::as_object) else {
         return Ok(None);
     };
+    let across = super::time_bars::across(top);
     let value_channel = match (
-        channel_present(encoding, "x2"),
-        channel_present(encoding, "y2"),
+        channel_present(encoding, "x2") || across == Some("x"),
+        channel_present(encoding, "y2") || across == Some("y"),
     ) {
         (true, false) => "y",
         (false, true) => "x",
@@ -798,7 +840,7 @@ fn check_bar_orient(
 /// Vega-Lite filters records without a bin (null values) out of a binned channel.
 fn retain_binned_records(encoding: &Map<String, Value>, records: &mut Vec<Map<String, Value>>) {
     for (channel, secondary) in [("x", "x2"), ("y", "y2")] {
-        if is_binned(encoding, channel) {
+        if is_binned(encoding, channel) || super::time_bars::covers_units(encoding, channel) {
             let fields = [channel, secondary].map(|name| super::channel_field(encoding, name));
             records.retain(|record| {
                 fields
@@ -834,7 +876,7 @@ pub(super) fn drop_unbinned_records(
         ));
     }
     for (channel, secondary) in [("x", "x2"), ("y", "y2")] {
-        if is_binned(&encoding, channel) {
+        if is_binned(&encoding, channel) || super::time_bars::covers_units(&encoding, channel) {
             let fields = [channel, secondary].map(|name| super::channel_field(&encoding, name));
             values.retain(|record| {
                 let Some(record) = record.as_object() else {
@@ -899,12 +941,29 @@ fn check_unknown_keys(top: &Map<String, Value>) -> Result<(), String> {
         // rule of its own.
         channels.push("detail");
     }
+    if mark_name == Some("bar") {
+        channels.push("order");
+        if let Some(across) = super::time_bars::across(top) {
+            let offset = if across == "x" { "xOffset" } else { "yOffset" };
+            channels.push(offset);
+            if let Some(offset) = encoding.get(offset).and_then(Value::as_object) {
+                super::check_object(offset, &["field", "type", "sort"], "encoding.offset")?;
+            }
+        }
+        if let Some(order) = encoding.get("order").and_then(Value::as_object) {
+            super::check_object(order, &["field", "type", "sort"], "encoding.order")?;
+        }
+    }
     super::check_object(encoding, &channels, "encoding")?;
     for key in ["x", "y", "x2", "y2"] {
         if let Some(channel) = encoding.get(key).and_then(Value::as_object) {
             // A ranged bar / rect may be pre-binned (`bin: "binned"`).
             let allowed: &[&str] = match key {
                 "x" | "y" if mark_name == Some("rule") => &["field", "type", "sort"],
+                // Read by `time_bars::write_ends`.
+                "x" | "y" if super::time_bars::across(top) == Some(key) => {
+                    &["field", "type", "sort", "bandPosition"]
+                }
                 "x" | "y" => &["field", "type", "sort", "bin", "stack"],
                 _ => &["field", "type"],
             };
@@ -1362,28 +1421,90 @@ fn stack_ranks(
     ranks.map(|(rank, label)| (label, rank)).collect()
 }
 
+/// The places of bars that `xOffset` or `yOffset` puts side by side over a unit of time.
+fn unit_slots(
+    encoding: &Map<String, Value>,
+    across_time: Option<&str>,
+    records: &[Map<String, Value>],
+    orders: &super::sort::CategoryOrders,
+) -> Option<crate::ir::VegaRuleSlots> {
+    let across = across_time?;
+    // Vega-Lite drops the offset of bars at dates without a unit.
+    let length = super::time_bars::unit_length(encoding, across)?;
+    let channel = format!("{across}Offset");
+    let field = super::channel_field(encoding, &channel)?;
+    let labels = orders.channel_categories(&channel, records, Some(&field));
+    let index: HashMap<&str, usize> = labels
+        .iter()
+        .enumerate()
+        .map(|(index, label)| (label.as_str(), index))
+        .collect();
+    let place = |record| {
+        let label = super::field_category(record, Some(&field));
+        index.get(label.as_str()).copied().unwrap_or(0)
+    };
+    Some(crate::ir::VegaRuleSlots {
+        places: records.iter().map(place).collect(),
+        count: labels.len(),
+        length,
+    })
+}
+
+/// Which end of the ranks a pile starts from.
+#[derive(Clone, Copy)]
+struct PileOrder {
+    vertical: bool,
+    descending: bool,
+}
+
+/// Whether `encoding.order` piles the bars from the last of its values. It can only name the
+/// field of the color, by its own name if that is a time unit.
+fn stack_direction(
+    encoding: &Map<String, Value>,
+    color_field: Option<&str>,
+    time_key: Option<&super::timeunit::ColorTimeKey>,
+) -> Result<Option<bool>, String> {
+    let Some(order) = encoding.get("order").filter(|order| !order.is_null()) else {
+        return Ok(None);
+    };
+    let field = order.get("field").and_then(Value::as_str);
+    let source = time_key.map(|key| key.source.as_str());
+    if field.is_none() || field != color_field && field != source {
+        return Err(
+            "encoding.order is only supported on the color field of stacked bars and areas \
+             for now"
+                .into(),
+        );
+    }
+    match order.get("sort").filter(|sort| !sort.is_null()) {
+        None => Ok(Some(false)),
+        Some(sort) if sort == "ascending" => Ok(Some(false)),
+        Some(sort) if sort == "descending" => Ok(Some(true)),
+        Some(_) => Err("encoding.order.sort must be \"ascending\" or \"descending\"".into()),
+    }
+}
+
 /// Vega-Lite stacks a colored bar by default (`stack: "zero"`): bars that share a
 /// range (one histogram bin) are piled from the last of their `ranks` on y and from the
-/// first on x, positives up from zero
-/// and negatives down, instead of overlapping on the zero baseline. `normalize` and
+/// first on x unless `order` tells, positives up from zero and negatives down, instead of overlapping on the zero baseline. `normalize` and
 /// `center` pile magnitudes instead: shares of each range's total, or centered on the
 /// middle of the largest total (of the whole view, if this is a part of it).
 fn stack_baseline_bars(
     segments: &mut [VegaRuleSegment],
-    ranks: &[usize],
-    vertical: bool,
+    (ranks, places): (&[usize], Option<&[usize]>),
+    PileOrder {
+        vertical,
+        descending,
+    }: PileOrder,
     mode: super::StackMode,
     whole_total: Option<f64>,
 ) -> Result<(), String> {
     let is_share = mode == super::StackMode::Normalize;
     let by_magnitude = is_share || mode == super::StackMode::Center;
     // Vega-Lite stacks by the first field of a range alone.
-    let range_key = |segment: &VegaRuleSegment| {
-        if vertical {
-            format!("{:?}", segment.x1)
-        } else {
-            format!("{:?}", segment.y1)
-        }
+    let range_key = |index: usize, segment: &VegaRuleSegment| {
+        let start = if vertical { segment.x1 } else { segment.y1 };
+        format!("{:?}", (start, places.map(|places| places[index])))
     };
     let value_of = |segment: &VegaRuleSegment| match if vertical { segment.y1 } else { segment.x1 }
     {
@@ -1392,8 +1513,8 @@ fn stack_baseline_bars(
     };
     let mut totals: HashMap<String, super::Stack> = HashMap::new();
     if by_magnitude {
-        for segment in segments.iter() {
-            let stack = totals.entry(range_key(segment)).or_default();
+        for (index, segment) in segments.iter().enumerate() {
+            let stack = totals.entry(range_key(index, segment)).or_default();
             stack.add(value_of(segment).unwrap_or(0.0));
         }
     }
@@ -1404,7 +1525,7 @@ fn stack_baseline_bars(
     };
     let mut order: Vec<usize> = (0..segments.len()).collect();
     order.sort_by_key(|index| ranks[*index]);
-    if vertical {
+    if descending {
         // Bars of the same rank keep their order.
         order.sort_by_key(|index| std::cmp::Reverse(ranks[*index]));
     }
@@ -1414,7 +1535,7 @@ fn stack_baseline_bars(
         let Some(value) = value_of(segment) else {
             continue;
         };
-        let key = range_key(segment);
+        let key = range_key(index, segment);
         let stack = totals.get(&key).copied().unwrap_or_default();
         let value = match mode {
             super::StackMode::Normalize => stack.share(value.abs()),
