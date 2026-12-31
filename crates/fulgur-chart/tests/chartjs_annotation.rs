@@ -1935,3 +1935,17 @@ fn a_scope_scale_id_counts_for_the_horizontal_x_scale_check() {
     let error = chartjs::parse(spec, true).unwrap_err();
     assert!(error.contains("besides `x`"), "{error}");
 }
+
+#[test]
+fn a_scope_type_does_not_change_the_annotation_type() {
+    let svg = |json: &str| fulgur_chart::svg::render_svg(&render_lenient(json), "sans-serif");
+    let scoped = bar_with(
+        r#"{"annotations":[{"scaleID":"y","value":1,"xMin":0,"xMax":1,"yMin":1,"yMax":2}]}"#,
+        r#""elements":{"lineAnnotation":{"type":"box","borderWidth":7}},"#,
+    );
+    let inline = bar_with(
+        r#"{"annotations":[{"scaleID":"y","value":1,"xMin":0,"xMax":1,"yMin":1,"yMax":2,"borderWidth":7}]}"#,
+        "",
+    );
+    assert_eq!(svg(&scoped), svg(&inline));
+}
