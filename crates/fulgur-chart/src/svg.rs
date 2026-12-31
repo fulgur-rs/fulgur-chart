@@ -687,7 +687,7 @@ fn miter_limit_attr(
     if miter_limit <= SVG_MITER_LIMIT || stroke_width.is_nan() || stroke_width <= 0.0 {
         return String::new();
     }
-    // A miter join of turn angle θ between the segments is ratio 1/sin(θ/2) long, so it
+    // A miter join whose corner angle is θ is ratio 1/sin(θ/2) long, so it
     // stays a miter under limit L when cos θ ≤ 1 − 2/L², with cos θ = −a·b/(|a||b|).
     let keeps = |limit: f64, cos: f64| cos <= 1.0 - 2.0 / (limit * limit);
     let differs = joins.into_iter().any(|(a, b)| {
@@ -970,6 +970,9 @@ pub(crate) fn xml_escape_attr_len(s: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::ir::Color;
+    use crate::scene::*;
 
     #[test]
     fn path_joins_follow_lines_curves_and_closed_corners() {
@@ -1020,10 +1023,6 @@ mod tests {
             ""
         );
     }
-
-    use super::*;
-    use crate::ir::Color;
-    use crate::scene::*;
 
     fn black() -> Color {
         Color {
