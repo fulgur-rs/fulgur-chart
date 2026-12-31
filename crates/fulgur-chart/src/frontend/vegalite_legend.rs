@@ -363,24 +363,6 @@ impl ColorLegend {
     }
 }
 
-/// The `legend` of a channel that has a legend of its own.
-pub(super) fn parse_field_legend(
-    raw: Option<&Value>,
-    path: &str,
-    config: &LegendProperties,
-) -> Result<LegendProperties, String> {
-    raw.map_or_else(
-        || {
-            Ok(LegendProperties {
-                hidden: config.hidden,
-                ..LegendProperties::default()
-            })
-        },
-        |raw| parse_legend(raw, path),
-    )
-    .map(|legend| legend.or_config(config))
-}
-
 pub(super) fn parse_legend(raw: &Value, path: &str) -> Result<LegendProperties, String> {
     let legend = match raw {
         Value::Null => {

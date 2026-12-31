@@ -100,6 +100,8 @@ pub const MAX_BORDER_DASH_ELEMENTS: usize = 64;
 /// Upper bound for explicit stroke dash values copied into Scene primitives.
 /// This limits allocation amplification when many marks share one dash pattern.
 pub const MAX_STROKE_DASH_EXPANSION_ELEMENTS: usize = 1_000_000;
+/// The most lines and curves that symbols drawn from paths may have together.
+pub const MAX_SYMBOL_PATH_COMMANDS: usize = 250_000;
 /// Backward-compatible name for the rule mark expansion limit.
 pub const MAX_RULE_DASH_EXPANSION_ELEMENTS: usize = MAX_STROKE_DASH_EXPANSION_ELEMENTS;
 
@@ -337,6 +339,7 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
         primitives: usize,
         geo_primitives: usize,
         stroke_dash_expansion: usize,
+        symbol_path_commands: usize,
         text_bytes: usize,
         font_attribute_bytes: usize,
         shared_domain_entries: usize,
@@ -361,6 +364,11 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
     ) -> Result<(), String> {
         let legends = &node.legends().legends;
         validate_vega_legends(legends, limits)?;
+        counts.symbol_path_commands = counts
+            .symbol_path_commands
+            .saturating_add(legend_path_commands(legends));
+        check_symbol_path_commands(counts.symbol_path_commands)
+            .map_err(|error| format!("Vega-Lite composition: {error}"))?;
         if let Some(title) = node.title() {
             validate_titles(Some(&title.title), title.subtitle.as_ref(), limits)?;
         }
@@ -393,6 +401,11 @@ pub fn validate_vega_composition(spec: &ChartSpec, limits: &InputLimits) -> Resu
                         counts.stroke_dash_expansion, MAX_STROKE_DASH_EXPANSION_ELEMENTS, leaf.path
                     ));
                 }
+                counts.symbol_path_commands = counts
+                    .symbol_path_commands
+                    .saturating_add(symbol_path_commands(&leaf.spec));
+                check_symbol_path_commands(counts.symbol_path_commands)
+                    .map_err(|error| format!("Vega-Lite composition: {error} at {}", leaf.path))?;
                 // Each leaf's image hrefs are bounded individually; the composition shares one
                 // SVG document, so their emitted bytes must also be bounded in total (FCHART-6).
                 counts.image_href_bytes = counts
@@ -775,6 +788,18 @@ fn validate_titles(
     Ok(())
 }
 
+/// How many lines and curves the symbols of `legends` have.
+fn legend_path_commands(legends: &[crate::ir::VegaLegend]) -> usize {
+    legends
+        .iter()
+        .flat_map(|legend| &legend.entries)
+        .map(|entry| match &entry.symbol.shape {
+            crate::ir::VegaLegendShape::Point(style) => path_commands(style),
+            _ => 0,
+        })
+        .fold(0, usize::saturating_add)
+}
+
 /// Check the text, fonts and symbols of Vega-Lite legends, and how many entries they draw.
 fn validate_vega_legends(
     legends: &[crate::ir::VegaLegend],
@@ -989,6 +1014,43 @@ pub(crate) fn validate_clipped_dashes(items: &[Prim], view: (f64, f64)) -> Resul
     if pieces > MAX_STROKE_DASH_EXPANSION_ELEMENTS as f64 {
         return Err(format!(
             "the dash patterns of the marks outside of the view cut them into more than {MAX_STROKE_DASH_EXPANSION_ELEMENTS} pieces"
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn path_commands(style: &crate::ir::DatasetPointStyle) -> usize {
+    match style {
+        crate::ir::DatasetPointStyle::VegaPath(path) => path.len(),
+        _ => 0,
+    }
+}
+
+/// How many lines and curves the symbols that are drawn from paths have in all points and
+/// legends.
+fn symbol_path_commands(spec: &ChartSpec) -> usize {
+    let commands = path_commands;
+    let legends = legend_path_commands(&spec.legend_options.vega_legends);
+    spec.series.iter().fold(legends, |total, series| {
+        let Some(look) = series.line_style.as_deref() else {
+            return total;
+        };
+        let points = series.points.len().max(series.values.len());
+        let own = &look.points.style;
+        if own.is_empty() {
+            let common = look.point_style.as_ref().map_or(0, commands);
+            return total.saturating_add(common.saturating_mul(points));
+        }
+        // The symbols of the points replace the common one.
+        let own = own.iter().cycle().take(points).map(commands);
+        own.fold(total, usize::saturating_add)
+    })
+}
+
+pub(crate) fn check_symbol_path_commands(count: usize) -> Result<(), String> {
+    if count > MAX_SYMBOL_PATH_COMMANDS {
+        return Err(format!(
+            "the symbols of the chart have {count} lines and curves, more than {MAX_SYMBOL_PATH_COMMANDS}"
         ));
     }
     Ok(())
@@ -2082,6 +2144,7 @@ fn validate_spec_base(spec: &ChartSpec, limits: &InputLimits) -> Result<(), Stri
         ));
     }
     validate_marker_radii(spec)?;
+    check_symbol_path_commands(symbol_path_commands(spec))?;
     validate_marker_raster_area(spec)?;
     validate_axis_styles(spec, limits)?;
     validate_value_axes(spec, limits)?;
@@ -3216,7 +3279,9 @@ fn marker_raster_area(spec: &ChartSpec) -> f64 {
             if radius.is_nan() || radius <= 0.0 {
                 return 0.0;
             }
-            if rect_like_at(i) {
+            if let Some(crate::ir::DatasetPointStyle::VegaPath(path)) = style_at(i) {
+                square_area(radius * path.reach() + outline)
+            } else if rect_like_at(i) {
                 square_area(radius + outline)
             } else {
                 marker_area(radius + outline)

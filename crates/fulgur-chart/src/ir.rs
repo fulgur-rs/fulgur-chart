@@ -297,7 +297,7 @@ pub enum StepMode {
 }
 
 /// Shape for a dataset's data-point marker.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DatasetPointStyle {
     Circle,
     Cross,
@@ -318,6 +318,9 @@ pub enum DatasetPointStyle {
     VegaTriangleDown,
     VegaTriangleLeft,
     VegaTriangleRight,
+    /// A Vega symbol drawn from a path: an SVG path string, or one of Vega's `arrow`, `wedge`
+    /// and `triangle`.
+    VegaPath(std::sync::Arc<crate::symbol_path::SymbolPath>),
 }
 
 /// How a stroke ends (canvas `lineCap`, SVG `stroke-linecap`).
@@ -1250,10 +1253,10 @@ impl Series {
     pub fn marker_style_at(&self, i: usize) -> Option<DatasetPointStyle> {
         let style = self.line_style.as_deref()?;
         if style.points.style.is_empty() {
-            return style.point_style;
+            return style.point_style.clone();
         }
         let index = i.saturating_add(self.color_index_offset);
-        Some(style.points.style[index % style.points.style.len()])
+        Some(style.points.style[index % style.points.style.len()].clone())
     }
 
     /// Chart.js `pointRotation` of the point marker at data index `i`, in degrees.
@@ -2933,7 +2936,7 @@ pub struct VegaLegendSymbol {
     pub outline_room: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VegaLegendShape {
     /// A horizontal line (Vega's `stroke` symbol).
     Stroke,

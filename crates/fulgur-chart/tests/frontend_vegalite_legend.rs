@@ -654,7 +654,9 @@ fn the_schema_accepts_what_the_renderer_does() {
         (r#"{"gradientLength":50,"gradientThickness":4}"#, true),
         (r#"{"orient":"center"}"#, false),
         (r#"{"direction":"up"}"#, false),
-        (r#"{"symbolType":"arrow"}"#, false),
+        (r#"{"symbolType":"arrow"}"#, true),
+        (r#"{"symbolType":"M-1 0L1 0L0 1Z"}"#, true),
+        (r#"{"symbolType":"star"}"#, false),
     ] {
         let json = colored("bar", &format!(r#","legend":{legend}"#));
         for strict in [false, true] {

@@ -744,17 +744,25 @@ channels, and fields on these channels in layered or concatenated views are reje
 
 ### Shape
 
-`encoding.shape` on `point` marks follows Vega-Lite. A nominal or ordinal field draws one series
-per value with symbols from Vega's default range (`circle`, `square`, `triangle-up`, `cross`,
-`diamond`, `triangle-right`, `triangle-down`, `triangle-left`, repeated) in sorted value order, in
-the single mark color, and the legend shows each entry as its symbol. A `color` field on the same
-field keeps its colors in one merged legend; symbols still follow the sorted values whatever
-`color.sort` says. `shape.legend` takes the same properties as `color.legend` and styles the merged
-legend when `color` has none. A constant `{"value": "<symbol>"}` or `mark.shape` sets one symbol for
-every point, the encoding winning. A color field on another field, `scale` / `sort` / `timeUnit` on
-the channel, `color.scale` or both legends with a same-field shape, other symbol names or SVG paths,
-field values of different types with the same label, and `shape` in layered or concatenated views
-are rejected for now.
+`encoding.shape` on `point` marks follows Vega-Lite. A nominal or ordinal field gives each value a
+symbol of Vega's default range (`circle`, `square`, `triangle-up`, `cross`, `diamond`,
+`triangle-right`, `triangle-down`, `triangle-left`, repeated) in sorted value order.
+`scale.domain` and `scale.range` set the values and their symbols; a value outside the domain is a
+circle, and `scale: null` takes the values themselves as symbols. A constant
+`{"value": "<symbol>"}` or `mark.shape` sets one symbol for every point, the encoding winning, and
+`condition` chooses symbols point by point.
+
+A symbol is one of the names above, `arrow`, `wedge`, `triangle`, `stroke`, or an SVG path such as
+`"M-1,-1H1V1H-1Z"`, drawn with half the square root of the point's size as its unit. Paths take
+every SVG command, up to 16,384 bytes each, and all symbols of a chart together up to 250,000
+path commands.
+
+Layered, faceted and concatenated views share one shape scale and its legend. A `color` and a
+`shape` on the same field share one legend, which lists the values of the shape scale; their
+`legend` options are merged as in Vega-Lite. `shape.legend` takes the same properties as
+`color.legend`. `sort`, `timeUnit`, `bin` and `aggregate` on the channel, different `domain`s or
+`range`s in views that share the scale, and field values of different types with the same label are
+rejected for now.
 
 ### Line and area interpolate
 
