@@ -412,3 +412,40 @@ fn options_of_an_offset_are_named_and_internal_keys_do_nothing() {
     };
     assert_eq!(draw(&foreign), draw(&plain));
 }
+
+#[test]
+fn dates_order_a_stack_by_their_time() {
+    let mut spec = chart(
+        json!("bar"),
+        json!({"order": {"field": "t", "type": "temporal"}}),
+    );
+    // The second is an hour earlier.
+    spec["data"]["values"] = json!([
+        {"c": "a", "v": 1, "t": "2019-12-31T23:00:00Z"},
+        {"c": "a", "v": 3, "t": "2020-01-01T00:00:00+02:00"}
+    ]);
+    assert_eq!(heights(&spec), [[0, 50], [50, 200]]);
+}
+
+#[test]
+fn no_record_with_a_value_leaves_an_empty_chart() {
+    let mut spec = chart(json!("bar"), json!({}));
+    spec["encoding"]["y"]["stack"] = json!(null);
+    spec["data"]["values"] = json!([{"c": "a", "v": null}, {"c": "a", "v": null}]);
+    assert_eq!(bars(&svg(&spec)), []);
+    spec["encoding"]["detail"] = detail();
+    spec["data"]["values"] = json!([]);
+    assert_eq!(bars(&svg(&spec)), []);
+}
+
+#[test]
+fn colors_that_are_null_or_not_there_stack_as_in_the_data() {
+    let mut spec = chart(outlined(), json!({"color": color()}));
+    spec["data"]["values"] = json!([
+        {"c": "a", "k": null, "v": 3},
+        {"c": "a", "k": "r", "v": 4},
+        {"c": "a", "v": 2},
+        {"c": "a", "k": null, "v": 1}
+    ]);
+    assert_eq!(heights(&spec), [[60, 120], [120, 200], [20, 60], [0, 20]]);
+}

@@ -115,14 +115,13 @@ pub(super) fn parse_rule_spec(
         .and_then(Value::as_object)
         .ok_or_else(|| "rule mark requires an encoding object".to_string())?;
     let mut records = super::parse_data_values(top.get("data"))?;
-    let on_time = super::time_bars::across(top).is_some();
-    if records.is_empty() && !on_time {
+    if records.is_empty() && own_rows(top).is_none() {
         return Err("rule mark data.values must contain at least one record".into());
     }
     if range_mark {
         retain_binned_records(encoding, &mut records);
     }
-    if records.is_empty() && !on_time {
+    if records.is_empty() && own_rows(top).is_none() {
         return Err("binned bar has no record with a bin".into());
     }
 
@@ -575,7 +574,12 @@ pub(super) fn parse_rule_spec(
             (None, Some(_)) => Vec::new(),
             (None, None) => stacked_by.iter().map(String::as_str).collect(),
         };
-        let ranks = |listed: Option<&[String]>| -> Vec<usize> {
+        let dates = date_channels(encoding);
+        let further: Vec<(&str, bool)> = further
+            .into_iter()
+            .map(|field| (field, dates.contains(field)))
+            .collect();
+        let ranks = |listed: Option<&[String]>| -> Result<Vec<usize>, String> {
             if order_field.is_some() {
                 return ranks_by_fields(vec![0; records.len()], &records, &further);
             }
@@ -597,12 +601,12 @@ pub(super) fn parse_rule_spec(
                 .collect();
             if listed.is_some() {
                 // The place in the listed domain of the colors decides alone.
-                return ranks;
+                return Ok(ranks);
             }
             ranks_by_fields(ranks, &records, &further)
         };
         if overlaid && let Some(descending) = descending {
-            let ranks = ranks(None);
+            let ranks = ranks(None)?;
             paint_order = (0..segments.len()).collect();
             paint_order.sort_by(|a, b| {
                 let order = ranks[*a].cmp(&ranks[*b]);
@@ -615,7 +619,7 @@ pub(super) fn parse_rule_spec(
             // sort of its own takes them.
             let is_taken = slots.is_some() && super::color_range::orders_offset(encoding);
             let listed = scale_overrides.stack_values.as_deref().map(Vec::as_slice);
-            let ranks = ranks(listed.filter(|_| descending.is_none() && !is_taken));
+            let ranks = ranks(listed.filter(|_| descending.is_none() && !is_taken))?;
             let direction = PileOrder {
                 vertical: y_baseline,
                 descending: descending.unwrap_or(y_baseline),
@@ -1535,8 +1539,12 @@ fn stack_ranks(
             super::stack_order::compare_values(a, numeric.contains(a), b, numeric.contains(b))
         });
     }
-    let ranks = ascending.into_iter().enumerate();
-    ranks.map(|(rank, label)| (label, rank)).collect()
+    // Vega does not tell missing values apart. They come first.
+    let ranks = ascending.into_iter().enumerate().map(|(index, label)| {
+        let is_missing = super::missing::is_missing_label(&label);
+        (label, if is_missing { 0 } else { index + 1 })
+    });
+    ranks.collect()
 }
 
 /// The places of bars that `xOffset` or `yOffset` puts side by side over a unit of time or a
@@ -1609,22 +1617,48 @@ fn stack_direction<'a>(
     Ok(Some((descending, field)))
 }
 
-/// The place of each record in the ascending order of `ranks` and then of the `fields`.
-/// Records without a difference share one.
+/// The fields that some channel reads as dates.
+fn date_channels(encoding: &Map<String, Value>) -> std::collections::HashSet<&str> {
+    let definitions = encoding.values().flat_map(|channel| match channel {
+        Value::Array(definitions) => definitions.as_slice(),
+        definition => std::slice::from_ref(definition),
+    });
+    definitions
+        .filter(|definition| {
+            definition
+                .get("type")
+                .is_some_and(|kind| kind == "temporal")
+        })
+        .filter_map(|definition| definition.get("field")?.as_str())
+        .collect()
+}
+
+/// The place of each record in the ascending order of `ranks` and then of the `fields`, each
+/// with whether it holds dates. Records without a difference share one.
 fn ranks_by_fields(
     mut ranks: Vec<usize>,
     records: &[Map<String, Value>],
-    fields: &[&str],
-) -> Vec<usize> {
+    fields: &[(&str, bool)],
+) -> Result<Vec<usize>, String> {
     // Each field divides the places of those before it.
-    for field in fields {
+    for (field, is_date) in fields {
         let keys: Vec<(String, bool)> = records
             .iter()
             .map(|record| {
-                let is_number = record.get(*field).is_some_and(Value::is_number);
-                (super::field_category(record, Some(field)), is_number)
+                // The text of a category may tell that its value is missing.
+                let is_missing = |value: &Value| {
+                    let label = value.as_str();
+                    value.is_null() || label.is_some_and(super::missing::is_missing_label)
+                };
+                let value = record.get(*field).filter(|value| !is_missing(value));
+                if let Some(value) = value.filter(|_| *is_date) {
+                    let millis = crate::temporal::vega_millis(field, value)?;
+                    return Ok((millis.to_string(), true));
+                }
+                let is_number = value.is_some_and(Value::is_number);
+                Ok((super::field_category(record, Some(field)), is_number))
             })
-            .collect();
+            .collect::<Result<_, String>>()?;
         let compare = |a: usize, b: usize| {
             let ((a_key, a_number), (b_key, b_number)) = (&keys[a], &keys[b]);
             ranks[a].cmp(&ranks[b]).then_with(|| {
@@ -1640,7 +1674,7 @@ fn ranks_by_fields(
         }
         ranks = placed;
     }
-    ranks
+    Ok(ranks)
 }
 
 /// Vega-Lite stacks a colored bar by default (`stack: "zero"`): bars that share a

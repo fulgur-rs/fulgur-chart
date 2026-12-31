@@ -306,7 +306,8 @@ fn shown_rows(
     let names = [Some(&field), color.as_ref(), beside.as_ref()];
     // Whether each bar starts below zero, if it has a value.
     let mut seen: HashMap<Vec<String>, Option<bool>> = HashMap::with_capacity(records.len());
-    for record in rows() {
+    // Records without a value have no bar, whose chart keeps its axes if all are like that.
+    for record in rows().filter(|record| record.get(&value).is_some_and(|value| !value.is_null())) {
         let key: Vec<String> = names
             .iter()
             .flatten()
