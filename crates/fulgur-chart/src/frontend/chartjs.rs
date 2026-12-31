@@ -7985,7 +7985,7 @@ fn nonnegative_finite(value: Option<f64>) -> Option<f64> {
     value.filter(|value| value.is_finite() && *value >= 0.0)
 }
 
-fn legend_point_style(value: &str) -> Option<LegendPointStyle> {
+pub(super) fn legend_point_style(value: &str) -> Option<LegendPointStyle> {
     Some(match value {
         "circle" => LegendPointStyle::Circle,
         "cross" => LegendPointStyle::Cross,

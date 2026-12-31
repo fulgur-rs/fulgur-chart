@@ -4534,6 +4534,33 @@ pub enum AnnotationShape {
     Box { label: Option<Box<AnnotationLabel>> },
     /// `type: "label"`: the label is the annotation.
     Label(Box<AnnotationLabel>),
+    /// `type: "point"`: a Chart.js point style of `radius`, at (`xValue`, `yValue`) or
+    /// centred in the box of the min / max values. Away from a value point, a `radius` of
+    /// 0 takes half the box's shorter side (`resolvePointProperties`).
+    Point {
+        style: DatasetPointStyle,
+        radius: f64,
+        /// Degrees, clockwise.
+        rotation: f64,
+        /// `xAdjust`, `yAdjust`.
+        adjust: (f64, f64),
+    },
+    /// `type: "ellipse"`: the ellipse inscribed in the box of the min / max values, turned
+    /// by `rotation` degrees around its centre.
+    Ellipse {
+        rotation: f64,
+        label: Option<Box<AnnotationLabel>>,
+    },
+    /// `type: "polygon"`: a regular polygon of `sides` corners on the circle a point
+    /// annotation would take, the first corner `rotation` degrees clockwise from the top.
+    Polygon {
+        sides: f64,
+        radius: f64,
+        rotation: f64,
+        adjust: (f64, f64),
+        cap: LineCap,
+        join: LineJoin,
+    },
 }
 
 /// One chartjs-plugin-annotation annotation, resolved against the plugin's defaults.

@@ -1,4 +1,4 @@
-//! chartjs-plugin-annotation 3.1.0 line, box and label annotations, checked against the
+//! chartjs-plugin-annotation 3.1.0 annotations, checked against the
 //! plugin running on Chart.js 4.6.2. fulgur keeps an 8px margin around the canvas that
 //! Chart.js does not have, so positions are compared relative to the chart area, which
 //! is the clip rectangle of the annotation layer. Label widths follow fulgur's own text
@@ -511,16 +511,16 @@ fn a_missing_type_draws_a_line() {
 }
 
 #[test]
-fn other_plugin_types_are_not_drawn_but_still_widen_the_scale() {
-    // An ellipse is a real plugin type: fulgur skips it (strict mode rejects it), but it
-    // still widens the y scale to 10 like the plugin's adjustScaleRange.
+fn a_doughnut_label_is_not_drawn_and_never_widens_a_scale() {
+    // A doughnut label is a real plugin type: fulgur skips it (strict mode rejects it),
+    // and like the plugin (`isNotDoughnutLabel`) it leaves the scales alone.
     let json = bar_with(
-        r#"{"annotations":[{"type":"ellipse","xMin":0,"xMax":1,"yMin":1,"yMax":10},{"type":"line","scaleID":"y","value":2}]}"#,
+        r#"{"annotations":[{"type":"doughnutLabel","xMin":0,"xMax":1,"yMin":1,"yMax":10},{"type":"line","scaleID":"y","value":2}]}"#,
         "",
     );
     let spec = chartjs::parse(&json, false).unwrap();
     assert_eq!(spec.chartjs_annotations.len(), 1);
-    assert_eq!(spec.y_axis.suggested_max, Some(10.0));
+    assert_eq!(spec.y_axis.suggested_max, Some(2.0));
 }
 
 #[test]
@@ -597,7 +597,23 @@ fn a_higher_z_draws_later() {
 #[test]
 fn strict_mode_rejects_what_is_not_drawn() {
     let cases = [
-        (r#"{"annotations":[{"type":"ellipse"}]}"#, "type"),
+        (r#"{"annotations":[{"type":"doughnutLabel"}]}"#, "type"),
+        (
+            r#"{"annotations":[{"type":"point","borderCapStyle":"round"}]}"#,
+            "borderCapStyle",
+        ),
+        (
+            r#"{"annotations":[{"type":"polygon","rotation":"auto"}]}"#,
+            "rotation",
+        ),
+        (
+            r#"{"annotations":[{"type":"point","pointStyle":"heart"}]}"#,
+            "pointStyle",
+        ),
+        (
+            r#"{"annotations":[{"type":"polygon","sides":100000}]}"#,
+            "sides",
+        ),
         (
             r#"{"annotations":[{"type":"line","arrowHeads":{}}]}"#,
             "arrowHeads",
@@ -716,4 +732,216 @@ fn a_value_below_a_log_scale_minimum_stays_outside_the_area() {
         })
         .unwrap();
     assert_close(y, layer.area.y(2.0), 0.05);
+}
+
+/// The first `M x y` of path data.
+fn start(d: &str) -> (f64, f64) {
+    let values = numbers(d);
+    (values[0], values[1])
+}
+
+#[test]
+fn point_polygon_and_ellipse_annotations_follow_the_plugin() {
+    // Plugin geometry on a 4-category bar chart with a 0..4 y scale (Chart.js 4.6.2 with
+    // chartjs-plugin-annotation 3.1.0, read from its elements).
+    let json = bar_with(
+        r#"{"annotations":[
+{"type":"point","xValue":1,"yValue":3,"radius":12,"xAdjust":5,"yAdjust":-4},
+{"type":"point","xMin":2,"xMax":3,"yMin":1,"yMax":2,"radius":0,"pointStyle":"rect"},
+{"type":"polygon","xValue":0,"yValue":2,"sides":5,"radius":20,"rotation":10,"borderJoinStyle":"round"},
+{"type":"ellipse","xMin":0,"xMax":1,"yMin":2,"yMax":4,"rotation":30,"label":{"display":true,"content":"E"}}
+]}"#,
+        "",
+    );
+    let scene = render(&json);
+    let layer = &layers(&scene)[0];
+    let a = layer.area;
+    let paths: Vec<&str> = layer
+        .children
+        .iter()
+        .flat_map(|prim| match prim {
+            Prim::Path { d, .. } => vec![d.as_str()],
+            Prim::StrokeStyle { children, .. } => children
+                .iter()
+                .filter_map(|child| match child {
+                    Prim::Path { d, .. } => Some(d.as_str()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        })
+        .collect();
+    assert_eq!(paths.len(), 4, "{paths:?}");
+
+    // A point at a value: radius 12 around (b, 3), moved by the adjustments. Its circle
+    // starts at the right end, like canvas `arc`.
+    let (x, y) = start(paths[0]);
+    assert_close(x, a.x(0.375) + 5.0 + 12.0, 0.01);
+    assert_close(y, a.y(0.25) - 4.0, 0.01);
+
+    // A point in a box with radius 0: half the box's shorter side, centred in it. A
+    // `rect` point is the square inscribed in that circle.
+    let (cx, cy) = (a.x(0.75), a.y(0.625));
+    let r = (a.width / 4.0).min(a.height / 4.0) / 2.0 * std::f64::consts::FRAC_1_SQRT_2;
+    let (x0, y0, x1, y1) = path_bounds(paths[1]);
+    assert_close(x0, cx - r, 0.01);
+    assert_close(x1, cx + r, 0.01);
+    assert_close(y0, cy - r, 0.01);
+    assert_close(y1, cy + r, 0.01);
+
+    // A pentagon of radius 20 at (a, 2), the first corner 10 degrees past the top.
+    let (cx, cy) = (a.x(0.125), a.y(0.5));
+    let (sin, cos) = 10f64.to_radians().sin_cos();
+    let (x, y) = start(paths[2]);
+    assert_close(x, cx + sin * 20.0, 0.01);
+    assert_close(y, cy - cos * 20.0, 0.01);
+    assert_eq!(paths[2].matches(" L ").count(), 4);
+    assert!(matches!(
+        &layer.children[2],
+        Prim::StrokeStyle {
+            join: fulgur_chart::ir::LineJoin::Round,
+            ..
+        }
+    ));
+
+    // The ellipse inscribed in a..b × 2..4, turned 30 degrees, starts (like the plugin's
+    // canvas ellipse) at the turned bottom of its vertical radius; its label turns with it.
+    let (cx, cy) = (a.x(0.25), a.y(0.25));
+    let ry = a.height / 4.0;
+    let (sin, cos) = 30f64.to_radians().sin_cos();
+    let (x, y) = start(paths[3]);
+    assert_close(x, cx - ry * sin, 0.01);
+    assert_close(y, cy + ry * cos, 0.01);
+    assert!(paths[3].contains(&format!(" {} 1 1 ", 30)), "{}", paths[3]);
+    let label = text(layer, "E");
+    assert_eq!(label.rotate_deg, Some(30.0));
+}
+
+#[test]
+fn a_point_below_a_tenth_of_a_pixel_and_a_polygon_without_sides_draw_nothing() {
+    let json = bar_with(
+        r#"{"annotations":[
+{"type":"point","xValue":1,"yValue":3,"radius":0.05},
+{"type":"polygon","xValue":1,"yValue":3,"sides":0},
+{"type":"line","scaleID":"y","value":2}
+]}"#,
+        "",
+    );
+    let scene = render(&json);
+    let layer = &layers(&scene)[0];
+    assert!(
+        layer
+            .children
+            .iter()
+            .all(|prim| matches!(prim, Prim::Line { .. })),
+        "{:?}",
+        layer.children
+    );
+}
+
+#[test]
+fn shape_annotations_default_like_the_plugin() {
+    // Defaults: radius 10, 3 sides, #666 fill and 1px #666 border; `pointStyle: false`
+    // still draws the plugin's default circle; 3.5 sides make 4 corners (`i < sides`).
+    let json = bar_with(
+        r#"{"annotations":[
+{"type":"point","xValue":1,"yValue":3,"pointStyle":false},
+{"type":"polygon","xValue":2,"yValue":2},
+{"type":"polygon","xValue":0,"yValue":1,"sides":3.5,"xAdjust":4}
+]}"#,
+        "",
+    );
+    let scene = render(&json);
+    let layer = &layers(&scene)[0];
+    let a = layer.area;
+    let grey = fulgur_chart::ir::Color {
+        r: 0x66,
+        g: 0x66,
+        b: 0x66,
+        a: 1.0,
+    };
+    let paths: Vec<(
+        &str,
+        Option<fulgur_chart::ir::Color>,
+        Option<fulgur_chart::ir::Color>,
+        f64,
+    )> = layer
+        .children
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::Path {
+                d,
+                fill,
+                stroke,
+                stroke_width,
+            } => Some((d.as_str(), *fill, *stroke, *stroke_width)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(paths.len(), 3, "{:?}", layer.children);
+    for (_, fill, stroke, width) in &paths {
+        assert_eq!(*fill, Some(grey));
+        assert_eq!(*stroke, Some(grey));
+        assert_eq!(*width, 1.0);
+    }
+    let (x, y) = start(paths[0].0);
+    assert_close(x, a.x(0.375) + 10.0, 0.01);
+    assert_close(y, a.y(0.25), 0.01);
+    let (x, y) = start(paths[1].0);
+    assert_close(x, a.x(0.625), 0.01);
+    assert_close(y, a.y(0.5) - 10.0, 0.01);
+    assert_eq!(paths[1].0.matches(" L ").count(), 2);
+    let (x, _) = start(paths[2].0);
+    assert_close(x, a.x(0.125) + 4.0, 0.01);
+    assert_eq!(paths[2].0.matches(" L ").count(), 3);
+}
+
+#[test]
+fn strict_mode_accepts_the_shape_options_it_draws() {
+    let json = bar_with(
+        r#"{"annotations":[
+{"type":"point","xValue":1,"yValue":3,"pointStyle":"star","radius":8,"rotation":20,"xAdjust":1,"yAdjust":2,"backgroundColor":"red","borderDash":[2,2]},
+{"type":"ellipse","xMin":0,"xMax":1,"yMin":1,"yMax":2,"rotation":10,"label":{"display":true,"content":"E","rotation":0}},
+{"type":"polygon","xValue":1,"yValue":2,"sides":6,"radius":12,"rotation":5,"borderCapStyle":"round","borderJoinStyle":"bevel"}
+]}"#,
+        "",
+    );
+    chartjs::parse(&json, true).unwrap();
+    // A label's own rotation wins over the ellipse's.
+    let scene = render(&json);
+    assert_eq!(text(&layers(&scene)[0], "E").rotate_deg, None);
+}
+
+#[test]
+fn a_flat_or_thin_ellipse_still_strokes_a_line() {
+    // Canvas strokes a zero-height or zero-width ellipse as a line across the box.
+    let json = bar_with(
+        r#"{"annotations":[
+{"type":"ellipse","xMin":0,"xMax":1,"yMin":2,"yMax":2},
+{"type":"ellipse","xMin":2,"xMax":2,"yMin":1,"yMax":3}
+]}"#,
+        "",
+    );
+    let scene = render(&json);
+    let layer = &layers(&scene)[0];
+    let a = layer.area;
+    let bounds: Vec<_> = layer
+        .children
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::Path { d, .. } => Some(d.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(bounds.len(), 2, "{:?}", layer.children);
+    let (x0, y0, x1, y1) = path_bounds(bounds[0]);
+    assert_close(x0, a.x(0.125), 0.01);
+    assert_close(x1, a.x(0.375), 0.01);
+    assert_close(y0, a.y(0.5), 0.01);
+    assert_close(y1, a.y(0.5), 0.01);
+    // The thin one is an arc of zero x radius between the turned bottom and top.
+    let values = numbers(bounds[1]);
+    assert_close(values[0], a.x(0.625), 0.01);
+    assert_close(values[1], a.y(0.75), 0.01);
+    assert!(bounds[1].contains(" A 0 "), "{}", bounds[1]);
 }
