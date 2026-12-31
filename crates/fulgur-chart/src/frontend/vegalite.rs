@@ -332,7 +332,9 @@ fn parse_prepared_value(
     if let Some(top) = value.as_object_mut() {
         if !aggregate::has_aggregate(top) {
             channels::evaluate_conditions(top, strict, &color_time_keys)?;
-            missing::place_invalid_points(top);
+            if color_time_keys.scales.zero() {
+                missing::place_invalid_points(top);
+            }
             missing::normalize_missing_values(top, limits.max_total_data_points)?;
         } else if missing::has_missing_values(top) {
             // A spec this cannot resolve fails below, with the error of its mark.
@@ -721,8 +723,8 @@ fn parse_unit_value_without_arc_geometry(
         };
         records = channels::take_channels(top, strict, &context)?;
         // The aggregates have read them by now, and some marks accept only what they draw.
-        if !strict && let Some(encoding) = top.get_mut("encoding").and_then(Value::as_object_mut) {
-            encoding.retain(|channel, _| !ignored::UNDRAWN_CHANNELS.contains(&channel.as_str()));
+        if !strict {
+            ignored::drop_undrawn_channels(top);
         }
     }
     // Discrete / temporal positions on point marks (vegalite_point_scale.rs).
@@ -812,10 +814,9 @@ fn parse_unit_after_aggregate(
         };
         let mut spec = error_mark::parse_error_mark_spec(top, limits, endpoints)?;
         if is_ranged_area {
-            // Vega-Lite の scale.zero 既定 true: 範囲 area の量的位置スケールは 0 を含む。
-            for axis in [&mut spec.x_axis, &mut spec.y_axis] {
-                axis.begin_at_zero = axis.scale_kind == ScaleKind::Linear && axis.time.is_none();
-            }
+            // The zero is on the axis that the area measures, not on the one it runs along.
+            let axis = &mut spec.y_axis;
+            axis.begin_at_zero = axis.scale_kind == ScaleKind::Linear && axis.time.is_none();
             // カテゴリ x は band の中心に描くので、layer で x を共有する line なども揃える。
             if let ChartKind::ErrorMark(data) = &spec.kind
                 && data

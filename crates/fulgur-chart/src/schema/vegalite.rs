@@ -4063,6 +4063,25 @@ pub struct MarkCategoricalLineObject {
         skip_serializing_if = "Option::is_none"
     )]
     pub stroke: Option<Option<String>>,
+    /// Color of the shape that the line encloses.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub fill: Option<Option<String>>,
+    /// Fill opacity, 0 to 1.
+    #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub fill_opacity: Option<f64>,
+    /// Pixels the line is moved to the right.
+    #[serde(rename = "xOffset", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = -10000.0, max = 10000.0))]
+    pub x_offset: Option<f64>,
+    /// Pixels the line is moved down.
+    #[serde(rename = "yOffset", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = -10000.0, max = 10000.0))]
+    pub y_offset: Option<f64>,
     /// Dash pattern in pixels for every line.
     #[serde(rename = "strokeDash", skip_serializing_if = "Option::is_none")]
     #[schemars(length(max = 64), inner(range(min = 0.0)))]
@@ -5062,6 +5081,29 @@ pub enum VlRulePosition {
     Field(Box<VlSortedAxisChannel>),
     Measure(Box<VlRuleMeasureChannel>),
     Datum(Box<VlDatumPosition>),
+    Empty(Box<VlEmptyPosition>),
+}
+
+/// A position that names nothing to place the mark by, which counts as left out.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlEmptyPosition {
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlErrorAxisType>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<VlAxisTitleText>>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub axis: Option<Option<Box<VlPositionAxis>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale: Option<VlAnyPositionScale>,
 }
 
 /// Where a rule ends.
@@ -5738,10 +5780,18 @@ pub struct VlRangedAreaSpec {
 #[serde(deny_unknown_fields)]
 pub struct VlRangedAreaEncoding {
     pub x: VlSortedAxisChannel,
-    pub y: VlErrorRangeChannel,
-    pub y2: VlErrorRangeChannel,
+    pub y: VlRangedAreaEnd,
+    pub y2: VlRangedAreaEnd,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<VlFieldOrValue<VlErrorColorChannel, VlDatumColor>>,
+}
+
+/// One side of a range area: a field, or an aggregate of the records at each x.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlRangedAreaEnd {
+    Field(VlErrorRangeChannel),
+    Measure(VlRuleMeasureChannel),
 }
 
 // ────────────────────────────────────────────────

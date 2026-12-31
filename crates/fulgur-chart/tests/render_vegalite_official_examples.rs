@@ -58,6 +58,11 @@ fn a_line_fills_the_shape_it_encloses() {
     let plain = svg(&line(json!("line")));
     assert!(!plain.contains("#ffcccc"));
 
+    // On categories as well, which have a type of their own in the schema.
+    let mut named = line(json!({"type": "line", "fill": "#ffcccc", "xOffset": 4}));
+    named["encoding"]["x"]["type"] = json!("ordinal");
+    assert!(svg(&named).contains("fill=\"#ffcccc\""));
+
     let mut encoded = line(json!("line"));
     encoded["encoding"]["fill"] = json!({"value": "#ffcccc"});
     assert!(svg(&encoded).contains("fill=\"#ffcccc\""));
@@ -164,6 +169,79 @@ fn channels_without_a_look_are_left_out_of_all_marks() {
 }
 
 #[test]
+fn undrawn_channels_that_split_a_composite_mark_are_errors() {
+    let spec = |mark: &str, channel: &str, definition: Value| {
+        let mut spec = json!({
+            "data": {"values": [
+                {"k": "x", "v": 1, "g": "u"}, {"k": "x", "v": 3, "g": "v"},
+                {"k": "y", "v": 4, "g": "u"}, {"k": "y", "v": 9, "g": "v"}
+            ]},
+            "mark": mark,
+            "encoding": {"x": {"field": "k", "type": "ordinal"}, "y": quantitative("v")}
+        });
+        spec["encoding"][channel] = definition;
+        render(&spec, false)
+    };
+    for mark in ["errorbar", "errorband", "boxplot"] {
+        let plain = spec(mark, "tooltip", Value::Null).unwrap();
+        for channel in ["tooltip", "href", "description", "key"] {
+            let split = spec(mark, channel, json!({"field": "g", "type": "nominal"}));
+            if mark == "boxplot" && channel == "tooltip" {
+                assert_eq!(split.unwrap(), plain);
+            } else {
+                assert!(split.is_err(), "{mark} {channel}");
+            }
+            let grouped = spec(mark, channel, json!({"field": "k", "type": "nominal"}));
+            assert_eq!(grouped.unwrap(), plain, "{mark} {channel}");
+        }
+    }
+}
+
+#[test]
+fn a_range_area_has_its_zero_on_the_measured_axis() {
+    let mut spec = json!({
+        "data": {"values": [{"a": 10, "b": 5, "c": 3}, {"a": 11, "b": 6, "c": 4}, {"a": 12, "b": 9, "c": 5}]},
+        "mark": "area",
+        "encoding": {
+            "x": quantitative("a"),
+            "y": {"field": "b", "aggregate": "max", "type": "quantitative"},
+            "y2": {"field": "c", "aggregate": "min"}
+        }
+    });
+    let aggregated = svg(&spec);
+    assert!(aggregated.contains(">10.0<"), "{aggregated}");
+    spec["encoding"]["y"] = quantitative("b");
+    spec["encoding"]["y"]["title"] = json!("Max of b, Min of c");
+    spec["encoding"]["y2"] = json!({"field": "c"});
+    assert_eq!(svg(&spec), aggregated);
+}
+
+#[test]
+fn one_field_on_opacity_and_color_of_a_ranged_mark_is_an_error() {
+    let mut spec = ranged("rect", quantitative("o"));
+    spec["encoding"]["color"] = quantitative("o");
+    let error = render(&spec, false).unwrap_err();
+    assert!(error.contains("encoding.opacity"), "{error}");
+    spec["encoding"]["color"]["legend"] = Value::Null;
+    assert!(render(&spec, false).is_err());
+    spec["encoding"]["opacity"]["legend"] = Value::Null;
+    svg(&spec);
+}
+
+#[test]
+fn a_rule_leaves_out_an_empty_position() {
+    let rule = |y: Value| {
+        json!({
+            "data": {"values": [{"a": 1}, {"a": 2}]}, "mark": "rule",
+            "encoding": {"x": quantitative("a"), "y": y}
+        })
+    };
+    let mut plain = rule(Value::Null);
+    plain["encoding"].as_object_mut().unwrap().remove("y");
+    assert_eq!(svg(&rule(json!({"type": "quantitative"}))), svg(&plain));
+}
+
+#[test]
 fn shown_missing_values_of_points_are_at_zero() {
     let points = |rows: Value, invalid: Value| {
         json!({
@@ -181,6 +259,10 @@ fn shown_missing_values_of_points_are_at_zero() {
     assert_ne!(svg(&points(missing.clone(), json!("filter"))), expected);
 
     // No value stands for them where the axis has no zero.
+    let mut narrow = points(missing.clone(), Value::Null);
+    narrow["config"] = json!({"scale": {"zero": false}});
+    let error = render(&narrow, false).unwrap_err();
+    assert!(error.contains("invalid mode"), "{error}");
     let mut narrow = points(missing, Value::Null);
     narrow["encoding"]["x"]["scale"] = json!({"zero": false});
     let error = render(&narrow, false).unwrap_err();

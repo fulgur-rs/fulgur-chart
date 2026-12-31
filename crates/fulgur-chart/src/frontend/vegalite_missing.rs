@@ -111,7 +111,8 @@ pub(super) fn normalize_missing_values(
 
 /// Give the points that `invalid: null` keeps the position where Vega draws them: the start of
 /// the axis, which is zero for data without negative numbers. Anything else is left to the
-/// error of [`normalize_missing_values`]. `encoding` conditions are evaluated before this.
+/// error of [`normalize_missing_values`]. `encoding` conditions are evaluated before this, and
+/// `config.scale` must keep the zero.
 pub(super) fn place_invalid_points(top: &mut Map<String, Value>) {
     let is_symbol = matches!(
         super::read_mark_name(top),
@@ -121,10 +122,7 @@ pub(super) fn place_invalid_points(top: &mut Map<String, Value>) {
         .get("mark")
         .and_then(|mark| mark.as_object()?.get("invalid"))
         .is_some_and(|invalid| invalid.is_null() || invalid == "show");
-    let changes_scales = top
-        .get("config")
-        .is_some_and(|config| config.get("scale").is_some());
-    if !is_symbol || !shows || changes_scales {
+    if !is_symbol || !shows {
         return;
     }
     let Some(encoding) = top.get("encoding").and_then(Value::as_object) else {

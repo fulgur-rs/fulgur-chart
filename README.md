@@ -650,7 +650,8 @@ take all of these, `size` (square pixels), `angle` (degrees) and `filled` (`fill
 (a `fill` of the mark, or the `stroke` of lines, still wins over an encoding `color`, and an encoding `fill` (filled
 marks) or `stroke` (lines and hollow symbols) value drops a `color` field). `fill: null` on filled marks and
 `stroke: null` on lines and hollow symbols draw nothing there. `tooltip` is accepted and
-ignored. Other
+ignored. So are the channels `tooltip`, `href`, `description` and `key`, except in strict mode, but on
+`errorbar`, `errorband` and `boxplot` a field that would split the groups of the mark is an error. Other
 mark properties (`shape`, `strokeDash` on bars, ...) are rejected in strict mode for
 now.
 
@@ -916,7 +917,8 @@ categorical, quantitative, or temporal. A categorical position fills its band (b
 temporal position without its secondary channel is 5 px thick. Quantitative axes include zero and
 band axes have no grid. `mark.clip`, the options of [mark styles](#mark-styles), and a categorical
 `encoding.color` are supported. An `area` with `encoding.y2` fills the band between `y` and `y2`
-(range area); it accepts `mark.color`, `mark.opacity`, `mark.interpolate`, and `mark.clip`.
+(range area); it accepts `mark.color`, `mark.opacity`, `mark.interpolate`, and `mark.clip`. Both
+ends can be an `aggregate` of the records at each `x`.
 Examples: [gantt chart](examples/specs/vegalite-bar-ranged.json),
 [ranged rects](examples/specs/vegalite-rect-ranged.json),
 [range area with a line](examples/specs/vegalite-area-ranged.json).

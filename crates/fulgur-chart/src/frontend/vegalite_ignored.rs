@@ -180,6 +180,41 @@ impl<'a> Encoding<'_, 'a> {
 /// drawn records.
 pub(super) const UNDRAWN_CHANNELS: [&str; 4] = ["tooltip", "href", "description", "key"];
 
+/// Take [`UNDRAWN_CHANNELS`] out of a unit whose aggregates are resolved, since the parsers of
+/// some marks accept only what they draw. Composite marks keep, and report, the fields that
+/// would split their groups.
+pub(super) fn drop_undrawn_channels(top: &mut Map<String, Value>) {
+    let mark = super::read_mark_name(top).unwrap_or_default();
+    let is_composite = matches!(mark, "boxplot" | "errorbar" | "errorband");
+    let is_boxplot = mark == "boxplot";
+    let Some(encoding) = top.get_mut("encoding").and_then(Value::as_object_mut) else {
+        return;
+    };
+    let is_undrawn = |channel: &str| UNDRAWN_CHANNELS.contains(&channel);
+    let field_of = |definition: &Value| {
+        let is_grouped = definition.get("aggregate").is_none_or(Value::is_null);
+        let field = definition.get("field").filter(|_| is_grouped);
+        field.and_then(Value::as_str).map(str::to_owned)
+    };
+    let grouped: Vec<String> = encoding
+        .iter()
+        .filter(|(channel, _)| is_composite && !is_undrawn(channel))
+        .filter_map(|(_, definition)| field_of(definition))
+        .collect();
+    encoding.retain(|channel, definition| {
+        let splits = |definition: &Value| {
+            field_of(definition).is_some_and(|field| !grouped.contains(&field))
+        };
+        !is_undrawn(channel)
+            || is_composite
+                && !(is_boxplot && channel == "tooltip")
+                && match definition {
+                    Value::Array(all) => all.iter().any(splits),
+                    one => splits(one),
+                }
+    });
+}
+
 /// Whether `definition` takes `channel` of `mark` from the data in a way that is not drawn.
 fn is_ignored(mark: &str, channel: &str, definition: &Value) -> bool {
     let Some(object) = definition.as_object() else {
@@ -291,15 +326,42 @@ fn check_path(
     Ok(())
 }
 
+/// Whether Vega-Lite draws one legend for the opacity and the color of a view: both read the
+/// numbers of one field over the same domain.
+fn shares_number_legend(encoding: &Encoding<'_, '_>) -> bool {
+    let read = |channel: &str| {
+        let definition = encoding.object(channel)?;
+        let field = definition.get("field").and_then(Value::as_str)?;
+        let domain = definition
+            .get("scale")
+            .and_then(|scale| scale.get("domain"));
+        let is_quantitative =
+            definition.get("type").and_then(Value::as_str) == Some("quantitative");
+        let has_scale = definition.get("scale") != Some(&Value::Null);
+        let has_legend = definition.get("legend") != Some(&Value::Null);
+        (is_quantitative && has_scale).then_some(((field, domain), has_legend))
+    };
+    match (read("opacity"), read("color")) {
+        (Some((opacity, shows)), Some((color, colors))) => opacity == color && (shows || colors),
+        _ => false,
+    }
+}
+
 fn check_unit(
     object: &Map<String, Value>,
     mark: &str,
     encoding: &Encoding<'_, '_>,
 ) -> Result<(), Ignored> {
-    if !LENIENT_MARKS.contains(&mark)
-        || super::is_ranged_bar_or_rect(object)
-        || super::is_ranged_area(object)
-    {
+    let is_ranged = super::is_ranged_bar_or_rect(object);
+    if is_ranged && shares_number_legend(encoding) {
+        return Err((
+            "encoding.opacity".into(),
+            format!(
+                "with the quantitative field of the color is not supported on ranged {mark} marks yet"
+            ),
+        ));
+    }
+    if !LENIENT_MARKS.contains(&mark) || is_ranged || super::is_ranged_area(object) {
         return Ok(());
     }
 
