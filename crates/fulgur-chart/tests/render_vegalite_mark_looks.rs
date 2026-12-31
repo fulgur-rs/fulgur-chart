@@ -576,3 +576,28 @@ fn fill_and_stroke_constants_and_rule_strokes_are_colors() {
     let svg = svg(unit(measures(), json!("rule"), field));
     assert!(svg.contains("#4c78a8") && svg.contains("#f58518"));
 }
+
+#[test]
+fn a_painted_over_color_field_leaves_no_colors_and_no_legend() {
+    // Vega-Lite drops `color` where the channel of the drawn side stands next to it.
+    let encoding = |y: Value, channel: &str, color: Value| {
+        let mut encoding = json!({
+            "x": {"field": "k", "type": "nominal"},
+            "y": y,
+            "color": {"field": "k", "type": "nominal", "title": "legend"}
+        });
+        encoding[channel] = color;
+        encoding
+    };
+    let y = json!({"field": "q", "type": "quantitative"});
+    let test = json!({"condition": {"test": "datum.k == 'a'", "value": "#123456"}});
+    let svg = svg(unit(measures(), json!("rule"), encoding(y, "stroke", test)));
+    assert!(svg.contains("#123456") && !svg.contains("#4c78a8") && !svg.contains("legend"));
+    // Rects of one color are no heatmap, so the field may not color them silently.
+    let k = json!({"field": "k", "type": "nominal"});
+    error(unit(
+        measures(),
+        json!("rect"),
+        encoding(k, "fill", json!({"value": "red"})),
+    ));
+}

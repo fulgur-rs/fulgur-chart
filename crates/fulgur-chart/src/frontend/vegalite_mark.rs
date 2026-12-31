@@ -203,12 +203,14 @@ pub(in crate::frontend) fn color_is_overridden(value: &Value) -> bool {
         },
         _ => return false,
     };
-    let Some(keys) = supported_keys(name) else {
-        return false;
-    };
-    let filled = filled.unwrap_or(filled_by_default(name)) && name != "line";
+    let filled = filled.unwrap_or(filled_by_default(name)) && !matches!(name, "line" | "rule");
     let channel = if filled { "fill" } else { "stroke" };
-    keys.contains(&channel)
+    let is_drawn = match name {
+        "rect" | "arc" => channel == "fill",
+        "rule" => channel == "stroke",
+        _ => supported_keys(name).is_some_and(|keys| keys.contains(&channel)),
+    };
+    is_drawn
         && top
             .get("encoding")
             .and_then(|encoding| encoding.get(channel))
