@@ -2,7 +2,8 @@
 
 use super::chartjs_radial::{self, RadialScale};
 use super::common;
-use super::pie::{Geom, LABEL_COLOR, make_slice};
+use super::datalabels;
+use super::pie::{Geom, make_slice};
 use crate::ir::{ChartSpec, LegendPos};
 use crate::scene::{Anchor, Prim, Scene};
 use crate::text::TextMeasurer;
@@ -241,7 +242,7 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     // 5. スライス: 角度等分 (先頭は動径軸の startAngle)、半径は値の位置。
     let angle_per = 2.0 * PI / n as f64;
     let (cx, cy) = (scale.x_center, scale.y_center);
-    let mut labels: Vec<Prim> = Vec::new();
+    let mut label_targets: Vec<datalabels::LabelTarget> = Vec::new();
     let mut a0 = scale.index_angle(0) - PI / 2.0;
     for (i, &v) in values.iter().enumerate() {
         let a1 = a0 + angle_per;
@@ -265,25 +266,37 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             } else {
                 items.push(make_slice(&g, a0, a1, fill));
             }
-
-            if spec.data_labels {
-                let amid = (a0 + a1) / 2.0;
-                let label_r = r * 0.6;
-                labels.push(common::value_label(
-                    cx + label_r * amid.cos(),
-                    cy + label_r * amid.sin() + label_font * common::TEXT_BASELINE_RATIO,
-                    label_font,
-                    Anchor::Middle,
-                    LABEL_COLOR,
-                    v,
-                    false, // polarArea の動径軸は log 対応スコープ外(radial axis)
-                ));
-            }
+        }
+        // chartjs-plugin-datalabels: the `arc` positioner over the element, which keeps
+        // radius 0 for a zero value.
+        if v.is_finite() && series.is_some_and(|series| series.data_label.is_some()) {
+            label_targets.push(datalabels::LabelTarget {
+                series: 0,
+                index: i,
+                geometry: datalabels::LabelGeometry::Arc {
+                    x: cx,
+                    y: cy,
+                    start: a0,
+                    end: a1,
+                    inner: 0.0,
+                    outer: r,
+                },
+            });
         }
         a0 = a1;
     }
 
-    items.extend(labels);
+    items.extend(datalabels::draw(
+        spec,
+        &label_targets,
+        datalabels::Area {
+            left: area_left,
+            top: area_top,
+            right: area_right,
+            bottom: area_bottom,
+        },
+        m,
+    ));
 
     Scene {
         width: spec.width,
