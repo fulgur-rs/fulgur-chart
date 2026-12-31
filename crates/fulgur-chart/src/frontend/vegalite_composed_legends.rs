@@ -20,7 +20,7 @@
 
 use super::color_range::color_at;
 use super::guides::{
-    EntryOptions, SYMBOL_TICKS, SizeScale, SymbolOverrides, SymbolStyle, color_legend, gradient,
+    EntryOptions, SizeScale, SymbolOverrides, SymbolStyle, color_legend, gradient, ramp_labels,
     shape_entries,
 };
 use super::legend::LegendProperties;
@@ -170,17 +170,12 @@ fn merge_titles(a: &mut (Option<String>, bool), b: (Option<String>, bool)) {
 }
 
 /// Symbols at the ticks of a continuous color scale.
-fn ramp_entries(ramp: &VegaColorRamp, options: &EntryOptions) -> Vec<(String, Color)> {
-    let mut labeled = options.labeled(ramp.min, ramp.max, SYMBOL_TICKS);
-    if ramp.min == ramp.max {
-        if options.values.is_none() {
-            labeled = vec![(ramp.min, String::new())];
-        }
-        for (value, label) in &mut labeled {
-            *label = options.single_label(*value);
-        }
-    }
-    labeled
+fn ramp_entries(
+    ramp: &VegaColorRamp,
+    options: &EntryOptions,
+    symbols: &SymbolOverrides,
+) -> Vec<(String, Color)> {
+    ramp_labels(ramp, options, |count| symbols.shown(count))
         .into_iter()
         .map(|(value, label)| (label, color_at(ramp, value)))
         .collect()
@@ -211,6 +206,11 @@ impl ComposedLegend {
     fn joined_entries(&self, other: &Self) -> Option<Entries> {
         if self.field.is_none() || self.field != other.field || self.conflicts(other) {
             return None;
+        }
+        if let (Entries::Gradient { ramp, style, .. }, Entries::Size(scale)) =
+            (&self.entries, &other.entries)
+        {
+            return Some(Entries::Size(Box::new(scale.colored(ramp, style))));
         }
         let (style, later, values, scale) = match (&self.entries, &other.entries) {
             (
@@ -253,6 +253,10 @@ impl ComposedLegend {
     /// Become one legend with `other`, whose `entries` they share.
     fn join(&mut self, mut other: Self, entries: Entries) {
         self.hidden = self.hidden.or(other.hidden);
+        if matches!(&self.entries, Entries::Gradient { ramp, .. } if ramp.classes.is_none()) {
+            // Vega-Lite takes none of these from the legend of a bar.
+            self.symbols = SymbolOverrides::default();
+        }
         // A view without a legend sets no options.
         if self.disabled {
             std::mem::swap(self, &mut other);
@@ -365,7 +369,8 @@ impl ComposedLegend {
         // symbol options from the legend, and run like the bar would.
         let runs_like_a_bar = matches!(
             &self.entries,
-            Entries::Gradient { style, .. } if style.fills_and_strokes()
+            Entries::Gradient { style, ramp, .. }
+                if style.fills_and_strokes() && ramp.classes.is_none()
         );
         if runs_like_a_bar {
             self.symbols = SymbolOverrides::default();
@@ -399,7 +404,7 @@ impl ComposedLegend {
                 color_entries(values.into_values().collect(), &style, &properties.entries)
             }
             Entries::Gradient { ramp, style, .. } if style.fills_and_strokes() => {
-                let entries = ramp_entries(&ramp, &properties.entries);
+                let entries = ramp_entries(&ramp, &properties.entries, symbols);
                 color_entries(entries, &style, &EntryOptions::default())
             }
             Entries::Gradient { ramp, opacity, .. } => {

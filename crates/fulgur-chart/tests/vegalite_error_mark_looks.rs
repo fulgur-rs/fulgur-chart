@@ -12,10 +12,13 @@ use serde_json::{Value, json};
 /// Color, opacity and width of a line, and how far it reaches right and down.
 type Line = (String, f64, f64, (f64, f64));
 
+/// The fill of a path, and the color and width of its outline.
+type Path = (Option<String>, Option<(String, f64)>);
+
 struct Drawn {
     lines: Vec<Line>,
     /// Fill, or stroke and its width, of each path.
-    paths: Vec<(Option<String>, Option<(String, f64)>)>,
+    paths: Vec<Path>,
 }
 
 fn hex(color: fulgur_chart::ir::Color) -> String {

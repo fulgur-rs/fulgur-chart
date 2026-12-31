@@ -45,6 +45,8 @@ pub(super) mod bar_look;
 pub(super) mod bin;
 #[path = "vegalite_channels.rs"]
 pub(super) mod channels;
+#[path = "vegalite_classes.rs"]
+pub(super) mod classes;
 #[path = "vegalite_color_range.rs"]
 pub(super) mod color_range;
 #[path = "vegalite_color_schemes.rs"]
@@ -280,6 +282,7 @@ fn parse_prepared_value(
     let view_defaults = view_size::take_view_defaults(&mut value, strict)?;
     // The rest of config.view is the look of the views (vegalite_view_box.rs).
     let view_config = view_box::ViewConfig::take(&mut value, strict)?;
+    classes::drop_bar_options(&mut value, 0);
     let mut legends = guides::LegendContext::capture(&value, &legend_config, facets.titles(), None);
     mark_config::drop_legend_defaults(&mut value);
     // encoding.<x|y>.bin becomes a pre-binned channel pair (vegalite_bin.rs).
@@ -333,7 +336,7 @@ fn parse_prepared_value(
     color_range::ColorRange::take_scale(&mut value)?;
     // The view size and the shape and stroke domains read the drawn records
     // (vegalite_missing.rs). Aggregates read the raw ones, so with them the records stay
-    // until those are resolved, and only the view size looks ahead.
+    // until those are resolved, and only the view size and scales of quantiles look ahead.
     let mut drawn = None;
     if let Some(top) = value.as_object_mut() {
         if !aggregate::has_aggregate(top) {
@@ -342,7 +345,7 @@ fn parse_prepared_value(
                 missing::place_invalid_points(top);
             }
             missing::normalize_missing_values(top, limits.max_total_data_points)?;
-        } else if missing::has_missing_values(top) {
+        } else if missing::has_missing_values(top) || legends.color_range().needs_numbers() {
             // A spec this cannot resolve fails below, with the error of its mark.
             let mut resolved = top.clone();
             view_size::write_aggregate_types(&mut resolved);
@@ -352,6 +355,7 @@ fn parse_prepared_value(
             }
         }
     }
+    legends.set_numbers_of(drawn.as_ref().unwrap_or(&value));
     let bands = scale::PositionScales::bands_of(&value, &scale_config);
     let drawn_value = drawn.as_ref().unwrap_or(&value);
     let size = view_size::view_size(drawn_value, &bands, view_defaults, strict)?;

@@ -4017,7 +4017,7 @@ pub struct MarkLineObject {
 #[serde(untagged)]
 pub enum MarkLine {
     String(MarkLineName),
-    Object(MarkLineObject),
+    Object(Box<MarkLineObject>),
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -4068,7 +4068,7 @@ pub struct MarkTrailObject {
 #[serde(untagged)]
 pub enum MarkTrail {
     String(MarkTrailName),
-    Object(MarkTrailObject),
+    Object(Box<MarkTrailObject>),
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -4154,7 +4154,7 @@ pub struct MarkCategoricalLineObject {
 #[serde(untagged)]
 pub enum MarkCategoricalLine {
     String(MarkLineName),
-    Object(MarkCategoricalLineObject),
+    Object(Box<MarkCategoricalLineObject>),
 }
 
 /// Vega-Lite's modes for missing values that marks without a path draw.
@@ -7339,12 +7339,18 @@ pub struct VlTemporalYChannel {
 }
 
 /// The type of a color scale: `linear` for numbers and `ordinal` for the other fields, which
-/// is also the default.
+/// is also the default. Numbers can also be sorted into classes of one color each.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum VlColorScaleType {
     Linear,
     Ordinal,
+    /// Classes of one length each.
+    Quantize,
+    /// Classes with as many records each.
+    Quantile,
+    /// Classes that begin at the numbers in `domain`.
+    Threshold,
 }
 
 /// How the colors between two listed ones are found.
@@ -7386,7 +7392,8 @@ pub enum VlColorDomainValue {
 
 /// The `scale` of a color field. A field of numbers takes a `domain` of two numbers, or three
 /// with a middle point; the other fields list their values. Values that a listed domain leaves
-/// out are not painted.
+/// out are not painted. The `domain` of a `threshold` scale lists where its classes begin, and
+/// that of a `quantile` scale the numbers it is made of.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct VlColorScale {
@@ -9377,16 +9384,19 @@ pub struct VlNumberScale {
     #[schemars(range(max = 100.0), extend("exclusiveMinimum" = 0))]
     pub exponent: Option<f64>,
     /// Two or more sorted numbers. The extent of the data (from zero for `size`) by default.
+    /// A `threshold` scale lists where its classes begin, and a `quantile` scale the numbers it
+    /// is made of; one is enough for them.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 2))]
+    #[schemars(length(min = 1))]
     pub domain: Option<Vec<f64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub domain_min: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub domain_max: Option<f64>,
-    /// Two or more numbers.
+    /// Two or more numbers, or one for each class of a `quantize`, `quantile` or `threshold`
+    /// scale.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 2))]
+    #[schemars(length(min = 1))]
     pub range: Option<Vec<f64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub range_min: Option<f64>,
@@ -9415,6 +9425,12 @@ pub enum VlNumberScaleType {
     Linear,
     Sqrt,
     Pow,
+    /// Classes of one length each.
+    Quantize,
+    /// Classes with as many records each.
+    Quantile,
+    /// Classes that begin at the numbers in `domain`.
+    Threshold,
 }
 
 // ────────────────────────────────────────────────

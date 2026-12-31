@@ -2710,6 +2710,8 @@ pub struct VegaNumberScale {
     pub range: Vec<f64>,
     pub kind: VegaNumberScaleKind,
     pub clamp: bool,
+    /// The classes that have one value of `range` each. `domain` is not in use then.
+    pub classes: Option<VegaClasses>,
 }
 
 impl VegaNumberScale {
@@ -2719,6 +2721,7 @@ impl VegaNumberScale {
             range: vec![range.0, range.1],
             kind: VegaNumberScaleKind::Linear,
             clamp: false,
+            classes: None,
         }
     }
 
@@ -2740,6 +2743,11 @@ impl VegaNumberScale {
     /// domain go on along its first or last piece unless the scale clamps, and a domain of a
     /// single value gives the middle of the range.
     pub fn map(&self, value: f64) -> f64 {
+        if let Some(classes) = &self.classes {
+            let last = self.range.len().saturating_sub(1);
+            let value = (!value.is_nan()).then(|| self.range.get(classes.index(value).min(last)));
+            return value.flatten().copied().unwrap_or(f64::NAN);
+        }
         let pieces = self.domain.len().min(self.range.len());
         if value.is_nan() || pieces < 2 {
             return f64::NAN;
@@ -2919,6 +2927,46 @@ pub struct VegaColorRamp {
     pub colors: Vec<Color>,
     /// Whether the domain goes from `max` to `min`, as its legend then does.
     pub descending: bool,
+    /// The classes that have one color each, instead of colors between them.
+    pub classes: Option<VegaClasses>,
+}
+
+/// The classes of numbers of a `quantize`, `quantile` or `threshold` scale.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VegaClasses {
+    /// The numbers where a class begins, except for the first one, in ascending order.
+    pub bounds: Vec<f64>,
+    /// The numbers at the ends of the bar in the legend.
+    pub span: (f64, f64),
+    /// The length whose thirtieth part the labels tell apart. `None` writes the numbers in full.
+    pub distance: Option<f64>,
+    /// Whether labels of the bar make way one by one, and not every other one.
+    pub drops_single_labels: bool,
+}
+
+impl VegaClasses {
+    /// The place of the class that holds `value`.
+    pub fn index(&self, value: f64) -> usize {
+        self.bounds.partition_point(|bound| *bound <= value)
+    }
+
+    /// The label of a bound.
+    pub(crate) fn label(
+        &self,
+        value: f64,
+        format: Option<&crate::d3format::NumberFormat>,
+    ) -> String {
+        match (self.distance, format) {
+            (Some(distance), format) if distance > 0.0 => {
+                crate::scale::D3Ticks::new(0.0, distance, 30.0)
+                    .with_format(format)
+                    .label(value)
+            }
+            (Some(_), format) => crate::layout::vega_legend::single_value_label(value, format),
+            (None, Some(format)) => format.format(value),
+            (None, None) => crate::d3format::js_to_string(value),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

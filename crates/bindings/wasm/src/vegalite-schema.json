@@ -4737,7 +4737,7 @@
       ]
     },
     "VlColorScale": {
-      "description": "The `scale` of a color field. A field of numbers takes a `domain` of two numbers, or three\nwith a middle point; the other fields list their values. Values that a listed domain leaves\nout are not painted.",
+      "description": "The `scale` of a color field. A field of numbers takes a `domain` of two numbers, or three\nwith a middle point; the other fields list their values. Values that a listed domain leaves\nout are not painted. The `domain` of a `threshold` scale lists where its classes begin, and\nthat of a `quantile` scale the numbers it is made of.",
       "type": "object",
       "properties": {
         "type": {
@@ -4837,11 +4837,30 @@
       "additionalProperties": false
     },
     "VlColorScaleType": {
-      "description": "The type of a color scale: `linear` for numbers and `ordinal` for the other fields, which\nis also the default.",
-      "type": "string",
-      "enum": [
-        "linear",
-        "ordinal"
+      "description": "The type of a color scale: `linear` for numbers and `ordinal` for the other fields, which\nis also the default. Numbers can also be sorted into classes of one color each.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "linear",
+            "ordinal"
+          ]
+        },
+        {
+          "description": "Classes of one length each.",
+          "type": "string",
+          "const": "quantize"
+        },
+        {
+          "description": "Classes with as many records each.",
+          "type": "string",
+          "const": "quantile"
+        },
+        {
+          "description": "Classes that begin at the numbers in `domain`.",
+          "type": "string",
+          "const": "threshold"
+        }
       ]
     },
     "VlColorScheme": {
@@ -9793,7 +9812,7 @@
           "exclusiveMinimum": 0
         },
         "domain": {
-          "description": "Two or more sorted numbers. The extent of the data (from zero for `size`) by default.",
+          "description": "Two or more sorted numbers. The extent of the data (from zero for `size`) by default.\nA `threshold` scale lists where its classes begin, and a `quantile` scale the numbers it\nis made of; one is enough for them.",
           "type": [
             "array",
             "null"
@@ -9802,7 +9821,7 @@
             "type": "number",
             "format": "double"
           },
-          "minItems": 2
+          "minItems": 1
         },
         "domainMin": {
           "type": [
@@ -9819,7 +9838,7 @@
           "format": "double"
         },
         "range": {
-          "description": "Two or more numbers.",
+          "description": "Two or more numbers, or one for each class of a `quantize`, `quantile` or `threshold`\nscale.",
           "type": [
             "array",
             "null"
@@ -9828,7 +9847,7 @@
             "type": "number",
             "format": "double"
           },
-          "minItems": 2
+          "minItems": 1
         },
         "rangeMin": {
           "type": [
@@ -9883,11 +9902,30 @@
       "additionalProperties": false
     },
     "VlNumberScaleType": {
-      "type": "string",
-      "enum": [
-        "linear",
-        "sqrt",
-        "pow"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "linear",
+            "sqrt",
+            "pow"
+          ]
+        },
+        {
+          "description": "Classes of one length each.",
+          "type": "string",
+          "const": "quantize"
+        },
+        {
+          "description": "Classes with as many records each.",
+          "type": "string",
+          "const": "quantile"
+        },
+        {
+          "description": "Classes that begin at the numbers in `domain`.",
+          "type": "string",
+          "const": "threshold"
+        }
       ]
     },
     "VlPixelsValueDef": {

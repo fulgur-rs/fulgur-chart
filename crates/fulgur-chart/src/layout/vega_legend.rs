@@ -11,7 +11,7 @@ use super::vega_composition::PlotRect;
 use super::{ChartSize, common, vega_text, vega_view};
 use crate::ir::{
     ChartJsTitleAlign, ChartSpec, Color, DatasetPointStyle, LegendPos, SizeMode, TextBaseline,
-    VegaColorRamp, VegaHeaderOrient, VegaLegend, VegaLegendGradient, VegaLegendOrient,
+    VegaClasses, VegaColorRamp, VegaHeaderOrient, VegaLegend, VegaLegendGradient, VegaLegendOrient,
     VegaLegendShape, VegaLegendStyle, VegaLegendSymbol,
 };
 use crate::scale::D3Ticks;
@@ -70,6 +70,9 @@ struct GradientBox<'a> {
     thickness: f64,
     /// Position, anchor and text of the labels.
     labels: Vec<(f64, f64, Anchor, String)>,
+    /// Where the block of each class begins and ends, and its color. Empty for a bar whose
+    /// colors change gradually.
+    blocks: Vec<(f64, f64, Color)>,
 }
 
 /// The title, positioned inside its legend.
@@ -167,7 +170,14 @@ fn is_horizontal(legend: &VegaLegend) -> bool {
 
 /// How long the color bar of `legend` is beside a view of the given size.
 fn gradient_length(legend: &VegaLegend, view: (f64, f64)) -> f64 {
-    let fitted = if !is_horizontal(legend) {
+    let is_classed = legend
+        .gradient
+        .as_ref()
+        .is_some_and(|bar| bar.ramp.classes.is_some());
+    let fitted = if is_classed {
+        // `config.legend.gradientLength` of Vega.
+        GRADIENT_MAX_LENGTH
+    } else if !is_horizontal(legend) {
         view.1.clamp(GRADIENT_MIN_HEIGHT, GRADIENT_MAX_LENGTH)
     } else if matches!(
         legend.orient,
@@ -196,7 +206,20 @@ fn measure_gradient<'a>(
     let fitted = (2.0 * (length / 100.0).floor()).max(2.0);
     let format = gradient.format.as_ref();
     let ticks = D3Ticks::new(min, max, gradient.tick_count.unwrap_or(fitted)).with_format(format);
-    let values = if let Some(values) = &gradient.values {
+    let classes = gradient.ramp.classes.as_ref();
+    let mut blocks = Vec::new();
+    let values = if let Some(classes) = classes {
+        blocks = class_blocks(classes, gradient, length);
+        // The first block has a label without text.
+        blocks
+            .iter()
+            .enumerate()
+            .map(|(index, (start, _, value, _))| {
+                let label = (index > 0).then(|| classes.label(*value, format));
+                (start / length, label.unwrap_or_default())
+            })
+            .collect()
+    } else if let Some(values) = &gradient.values {
         let mut seen = std::collections::HashSet::with_capacity(values.len());
         values
             .iter()
@@ -269,7 +292,13 @@ fn measure_gradient<'a>(
             }
         })
         .collect();
-    drop_overlapping(&mut labels, |label| label.0);
+    // Labels without text do not count.
+    labels.retain(|label| !label.2.3.is_empty() || classes.is_none());
+    if classes.is_some_and(|classes| classes.drops_single_labels) {
+        drop_single_labels(&mut labels, |label| label.0);
+    } else {
+        drop_overlapping(&mut labels, |label| label.0);
+    }
     let right = labels.iter().map(|label| label.1).fold(0.0, f64::max);
     let (width, height) = if vertical {
         let bottom = labels.iter().map(|label| label.0.1).fold(length, f64::max);
@@ -290,6 +319,10 @@ fn measure_gradient<'a>(
         length,
         thickness,
         labels: labels.into_iter().map(|(_, _, label)| label).collect(),
+        blocks: blocks
+            .into_iter()
+            .map(|(start, end, _, color)| (start, end, color))
+            .collect(),
     };
     (gradient, width, height)
 }
@@ -297,16 +330,46 @@ fn measure_gradient<'a>(
 /// Vega's `labelOverlap: "parity"`: drop every other label until none overlap or only two
 /// are left. The last label then stays in place of the second.
 fn drop_overlapping<T>(labels: &mut Vec<T>, span: impl Fn(&T) -> (f64, f64)) {
+    reduce_labels(
+        labels,
+        |label| span(label),
+        |shown, _| shown.into_iter().step_by(2).collect(),
+    );
+}
+
+/// Vega's `labelOverlap: "greedy"`: drop each label that overlaps the last one kept.
+fn drop_single_labels<T>(labels: &mut Vec<T>, span: impl Fn(&T) -> (f64, f64)) {
+    reduce_labels(
+        labels,
+        |label| span(label),
+        |shown, overlap| {
+            let mut kept: Vec<usize> = Vec::with_capacity(shown.len());
+            for index in shown {
+                if kept.last().is_none_or(|last| !overlap(*last, index)) {
+                    kept.push(index);
+                }
+            }
+            kept
+        },
+    );
+}
+
+/// Let `reduce` drop labels until none overlap or only two are left. The last label then stays
+/// in place of the second.
+fn reduce_labels<T>(
+    labels: &mut Vec<T>,
+    span: impl Fn(&T) -> (f64, f64),
+    reduce: impl Fn(Vec<usize>, &dyn Fn(usize, usize) -> bool) -> Vec<usize>,
+) {
     let count = labels.len();
     let mut shown: Vec<usize> = (0..count).collect();
-    let overlap = |shown: &[usize]| {
-        shown.windows(2).any(|pair| {
-            let (a, b) = (span(&labels[pair[0]]), span(&labels[pair[1]]));
-            a.0 < b.1 && b.0 < a.1
-        })
+    let is_overlap = |first: usize, second: usize| {
+        let (a, b) = (span(&labels[first]), span(&labels[second]));
+        a.0 < b.1 && b.0 < a.1
     };
+    let overlap = |shown: &[usize]| shown.windows(2).any(|pair| is_overlap(pair[0], pair[1]));
     while shown.len() > 2 && overlap(&shown) {
-        shown = shown.into_iter().step_by(2).collect();
+        shown = reduce(shown, &is_overlap);
     }
     if shown.len() < 3 && shown.last().is_some_and(|last| last + 1 < count) {
         shown.truncate(1);
@@ -318,6 +381,31 @@ fn drop_overlapping<T>(labels: &mut Vec<T>, span: impl Fn(&T) -> (f64, f64)) {
         index += 1;
         shown.next_if_eq(&(index - 1)).is_some()
     });
+}
+
+/// The blocks of a bar of classes: where each begins and ends, its number and its color.
+fn class_blocks(
+    classes: &VegaClasses,
+    gradient: &VegaLegendGradient,
+    length: f64,
+) -> Vec<(f64, f64, f64, Color)> {
+    let values = gradient.values.clone().unwrap_or_else(|| {
+        let first = std::iter::once(f64::NEG_INFINITY);
+        first.chain(classes.bounds.iter().copied()).collect()
+    });
+    let (min, max) = classes.span;
+    let place = |value: f64| fraction(value, min, max) * length;
+    let colors = &gradient.ramp.colors;
+    values
+        .iter()
+        .enumerate()
+        .filter_map(|(index, &value)| {
+            let start = if index == 0 { 0.0 } else { place(value) };
+            let end = values.get(index + 1).map_or(length, |next| place(*next));
+            let color = classes.index(value).min(colors.len().saturating_sub(1));
+            Some((start, end, value, *colors.get(color)?))
+        })
+        .collect()
 }
 
 /// The place of `value` between `min` and `max`, which may be too far apart to subtract.
@@ -741,6 +829,24 @@ impl GradientBox<'_> {
             (self.length, self.thickness)
         };
         let VegaLegendGradient { ramp, opacity, .. } = self.gradient;
+        for (start, end, color) in &self.blocks {
+            let (low, high) = (start.min(*end), start.max(*end));
+            let (left, top, w, h) = if self.vertical {
+                (0.0, self.length - high, self.thickness, high - low)
+            } else {
+                (low, 0.0, high - low, self.thickness)
+            };
+            items.push(Prim::Rect {
+                x: x + self.x + left,
+                y: y + self.y + top,
+                w,
+                h,
+                fill: Color {
+                    a: color.a * *opacity as f32,
+                    ..*color
+                },
+            });
+        }
         let mut stops: Vec<Color> = ramp
             .colors
             .iter()
@@ -752,14 +858,16 @@ impl GradientBox<'_> {
         if ramp.descending {
             stops.reverse();
         }
-        items.push(Prim::GradientRect(Box::new(GradientRect {
-            x: x + self.x,
-            y: y + self.y,
-            w,
-            h,
-            vertical: self.vertical,
-            stops,
-        })));
+        if self.blocks.is_empty() {
+            items.push(Prim::GradientRect(Box::new(GradientRect {
+                x: x + self.x,
+                y: y + self.y,
+                w,
+                h,
+                vertical: self.vertical,
+                stops,
+            })));
+        }
         for (label_x, label_y, anchor, content) in &self.labels {
             items.push(Prim::Text {
                 x: x + label_x,

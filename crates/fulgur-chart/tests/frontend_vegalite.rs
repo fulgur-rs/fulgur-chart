@@ -934,13 +934,13 @@ fn vegalite_error_mark_resolves_mark_and_part_styles() {
         panic!("styled errorbar did not normalize to ErrorMark")
     };
     assert!(!data.style.clip);
-    assert!((data.style.opacity - 0.5).abs() < f64::EPSILON);
     assert!(data.style.rule.visible);
     assert_eq!(data.style.rule.stroke_width, Some(2.0));
     assert_eq!(data.style.rule.opacity, Some(0.5));
     assert_eq!(data.style.rule.stroke_dash, vec![3.0, 2.0]);
     assert!(data.style.ticks.visible);
     assert_eq!(data.style.ticks.size, Some(6.0));
+    assert_eq!(data.style.ticks.opacity, Some(0.5));
     assert_eq!(
         (
             spec.series[0].fill[0].r,
@@ -1770,7 +1770,8 @@ fn strict_temporal_line_reports_nested_type_and_required_key_errors() {
         ),
         (
             DOGFOOD_SHAPE.replace(r#""point":true"#, r#""point":{"enabled":true}"#),
-            Some("mark.point"),
+            // Such a point is a layer of its own.
+            Some("layer[1].mark.enabled"),
         ),
         (
             DOGFOOD_SHAPE.replace(r#""grid":true"#, r#""grid":false"#),

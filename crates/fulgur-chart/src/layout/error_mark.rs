@@ -2049,7 +2049,7 @@ mod tests {
     #[test]
     fn errorbar_clipping_does_not_pin_an_out_of_domain_tick_to_plot_edge() {
         let mut spec = parse(
-            r##"{"width":320,"height":220,"mark":{"type":"errorbar","clip":true,"color":"blue","ticks":{"stroke":"red"}},"data":{"values":[{"x":"A","lo":1,"hi":10}]},"encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"lo","type":"quantitative"},"y2":{"field":"hi"}}}"##,
+            r##"{"width":320,"height":220,"mark":{"type":"errorbar","clip":true,"color":"blue","ticks":{"fill":"red"}},"data":{"values":[{"x":"A","lo":1,"hi":10}]},"encoding":{"x":{"field":"x","type":"nominal"},"y":{"field":"lo","type":"quantitative"},"y2":{"field":"hi"}}}"##,
         );
         spec.y_axis.min = Some(0.0);
         spec.y_axis.max = Some(5.0);
@@ -2130,7 +2130,8 @@ mod tests {
             r: 0,
             g: 128,
             b: 0,
-            a: 1.0,
+            // The default opacity of ticks.
+            a: 0.7,
         };
         let caps = scene
             .items

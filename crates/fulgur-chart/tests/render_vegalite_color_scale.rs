@@ -457,7 +457,7 @@ fn what_is_not_supported_is_an_error() {
             names(json!({"scheme": {"name": "blues", "count": 0}})),
             "scheme.count",
         ),
-        (numbers(json!({"type": "quantize"})), "scale.type"),
+        (numbers(json!({"type": "bin-ordinal"})), "scale.type"),
         (names(json!({"type": "linear"})), "scale.type"),
         (
             numbers(json!({"range": ["red"]})),

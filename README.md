@@ -443,8 +443,17 @@ rendering. See the [tick mark example](examples/specs/vegalite-tick.json).
   are not painted, as in Vega-Lite. On a nominal field, the list orders stacks and grouped bars too.
 - `reverse` turns the colors around, and `"scale": null` takes the values as colors.
 
-Views that share a color scale share these settings. Binning scales (`quantize`, `quantile`,
-`threshold`), scales of dates and `unionWith` are errors for now.
+`type` sorts a field of numbers into classes that have one color each:
+
+- `quantize`: classes of one length between the ends of the `domain`.
+- `quantile`: classes with as many records each, out of the data or the numbers in `domain`.
+- `threshold`: classes that begin at the numbers in `domain`.
+
+`scheme` gives the first two five colors, or its `count`, and `range` lists the color of each class.
+Their legend is a bar of blocks with the numbers between them.
+
+Views that share a color scale share these settings. Scales of dates and `unionWith` are errors for
+now.
 
 ### Sorting discrete scales
 
@@ -711,7 +720,9 @@ has that very name. The title of a constant on `x` or `y` comes from `axis.title
 Vega-Lite's default scales: areas from 4 px² to (0.95 × the smaller step)², opacities from 0.3 to
 0.8, widths from 1 to 4 px and angles from 0 to 360 degrees. `scale` takes `type` (`linear`, `sqrt`
 or `pow` with `exponent`), `domain`, `domainMin`, `domainMax`, `range`, `rangeMin`, `rangeMax`,
-`zero`, `clamp` and `reverse`; `null` uses the numbers as they are. `size`, `strokeWidth` and
+`zero`, `clamp` and `reverse`; `null` uses the numbers as they are. The types `quantize`, `quantile`
+and `threshold` sort the numbers into classes with one value of `range` each, as for
+[colors](#color-scales); their legend names the classes, such as `< 20` and `20 – 40`. `size`, `strokeWidth` and
 `opacity` have a legend, which channels on the same field share. In layered or concatenated views,
 the channels other than `size` and `opacity` need a `scale.domain`. Bars and rects with an end of their own
 (`x2` or `y2`) take `opacity` and `fillOpacity` in the same way, without `aggregate`.
@@ -860,8 +871,8 @@ null` removes the titles that come from field names, and `gradientDirection` set
 every legend. Its `labelLimit` and `labelOffset` do not reach color bars, as in Vega. Strict mode
 rejects its other properties and unusable values, and lenient mode ignores them.
 
-Vega-Lite merges the legends of `color` and `size` when both read one field; fulgur-chart still
-draws one for each.
+A quantitative `color` field and a `size`, `opacity` or `strokeWidth` on the same field share one
+legend of symbols, as in Vega-Lite.
 
 A quantitative `color` field has a gradient legend: a bar in the colors of its scale with labeled
 ticks. `color.sort: "descending"` turns the scale around. Views that share such a scale and both fill

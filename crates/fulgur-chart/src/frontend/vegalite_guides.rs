@@ -8,7 +8,7 @@
 //! What the legends need of the spec is read before parsing, since the parser rewrites
 //! time units, aggregates, and mark properties ([`LegendContext::capture`]).
 
-use super::color_range::ColorRange;
+use super::color_range::{ColorRange, color_at};
 use super::composed_legends::{Channel, ComposedLegend, Entries, draw, ranked};
 use super::field_titles::FieldTitles;
 use super::legend::{ExplicitLegend, LegendProperties, parse_legend};
@@ -18,8 +18,9 @@ use super::timeunit::ColorTimeKeys;
 use crate::color::parse_color;
 use crate::d3format::NumberFormat;
 use crate::ir::{
-    ChartKind, ChartSpec, Color, DatasetPointStyle, LegendPos, VegaColorRamp, VegaLegend,
-    VegaLegendEntry, VegaLegendGradient, VegaLegendShape, VegaLegendSymbol, VegaNumberScale,
+    ChartKind, ChartSpec, Color, DatasetPointStyle, LegendPos, VegaClasses, VegaColorRamp,
+    VegaLegend, VegaLegendEntry, VegaLegendGradient, VegaLegendShape, VegaLegendSymbol,
+    VegaNumberScale,
 };
 use crate::layout::vega_legend::single_value_label;
 use serde_json::{Map, Value};
@@ -60,6 +61,27 @@ enum SymbolPaint {
     Both,
     /// A line in the color.
     Line,
+}
+
+/// The labeled values of a legend of symbols for a scale of colors.
+pub(super) fn ramp_labels(
+    ramp: &VegaColorRamp,
+    options: &EntryOptions,
+    shown: impl Fn(usize) -> usize,
+) -> Vec<(f64, String)> {
+    if let Some(classes) = &ramp.classes {
+        return options.class_labels(classes, shown);
+    }
+    let mut labeled = options.labeled(ramp.min, ramp.max, SYMBOL_TICKS);
+    if ramp.min == ramp.max {
+        if options.values.is_none() {
+            labeled = vec![(ramp.min, String::new())];
+        }
+        for (value, label) in &mut labeled {
+            *label = options.single_label(*value);
+        }
+    }
+    labeled
 }
 
 /// What a legend shows, which decides where its symbols take their colors from.
@@ -286,6 +308,40 @@ impl EntryOptions {
         }
     }
 
+    /// The classes of a scale with the number each begins with, which is no number for the
+    /// first one. `shown` tells how many entries fit; the last one then stands for the rest.
+    pub(super) fn class_labels(
+        &self,
+        classes: &VegaClasses,
+        shown: impl Fn(usize) -> usize,
+    ) -> Vec<(f64, String)> {
+        let values = self.numbers().unwrap_or_else(|| {
+            let first = std::iter::once(f64::NEG_INFINITY);
+            first.chain(classes.bounds.iter().copied()).collect()
+        });
+        let fits = shown(values.len());
+        // Vega takes the last one before the rest for the end of the scale.
+        let named = if fits < values.len() {
+            fits.saturating_sub(1)
+        } else {
+            values.len()
+        };
+        let format = self.scale_format();
+        let text = |value: f64| value.is_finite().then(|| classes.label(value, format));
+        (0..values.len())
+            .map(|index| {
+                let next = values[..named].get(index + 1);
+                let next = next.and_then(|value| text(*value));
+                let label = match (text(values[index]), next) {
+                    (Some(low), Some(high)) => format!("{low} \u{2013} {high}"),
+                    (None, Some(high)) => format!("< {high}"),
+                    (low, None) => format!("\u{2265} {}", low.unwrap_or_else(|| "null".into())),
+                };
+                (values[index], label)
+            })
+            .collect()
+    }
+
     /// The `values` of a color scale with their place and color among its `entries`.
     /// Values the scale does not hold stay in the legend without its color, as in Vega.
     fn pick(&self, entries: Vec<(String, Color)>) -> Vec<ColorEntry> {
@@ -359,7 +415,7 @@ impl SymbolOverrides {
         }
     }
 
-    fn shown(&self, count: usize) -> usize {
+    pub(super) fn shown(&self, count: usize) -> usize {
         match self.limit.unwrap_or(SYMBOL_LIMIT) {
             0 => count,
             limit => count.min(limit),
@@ -479,6 +535,8 @@ pub(super) struct SizeScale {
     encoding: SymbolEncoding,
     /// The first one names the values.
     scales: Vec<(Channel, VegaNumberScale)>,
+    /// The scale of colors that the legend also shows, and how it paints the symbols.
+    color: Option<(VegaColorRamp, SymbolStyle)>,
 }
 
 impl SizeScale {
@@ -494,15 +552,34 @@ impl SizeScale {
         }
     }
 
+    /// The legend that also shows the colors of a scale.
+    pub(super) fn colored(&self, ramp: &VegaColorRamp, style: &SymbolStyle) -> Self {
+        Self {
+            color: Some((ramp.clone(), style.clone())),
+            ..self.clone()
+        }
+    }
+
     /// The entries of the legend with the properties it is drawn with.
     pub(super) fn entries(&self, properties: &LegendProperties) -> Vec<VegaLegendEntry> {
-        let Some((_, first)) = self.scales.first() else {
+        let Some((channel, first)) = self.scales.first() else {
             return Vec::new();
         };
-        let (min, max) = first.extent();
-        let mut entries = properties
-            .entries
-            .labeled(min, max, SYMBOL_TICKS)
+        let shown = |count: usize| properties.symbols.shown(count);
+        // Vega names the values by the scale of the sizes, or else by that of the colors.
+        let labeled = match &self.color {
+            Some((ramp, _)) if *channel != Channel::Size => {
+                ramp_labels(ramp, &properties.entries, shown)
+            }
+            _ => match &first.classes {
+                Some(classes) => properties.entries.class_labels(classes, shown),
+                None => {
+                    let (min, max) = first.extent();
+                    properties.entries.labeled(min, max, SYMBOL_TICKS)
+                }
+            },
+        };
+        let mut entries = labeled
             .into_iter()
             .map(|(value, label)| {
                 let scaled = |channel| {
@@ -513,10 +590,22 @@ impl SizeScale {
                 if let Some(opacity) = scaled(Channel::Opacity) {
                     encoding.opacity = Some(opacity.min(1.0));
                 }
-                let style = self
-                    .context
-                    .style(self.shape.clone(), LegendKind::Other, &encoding);
-                let mut symbol = style.symbol(None, &properties.symbols);
+                let (kind, color) = match &self.color {
+                    None => (LegendKind::Other, None),
+                    Some((ramp, style)) => {
+                        let opacity = encoding
+                            .opacity
+                            .filter(|_| scaled(Channel::Opacity).is_some());
+                        encoding = style.encoding.clone();
+                        encoding.opacity = opacity.or(encoding.opacity);
+                        (LegendKind::Color, Some(color_at(ramp, value)))
+                    }
+                };
+                let mut style = self.context.style(self.shape.clone(), kind, &encoding);
+                if let Some((_, other)) = &self.color {
+                    style.merge_paint(other);
+                }
+                let mut symbol = style.symbol(color, &properties.symbols);
                 properties.symbols.apply(&mut symbol);
                 if let Some(width) = scaled(Channel::StrokeWidth) {
                     symbol.stroke_width = width;
@@ -805,6 +894,32 @@ impl LegendContext {
         }
     }
 
+    /// Give a scale of quantiles the numbers of the records of the unit `value`.
+    pub(super) fn set_numbers_of(&mut self, value: &Value) {
+        if self.color_range.needs_numbers() {
+            let mut numbers = super::classes::numbers_in(value, "color");
+            numbers.sort_by(f64::total_cmp);
+            self.set_numbers(Rc::new(numbers));
+        }
+    }
+
+    /// The same with the numbers of all views that share the scale, in ascending order.
+    pub(in crate::frontend) fn set_numbers(&mut self, numbers: Rc<Vec<f64>>) {
+        if !numbers.is_empty() {
+            self.color_range.set_numbers(numbers);
+        }
+    }
+
+    /// Whether a channel of numbers has the field of the colors, whose legend it shares.
+    fn shares_color_legend(&self) -> bool {
+        self.color_range.is_continuous()
+            && self.color_source.is_some()
+            && self
+                .numbers
+                .iter()
+                .any(|channel| channel.field() == self.color_source.as_deref())
+    }
+
     /// Whether the symbols take the shape of the mark, which they do not from `config`.
     pub(in crate::frontend) fn shows_mark_shape(&self) -> bool {
         !self.defaults.hides_shape
@@ -932,8 +1047,8 @@ pub(super) fn apply_legends(
     entries: Vec<(String, Color)>,
     properties: LegendProperties,
 ) {
-    if context.shape_channel.is_some() {
-        // The legend of the shapes may be that of the colors as well.
+    if context.shape_channel.is_some() || context.shares_color_legend() {
+        // The legend of the shapes or sizes may be that of the colors as well.
         let own = context.color_legend.clone().unwrap_or_default();
         let explicit = ExplicitLegend {
             hidden: context
@@ -1084,7 +1199,10 @@ fn color_gradient(
     context.color_field.then(|| {
         gradient(
             ramp.clone(),
-            context.own_opacity(options.gradient_opacity),
+            // The bar of classes does not follow the marks.
+            context
+                .own_opacity(options.gradient_opacity)
+                .filter(|_| ramp.classes.is_none()),
             options,
         )
     })
@@ -1156,13 +1274,19 @@ pub(in crate::frontend) fn take_composed_legends(
                     ..context.style(shape, LegendKind::Color, &encoding)
                 }),
                 Some(ramp) => Entries::Gradient {
+                    opacity: context
+                        .own_opacity(bar_opacity)
+                        .filter(|_| ramp.classes.is_none()),
+                    style: if ramp.classes.is_some() {
+                        context.style(shape, LegendKind::Color, &encoding)
+                    } else {
+                        context.style(
+                            DatasetPointStyle::Circle,
+                            LegendKind::Color,
+                            &SymbolEncoding::default(),
+                        )
+                    },
                     ramp,
-                    opacity: context.own_opacity(bar_opacity),
-                    style: context.style(
-                        DatasetPointStyle::Circle,
-                        LegendKind::Color,
-                        &SymbolEncoding::default(),
-                    ),
                 },
                 None => Entries::Color {
                     style: context.style(shape, LegendKind::Color, &encoding),
@@ -1176,7 +1300,7 @@ pub(in crate::frontend) fn take_composed_legends(
         let scale = size_scale(spec, context, &symbols_of(&options), scales);
         legends.push(ComposedLegend {
             channel: channel.channel,
-            field: None,
+            field: channel.field().map(str::to_owned),
             is_listed: false,
             disabled: channel
                 .legend
@@ -1269,6 +1393,7 @@ fn size_scale(
         shape: context.shape.clone(),
         encoding: context.encoding(LegendKind::Other, mark_color(spec, context), overrides),
         scales,
+        color: None,
     }
 }
 
