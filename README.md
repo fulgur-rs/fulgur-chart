@@ -338,7 +338,8 @@ Besides `data.values`, the data of a view can be
 Values that are not objects, as in `"values": [3, 1, 2]`, are records with the field `data`.
 `data.format.parse` tells how to read a field: `"number"`, `"string"`, `"boolean"`, `"date"`, or a
 [d3 time format](https://d3js.org/d3-time-format#locale_format) such as `"date:'%d.%m.%Y'"` or
-`"utc:'%d.%m.%Y'"`, which are both read as UTC. The directives `%U`, `%V`, `%W`, `%c`, `%x` and `%X`
+`"utc:'%d.%m.%Y'"`, which are both read as UTC. Views that read one of the `datasets` have to agree
+on it. The directives `%U`, `%V`, `%W`, `%c`, `%x` and `%X`
 are not supported there.
 
 ### Layer and concat composition

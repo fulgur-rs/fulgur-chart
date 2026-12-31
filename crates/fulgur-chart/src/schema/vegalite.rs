@@ -6927,7 +6927,7 @@ pub struct VlTemporalLineEncoding {
     /// Stroke width: a discrete field spreads the lines over 1 to 4 px, with a legend.
     #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
     pub stroke_width: Option<VlFieldOrValue<VlDiscreteFieldChannel, VlStrokeWidthValueDef>>,
-    /// The width of the line, if no `strokeWidth` sets it.
+    /// The width of the line, which wins over `strokeWidth`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<VlStrokeWidthValueDef>,
     /// Splits the data into one mark per value without a color or legend.
@@ -7221,7 +7221,7 @@ pub struct VlCategoricalLineEncoding {
     /// Stroke width: a discrete field spreads the lines over 1 to 4 px, with a legend.
     #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
     pub stroke_width: Option<VlFieldOrValue<VlDiscreteFieldChannel, VlStrokeWidthValueDef>>,
-    /// The width of the line, if no `strokeWidth` sets it.
+    /// The width of the line, which wins over `strokeWidth`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<VlStrokeWidthValueDef>,
     /// Splits the data into one mark per value without a color or legend.
@@ -9901,6 +9901,9 @@ pub struct VlProjection {
 pub struct VlGeoShapeSpec {
     pub mark: MarkGeoShape,
     pub data: VlGeoData,
+    /// Data that views read by `data.name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<serde_json::Map<String, serde_json::Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub encoding: Option<VlGeoShapeEncoding>,
     #[serde(skip_serializing_if = "Option::is_none")]

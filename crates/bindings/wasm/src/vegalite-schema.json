@@ -13053,7 +13053,7 @@
           ]
         },
         "size": {
-          "description": "The width of the line, if no `strokeWidth` sets it.",
+          "description": "The width of the line, which wins over `strokeWidth`.",
           "anyOf": [
             {
               "$ref": "#/$defs/VlStrokeWidthValueDef"
@@ -13519,7 +13519,7 @@
           ]
         },
         "size": {
-          "description": "The width of the line, if no `strokeWidth` sets it.",
+          "description": "The width of the line, which wins over `strokeWidth`.",
           "anyOf": [
             {
               "$ref": "#/$defs/VlStrokeWidthValueDef"
@@ -21679,6 +21679,14 @@
         },
         "data": {
           "$ref": "#/$defs/VlGeoData"
+        },
+        "datasets": {
+          "description": "Data that views read by `data.name`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
         },
         "encoding": {
           "anyOf": [

@@ -122,6 +122,13 @@ fn unknown_sources_are_errors() {
             "data.format.parse.a must be",
         ),
         (
+            json!({
+                "values": [{"type": "Feature", "geometry": null, "properties": {"a": "1"}}],
+                "format": {"parse": {"properties.a": "number"}},
+            }),
+            "data.format.parse is not supported for GeoJSON features yet",
+        ),
+        (
             json!({"sequence": {"start": 0}}),
             "data.sequence.stop must be a number",
         ),
@@ -132,6 +139,47 @@ fn unknown_sources_are_errors() {
             assert!(error.starts_with(expected), "{error}");
         }
     }
+}
+
+#[test]
+fn numbers_read_as_texts_or_booleans_are_drawn_as_numbers() {
+    let chart = |values: [i32; 2], parse: Value| {
+        render(&json!({
+            "data": {
+                "values": [{"g": "a", "v": values[0]}, {"g": "b", "v": values[1]}],
+                "format": {"parse": parse},
+            },
+            "mark": "point",
+            "encoding": {
+                "x": {"field": "g", "type": "nominal"},
+                "y": {"field": "v", "type": "quantitative"},
+            },
+        }))
+    };
+    for (kind, drawn) in [("string", [3, 5]), ("boolean", [1, 1])] {
+        assert_eq!(chart([3, 5], json!({"v": kind})), chart(drawn, json!({})));
+    }
+}
+
+#[test]
+fn a_lookup_in_equal_data_of_another_name_reads_it_apart() {
+    let rows = json!([{"d": "2020-01-01", "v": 1}, {"d": "2020-01-02", "v": 2}]);
+    let spec = |other: &str| {
+        json!({
+            "datasets": {"a": rows, "b": rows},
+            "data": {"name": "a"},
+            "transform": [{
+                "lookup": "v",
+                "from": {"data": {"name": other}, "key": "v", "fields": ["d"]},
+                "as": ["e"],
+            }],
+            "mark": "point",
+            "encoding": {"x": {"field": "d", "type": "temporal"}},
+        })
+    };
+    render(&spec("b"));
+    let error = vegalite::parse(&spec("a").to_string(), false).unwrap_err();
+    assert!(error.contains("converted in Vega-Lite"), "{error}");
 }
 
 #[test]
@@ -158,9 +206,20 @@ fn the_size_of_a_line_is_its_width() {
         five.clone(),
     ));
     assert!(
-        svg.contains("stroke=\"#4c78a8\" stroke-width=\"3\""),
+        svg.contains("stroke=\"#4c78a8\" stroke-width=\"5\""),
         "{svg}"
     );
+    assert_eq!(
+        render(&line(json!("line"), Value::Null)),
+        render(&line(json!("line"), json!({"value": 2}))),
+    );
+    for (mark, size) in [
+        (json!({"type": "line", "point": true}), five.clone()),
+        (json!("line"), json!({"value": -3})),
+    ] {
+        let error = vegalite::parse(&line(mark, size).to_string(), false).unwrap_err();
+        assert!(error.starts_with("encoding.size"), "{error}");
+    }
     let layered = json!({"layer": [line(json!("line"), five)]});
     assert!(render(&layered).contains("stroke=\"#4c78a8\" stroke-width=\"5\""));
 }

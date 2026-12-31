@@ -488,9 +488,28 @@ impl Context {
         let explicit = explicit_parses(data, path)?;
         let parse_nothing = explicit.is_none();
         let explicit = explicit.unwrap_or_default();
+        let is_parsed = parse_nothing || !explicit.is_empty();
         let Some(values) = data.get_mut("values").filter(|values| values.is_array()) else {
+            if data.contains_key("values") && is_parsed {
+                return Err(format!(
+                    "{}.format.parse is only supported for an array of records",
+                    join_path(path, "data")
+                ));
+            }
             return Ok(None);
         };
+        // The parts of a map read the nested members, which a conversion does not change.
+        let is_feature = |record: &Value| record.get("geometry").is_some();
+        if !explicit.is_empty()
+            && values
+                .as_array()
+                .is_some_and(|all| all.iter().any(is_feature))
+        {
+            return Err(format!(
+                "{}.format.parse is not supported for GeoJSON features yet",
+                join_path(path, "data")
+            ));
+        }
         let values = if keep {
             self.meter.allocate(json_bytes(values))?;
             values.clone()
@@ -829,6 +848,20 @@ impl Context {
                     let value = match value {
                         V::Num(millis) if uses.is_time(&field) => V::Date(expr_date::clip(millis)),
                         V::Date(millis) if is_number => V::Num(millis),
+                        // Scales of numbers read these as JavaScript does.
+                        V::Bool(value) if uses.is_only_scaled(&field) => {
+                            V::Num(f64::from(u8::from(value)))
+                        }
+                        V::Str(ref text)
+                            if uses.is_only_scaled(&field) && !text.trim().is_empty() =>
+                        {
+                            let number = value.to_number(&self.meter)?;
+                            if number.is_finite() {
+                                V::Num(number)
+                            } else {
+                                value
+                            }
+                        }
                         value => value,
                     };
                     let value = value.to_json(&self.meter)?;
@@ -1478,6 +1511,14 @@ impl Uses {
             || self.bounded.contains(field)
                 && !self.temporal.contains(field)
                 && !self.exact.contains(field)
+    }
+
+    /// Whether only scales of numbers read the field.
+    fn is_only_scaled(&self, field: &str) -> bool {
+        self.quantitative.contains(field)
+            && !self.exact.contains(field)
+            && !self.bounded.contains(field)
+            && !self.temporal.contains(field)
     }
 
     fn collect(
@@ -2282,6 +2323,13 @@ mod tests {
                 // Text has no fractions of a millisecond.
                 let millis = millis.as_f64().unwrap();
                 expr_date::parse(text).is_ok_and(|time| (time - millis).abs() < 1.0)
+            }
+            // A quantitative field has numbers, where Vega's scales read the text.
+            (Value::Number(number), Value::String(text)) => {
+                text.parse() == Ok(number.as_f64().unwrap())
+            }
+            (Value::Number(number), Value::Bool(value)) => {
+                number.as_f64() == Some(f64::from(u8::from(*value)))
             }
             _ => actual == expected,
         }
