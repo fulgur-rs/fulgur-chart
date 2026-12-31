@@ -3215,9 +3215,13 @@ fn validate_marker_raster_area(spec: &ChartSpec) -> Result<(), String> {
             .iter()
             .flatten()
             .map(|cell| {
-                // The border is another shape over the same area.
+                // The border is another shape over the same area. Radii are not limited,
+                // so the corners' arcs reach up to the largest radius past each side.
                 let shapes = if cell.stroke.is_some() { 2.0 } else { 1.0 };
-                shapes * cell.width.min(spec.width) * cell.height.min(spec.height)
+                let reach = 2.0 * cell.radius.iter().fold(0.0_f64, |most, r| most.max(*r));
+                shapes
+                    * (cell.width + reach).min(spec.width)
+                    * (cell.height + reach).min(spec.height)
             })
             .sum();
         if total > MAX_MARKER_RASTER_AREA_PX {

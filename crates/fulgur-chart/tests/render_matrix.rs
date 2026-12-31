@@ -204,6 +204,13 @@ fn matrix_rejects_huge_cells() {
     let spec = chartjs::parse(&json, false).unwrap();
     let error = fulgur_chart::guard::validate_spec(&spec, &Default::default()).unwrap_err();
     assert!(error.contains("matrix cell area"), "{error}");
+    // Tiny cells whose corners reach across the canvas paint it as often.
+    let json = format!(
+        r#"{{"type":"matrix","data":{{"datasets":[{{"data":[{data}],"width":1,"height":1,"borderRadius":30000}}]}}}}"#
+    );
+    let spec = chartjs::parse(&json, false).unwrap();
+    let error = fulgur_chart::guard::validate_spec(&spec, &Default::default()).unwrap_err();
+    assert!(error.contains("matrix cell area"), "{error}");
 }
 
 #[test]
