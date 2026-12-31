@@ -281,6 +281,7 @@ fn square_hidden_point_style_still_counts_as_markers() {
             row_categories: Vec::new(),
             ordered: false,
             path_groups: Vec::new(),
+            vega_path: None,
             points: Default::default(),
             cap: Default::default(),
             join: Default::default(),

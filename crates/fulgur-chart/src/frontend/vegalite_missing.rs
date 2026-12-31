@@ -202,6 +202,11 @@ fn drop_missing_values(top: &mut Map<String, Value>, max_records: usize) -> Resu
     // A range drawn between two fields as a path would have to break too, which it cannot
     // do yet: its parser rejects the missing value.
     let ranged_path = matches!(mark, "area" | "errorband");
+    let is_free_path = mark == "line"
+        && top
+            .get("encoding")
+            .and_then(Value::as_object)
+            .is_some_and(super::free_path::is_free);
     let is_rect = mark == "rect";
     let is_trail = mark == "trail";
     let is_text = mark == "text";
@@ -319,6 +324,7 @@ fn drop_missing_values(top: &mut Map<String, Value>, max_records: usize) -> Resu
             if mode == Mode::Filter {
                 required.push(field.to_owned());
             } else if (is_path && channel == "y")
+                || (is_free_path && channel == "x")
                 || (is_trail && channel == "size")
                 || (ranged_path
                     && matches!(channel.as_str(), "x" | "y")

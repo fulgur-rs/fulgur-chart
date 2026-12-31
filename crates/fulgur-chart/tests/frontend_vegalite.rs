@@ -1126,7 +1126,7 @@ fn temporal_line_nullable_typed_fields_treat_null_as_omission() {
 fn typed_line_schema_constrains_channel_types() {
     for json in [
         DOGFOOD_SHAPE.replace("\"temporal\"", "\"temporl\""),
-        DOGFOOD_SHAPE.replace("\"quantitative\"", "\"nominal\""),
+        DOGFOOD_SHAPE.replace("\"quantitative\"", "\"nominl\""),
         DOGFOOD_SHAPE.replace("\"nominal\"", "\"quantitative\""),
     ] {
         assert!(
@@ -1593,7 +1593,7 @@ fn line_rejects_non_string_channel_types_with_exact_cross_mode_errors() {
 fn line_rejects_unsupported_channel_types_with_exact_cross_mode_errors() {
     for (channel, value, supported) in [
         ("x", "temporl", "temporal, quantitative, nominal, ordinal"),
-        ("y", "nominal", "quantitative"),
+        ("y", "nominl", "quantitative"),
         ("color", "quantitative", "nominal, ordinal"),
     ] {
         let json = line_with_field(

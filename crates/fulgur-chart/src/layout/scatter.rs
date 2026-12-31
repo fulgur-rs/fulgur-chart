@@ -1276,6 +1276,11 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             continue;
         }
 
+        if let Some(order) = line_style.vega_path {
+            items.extend(super::vega_path::paths(ser, line_style, order, &layout));
+            continue;
+        }
+
         let line_start = items.len();
         let line_width = line_style.line_width.unwrap_or(ser.stroke_width);
         let segments = scatter_line_segments(&ser.points, &layout);
@@ -1332,6 +1337,25 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             };
             let chartjs = ser.line_style.as_ref().is_some_and(|style| style.chartjs);
             let (cx, cy, r) = (b.cx, b.cy, b.r);
+            if ser
+                .line_style
+                .as_ref()
+                .is_some_and(|style| style.vega_path.is_some())
+            {
+                // The points over a line have looks of their own.
+                let color = ser.point_fill.unwrap_or_else(|| ser.stroke_at(0));
+                if r > 0.0 {
+                    items.push(Prim::Circle {
+                        cx,
+                        cy,
+                        r,
+                        fill: color,
+                        stroke: color,
+                        stroke_width: 0.0,
+                    });
+                }
+                continue;
+            }
             let fill = ser.marker_fill_at(b.index);
             let stroke = ser.marker_stroke_at(b.index);
             let width = ser.marker_border_width_at(b.index);
