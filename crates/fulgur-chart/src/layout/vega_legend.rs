@@ -53,8 +53,8 @@ struct EntryBox<'a> {
     symbol: &'a VegaLegendSymbol,
     symbol_x: f64,
     symbol_y: f64,
-    /// Up to the end of the label.
-    width: f64,
+    /// The right and lower ends of the label.
+    size: (f64, f64),
     label: String,
     label_x: f64,
     label_y: f64,
@@ -624,7 +624,7 @@ fn measure_entries<'a>(legend: &'a VegaLegend, m: &TextMeasurer) -> (Vec<EntryBo
             symbol,
             symbol_x: column / 2.0,
             symbol_y: center,
-            width: label_end,
+            size: (label_end, center + text_top + font),
             label,
             label_x,
             label_y: center + baseline,
@@ -683,8 +683,9 @@ impl LegendBox<'_> {
                     clip: Some(Box::new(ClipRect {
                         x: left,
                         y: top,
-                        w: entry.width,
-                        h,
+                        w: entry.size.0,
+                        // Vega cuts at the end of the entry, which holds the label.
+                        h: h.max(entry.size.1),
                     })),
                     children: symbol,
                 }),

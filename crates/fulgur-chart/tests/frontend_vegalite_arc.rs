@@ -1246,8 +1246,20 @@ fn the_theta_scale_turns_values_into_angles() {
             [(2.0, 3.0), (0.0, 2.0), (-3.0, 0.0)],
         ),
         (
-            r#""scale":{"range":[1,7],"rangeMax":4}"#,
+            r#""scale":{"range":[1,4],"rangeMin":0,"rangeMax":9}"#,
             [(1.5, 1.0), (2.5, 1.5), (4.0, 2.5)],
+        ),
+        (
+            r#""scale":{"rangeMin":1,"rangeMax":4}"#,
+            [(1.5, 1.0), (2.5, 1.5), (4.0, 2.5)],
+        ),
+        (
+            r#""stack":"normalize","scale":{"domain":[0,2],"range":[0,6]}"#,
+            [(0.5, 0.0), (1.5, 0.5), (3.0, 1.5)],
+        ),
+        (
+            r#""stack":"normalize","scale":{"range":[0,6]}"#,
+            [(1.0, 0.0), (3.0, 1.0), (6.0, 3.0)],
         ),
         (
             r#""scale":{"domain":[0,12],"range":[0,6]}"#,
@@ -1383,4 +1395,74 @@ fn layers_on_arcs_share_the_theta_scale() {
         let error = vegalite::parse(&json, false).expect_err(&json);
         assert!(error.contains("theta.scale"), "{error}");
     }
+}
+
+#[test]
+fn negative_values_stack_below_zero() {
+    let json = |stack: &str, value: i32| {
+        format!(
+            r#"{{"data":{{"values":[{{"c":"a","v":4}},{{"c":"b","v":-3}},{{"c":"d","v":2}},{{"c":"d","v":{value}}}]}},
+        "mark":"arc","encoding":{{"theta":{{"field":"v","type":"quantitative","stack":{stack},"scale":{{"range":[0,9]}}}},
+        "color":{{"field":"c","type":"nominal"}}}}}}"#
+        )
+    };
+    let zero = angles(&parse_both(&json("true", 0)));
+    assert_angles(&zero, &[(7.0, 3.0), (0.0, 3.0), (9.0, 7.0)], "zero");
+    let share = angles(&parse_both(&json("\"normalize\"", 0)));
+    assert_angles(&share, &[(4.0, 0.0), (7.0, 4.0), (9.0, 7.0)], "normalize");
+    let error = vegalite::parse(&json("true", -1), false).expect_err("mixed");
+    assert!(error.contains("both negative and positive"), "{error}");
+}
+
+#[test]
+fn texts_on_arcs_take_the_options_of_the_shared_theta() {
+    let theta = r#""theta":{"field":"v","type":"quantitative","stack":true,"scale":{"range":[0,8.8]}},"color":{"field":"c","type":"nominal"}"#;
+    let layers = |text: &str| {
+        labelled(
+            theta,
+            &format!(
+                r#"{{"mark":"arc"}},{{"mark":{{"type":"text","radius":90}},"encoding":{{"text":{{"field":"c"}}{text}}}}}"#
+            ),
+        )
+    };
+    let own = parse_both(&layers(r#","theta":{"field":"v"}"#));
+    assert_eq!(labels(&own), labels(&parse_both(&layers(""))));
+    assert!((labels(&own)[0].angle - 0.6).abs() < 1e-9);
+    // Without a scale, Vega gives stacked texts no angle.
+    let raw = layers("").replace(r#""scale":{"range":[0,8.8]}"#, r#""scale":null"#);
+    assert_eq!(labels(&parse_both(&raw))[2].angle, 0.0);
+    let gap = raw.replace(r#""v":23"#, r#""v":null"#);
+    let error = vegalite::parse(&gap, false).expect_err(&gap);
+    assert!(error.contains("needs a value in every record"), "{error}");
+}
+
+#[test]
+fn texts_that_stack_in_another_order_are_rejected() {
+    let theta = r#""theta":{"field":"v","type":"quantitative","stack":true}"#;
+    let color = r#""color":{"field":"c","type":"nominal"}"#;
+    let json = |arc: &str, text: &str| {
+        labelled(
+            theta,
+            &format!(
+                r#"{{"mark":"arc","encoding":{{{color}{arc}}}}},{{"mark":{{"type":"text","radius":90}},"encoding":{{{text}}}}}"#
+            ),
+        )
+    };
+    let name = r#""text":{"field":"c"}"#;
+    assert_eq!(labels(&parse_both(&json("", name))).len(), 4);
+    for (arc, text) in [
+        ("", r#""text":{"field":"v"}"#),
+        ("", r#""text":{"value":"z"}"#),
+        (r#","order":{"field":"v","type":"quantitative"}"#, name),
+    ] {
+        let json = json(arc, text);
+        let error = vegalite::parse(&json, false).expect_err(&json);
+        assert!(error.contains("must repeat the color and order"), "{error}");
+    }
+    let share = labelled(
+        &format!("{theta},{color}").replace("true", r#""normalize""#),
+        r#"{"mark":"arc"},{"mark":{"type":"text","text":"x"},"encoding":{"theta":{"field":"v","stack":false}}}"#,
+    );
+    let error = vegalite::parse(&share, false).expect_err(&share);
+    assert!(error.contains("must stack like the arc layer"), "{error}");
 }

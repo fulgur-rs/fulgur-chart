@@ -722,7 +722,8 @@ and `order` need one record per slice and no `aggregate`. `encoding.color.legend
 the legend as on other marks. `thetaOffset` and `radiusOffset` on arcs are not supported yet.
 
 A top-level `layer` of one `arc` and `text` marks draws pie labels in the arc's polar frame, as
-in Vega-Lite: one label per slice, at the middle of its slice with `theta.stack: true` and else at
+in Vega-Lite: one label per slice, at the middle of its slice with `theta.stack: true` (which needs
+the `color` and `order` of the arc on the text too) and else at
 the angle of its own value (texts do not stack by default, unlike arcs),
 `mark.radius` pixels from the centre, or on the arc's `radius` scale when the text encodes the
 same `radius` field, plus `mark.radiusOffset`, then `dx` / `dy`. A `color` field colors each

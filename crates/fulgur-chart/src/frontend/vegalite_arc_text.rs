@@ -207,7 +207,8 @@ pub(super) fn parse_polar_layer(
     Ok(Some(spec))
 }
 
-/// The shared encoding with the layer's own channels on top.
+/// The shared encoding with the layer's own channels on top. A field takes the options that it
+/// does not set from the shared definition.
 fn merged_encoding(
     top: &Map<String, Value>,
     layer: &Map<String, Value>,
@@ -221,7 +222,21 @@ fn merged_encoding(
         None | Some(Value::Null) => {}
         Some(Value::Object(own)) => {
             for (channel, definition) in own {
-                encoding.insert(channel.clone(), definition.clone());
+                let is_field = |definition: &Map<String, Value>| {
+                    ["field", "datum"]
+                        .iter()
+                        .any(|key| definition.get(*key).is_some_and(|value| !value.is_null()))
+                        || definition.get("aggregate").and_then(Value::as_str) == Some("count")
+                };
+                let mut definition = definition.clone();
+                if let Some(own) = definition.as_object_mut().filter(|own| is_field(own))
+                    && let Some(shared) = encoding.get(channel).and_then(Value::as_object)
+                {
+                    for (key, value) in shared {
+                        own.entry(key.clone()).or_insert_with(|| value.clone());
+                    }
+                }
+                encoding.insert(channel.clone(), definition);
             }
         }
         Some(_) => return Err("layer encoding must be an object".into()),
@@ -287,6 +302,35 @@ struct ArcFrame {
     theta2: Option<String>,
     radius2: Option<String>,
     stacked: bool,
+    normalized: bool,
+    /// What orders the stack.
+    stack_sort: StackSort,
+}
+
+/// What a stack is sorted by: `order`, else the fields that split it.
+#[derive(Debug, PartialEq)]
+enum StackSort {
+    Order(Value),
+    Color(String),
+    Text(String),
+    Data,
+}
+
+impl StackSort {
+    fn new(encoding: &Map<String, Value>) -> Self {
+        if let Some(order) = encoding.get("order").filter(|order| !order.is_null()) {
+            return Self::Order(order.clone());
+        }
+        super::channel_field(encoding, "color")
+            .map(Self::Color)
+            .or_else(|| super::channel_field(encoding, "text").map(Self::Text))
+            .unwrap_or(Self::Data)
+    }
+}
+
+fn is_normalized(encoding: &Map<String, Value>) -> bool {
+    let stack = encoding.get("theta").and_then(|theta| theta.get("stack"));
+    stack.and_then(Value::as_str) == Some("normalize")
 }
 
 /// What a `theta` channel measures: a field, or a field-less count.
@@ -322,6 +366,19 @@ impl ArcFrame {
             theta2: super::channel_field(encoding, "theta2"),
             radius2: super::channel_field(encoding, "radius2"),
             stacked: stacked(encoding),
+            normalized: is_normalized(encoding),
+            stack_sort: match StackSort::new(encoding) {
+                // The colors may be listed in an order that texts do not know.
+                StackSort::Color(field)
+                    if ["sort", "scale"].iter().all(|key| {
+                        let option = encoding.get("color").and_then(|color| color.get(key));
+                        option.is_none_or(Value::is_null)
+                    }) =>
+                {
+                    StackSort::Text(field)
+                }
+                sort => sort,
+            },
         }
     }
 }
@@ -416,7 +473,24 @@ fn text_labels(
             "{path}.encoding.radius is required to stack text like the arc layer"
         ));
     }
-    if text_stacked && !frame.stacked {
+    let sorts_alike = match StackSort::new(encoding) {
+        StackSort::Color(field) => {
+            frame.color == Some(field) && !matches!(frame.stack_sort, StackSort::Order(_))
+        }
+        sort => sort == frame.stack_sort,
+    };
+    if text_stacked && !sorts_alike {
+        return Err(format!(
+            "{path} must repeat the color and order of the arc layer to stack its text alike"
+        ));
+    }
+    if frame.stacked && frame.normalized && !text_stacked {
+        // The values themselves would stretch the scale that the arcs share.
+        return Err(format!(
+            "{path}.encoding.theta must stack like the arc layer"
+        ));
+    }
+    if text_stacked && (!frame.stacked || is_normalized(encoding) != frame.normalized) {
         return Err(format!(
             "{path}.encoding.theta must stack like the arc layer"
         ));

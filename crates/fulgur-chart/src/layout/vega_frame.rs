@@ -968,8 +968,11 @@ fn circular_path_bounds(d: &str) -> Option<Bounds> {
     let mut tokens = d.split_ascii_whitespace();
     let mut points = Vec::new();
     let mut current = (0.0, 0.0);
+    // The start of the last arc, its radius and the number of points before its extremes.
+    let mut half: Option<((f64, f64), f64, usize)> = None;
     while let Some(command) = tokens.next() {
         let mut number = || tokens.next()?.parse::<f64>().ok();
+        let first_half = half.take();
         match command {
             "M" | "L" => {
                 current = (number()?, number()?);
@@ -982,7 +985,20 @@ fn circular_path_bounds(d: &str) -> Option<Bounds> {
                 if rx != ry {
                     return None;
                 }
-                points.extend(arc_extremes(current, end, rx, large, sweep));
+                if let Some((start, radius, before)) = first_half
+                    && start == end
+                    && radius == rx
+                {
+                    // Two halves of a circle. Their rounded ends tell its center, but the
+                    // arcs alone would tell it a pixel or two beside.
+                    let center = ((start.0 + current.0) / 2.0, (start.1 + current.1) / 2.0);
+                    points.truncate(before);
+                    points.push((center.0 - rx, center.1 - rx));
+                    points.push((center.0 + rx, center.1 + rx));
+                } else {
+                    half = Some((current, rx, points.len()));
+                    points.extend(arc_extremes(current, end, rx, large, sweep));
+                }
                 points.push(end);
                 current = end;
             }
@@ -1032,4 +1048,22 @@ fn arc_extremes(
             )
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_full_circle_reaches_as_far_from_any_start() {
+        // The ends are rounded to two digits.
+        let circle = "M 48.7 55.27 A 150 150 0 1 0 267.3 260.73 A 150 150 0 1 0 48.7 55.27 Z";
+        let bounds = super::circular_path_bounds(circle).unwrap();
+        for (found, expected) in [
+            (bounds.left, 8.0),
+            (bounds.top, 8.0),
+            (bounds.right, 308.0),
+            (bounds.bottom, 308.0),
+        ] {
+            assert!((found - expected).abs() < 0.01, "{found} {expected}");
+        }
+    }
 }

@@ -203,6 +203,13 @@ fn clip_height_cuts_the_symbols_and_spaces_the_entries_like_vega() {
         assert!((pair[1] - pair[0] - 32.0).abs() < 1e-6, "{places:?}");
     }
     assert_eq!(cut.matches("height=\"30\"").count(), 5, "{cut}");
+    // The label of an entry widens the cut.
+    assert_eq!(
+        svg(&json(r#""clipHeight":4"#))
+            .matches("height=\"7\"")
+            .count(),
+        5
+    );
     // Zero is no height.
     assert_eq!(svg(&json(r#""clipHeight":0"#)), svg(&json("")));
     let default = labels(&svg(&json("")));

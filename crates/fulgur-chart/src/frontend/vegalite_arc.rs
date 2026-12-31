@@ -41,6 +41,8 @@ struct ArcEncoding {
     radius: Option<RadiusChannel>,
     radius2: Option<String>,
     theta_stacked: Option<bool>,
+    /// `theta.stack: "normalize"`: every stack goes from 0 to 1.
+    theta_normalized: bool,
     theta_scale: PolarScale,
     /// `radius` without `theta`: the values stack along the radius.
     radius_only: bool,
@@ -200,6 +202,11 @@ fn take_arc_encoding(
     let Some(Value::Object(encoding)) = top.get_mut("encoding") else {
         return Ok(None);
     };
+    let theta_normalized = encoding
+        .get("theta")
+        .and_then(|theta| theta.get("stack"))
+        .and_then(Value::as_str)
+        == Some("normalize");
     let theta_stacked = match encoding.get_mut("theta") {
         Some(Value::Object(theta)) => match theta.remove("stack") {
             None => None,
@@ -291,10 +298,42 @@ fn take_arc_encoding(
     // Records are read to order the stack and to look up per-slice fields; a spec
     // without inline data fails later with the parser's own error.
     let records = super::parse_data_values(top.get("data")).unwrap_or_default();
+    if theta_scale.is_null
+        && !theta_aggregated
+        && let Some(field) = &theta_field
+        && records
+            .iter()
+            .any(|record| record.get(field).is_none_or(Value::is_null))
+    {
+        // Vega-Lite draws the records without a value too when there is no scale.
+        return Err("encoding.theta.scale: null needs a value in every record".into());
+    }
+    if !theta_aggregated
+        && let Some(field) = &theta_field
+        && let Some(category) = &category_field
+    {
+        // Vega stacks the parts of such a slice on both sides of zero.
+        let mut signs = std::collections::HashMap::new();
+        for record in &records {
+            let value = record.get(field).and_then(Value::as_f64).unwrap_or(0.0);
+            let sign: &mut (bool, bool) = signs
+                .entry(super::field_category(record, Some(category)))
+                .or_default();
+            sign.0 |= value < 0.0;
+            sign.1 |= value > 0.0;
+        }
+        if signs.values().any(|sign| sign.0 && sign.1) {
+            return Err(
+                "an arc slice of both negative and positive theta values is not supported yet"
+                    .into(),
+            );
+        }
+    }
     Ok(Some(ArcEncoding {
         radius,
         radius2,
         theta_stacked,
+        theta_normalized,
         theta_scale,
         theta_aggregated,
         radius_only,
@@ -451,13 +490,14 @@ fn polar_scale(scale: Option<&Value>, channel: &PolarChannel) -> Result<PolarSca
         }
     };
     let range = pair("range", channel.range)?;
+    // Vega-Lite ignores `rangeMin` and `rangeMax` beside a `range`.
     Ok(PolarScale {
         is_null: false,
         sqrt,
         zero,
         domain: pair("domain", [f64::MIN, f64::MAX])?,
-        range_min: end("rangeMin")?.or(range.map(|[start, _]| start)),
-        range_max: end("rangeMax")?.or(range.map(|[_, end]| end)),
+        range_min: range.map(|[start, _]| start).or(end("rangeMin")?),
+        range_max: range.map(|[_, end]| end).or(end("rangeMax")?),
     })
 }
 
@@ -807,16 +847,16 @@ fn resolve_slices(
         .series
         .first()
         .map_or(&[], |series| series.values.as_slice());
-    let usable = |value: f64| value.is_finite() && value > 0.0;
     // Stack in units of the largest value when the plain sum would overflow; angles are
     // ratios and the radius scale positions are unchanged when domain and values share it.
-    let largest = values
-        .iter()
-        .copied()
-        .filter(|value| usable(*value))
-        .fold(0.0, f64::max);
-    let plain_total: f64 = values.iter().copied().filter(|value| usable(*value)).sum();
-    let unit = if plain_total.is_finite() {
+    let sizes = || {
+        values
+            .iter()
+            .filter(|value| value.is_finite())
+            .map(|value| value.abs())
+    };
+    let largest = sizes().fold(0.0, f64::max);
+    let unit = if sizes().sum::<f64>().is_finite() {
         1.0
     } else {
         largest
@@ -834,7 +874,9 @@ fn resolve_slices(
         .radius
         .as_ref()
         .filter(|radius| stacked && encoding.theta_field.as_ref() != Some(&radius.field));
-    let mut totals = std::collections::HashMap::new();
+    // The ends of each stack below and above zero.
+    let mut stacks: std::collections::HashMap<u64, (f64, f64)> = std::collections::HashMap::new();
+    let mut layers = vec![0; values.len()];
     if stacked || encoding.radius_only {
         for index in stack_order(spec, encoding, &groups)? {
             let Some(&value) = values.get(index) else {
@@ -850,22 +892,49 @@ fn resolve_slices(
             };
             // A zero value keeps a zero-width extent at its stack boundary, as in Vega,
             // so that its text label still has a position.
-            if value.is_finite() && value >= 0.0 && largest > 0.0 {
+            if value.is_finite() && largest > 0.0 {
                 let value = value / unit;
-                let cumulative = totals.entry(layer).or_insert(0.0);
-                extents[index] = Some((*cumulative, *cumulative + value));
-                *cumulative += value;
+                let (below, above) = stacks.entry(layer).or_default();
+                let end = if encoding.theta_normalized {
+                    above
+                } else if value < 0.0 {
+                    below
+                } else {
+                    above
+                };
+                let start = *end;
+                *end += if encoding.theta_normalized {
+                    value.abs()
+                } else {
+                    value
+                };
+                extents[index] = Some((start, *end));
+                layers[index] = layer;
             }
         }
     }
-    let total = totals.into_values().fold(0.0, f64::max);
+    let normalized = stacked && encoding.theta_normalized;
+    if normalized {
+        for (extent, layer) in extents.iter_mut().zip(&layers) {
+            let total = stacks.get(layer).map_or(0.0, |stack| stack.1);
+            *extent = extent
+                .filter(|_| total > 0.0)
+                .map(|(start, end)| (start / total, end / total));
+        }
+        stacks = std::iter::once((0, (0.0, 1.0))).collect();
+    }
+    let total = stacks.values().fold([0.0_f64; 2], |[low, high], stack| {
+        [low.min(stack.0), high.max(stack.1)]
+    });
+    // What the ends of the stacks are in units of.
+    let unit = if normalized { 1.0 } else { unit };
     if encoding.radius_only {
         for (angle, extent) in angles.iter_mut().zip(&extents) {
             *angle = extent.map(|_| Angles::of_value(TAU, 0.0));
         }
     } else if stacked {
         // The stacked extents are in units of `unit`; so must an explicit domain be.
-        let domain = theta.domain([0.0, total]);
+        let domain = theta.domain(total);
         let domain = if theta.domain.is_some() {
             domain.map(|end| end / unit)
         } else {
@@ -880,7 +949,12 @@ fn resolve_slices(
                 Some((start, end)) => Some(Angles {
                     start: angle(end)?,
                     end: angle(start)?,
-                    middle: angle(0.5 * start + 0.5 * end)?,
+                    // Vega-Lite gives such texts no angle.
+                    middle: if theta.is_null {
+                        0.0
+                    } else {
+                        angle(0.5 * start + 0.5 * end)?
+                    },
                     value: angle(end - start)?,
                 }),
                 None => None,
@@ -953,9 +1027,9 @@ fn resolve_slices(
         // Concentric rings: each value spans its stacked extent along the radius.
         // The stacked extents are in units of `unit`; so must an explicit domain be.
         let domain = if scale.domain.is_some() {
-            scale.domain([0.0, total]).map(|end| end / unit)
+            scale.domain(total).map(|end| end / unit)
         } else {
-            scale.domain([0.0, total])
+            scale.domain(total)
         };
         let slices = extents
             .iter()
