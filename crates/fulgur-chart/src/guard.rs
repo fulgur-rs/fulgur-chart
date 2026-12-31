@@ -1819,6 +1819,13 @@ pub(crate) fn validate_vega_arc_labels(
     else {
         return Ok(());
     };
+    let slices = geometry.slices.len();
+    if slices > limits.max_categorical_primitives {
+        return Err(format!(
+            "Vega-Lite arc slice count {slices} exceeds max_categorical_primitives limit {}",
+            limits.max_categorical_primitives
+        ));
+    }
     let mut budget = ArcLabelBudget::default();
     for label in &geometry.labels {
         budget.check(label, limits)?;

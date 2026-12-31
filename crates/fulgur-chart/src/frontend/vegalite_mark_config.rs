@@ -85,6 +85,19 @@ const SYMBOL: &[&str] = &[
     "size",
     "angle",
 ];
+const ARC: &[&str] = &[
+    "innerRadius",
+    "outerRadius",
+    "padAngle",
+    "cornerRadius",
+    "fill",
+    "stroke",
+    "opacity",
+    "fillOpacity",
+    "strokeOpacity",
+    "strokeWidth",
+    "filled",
+];
 const POINT: &[&str] = &[
     "fill",
     "stroke",
@@ -182,12 +195,7 @@ fn traits(mark: &str) -> Option<Traits> {
             false,
         ),
         "text" => (TEXT, Some("fill"), Some(("fontSize", "size")), true),
-        "arc" => (
-            &["innerRadius", "outerRadius", "padAngle", "cornerRadius"],
-            None,
-            Some(("outerRadius", "radius")),
-            false,
-        ),
+        "arc" => (ARC, Some("fill"), Some(("outerRadius", "radius")), false),
         "image" => (&["width", "height"], None, None, false),
         "geoshape" => (
             &["fill", "stroke", "strokeWidth"],
@@ -838,7 +846,7 @@ fn concerns(mark: &str, key: &str) -> bool {
         }
         // Outlines are there only by `stroke`, which is reported itself.
         "strokeOpacity" | "strokeWidth" | "strokeDash" => {
-            !matches!(mark, "area" | "arc" | "image" | "text" | "tick" | "trail")
+            !matches!(mark, "area" | "image" | "text" | "tick" | "trail")
         }
         "color" | "fill" | "stroke" | "fillOpacity" => mark != "image",
         _ => true,

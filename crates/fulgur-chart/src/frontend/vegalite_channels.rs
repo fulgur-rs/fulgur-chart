@@ -480,6 +480,10 @@ fn merge_paints(node: &mut Value, depth: usize) -> Option<ColoredSide> {
         if let Some(definition) = encoding.remove(own) {
             encoding.insert("color".into(), definition);
         }
+        // The channel wins over the property of the same name, unlike `color`.
+        if let Some(Value::Object(mark)) = object.get_mut("mark").filter(|_| is_leaf) {
+            mark.remove(own);
+        }
     } else if is_leaf
         && side == ColoredSide::Stroke
         && reads_field(encoding, other)

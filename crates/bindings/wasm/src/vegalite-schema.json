@@ -21304,6 +21304,77 @@
           "format": "double",
           "minimum": 0.0,
           "maximum": 100000.0
+        },
+        "color": {
+          "description": "Fill color of every slice. A `color` or `fill` field takes its place.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fill": {
+          "description": "Fill color, also over that of a `color` field; `null` draws none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stroke": {
+          "description": "Color of the outline, which slices have none of by default.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "opacity": {
+          "description": "Overall opacity, 0 to 1.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "fillOpacity": {
+          "description": "Fill opacity, 0 to 1.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "strokeOpacity": {
+          "description": "Opacity of the outline, 0 to 1.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "strokeWidth": {
+          "description": "Width of the outline in pixels (default 1).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 100.0
+        },
+        "filled": {
+          "description": "`false` draws outlines in the colors instead of filling the slices.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "tooltip": {
+          "description": "Interactive tooltip; accepted and ignored."
         }
       },
       "additionalProperties": false,
@@ -21403,6 +21474,58 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlChannel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stroke": {
+          "description": "Color of the outlines.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlColorValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "strokeWidth": {
+          "description": "Width of the outlines.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlStrokeWidthValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "opacity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlUnitValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fillOpacity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlUnitValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "strokeOpacity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlUnitValueDef"
             },
             {
               "type": "null"
@@ -21753,7 +21876,7 @@
           "$ref": "#/$defs/VlLegendColorChannel"
         },
         {
-          "$ref": "#/$defs/VlDatumColor"
+          "$ref": "#/$defs/VlFieldOrValue9"
         }
       ]
     },
@@ -25633,7 +25756,7 @@
         "encoding": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlArcLayerEncoding"
+              "$ref": "#/$defs/VlArcLayerArcEncoding"
             },
             {
               "type": "null"
@@ -25646,8 +25769,8 @@
         "mark"
       ]
     },
-    "VlArcLayerEncoding": {
-      "description": "Shared and per-layer encoding of a [`VlArcLayerSpec`].",
+    "VlArcLayerArcEncoding": {
+      "description": "Encoding of the arc layer of a [`VlArcLayerSpec`]: the shared one and the looks of the arcs.",
       "type": "object",
       "properties": {
         "theta": {
@@ -25724,6 +25847,69 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlTextValueChannel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stroke": {
+          "description": "Color of the outlines.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlColorValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "strokeWidth": {
+          "description": "Width of the outlines.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlStrokeWidthValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "opacity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlUnitValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fillOpacity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlUnitValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "strokeOpacity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlUnitValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fill": {
+          "description": "The same as `color`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlFieldOrValue17"
             },
             {
               "type": "null"
@@ -25899,6 +26085,93 @@
       "required": [
         "type"
       ]
+    },
+    "VlArcLayerEncoding": {
+      "description": "Shared and per-layer encoding of a [`VlArcLayerSpec`].",
+      "type": "object",
+      "properties": {
+        "theta": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMeasure7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "theta2": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRadius2Channel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "radius": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRadiusChannel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "radius2": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRadius2Channel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "color": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlFieldOrValue17"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "x": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlChannel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "order": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlOrderChannel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTextValueChannel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
     },
     "VlLayerSpec": {
       "type": "object",
@@ -28500,6 +28773,9 @@
         "strokeWidth": true,
         "text": true,
         "theta": true,
+        "theta2": true,
+        "radius": true,
+        "radius2": true,
         "shape": true,
         "angle": true,
         "order": true,
@@ -29263,6 +29539,9 @@
         "strokeWidth": true,
         "text": true,
         "theta": true,
+        "theta2": true,
+        "radius": true,
+        "radius2": true,
         "shape": true,
         "angle": true,
         "order": true,

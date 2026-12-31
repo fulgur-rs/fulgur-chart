@@ -783,7 +783,7 @@ pub struct VegaArcGeometry {
     pub pad_angle: f64,
     /// `mark.cornerRadius`.
     pub corner_radius: f64,
-    /// Resolved slices, one per value of the first series (`None` draws nothing).
+    /// Resolved slices, one per record (`None` draws nothing).
     pub slices: Vec<Option<VegaArcSlice>>,
     /// Pixel range of the `radius` scale.
     pub radius_range: VegaRadiusRange,
@@ -792,6 +792,33 @@ pub struct VegaArcGeometry {
     /// Slice indices in the order Vega paints them (data order), which decides what
     /// overlapping unstacked arcs hide; empty paints in slice order.
     pub paint_order: Vec<usize>,
+    /// The category of each slice, whose color it takes; without them each slice is the
+    /// category of its own index.
+    pub slice_categories: Vec<usize>,
+    /// How the slices are painted; `None` fills them with the colors of their categories.
+    pub look: Option<VegaArcLook>,
+}
+
+impl VegaArcGeometry {
+    /// The category of the slice at `index`.
+    pub fn category_of(&self, index: usize) -> usize {
+        self.slice_categories.get(index).copied().unwrap_or(index)
+    }
+}
+
+/// The paint of Vega-Lite arcs beside the colors of their categories.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VegaArcLook {
+    /// Whether the slices are filled.
+    pub is_filled: bool,
+    /// The fill of every slice instead of the colors of the categories.
+    pub fill: Option<Color>,
+    pub fill_opacity: f64,
+    /// The width of the outline, 0 for none.
+    pub stroke_width: f64,
+    /// The outline of every slice instead of the colors of the categories.
+    pub stroke: Option<Color>,
+    pub stroke_opacity: f64,
 }
 
 /// A text mark placed in the arc's polar frame, as Vega places text with `theta` and

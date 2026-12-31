@@ -198,6 +198,12 @@ pub struct VlCompositionEncoding {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theta: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub theta2: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub radius: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub radius2: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub shape: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub angle: Option<serde_json::Value>,
@@ -731,6 +737,12 @@ pub struct VlFacetedEncoding {
     pub text: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theta: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub theta2: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub radius: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub radius2: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shape: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4652,13 +4664,64 @@ pub struct MarkArcObject {
     )]
     #[schemars(range(min = 0.0, max = 100_000.0))]
     pub corner_radius: Option<f64>,
+    /// Fill color of every slice. A `color` or `fill` field takes its place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// Fill color, also over that of a `color` field; `null` draws none.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub fill: Option<Option<String>>,
+    /// Color of the outline, which slices have none of by default.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub stroke: Option<Option<String>>,
+    /// Overall opacity, 0 to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub opacity: Option<f64>,
+    /// Fill opacity, 0 to 1.
+    #[serde(
+        rename = "fillOpacity",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub fill_opacity: Option<f64>,
+    /// Opacity of the outline, 0 to 1.
+    #[serde(
+        rename = "strokeOpacity",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub stroke_opacity: Option<f64>,
+    /// Width of the outline in pixels (default 1).
+    #[serde(
+        rename = "strokeWidth",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(range(min = 0.0, max = 100.0))]
+    pub stroke_width: Option<f64>,
+    /// `false` draws outlines in the colors instead of filling the slices.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filled: Option<bool>,
+    /// Interactive tooltip; accepted and ignored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tooltip: Option<serde_json::Value>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum MarkArc {
     String(MarkArcName),
-    Object(MarkArcObject),
+    Object(Box<MarkArcObject>),
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -10153,14 +10216,26 @@ pub struct VlArcEncoding {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub order: Option<VlOrderChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlFieldOrValue<VlLegendColorChannel, VlDatumColor>>,
+    pub color: Option<VlFieldOrValue<VlLegendColorChannel, VlConstantColor>>,
     /// The same as `color`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub fill: Option<VlFieldOrValue<VlLegendColorChannel, VlDatumColor>>,
+    pub fill: Option<VlFieldOrValue<VlLegendColorChannel, VlConstantColor>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub x: Option<VlChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub y: Option<VlChannel>,
+    /// Color of the outlines.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<VlColorValueDef>,
+    /// Width of the outlines.
+    #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
+    pub stroke_width: Option<VlStrokeWidthValueDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
+    pub fill_opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
+    pub stroke_opacity: Option<VlUnitValueDef>,
 }
 
 /// Field-less count on arc `theta` (`{"aggregate": "count"}`), which also takes `stack`.
@@ -10412,7 +10487,7 @@ pub struct VlArcLayerArc {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transform: Option<Vec<VlTransform>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub encoding: Option<VlArcLayerEncoding>,
+    pub encoding: Option<VlArcLayerArcEncoding>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -10482,6 +10557,43 @@ pub struct MarkArcTextObject {
     pub dy: Option<f64>,
 }
 
+/// Encoding of the arc layer of a [`VlArcLayerSpec`]: the shared one and the looks of the arcs.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlArcLayerArcEncoding {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub theta: Option<VlMeasure<VlThetaChannel, VlThetaCountChannel>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub theta2: Option<VlRadius2Channel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub radius: Option<VlRadiusChannel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub radius2: Option<VlRadius2Channel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<VlFieldOrValue<VlLegendColorChannel, VlConstantColor>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x: Option<VlChannel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order: Option<VlOrderChannel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<VlTextValueChannel>,
+    /// Color of the outlines.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<VlColorValueDef>,
+    /// Width of the outlines.
+    #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
+    pub stroke_width: Option<VlStrokeWidthValueDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
+    pub fill_opacity: Option<VlUnitValueDef>,
+    #[serde(rename = "strokeOpacity", skip_serializing_if = "Option::is_none")]
+    pub stroke_opacity: Option<VlUnitValueDef>,
+    /// The same as `color`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<VlFieldOrValue<VlLegendColorChannel, VlConstantColor>>,
+}
+
 /// Shared and per-layer encoding of a [`VlArcLayerSpec`].
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -10495,7 +10607,7 @@ pub struct VlArcLayerEncoding {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub radius2: Option<VlRadius2Channel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlFieldOrValue<VlLegendColorChannel, VlDatumColor>>,
+    pub color: Option<VlFieldOrValue<VlLegendColorChannel, VlConstantColor>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub x: Option<VlChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
