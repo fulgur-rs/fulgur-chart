@@ -366,6 +366,8 @@ struct HitBox {
     rotation: f64,
     /// Axis-aligned bounds of the corners: left, top, right, bottom.
     bounds: [f64; 4],
+    /// Whether the frame has a non-zero width and height.
+    solid: bool,
     hidable: bool,
     visible: bool,
 }
@@ -381,6 +383,7 @@ impl HitBox {
             corners,
             rotation: label.style.rotation,
             bounds,
+            solid: label.frame_w != 0.0 && label.frame_h != 0.0,
             hidable: label.style.display_auto,
             visible: true,
         }
@@ -390,9 +393,11 @@ impl HitBox {
     fn intersects(&self, other: &HitBox) -> bool {
         // Frames whose bounds are apart never meet: the shortcut skips the full test. A
         // zero-size frame has a NaN axis, which the full test treats as separating nothing.
-        let solid = |b: &[f64; 4]| b.iter().all(|v| v.is_finite()) && b[0] < b[2] && b[1] < b[3];
-        if solid(&self.bounds)
-            && solid(&other.bounds)
+        let finite = |b: &[f64; 4]| b.iter().all(|v| v.is_finite());
+        if self.solid
+            && other.solid
+            && finite(&self.bounds)
+            && finite(&other.bounds)
             && (self.bounds[2] < other.bounds[0]
                 || other.bounds[2] < self.bounds[0]
                 || self.bounds[3] < other.bounds[1]
