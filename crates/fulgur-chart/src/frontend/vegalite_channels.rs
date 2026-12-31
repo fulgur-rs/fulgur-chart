@@ -1285,6 +1285,10 @@ fn class_scale(
 
 fn default_range(top: &Map<String, Value>, channel: Number, context: &ScaleContext) -> (f64, f64) {
     match channel {
+        Number::Size if context.sizes_are_widths => {
+            let [(_, min), (_, max)] = super::free_path::TRAIL_WIDTHS;
+            (min, max)
+        }
         Number::Size => {
             let x = bin_step(top, "x", "x2", "width").unwrap_or(context.steps.0);
             let y = bin_step(top, "y", "y2", "height").unwrap_or(context.steps.1);

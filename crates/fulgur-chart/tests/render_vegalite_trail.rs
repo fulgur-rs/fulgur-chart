@@ -372,3 +372,43 @@ fn an_aggregate_groups_dates_and_sorts_by_whole_categories() {
     let spec = vegalite::parse(&trail_of(rows, sorted, mean, size), true).unwrap();
     assert_eq!(spec.categories, ["b", "a"]);
 }
+
+#[test]
+fn classes_of_sizes_take_trail_widths_and_ignore_missing_ones() {
+    let widths = |rows: &str, scale: &str| {
+        let size = format!(
+            r#","size":{{"field":"s","type":"quantitative","legend":null,"scale":{scale}}}"#
+        );
+        let y = r#"{"field":"y","type":"ordinal"}"#;
+        let x = r#"{"field":"x","type":"quantitative"}"#;
+        let spec = trail_of(&format!("[{rows}]"), x, y, &size);
+        let mut radii: Vec<f64> = drawn(&spec).iter().flat_map(|(_, d)| radii(d)).collect();
+        radii.sort_by(f64::total_cmp);
+        radii.dedup();
+        radii
+    };
+    let whole = r#"{"x":0,"y":"a","s":1},{"x":1,"y":"b","s":2},{"x":2,"y":"a","s":3},{"x":3,"y":"b","s":4}"#;
+    let gappy = format!(r#"{whole},{{"x":4,"y":"a","s":null}}"#);
+    for kind in ["quantize", "quantile"] {
+        let scale = format!(r#"{{"type":"{kind}"}}"#);
+        assert_eq!(widths(whole, &scale), [0.5, 1.0, 1.5, 2.0], "{kind}");
+        assert_eq!(widths(&gappy, &scale), [0.5, 1.0, 1.5, 2.0], "{kind}");
+    }
+    let threshold = r#"{"type":"threshold","domain":[2,3]}"#;
+    assert_eq!(widths(whole, threshold), [0.5, 1.25, 2.0]);
+    // The median is 2.5 with and without the missing size.
+    let ranged = r#"{"type":"quantile","range":[2,10]}"#;
+    let path = |rows: &str| {
+        let size = format!(
+            r#","size":{{"field":"s","type":"quantitative","legend":null,"scale":{ranged}}}"#
+        );
+        let x = r#"{"field":"x","type":"quantitative","scale":{"domain":[0,4]}}"#;
+        drawn(&trail_of(
+            &format!("[{rows}]"),
+            x,
+            r#"{"field":"y","type":"ordinal"}"#,
+            &size,
+        ))
+    };
+    assert_eq!(path(whole), path(&gappy));
+}

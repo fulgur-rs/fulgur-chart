@@ -288,6 +288,14 @@ pub(in crate::frontend) fn has_open_quantiles(
     })
 }
 
+/// Whether the quantiles of the scale of `channel` are written into it.
+pub(super) fn has_quantiles(encoding: &Map<String, Value>, channel: &str) -> bool {
+    let scale = encoding
+        .get(channel)
+        .and_then(|definition| definition.get("scale"));
+    scale.is_some_and(|scale| scale.get(QUANTILES_KEY).is_some())
+}
+
 /// The numbers of the field of `channel` in the records of `unit`.
 pub(in crate::frontend) fn numbers_in(unit: &Value, channel: &str) -> Vec<f64> {
     let field = unit

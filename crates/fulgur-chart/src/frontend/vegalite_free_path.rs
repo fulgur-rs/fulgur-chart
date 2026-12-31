@@ -38,7 +38,7 @@ struct Place {
 const NO_WIDTH: f64 = 1.0;
 
 /// The widths of trails, from the sizes at both ends of their scale.
-const TRAIL_WIDTHS: [(&str, f64); 2] = [
+pub(super) const TRAIL_WIDTHS: [(&str, f64); 2] = [
     ("rangeMin", super::TRAIL_WIDTH_MIN_PX),
     ("rangeMax", super::TRAIL_WIDTH_MAX_PX),
 ];
@@ -296,8 +296,11 @@ pub(super) fn take_free_path(
             }
         }
     }
+    if is_trail {
+        keep_quantiles(value);
+    }
     for field in fillings {
-        fill_missing(top, &field);
+        fill_missing(value, &field);
     }
     Ok(Some(FreePath {
         places,
@@ -331,6 +334,26 @@ fn set_trail_sizes(top: &mut Map<String, Value>) {
     }
 }
 
+/// The classes of a scale of quantiles come from the sizes that the records have, not from
+/// what stands in for the missing ones. Views that share a scale have set them already.
+fn keep_quantiles(unit: &mut Value) {
+    use super::classes::{has_open_quantiles, has_quantiles, numbers_in, write_quantiles};
+    let is_open = unit
+        .get("encoding")
+        .and_then(Value::as_object)
+        .is_some_and(|encoding| {
+            has_open_quantiles(encoding, "size") && !has_quantiles(encoding, "size")
+        });
+    if !is_open {
+        return;
+    }
+    let mut numbers = numbers_in(unit, "size");
+    numbers.sort_by(f64::total_cmp);
+    if let Some(Value::Object(encoding)) = unit.get_mut("encoding") {
+        write_quantiles(&mut [encoding], "size", &numbers);
+    }
+}
+
 fn has_value(record: &Map<String, Value>, field: &str) -> bool {
     record.get(field).is_some_and(|value| !value.is_null())
 }
@@ -350,8 +373,8 @@ fn filling<'a>(values: impl Iterator<Item = Option<&'a Value>>) -> Option<Value>
 
 /// Give the records without a value of `field` its [`filling`]: the parser of points wants one. [`FreePath::apply`] does not draw
 /// them.
-fn fill_missing(top: &mut Map<String, Value>, field: &str) {
-    let Some(rows) = top
+fn fill_missing(unit: &mut Value, field: &str) {
+    let Some(rows) = unit
         .get_mut("data")
         .and_then(|data| data.get_mut("values"))
         .and_then(Value::as_array_mut)
