@@ -421,9 +421,16 @@ fn a_dashed_line_dataset_outlines_its_box_with_its_dash_caps_and_joins() {
         for item in items {
             match item {
                 Prim::Group { children, .. } => find(children, found, styled),
-                Prim::StrokeStyle { children, join, .. } => {
-                    find(children, found, *join == fulgur_chart::ir::LineJoin::Round)
-                }
+                Prim::StrokeStyle {
+                    children,
+                    cap,
+                    join,
+                } => find(
+                    children,
+                    found,
+                    *cap == fulgur_chart::ir::LineCap::Square
+                        && *join == fulgur_chart::ir::LineJoin::Round,
+                ),
                 Prim::StyledPath { d, dash, .. } if is_box_outline(d) => {
                     found.push((dash.clone(), styled));
                 }
