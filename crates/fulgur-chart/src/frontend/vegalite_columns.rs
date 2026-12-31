@@ -182,12 +182,18 @@ fn find_reads<'a>(views: &[&'a [Value]], text: &str) -> Option<HashMap<&'a str, 
                 if searched > MAX_SEARCH {
                     return None;
                 }
-                let is_read = if name == PROPERTIES {
-                    true
-                } else if name.contains('\\') {
-                    text.contains(&name.replace('\\', ""))
-                } else {
-                    text.contains(name.as_str())
+                // `a (binned)` or `a (year)` in the data collides with what `bin` and `timeUnit`
+                // derive from `a`, which is an error.
+                let source = name
+                    .strip_suffix(')')
+                    .and_then(|name| name.rsplit_once(" ("))
+                    .map_or(name.as_str(), |(source, _)| source);
+                let is_read = name == PROPERTIES || {
+                    if source.contains('\\') {
+                        text.contains(&source.replace('\\', ""))
+                    } else {
+                        text.contains(source)
+                    }
                 };
                 reads.insert(name, is_read);
             }
@@ -291,6 +297,13 @@ mod tests {
         ] {
             assert_eq!(columns_left(unit(channel.clone())), left, "{channel}");
         }
+    }
+
+    #[test]
+    fn columns_named_like_derived_ones_stay() {
+        let mut spec = unit(json!({"field": "low", "bin": true}));
+        spec["data"]["values"] = json!([{"low": 1, "low (binned)": 2, "unread (binned)": 3}]);
+        assert_eq!(columns_left(spec), ["low", "low (binned)"]);
     }
 
     #[test]
