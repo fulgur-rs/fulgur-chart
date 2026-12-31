@@ -327,6 +327,14 @@ fn colors_rank_by_all_their_records_and_their_own_field_splits_nothing() {
 }
 
 #[test]
+fn a_count_on_x_takes_any_field() {
+    let count = r#","type":"quantitative","aggregate":"count""#;
+    let json = line_of(GAP, count, "", "").replace(r#""field":"a""#, r#""field":"*""#);
+    // r is there twice.
+    assert_eq!(lines(&json), [vec![(0, 0), (0, 33), (60, 67)]]);
+}
+
+#[test]
 fn an_unknown_field_on_x_is_an_error() {
     let json = line_of(THREE, NUMBER, "", "").replace(r#""field":"a""#, r#""field":"zz""#);
     let error = vegalite::parse(&json, false).err().unwrap_or_default();

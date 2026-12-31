@@ -127,6 +127,8 @@ fn write(
     } else if super::read_mark_name(view) == Some("line") {
         if has_free_y(&around)
             && !around.lacks_field("x")
+            // Aggregates report unknown fields, and a count takes any.
+            && around.member("x", "aggregate").is_none()
             && let Some(field) = around.member("x", "field").and_then(Value::as_str)
         {
             columns.check(data, field);
