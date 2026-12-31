@@ -293,6 +293,20 @@ impl PositionScales {
         Ok(scales)
     }
 
+    /// Forget the ends that Vega-Lite puts in place of those of the view on the sides (`x`
+    /// and `y`) where categories take their places by a step.
+    pub(in crate::frontend) fn drop_ends(&mut self, stepped: (bool, bool)) {
+        for (scale, stepped) in [(&mut self.x, stepped.0), (&mut self.y, stepped.1)] {
+            match scale {
+                Some(PositionScale::Band(band)) if stepped => {
+                    (band.options.range_min, band.options.range_max) = (None, None);
+                }
+                Some(PositionScale::Untyped(raw)) if stepped => drop_range_ends(raw),
+                _ => {}
+            }
+        }
+    }
+
     /// Apply the scales to the parsed chart's axes. In a `composed` view the categories get
     /// their places once the scales of all views are merged.
     pub(in crate::frontend) fn apply(
@@ -420,7 +434,9 @@ impl PositionScales {
                 continue;
             }
             let mut scale = scale.numeric(channel)?;
-            scale.implicit = implicit;
+            if !scale.pixels {
+                scale.implicit = implicit;
+            }
             let axis = position_axis(spec, channel);
             let Some(vega) = axis.ticks.vega else {
                 if own {
@@ -482,6 +498,17 @@ pub(in crate::frontend) fn hide_axes_of_pixels(view: &mut Value) {
             && channel.get("scale").is_some_and(Value::is_null)
         {
             channel.insert("axis".into(), Value::Null);
+        }
+    }
+}
+
+/// Remove `rangeMin` and `rangeMax`, unless they are invalid.
+pub(in crate::frontend) fn drop_range_ends(scale: &mut Value) {
+    if let Some(scale) = scale.as_object_mut() {
+        for key in ["rangeMin", "rangeMax"] {
+            if scale.get(key).is_some_and(Value::is_number) {
+                scale.remove(key);
+            }
         }
     }
 }
@@ -687,8 +714,20 @@ pub(in crate::frontend) fn set_time_scale(
     if let Some(vega) = axis.ticks.vega.as_mut() {
         vega.range = scale.placed(vertical);
     }
+    check_padded_range(&scale)?;
     axis.ticks.vega_scale = Some(Box::new(scale));
     Ok(())
+}
+
+/// Vega turns the domain around when the padding takes more than the whole range.
+fn check_padded_range(scale: &VegaScaleSpec) -> Result<(), String> {
+    let padding = scale.padding().unwrap_or(0.0);
+    match scale.range {
+        Some((first, last)) if padding > 0.0 && (last - first).abs() <= 2.0 * padding => Err(
+            format!("range must be longer than the padding of {padding} pixels at both ends"),
+        ),
+        _ => Ok(()),
+    }
 }
 
 /// Set the ends that a scale fixes, and return whether its domain runs downwards.
@@ -1000,6 +1039,7 @@ pub(in crate::frontend) fn set_scale(
         vega.clamp = scale.clamps();
         vega.range = scale.placed(vertical);
     }
+    check_padded_range(&scale)?;
     axis.ticks.vega_scale = Some(Box::new(scale));
     Ok(())
 }

@@ -3,7 +3,7 @@
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;
-use fulgur_chart::layout::build_scene;
+use fulgur_chart::layout::{build_scene, build_scene_checked};
 use fulgur_chart::scene::{Prim, Scene};
 use fulgur_chart::schema::VegaLiteSpec;
 use fulgur_chart::text::TextMeasurer;
@@ -310,6 +310,97 @@ fn only_reverse_swaps_the_gap_between_bins() {
 }
 
 #[test]
+fn a_range_counts_in_the_view_that_layers_share() {
+    // A box plot lays out its own margins before its layer is moved to the common view.
+    let values: Vec<Value> = ["a", "b"]
+        .iter()
+        .flat_map(|c| [0, 20, 50, 100].map(|v| json!({"c": c, "v": v})))
+        .collect();
+    let draw_with = |scale: Value, own: Value| {
+        draw(
+            &json!({"data": {"values": values}, "width": 300, "height": 200, "layer": [
+            {"mark": "boxplot", "encoding": {
+                "x": {"field": "c", "type": "nominal"}, "y": numbers("v", scale)}},
+            {"mark": "circle", "encoding": {
+                "x": {"field": "c", "type": "nominal"}, "y": numbers("v", own)}}]}),
+        )
+        .points
+    };
+    let span = |points: &[(f64, f64)]| {
+        let ys = points.iter().map(|point| point.1);
+        ys.clone().fold(f64::MIN, f64::max) - ys.fold(f64::MAX, f64::min)
+    };
+    let ranged = draw_with(json!({"range": [150, 50]}), json!({}));
+    assert_near(&[span(&ranged[ranged.len() - 8..])], &[100.0]);
+    let pixels = draw_with(json!({}), Value::Null);
+    assert_near(&[span(&pixels[pixels.len() - 8..])], &[100.0]);
+}
+
+#[test]
+fn composed_views_that_are_sized_by_steps_ignore_the_ends_of_the_range() {
+    let unit = |scale: &Value| {
+        json!({"mark": "bar", "encoding": {
+            "x": categories(scale.clone()), "y": numbers("n", json!({}))}})
+    };
+    let composed = |scale: Value| {
+        let unit = unit(&scale);
+        let mut faceted = unit.clone();
+        faceted["encoding"]["row"] = json!({"field": "c"});
+        [
+            json!({"layer": [unit, unit]}),
+            json!({"hconcat": [unit, unit]}),
+            json!({"facet": {"field": "c"}, "spec": unit}),
+            json!({"facet": {"field": "c"}, "spec": unit,
+                   "resolve": {"scale": {"x": "independent"}}}),
+            faceted,
+        ]
+        .map(|mut spec| {
+            spec["data"] = data();
+            draw(&spec).bars
+        })
+    };
+    let plain = composed(json!({}));
+    assert_eq!(composed(json!({"rangeMin": 30})), plain);
+    assert_eq!(composed(json!({"rangeMax": 30})), plain);
+}
+
+#[test]
+fn numbers_without_a_scale_take_no_defaults_from_the_config() {
+    for config in [json!({"clamp": true}), json!({"xReverse": true})] {
+        let mut spec = spec("bar", numbers("v", Value::Null), categories(json!({})));
+        spec["config"]["scale"] = config;
+        let widths: Vec<f64> = draw(&spec).bars.iter().map(|bar| bar[2]).collect();
+        assert_near(&widths[widths.len() - 2..], &[50.0, 100.0]);
+    }
+}
+
+#[test]
+fn a_range_must_stay_inside_a_fitted_view() {
+    let build = |y: Value, layered: bool| {
+        let mut spec = spec("circle", numbers("n", json!({})), y);
+        if layered {
+            let unit = json!({"mark": "circle", "encoding": spec["encoding"]});
+            spec = json!({"data": data(), "width": 300, "height": 200, "layer": [unit, unit]});
+        }
+        spec["autosize"] = json!("fit");
+        let chart = vegalite::parse(&spec.to_string(), true).unwrap();
+        let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+        build_scene_checked(&chart, &measurer)
+    };
+    for layered in [false, true] {
+        assert!(build(numbers("v", json!({"range": [120, 20]})), layered).is_ok());
+        for outside in [
+            json!({"range": [200, 0]}),
+            json!({"rangeMax": -5}),
+            Value::Null,
+        ] {
+            let error = build(numbers("v", outside), layered).unwrap_err();
+            assert!(error.contains("autosize"), "{error}");
+        }
+    }
+}
+
+#[test]
 fn unsupported_ranges_are_errors() {
     let x = |scale| {
         error(&spec(
@@ -324,11 +415,16 @@ fn unsupported_ranges_are_errors() {
         json!({"range": [0, 1e9]}),
         json!({"range": "height"}),
         json!({"range": {"step": 20}}),
+        json!({"range": [60, 70], "padding": 5}),
         json!({"rangeMin": "a"}),
         json!({"rangeMax": -1e9}),
     ] {
         let message = x(scale.clone());
-        assert!(message.contains("encoding.x.scale.range"), "{message}");
+        assert!(
+            message.contains("encoding.x.scale.range")
+                || message.contains("encoding.x.scale range"),
+            "{message}"
+        );
     }
     let message = error(&spec(
         "circle",

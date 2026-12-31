@@ -514,14 +514,9 @@ pub(in crate::frontend) fn write_view_size(value: &mut Value, size: ViewSize) {
     for (channel, stepped) in [("x", size.stepped.0), ("y", size.stepped.1)] {
         let scale = object
             .get_mut("encoding")
-            .and_then(|encoding| encoding.get_mut(channel)?.get_mut("scale")?.as_object_mut());
+            .and_then(|encoding| encoding.get_mut(channel)?.get_mut("scale"));
         if let Some(scale) = scale.filter(|_| stepped) {
-            // Vega-Lite puts these in place of an end of the view, which steps do not use.
-            for key in ["rangeMin", "rangeMax"] {
-                if scale.get(key).is_some_and(Value::is_number) {
-                    scale.remove(key);
-                }
-            }
+            super::scale::drop_range_ends(scale);
         }
     }
 }

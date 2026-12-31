@@ -2292,6 +2292,9 @@ pub struct VegaRange {
     pub last: Option<f64>,
     /// Values grow from the bottom to the top.
     pub vertical: bool,
+    /// The length of the view, where a layer draws its marks for another one and stretches
+    /// them afterwards.
+    pub view: Option<f64>,
     /// There is no scale: the values are pixels.
     pub pixels: bool,
 }
@@ -2309,6 +2312,7 @@ fn placed(
         first,
         last,
         vertical,
+        view: None,
         pixels: false,
     })
 }
@@ -2321,7 +2325,12 @@ impl VegaRange {
         } else {
             (0.0, extent)
         };
-        (self.first.unwrap_or(first), self.last.unwrap_or(last))
+        let scale = match self.view {
+            Some(view) if view > 0.0 => extent / view,
+            _ => 1.0,
+        };
+        let end = |end: Option<f64>, side| end.map_or(side, |end| end * scale);
+        (end(self.first, first), end(self.last, last))
     }
 }
 

@@ -514,7 +514,7 @@ the bottom for numbers and dates on `y`, and its other end. Axis lines, ticks an
 image grows around one that leaves the view. As in Vega-Lite, `rangeMin` and `rangeMax` have no
 effect next to a `range`, nor on categories in a view that is sized by steps. `scale: null` on a
 quantitative channel takes its values as pixels from the left or the top and draws no axis. Bars and
-areas need a stack for it on `y`.
+areas need a stack for it on `y`. With `autosize: "fit"`, a range has to end inside the fitted view.
 
 Views that share a scale merge these properties one by one: the first view that sets one wins, and
 the scale covers every explicit `domain`.

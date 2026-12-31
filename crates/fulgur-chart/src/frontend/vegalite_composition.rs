@@ -2122,6 +2122,8 @@ fn parse_resolved_node(
                 .cloned()
                 .unwrap_or_default();
             super::vegalite::view_size::write_view_size(&mut effective, view);
+            let mut position_scales = unit.position_scales;
+            position_scales.drop_ends(view.stepped);
             let draws_part = unit.whole_rows.is_some();
             let overrides = VegaUnitScaleOverrides {
                 color_range: scales
@@ -2160,7 +2162,7 @@ fn parse_resolved_node(
                 &unit.path,
             )
             .map_err(|error| prefix_path(&unit.path, error))?;
-            unit.position_scales
+            position_scales
                 .apply(&mut spec, true, view.steps, limits)
                 .map_err(|error| prefix_path(&unit.path, error))?;
             unit.position_axes

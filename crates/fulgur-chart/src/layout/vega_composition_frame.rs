@@ -248,14 +248,17 @@ pub(super) fn build(
         height,
         padding: frame.padding,
     };
-    let scene =
-        if spec.size_mode == SizeMode::Canvas && is_concat(root) && has_corner_legends(root) {
-            fit_concat_corners(root, fit, m, limits)?
-        } else {
-            fit_image(root, fit, m, limits)?
-        }
-        .framed
-        .scene;
+    let scene = if spec.size_mode == SizeMode::Canvas && is_concat(root) && has_corner_legends(root)
+    {
+        fit_concat_corners(root, fit, m, limits)?
+    } else {
+        fit_image(root, fit, m, limits)?
+    };
+    let fitted = (fits(frame.width), fits(frame.height));
+    if spec.size_mode != SizeMode::Canvas && fitted != (false, false) {
+        check_fitted_ranges(root, fitted, scene.scale)?;
+    }
+    let scene = scene.framed.scene;
     for (name, value) in [("width", scene.width), ("height", scene.height)] {
         if !value.is_finite() || value > limits.max_dimension_px {
             return Err(format!(
@@ -265,6 +268,25 @@ pub(super) fn build(
         }
     }
     Ok(scene)
+}
+
+fn check_fitted_ranges(
+    node: &VegaCompositionNode,
+    fits: (bool, bool),
+    scale: (f64, f64),
+) -> Result<(), String> {
+    let children = match node {
+        VegaCompositionNode::Unit(leaf) => {
+            let view = (leaf.spec.width * scale.0, leaf.spec.height * scale.1);
+            return super::vega_frame::check_fitted_ranges(&leaf.spec, fits, view)
+                .map_err(|error| format!("{}: {error}", leaf.path));
+        }
+        VegaCompositionNode::Layer(layer) => &layer.children,
+        VegaCompositionNode::Concat(concat) => &concat.children,
+    };
+    children
+        .iter()
+        .try_for_each(|child| check_fitted_ranges(child, fits, scale))
 }
 
 /// Lay out a concatenation on an image of a given size. Growing views never cover the

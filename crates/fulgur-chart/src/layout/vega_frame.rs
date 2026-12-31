@@ -163,6 +163,31 @@ fn fit_image(
     Ok(fitted)
 }
 
+/// Vega fits a view only once. That is enough unless something of a fixed length, such as a
+/// `range` in pixels, sticks out of the smaller view.
+pub(super) fn check_fitted_ranges(
+    spec: &ChartSpec,
+    fits: (bool, bool),
+    view: (f64, f64),
+) -> Result<(), String> {
+    for (channel, axis, fits, view) in [
+        ("x", &spec.x_axis, fits.0, view.0),
+        ("y", &spec.y_axis, fits.1, view.1),
+    ] {
+        let Some(range) = axis.range().filter(|_| fits) else {
+            continue;
+        };
+        let inside = |end: f64| (0.0..=view + 1e-6).contains(&end);
+        if range.pixels || ![range.first, range.last].into_iter().flatten().all(inside) {
+            return Err(format!(
+                "encoding.{channel}.scale: autosize \"fit\" leaves the view {view:.0} pixels, which \
+                 the range does not fit in; pixels outside of the view are not supported with it yet"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Shrink the view until it fits the canvas with its titles, starting from the size
 /// `titled_from`, or find the largest one that fits without the length of its titles.
 fn fit_view(
@@ -226,6 +251,11 @@ fn fit_view(
     if let Some(inside) = inside.filter(|_| overflows) {
         framed = inside;
     }
+    let size = (
+        framed.view.right - framed.view.left,
+        framed.view.bottom - framed.view.top,
+    );
+    check_fitted_ranges(spec, (fits(frame.width), fits(frame.height)), size)?;
     framed.scene.width = width.unwrap_or(framed.scene.width);
     framed.scene.height = height.unwrap_or(framed.scene.height);
     Ok(framed)
