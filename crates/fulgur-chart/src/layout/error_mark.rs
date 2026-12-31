@@ -16,8 +16,9 @@ use std::fmt::Write;
 const OUTER_PAD: f64 = 8.0;
 const TITLE_BAND: f64 = 28.0;
 const TITLE_FONT: f64 = 16.0;
-const DEFAULT_RULE_WIDTH: f64 = 1.5;
-const DEFAULT_TICK_SIZE: f64 = 6.0;
+const DEFAULT_RULE_WIDTH: f64 = 1.0;
+const DEFAULT_BORDER_WIDTH: f64 = 2.0;
+const TICK_THICKNESS: f64 = 1.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ErrorAxis {
@@ -818,10 +819,14 @@ fn draw_legend(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &ErrorMarkFrame, 
     }
 }
 
-fn resolved_color(spec: &ChartSpec, range: &ErrorRangePoint, style: &ErrorPartStyle) -> Color {
-    let base = style
-        .stroke
-        .or(style.fill)
+/// The color of a part whose own color for the side it paints is `own`.
+fn resolved_color(
+    spec: &ChartSpec,
+    range: &ErrorRangePoint,
+    style: &ErrorPartStyle,
+    own: Option<Color>,
+) -> Color {
+    let base = own
         .or_else(|| {
             spec.series
                 .get(range.series_index)
@@ -974,7 +979,7 @@ fn draw_errorbars(
             push_segment(
                 items,
                 (start, end),
-                resolved_color(spec, range, &data.style.rule),
+                resolved_color(spec, range, &data.style.rule, data.style.rule.stroke),
                 data.style.rule.stroke_width.unwrap_or(DEFAULT_RULE_WIDTH),
                 &data.style.rule.stroke_dash,
                 clip,
@@ -982,24 +987,55 @@ fn draw_errorbars(
             );
         }
         if data.style.ticks.visible {
-            let half_size = data.style.ticks.size.unwrap_or(DEFAULT_TICK_SIZE) / 2.0;
-            let cap_color = resolved_color(spec, range, &data.style.ticks);
-            let cap_width = data.style.ticks.stroke_width.unwrap_or(DEFAULT_RULE_WIDTH);
+            let ticks = &data.style.ticks;
+            let default_size = || match range.position {
+                ErrorPosition::Category(_) => {
+                    super::vega_tick::band_tick_length(spec, cross_axis, frame)
+                }
+                ErrorPosition::FullAxis => {
+                    let (start, end) = frame.full_axis_extent(cross_axis);
+                    (end - start) * super::vega_tick::VIEW_SHARE
+                }
+                ErrorPosition::Quantitative(_) | ErrorPosition::Temporal(_) => {
+                    super::vega_tick::CONTINUOUS_LENGTH
+                }
+            };
+            let thickness = ticks.thickness.unwrap_or(TICK_THICKNESS);
+            let half_size = ticks.size.unwrap_or_else(default_size) / 2.0;
+            let cap_color = resolved_color(spec, range, ticks, ticks.fill);
             for (x, y) in [start, end] {
                 let cap = if measure_axis == ErrorAxis::X {
                     ((x, y - half_size), (x, y + half_size))
                 } else {
                     ((x - half_size, y), (x + half_size, y))
                 };
-                push_segment(
-                    items,
-                    cap,
-                    cap_color,
-                    cap_width,
-                    &data.style.ticks.stroke_dash,
-                    clip,
-                    frame,
-                );
+                push_segment(items, cap, cap_color, thickness, &[], clip, frame);
+                if ticks.stroke.is_some() {
+                    let half = thickness / 2.0;
+                    let (w, h) = if measure_axis == ErrorAxis::X {
+                        (half, half_size)
+                    } else {
+                        (half_size, half)
+                    };
+                    let corners = [
+                        (x - w, y - h),
+                        (x + w, y - h),
+                        (x + w, y + h),
+                        (x - w, y + h),
+                    ];
+                    let Some(outline) = path_from_points(&corners, true) else {
+                        continue;
+                    };
+                    push_errorband_border(
+                        items,
+                        outline,
+                        resolved_color(spec, range, ticks, ticks.stroke),
+                        ticks.stroke_width.unwrap_or(DEFAULT_RULE_WIDTH),
+                        &ticks.stroke_dash,
+                        clip,
+                        frame,
+                    );
+                }
             }
         }
     }
@@ -1578,11 +1614,11 @@ fn errorband_color(
 ) -> Color {
     let series = spec.series.get(range.series_index);
     let base = if fill {
-        style.fill.or(style.stroke).or_else(|| {
+        style.fill.or_else(|| {
             series.and_then(|series| series.fill.first().or(series.stroke.first()).copied())
         })
     } else {
-        style.stroke.or(style.fill).or_else(|| {
+        style.stroke.or_else(|| {
             series.and_then(|series| series.stroke.first().or(series.fill.first()).copied())
         })
     }
@@ -1718,11 +1754,12 @@ fn draw_errorbands(
         }
         if data.style.borders.visible {
             let color = errorband_color(spec, &group.representative, &data.style.borders, false);
-            let width = data
-                .style
-                .borders
-                .stroke_width
-                .unwrap_or(DEFAULT_RULE_WIDTH);
+            let is_rule = group.representative.position == ErrorPosition::FullAxis;
+            let width = data.style.borders.stroke_width.unwrap_or(if is_rule {
+                DEFAULT_RULE_WIDTH
+            } else {
+                DEFAULT_BORDER_WIDTH
+            });
             for path in [upper, lower] {
                 push_errorband_border(
                     items,

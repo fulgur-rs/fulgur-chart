@@ -698,9 +698,20 @@ impl Defaults {
         defaults: &Map<String, Value>,
     ) -> Result<bool, String> {
         let mut changed = false;
+        // What the whole mark says wins over the looks of a part in the configuration.
+        let skipped: Vec<&str> = ["color", "opacity"]
+            .into_iter()
+            .filter(|key| mark.contains_key(*key))
+            .collect();
         for part in [
             "box", "median", "outliers", "rule", "ticks", "band", "borders",
         ] {
+            // A part that the mark does not name takes the rest of its defaults below.
+            if !skipped.is_empty() && !mark.contains_key(part) && defaults.contains_key(part) {
+                let is_drawn = defaults.get(part) != Some(&Value::Bool(false));
+                mark.insert(part.into(), is_drawn.into());
+                changed = true;
+            }
             let (Some(own), Some(default @ Value::Object(_))) =
                 (mark.get_mut(part), defaults.get(part))
             else {
@@ -713,7 +724,7 @@ impl Defaults {
                 && let Value::Object(default) = self.copy(default)?
             {
                 for (key, value) in default {
-                    if !own.contains_key(&key) {
+                    if !own.contains_key(&key) && !skipped.contains(&key.as_str()) {
                         own.insert(key, value);
                         changed = true;
                     }

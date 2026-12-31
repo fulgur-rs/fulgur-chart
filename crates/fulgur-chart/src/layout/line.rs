@@ -2660,9 +2660,6 @@ fn plotted_value(series: &crate::ir::Series, value: f64, ticks: &crate::scale::N
 /// Chart.js `Scale.getPixelForDecimal` keeps pixels in the canvas's 16-bit range.
 const CHARTJS_PIXEL_LIMIT: (f64, f64) = (-32768.0, 32767.0);
 
-/// The pixel of `value` for `series`: [`plotted_value`] mapped through `ys`. A clipped
-/// Chart.js dataset's pixel is limited to the 16-bit range like `getPixelForDecimal`, which
-/// bends the segment toward a far-out value the way Chart.js draws it.
 /// Fill the shapes that the lines from `start` on enclose, each below its own line.
 fn fill_lines(items: &mut Vec<Prim>, start: usize, fill: Color) {
     let lines = items.split_off(start);
@@ -2689,6 +2686,9 @@ fn fill_lines(items: &mut Vec<Prim>, start: usize, fill: Color) {
     }
 }
 
+/// The pixel of `value` for `series`: [`plotted_value`] mapped through `ys`. A clipped
+/// Chart.js dataset's pixel is limited to the 16-bit range like `getPixelForDecimal`, which
+/// bends the segment toward a far-out value the way Chart.js draws it.
 fn plotted_pixel(
     series: &crate::ir::Series,
     value: f64,

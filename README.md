@@ -952,7 +952,10 @@ Examples: [gantt chart](examples/specs/vegalite-bar-ranged.json),
   through `mark.opacity` or `encoding.opacity.value`. `errorbar` draws `rule` by default and adds endpoint
   `ticks` when requested. `errorband` fills `band` by default (opacity 0.3) and draws `borders` when
   requested. Style objects accept `color`, `fill`, `stroke`, `opacity`, `strokeWidth`, and
-  `strokeDash`; `rule` and `ticks` also accept `size`. Both marks support `clip` (default `true`);
+  `strokeDash`; `rule` and `ticks` also accept `size`, and `ticks` accept `thickness`. As in Vega-Lite,
+  rules are black and 1 pixel wide, ticks are filled at opacity 0.7 and as long as a band of the axis
+  they run along, borders are 2 pixels wide, and a color or opacity in `encoding` wins over that of a
+  part. Both marks support `clip` (default `true`);
   error bands also support `interpolate` and `tension`.
 - **Renderers:** native SVG and PNG and the WASM binding use the same rendering scene.
 

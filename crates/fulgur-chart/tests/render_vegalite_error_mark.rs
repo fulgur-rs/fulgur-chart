@@ -118,7 +118,7 @@ fn errorbar_ticks_are_optional_and_use_part_styles() {
                         r: 0,
                         g: 128,
                         b: 0,
-                        a: 1.0,
+                        a: 0.7,
                     } =>
             {
                 Some((*x1, *y1, *x2, *y2, *stroke_width, *stroke))
@@ -148,7 +148,7 @@ fn errorbar_ticks_are_optional_and_use_part_styles() {
                     r: 0,
                     g: 128,
                     b: 0,
-                    a: 1.0
+                    a: 0.7
                 })
             .count(),
         2
@@ -162,7 +162,7 @@ fn errorbar_ticks_are_optional_and_use_part_styles() {
                     r: 0,
                     g: 128,
                     b: 0,
-                    a: 1.0
+                    a: 0.7
                 })
             .all(|line| (line.0 - line.2).abs() > 0.0)
     );

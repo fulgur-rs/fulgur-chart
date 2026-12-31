@@ -314,7 +314,7 @@
         "ticks": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlErrorBarPart"
+              "$ref": "#/$defs/VlErrorBarTicks"
             },
             {
               "type": "null"
@@ -406,6 +406,84 @@
           "maximum": 1.0
         },
         "size": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "strokeDash": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double",
+            "minimum": 0.0
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "VlErrorBarTicks": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/VlErrorBarTicksStyle"
+        }
+      ]
+    },
+    "VlErrorBarTicksStyle": {
+      "type": "object",
+      "properties": {
+        "color": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fill": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stroke": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "strokeWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "opacity": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "size": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "thickness": {
           "type": [
             "number",
             "null"
@@ -7535,7 +7613,7 @@
         "ticks": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlBoxPlotPart"
+              "$ref": "#/$defs/VlErrorBarTicks"
             },
             {
               "type": "null"

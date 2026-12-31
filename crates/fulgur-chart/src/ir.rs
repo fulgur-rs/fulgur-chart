@@ -3666,6 +3666,8 @@ pub struct VegaTickData {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ErrorPartStyle {
     pub visible: bool,
+    /// How thick the ticks are across their length.
+    pub thickness: Option<f64>,
     pub fill: Option<Color>,
     pub stroke: Option<Color>,
     pub stroke_width: Option<f64>,

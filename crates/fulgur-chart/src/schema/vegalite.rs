@@ -4795,6 +4795,32 @@ pub struct VlErrorBarPartStyle {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct VlErrorBarTicksStyle {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<String>,
+    #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub stroke_width: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub opacity: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub size: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub thickness: Option<f64>,
+    #[serde(rename = "strokeDash", skip_serializing_if = "Option::is_none")]
+    #[schemars(inner(range(min = 0.0)))]
+    pub stroke_dash: Option<Vec<f64>>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct VlErrorBandPartStyle {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
@@ -4818,6 +4844,13 @@ pub struct VlErrorBandPartStyle {
 pub enum VlErrorBarPart {
     Flag(bool),
     Style(VlErrorBarPartStyle),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlErrorBarTicks {
+    Flag(bool),
+    Style(VlErrorBarTicksStyle),
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -4849,7 +4882,7 @@ pub struct MarkErrorBarObject {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rule: Option<VlErrorBarPart>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub ticks: Option<VlErrorBarPart>,
+    pub ticks: Option<VlErrorBarTicks>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -8143,7 +8176,7 @@ pub struct VlMarkDefaults {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rule: Option<VlBoxPlotPart>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub ticks: Option<VlBoxPlotPart>,
+    pub ticks: Option<VlErrorBarTicks>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub band: Option<VlErrorBandPart>,
     #[serde(skip_serializing_if = "Option::is_none")]
