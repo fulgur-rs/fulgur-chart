@@ -3864,6 +3864,9 @@ pub struct MarkBarObject {
     #[serde(rename = "binSpacing", skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0.0, max = 32768.0))]
     pub bin_spacing: Option<f64>,
+    /// `false` paints the outline by the color and leaves the inside empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filled: Option<bool>,
     /// Radius of all corners in pixels.
     #[serde(rename = "cornerRadius", skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0.0, max = 32768.0))]
@@ -5465,6 +5468,9 @@ pub struct MarkRangedRectObject {
     /// Thickness of a rect without a range on y.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub height: Option<VlBarExtent>,
+    /// `false` paints the outline by the color and leaves the inside empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filled: Option<bool>,
     /// Radius of all corners in pixels.
     #[serde(rename = "cornerRadius", skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0.0, max = 32768.0))]
@@ -5806,9 +5812,9 @@ pub struct VlXBinnedEncoding<C> {
     /// Thickness of the bars in pixels.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<VlSizeValueDef>,
-    /// Color of the outline.
+    /// Color of the outline. With `filled: false` it can read a field.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub stroke: Option<VlColorValueDef>,
+    pub stroke: Option<VlMarkColor>,
     /// Width of the outline.
     #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
     pub stroke_width: Option<VlPixelsValueDef>,
@@ -5837,9 +5843,9 @@ pub struct VlYBinnedEncoding<C> {
     /// Thickness of the bars in pixels.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<VlSizeValueDef>,
-    /// Color of the outline.
+    /// Color of the outline. With `filled: false` it can read a field.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub stroke: Option<VlColorValueDef>,
+    pub stroke: Option<VlMarkColor>,
     /// Width of the outline.
     #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
     pub stroke_width: Option<VlPixelsValueDef>,
@@ -5872,9 +5878,9 @@ pub struct VlXRangedEncoding<C> {
     /// Thickness of the bars in pixels.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<VlSizeValueDef>,
-    /// Color of the outline.
+    /// Color of the outline. With `filled: false` it can read a field.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub stroke: Option<VlColorValueDef>,
+    pub stroke: Option<VlMarkColor>,
     /// Width of the outline.
     #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
     pub stroke_width: Option<VlPixelsValueDef>,
@@ -5907,9 +5913,9 @@ pub struct VlYRangedEncoding<C> {
     /// Thickness of the bars in pixels.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<VlSizeValueDef>,
-    /// Color of the outline.
+    /// Color of the outline. With `filled: false` it can read a field.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub stroke: Option<VlColorValueDef>,
+    pub stroke: Option<VlMarkColor>,
     /// Width of the outline.
     #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
     pub stroke_width: Option<VlPixelsValueDef>,
@@ -7077,9 +7083,9 @@ pub struct VlBarEncoding {
     /// Thickness of the bars in pixels.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<VlSizeValueDef>,
-    /// Color of the outline.
+    /// Color of the outline. With `filled: false` it can read a field.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub stroke: Option<VlColorValueDef>,
+    pub stroke: Option<VlMarkColor>,
     /// Width of the outline.
     #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
     pub stroke_width: Option<VlPixelsValueDef>,

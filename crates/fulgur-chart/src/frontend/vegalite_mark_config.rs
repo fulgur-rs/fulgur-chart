@@ -41,6 +41,7 @@ const IDLE: [&str; 12] = [
 
 const BAR: &[&str] = &[
     "orient",
+    "filled",
     "fill",
     "opacity",
     "fillOpacity",
@@ -59,6 +60,7 @@ const BAR: &[&str] = &[
     "strokeOpacity",
 ];
 const RECT: &[&str] = &[
+    "filled",
     "fill",
     "opacity",
     "fillOpacity",
