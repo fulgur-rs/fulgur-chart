@@ -762,7 +762,7 @@ fn invalid_arc_text_layers_are_rejected() {
             "fontSize",
         ),
         (
-            r#"{"mark":"arc"},{"mark":"text","encoding":{"theta":{"field":"v","stack":false},"text":{"field":"c"}}}"#,
+            r#"{"mark":"arc","encoding":{"theta":{"field":"v","stack":false}}},{"mark":"text","encoding":{"theta":{"field":"v","stack":true},"text":{"field":"c"}}}"#,
             "must stack like the arc layer",
         ),
     ] {
@@ -1198,5 +1198,348 @@ fn colors_sort_by_the_radius_channel() {
         );
         let spec = parse_both(&json);
         assert_eq!(spec.categories, ["b", "a"], "{sort}");
+    }
+}
+
+/// `(start, end)` of every slice.
+fn angles(spec: &ChartSpec) -> Vec<(f64, f64)> {
+    let slices = geometry(spec).slices;
+    slices
+        .iter()
+        .map(|slice| slice.expect("slice"))
+        .map(|slice| (slice.start_angle, slice.end_angle))
+        .collect()
+}
+
+fn assert_angles(found: &[(f64, f64)], expected: &[(f64, f64)], what: &str) {
+    assert_eq!(found.len(), expected.len(), "{what}");
+    for (found, expected) in found.iter().zip(expected) {
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        assert!(
+            near(found.0, expected.0) && near(found.1, expected.1),
+            "{what}: {found:?} {expected:?}"
+        );
+    }
+}
+
+#[test]
+fn the_theta_scale_turns_values_into_angles() {
+    use std::f64::consts::TAU;
+    // Rows of 1, 2 and 3.
+    let scaled = |theta: &str| {
+        let theta = format!(r#""theta":{{"field":"v","type":"quantitative",{theta}}}"#);
+        parse_both(
+            &spec(r#""arc""#).replace(r#""theta":{"field":"v","type":"quantitative"}"#, &theta),
+        )
+    };
+    for (theta, expected) in [
+        (
+            r#""scale":{"type":"linear","zero":true}"#,
+            [(TAU / 6.0, 0.0), (TAU / 2.0, TAU / 6.0), (TAU, TAU / 2.0)],
+        ),
+        (
+            r#""scale":{"range":[1,7]}"#,
+            [(2.0, 1.0), (4.0, 2.0), (7.0, 4.0)],
+        ),
+        (
+            r#""scale":{"range":[3,-3]}"#,
+            [(2.0, 3.0), (0.0, 2.0), (-3.0, 0.0)],
+        ),
+        (
+            r#""scale":{"range":[1,4],"rangeMin":0,"rangeMax":9}"#,
+            [(1.5, 1.0), (2.5, 1.5), (4.0, 2.5)],
+        ),
+        (
+            r#""scale":{"rangeMin":1,"rangeMax":4}"#,
+            [(1.5, 1.0), (2.5, 1.5), (4.0, 2.5)],
+        ),
+        (
+            r#""stack":"normalize","scale":{"domain":[0,2],"range":[0,6]}"#,
+            [(0.5, 0.0), (1.5, 0.5), (3.0, 1.5)],
+        ),
+        (
+            r#""stack":"normalize","scale":{"range":[0,6]}"#,
+            [(1.0, 0.0), (3.0, 1.0), (6.0, 3.0)],
+        ),
+        (
+            r#""scale":{"domain":[0,12],"range":[0,6]}"#,
+            [(0.5, 0.0), (1.5, 0.5), (3.0, 1.5)],
+        ),
+        (r#""scale":null"#, [(1.0, 0.0), (3.0, 1.0), (6.0, 3.0)]),
+        (
+            r#""stack":null,"scale":{"range":[0,6]}"#,
+            [(2.0, 0.0), (4.0, 0.0), (6.0, 0.0)],
+        ),
+        (
+            r#""stack":null,"scale":{"range":[0,6],"zero":false}"#,
+            [(0.0, 0.0), (3.0, 0.0), (6.0, 0.0)],
+        ),
+        (
+            r#""stack":null,"scale":{"type":"sqrt","domain":[0,4],"range":[0,2]}"#,
+            [(1.0, 0.0), (2.0_f64.sqrt(), 0.0), (3.0_f64.sqrt(), 0.0)],
+        ),
+        // Vega-Lite does not see the zero of a domain that runs downwards.
+        (
+            r#""stack":null,"scale":{"domain":[6,0],"range":[0,6]}"#,
+            [(5.0, 0.0), (4.0, 0.0), (3.0, 0.0)],
+        ),
+    ] {
+        assert_angles(&angles(&scaled(theta)), &expected, theta);
+    }
+    for (scale, message) in [
+        (
+            r#"{"range":[0,2000]}"#,
+            "encoding.theta.scale.range must be an array of two numbers from -1000 to 1000",
+        ),
+        (r#"{"range":[0]}"#, "encoding.theta.scale.range"),
+        (r#"{"rangeMin":"a"}"#, "encoding.theta.scale.rangeMin"),
+        (r#"{"type":"log"}"#, "encoding.theta.scale.type"),
+        (
+            r#"{"nice":true}"#,
+            "encoding.theta.scale.nice is not supported",
+        ),
+        (r#"{"domain":[0,1e-300]}"#, "angles that are too large"),
+    ] {
+        let theta = format!(r#""theta":{{"field":"v","type":"quantitative","scale":{scale}}}"#);
+        let json =
+            spec(r#""arc""#).replace(r#""theta":{"field":"v","type":"quantitative"}"#, &theta);
+        for strict in [false, true] {
+            let error = vegalite::parse(&json, strict).expect_err(&json);
+            assert!(error.contains(message), "{error}");
+        }
+    }
+}
+
+#[test]
+fn slices_stack_on_those_of_the_same_radius() {
+    let json = r#"{"data":{"values":[{"c":"a","v":1,"r":5},{"c":"b","v":2,"r":9},{"c":"d","v":3,"r":5}]},
+        "mark":"arc","encoding":{"theta":{"field":"v","type":"quantitative","stack":true,"scale":{"range":[0,4]}},
+        "radius":{"field":"r","type":"quantitative"},"color":{"field":"c","type":"nominal"}}}"#;
+    let expected = [(1.0, 0.0), (2.0, 0.0), (4.0, 1.0)];
+    assert_angles(&angles(&parse_both(json)), &expected, json);
+}
+
+#[test]
+fn order_sorts_the_drawing_of_unstacked_slices() {
+    let json = |stack: &str| {
+        format!(
+            r#"{{"data":{{"values":[{{"c":"a","v":1,"o":3}},{{"c":"b","v":2,"o":1}},{{"c":"d","v":3,"o":2}}]}},
+        "mark":"arc","encoding":{{"theta":{{"field":"v","type":"quantitative","stack":{stack}}},
+        "order":{{"field":"o","type":"quantitative"}},"color":{{"field":"c","type":"nominal"}}}}}}"#
+        )
+    };
+    let order = |stack: &str| geometry(&parse_both(&json(stack))).paint_order;
+    assert_eq!(order("null"), [1, 2, 0]);
+    assert_eq!(order("true"), [0, 1, 2]);
+}
+
+#[test]
+fn texts_on_arcs_only_stack_when_told_to() {
+    // Rows of 12, 23, 47 and 6: 88 in all.
+    let shared = |stack: &str, scale: &str| {
+        let encoding = format!(
+            r#""theta":{{"field":"v","type":"quantitative"{stack},"scale":{scale}}},"color":{{"field":"c","type":"nominal"}}"#
+        );
+        let layers = r#"{"mark":"arc"},{"mark":{"type":"text","radius":90},"encoding":{"text":{"field":"c"}}}"#;
+        labels(&parse_both(&labelled(&encoding, layers)))
+            .iter()
+            .map(|label| label.angle)
+            .collect::<Vec<f64>>()
+    };
+    let near = |found: Vec<f64>, expected: [f64; 4]| {
+        assert_eq!(found.len(), 4);
+        for (found, expected) in found.iter().zip(expected) {
+            assert!((found - expected).abs() < 1e-9, "{found} {expected}");
+        }
+    };
+    let scale = r#"{"range":[0,8.8]}"#;
+    near(shared("", scale), [1.2, 2.3, 4.7, 0.6]);
+    near(shared(r#","stack":true"#, scale), [0.6, 2.35, 5.85, 8.5]);
+    // The middle of the values, not of the angles.
+    let sqrt = r#"{"type":"sqrt","range":[0,8.8]}"#;
+    let middle = |value: f64| (value / 88.0).sqrt() * 8.8;
+    near(
+        shared(r#","stack":true"#, sqrt),
+        [middle(6.0), middle(23.5), middle(58.5), middle(85.0)],
+    );
+}
+
+#[test]
+fn layers_on_arcs_share_the_theta_scale() {
+    let layers = |arc: &str, text: &str| {
+        let theta =
+            |scale: &str| format!(r#""theta":{{"field":"v","type":"quantitative"{scale}}}"#);
+        labelled(
+            r#""color":{"field":"c","type":"nominal"}"#,
+            &format!(
+                r#"{{"mark":"arc","encoding":{{{}}}}},{{"mark":{{"type":"text","text":"x"}},"encoding":{{{}}}}}"#,
+                theta(arc),
+                theta(text)
+            ),
+        )
+    };
+    let whole = |json: &str| angles(&parse_both(json))[3].0;
+    let half = r#","scale":{"range":[0,3]}"#;
+    assert!((whole(&layers("", half)) - 3.0).abs() < 1e-9);
+    assert!((whole(&layers(half, "")) - 3.0).abs() < 1e-9);
+    assert!((whole(&layers(half, r#","scale":{"range":[0,2]}"#)) - 3.0).abs() < 1e-9);
+    for (arc, text) in [
+        (
+            r#","scale":{"domain":[0,90]}"#,
+            r#","scale":{"domain":[0,99]}"#,
+        ),
+        (r#","scale":null"#, half),
+        (half, r#","scale":null"#),
+    ] {
+        let json = layers(arc, text);
+        let error = vegalite::parse(&json, false).expect_err(&json);
+        assert!(error.contains("theta.scale"), "{error}");
+    }
+}
+
+#[test]
+fn negative_values_stack_below_zero() {
+    let json = |stack: &str, value: i32| {
+        format!(
+            r#"{{"data":{{"values":[{{"c":"a","v":4}},{{"c":"b","v":-3}},{{"c":"d","v":2}},{{"c":"d","v":{value}}}]}},
+        "mark":"arc","encoding":{{"theta":{{"field":"v","type":"quantitative","stack":{stack},"scale":{{"range":[0,9]}}}},
+        "color":{{"field":"c","type":"nominal"}}}}}}"#
+        )
+    };
+    let zero = angles(&parse_both(&json("true", 0)));
+    assert_angles(&zero, &[(7.0, 3.0), (0.0, 3.0), (9.0, 7.0)], "zero");
+    let share = angles(&parse_both(&json("\"normalize\"", 0)));
+    assert_angles(&share, &[(4.0, 0.0), (7.0, 4.0), (9.0, 7.0)], "normalize");
+    let error = vegalite::parse(&json("true", -1), false).expect_err("mixed");
+    assert!(error.contains("both negative and positive"), "{error}");
+}
+
+#[test]
+fn texts_on_arcs_take_the_options_of_the_shared_theta() {
+    let theta = r#""theta":{"field":"v","type":"quantitative","stack":true,"scale":{"range":[0,8.8]}},"color":{"field":"c","type":"nominal"}"#;
+    let layers = |text: &str| {
+        labelled(
+            theta,
+            &format!(
+                r#"{{"mark":"arc"}},{{"mark":{{"type":"text","radius":90}},"encoding":{{"text":{{"field":"c"}}{text}}}}}"#
+            ),
+        )
+    };
+    let own = parse_both(&layers(r#","theta":{"field":"v"}"#));
+    assert_eq!(labels(&own), labels(&parse_both(&layers(""))));
+    assert!((labels(&own)[0].angle - 0.6).abs() < 1e-9);
+    // Without a scale, Vega gives stacked texts no angle.
+    let raw = layers("").replace(r#""scale":{"range":[0,8.8]}"#, r#""scale":null"#);
+    assert_eq!(labels(&parse_both(&raw))[2].angle, 0.0);
+    let gap = raw.replace(r#""v":23"#, r#""v":null"#);
+    let error = vegalite::parse(&gap, false).expect_err(&gap);
+    assert!(error.contains("needs a value in every record"), "{error}");
+}
+
+#[test]
+fn texts_that_stack_in_another_order_are_rejected() {
+    let theta = r#""theta":{"field":"v","type":"quantitative","stack":true}"#;
+    let color = r#""color":{"field":"c","type":"nominal"}"#;
+    let json = |arc: &str, text: &str| {
+        labelled(
+            theta,
+            &format!(
+                r#"{{"mark":"arc","encoding":{{{color}{arc}}}}},{{"mark":{{"type":"text","radius":90}},"encoding":{{{text}}}}}"#
+            ),
+        )
+    };
+    let name = r#""text":{"field":"c"}"#;
+    assert_eq!(labels(&parse_both(&json("", name))).len(), 4);
+    for (arc, text) in [
+        ("", r#""text":{"field":"v"}"#),
+        ("", r#""text":{"value":"z"}"#),
+        (r#","order":{"field":"v","type":"quantitative"}"#, name),
+    ] {
+        let json = json(arc, text);
+        let error = vegalite::parse(&json, false).expect_err(&json);
+        assert!(error.contains("must repeat the color and order"), "{error}");
+    }
+    let share = labelled(
+        &format!("{theta},{color}").replace("true", r#""normalize""#),
+        r#"{"mark":"arc"},{"mark":{"type":"text","text":"x"},"encoding":{"theta":{"field":"v","stack":false}}}"#,
+    );
+    let error = vegalite::parse(&share, false).expect_err(&share);
+    assert!(error.contains("must stack like the arc layer"), "{error}");
+}
+
+#[test]
+fn texts_on_arcs_keep_a_shared_constant_and_write_numbers_as_vega_does() {
+    let json = |shared: &str, text: &str| {
+        format!(
+            r#"{{"data":{{"values":[{{"c":"a","v":-3}},{{"c":"b","v":1234567}}]}},"encoding":{{"theta":{{"field":"v","type":"quantitative","stack":true}},"color":{{"field":"c","type":"nominal"}}{shared}}},"layer":[{{"mark":"arc"}},{{"mark":{{"type":"text","radius":90}},"encoding":{{"text":{text}}}}}]}}"#
+        )
+    };
+    let texts = |json: &str| -> Vec<String> {
+        labels(&parse_both(json))
+            .iter()
+            .map(|label| label.text.clone())
+            .collect()
+    };
+    let shared = json(r#","text":{"value":"x"}"#, r#"{"field":"c"}"#);
+    assert_eq!(texts(&shared), ["x", "x"]);
+    let numbers = json("", r#"{"field":"v","type":"quantitative"}"#);
+    assert_eq!(texts(&numbers), ["\u{2212}3", "1234567"]);
+    let names = json("", r#"{"field":"v","type":"nominal"}"#);
+    assert_eq!(texts(&names), ["-3", "1234567"]);
+}
+
+#[test]
+fn the_same_order_may_be_written_in_two_ways() {
+    let json = |sort: &str| {
+        format!(
+            r#"{{"data":{{"values":[{{"c":"a","v":3}},{{"c":"b","v":1}}]}},"encoding":{{"theta":{{"field":"v","type":"quantitative","stack":true}},"color":{{"field":"c","type":"nominal"}}}},"layer":[{{"mark":"arc","encoding":{{"order":{{"field":"v","type":"quantitative"}}}}}},{{"mark":{{"type":"text","radius":90}},"encoding":{{"text":{{"field":"c"}},"order":{{"field":"v","type":"quantitative","sort":"{sort}"}}}}}}]}}"#
+        )
+    };
+    assert_eq!(labels(&parse_both(&json("ascending"))).len(), 2);
+    let json = json("descending");
+    let error = vegalite::parse(&json, false).expect_err(&json);
+    assert!(error.contains("must repeat the color and order"), "{error}");
+}
+
+#[test]
+fn shares_do_not_depend_on_the_values_at_other_radii() {
+    let spec = parse_both(
+        r#"{"data":{"values":[{"c":"a","v":1e308,"r":5},{"c":"b","v":1e308,"r":5},{"c":"d","v":1e-300,"r":9}]},"mark":"arc","encoding":{"theta":{"field":"v","type":"quantitative","stack":"normalize"},"radius":{"field":"r","type":"quantitative"},"color":{"field":"c","type":"nominal"}}}"#,
+    );
+    let slices = geometry(&spec).slices;
+    let turns: Vec<f64> = slices
+        .iter()
+        .map(|slice| {
+            let slice = slice.as_ref().unwrap();
+            (slice.end_angle - slice.start_angle).abs() / std::f64::consts::TAU
+        })
+        .collect();
+    assert_eq!(turns, [0.5, 0.5, 1.0]);
+}
+
+#[test]
+fn a_nearly_full_slice_keeps_its_place() {
+    let render = |values: &str, scale: &str| {
+        render_chart(&parse_both(&format!(
+            r#"{{"data":{{"values":[{{"c":"a","v":1}},{{"c":"b","v":{values}}}]}},"mark":"arc","encoding":{{"theta":{{"field":"v","type":"quantitative"{scale}}},"color":{{"field":"c","type":"nominal"}}}}}}"#
+        )))
+    };
+    let size = |svg: &str| svg[..svg.find('>').unwrap()].to_owned();
+    let expected = size(&render("3", ""));
+    for scale in [
+        "",
+        r#","scale":{"range":[0.7854,7.068585]}"#,
+        r#","scale":{"range":[-0.7854,5.497785]}"#,
+    ] {
+        for value in ["5000", "20000", "100000", "1000000"] {
+            // Its rounded ends are close or equal, so it takes two arcs.
+            let svg = render(value, scale);
+            let arcs: Vec<usize> = slice_paths(&svg)
+                .iter()
+                .map(|path| path.matches('A').count())
+                .collect();
+            assert_eq!(arcs, [1, 2], "{svg}");
+            assert_eq!(size(&svg), expected, "{value} {scale}");
+        }
     }
 }

@@ -4296,6 +4296,37 @@
           "minimum": 0,
           "maximum": 10000
         },
+        "titleOrient": {
+          "description": "The side of the entries (or the color bar) that the title is on.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlHeaderOrient"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "titleAnchor": {
+          "description": "Where the title is along that side.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLegendTitleAnchor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "clipHeight": {
+          "description": "The height of every entry, to which its symbol is cut; `0` leaves them whole.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 10000
+        },
         "symbolType": {
           "description": "Symbol drawn for each entry instead of the mark's.",
           "anyOf": [
@@ -4405,6 +4436,24 @@
       "enum": [
         "horizontal",
         "vertical"
+      ]
+    },
+    "VlHeaderOrient": {
+      "type": "string",
+      "enum": [
+        "top",
+        "bottom",
+        "left",
+        "right"
+      ]
+    },
+    "VlLegendTitleAnchor": {
+      "description": "`legend.titleAnchor`.",
+      "type": "string",
+      "enum": [
+        "start",
+        "middle",
+        "end"
       ]
     },
     "VlLegendSymbol": {
@@ -5607,6 +5656,37 @@
           "maximum": 10000
         },
         "gradientThickness": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "titleOrient": {
+          "description": "The side of the entries (or the color bar) that the title is on.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlHeaderOrient"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "titleAnchor": {
+          "description": "Where the title is along that side.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLegendTitleAnchor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "clipHeight": {
+          "description": "The height of every entry, to which its symbol is cut; `0` leaves them whole.",
           "type": [
             "number",
             "null"
@@ -16642,6 +16722,17 @@
               "type": "null"
             }
           ]
+        },
+        "scale": {
+          "description": "`null` takes the values as angles in radians.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlThetaScale"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -16666,6 +16757,79 @@
         "normalize"
       ]
     },
+    "VlThetaScale": {
+      "description": "`encoding.theta.scale`. `zero` defaults to true unless `domain` is set; the range defaults\nto one turn, 0 through 2π.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRadiusScaleType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "zero": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "domain": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "range": {
+          "description": "`[start, end]` in radians, clockwise from 12 o'clock.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "minimum": -1000.0,
+            "maximum": 1000.0
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "rangeMin": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": -1000.0,
+          "maximum": 1000.0
+        },
+        "rangeMax": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": -1000.0,
+          "maximum": 1000.0
+        }
+      },
+      "additionalProperties": false
+    },
+    "VlRadiusScaleType": {
+      "type": "string",
+      "enum": [
+        "linear",
+        "sqrt"
+      ]
+    },
     "VlThetaCountChannel": {
       "description": "Field-less count on arc `theta` (`{\"aggregate\": \"count\"}`), which also takes `stack`.",
       "type": "object",
@@ -16688,6 +16852,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlThetaStack"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scale": {
+          "description": "`null` takes the values as angles in radians.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlThetaScale"
             },
             {
               "type": "null"
@@ -16799,13 +16974,6 @@
         }
       },
       "additionalProperties": false
-    },
-    "VlRadiusScaleType": {
-      "type": "string",
-      "enum": [
-        "linear",
-        "sqrt"
-      ]
     },
     "VlRadius2Channel": {
       "description": "Arc `radius2` / `theta2`: a quantitative field on the primary channel's scale.",
@@ -21272,15 +21440,6 @@
       "enum": [
         "number",
         "time"
-      ]
-    },
-    "VlHeaderOrient": {
-      "type": "string",
-      "enum": [
-        "top",
-        "bottom",
-        "left",
-        "right"
       ]
     },
     "VlHeaderAlign": {

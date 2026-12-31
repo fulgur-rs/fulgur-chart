@@ -2930,6 +2930,16 @@ pub struct VlLegend {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "legend_length_schema")]
     pub gradient_thickness: Option<serde_json::Number>,
+    /// The side of the entries (or the color bar) that the title is on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_orient: Option<VlHeaderOrient>,
+    /// Where the title is along that side.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_anchor: Option<VlLegendTitleAnchor>,
+    /// The height of every entry, to which its symbol is cut; `0` leaves them whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "legend_length_schema")]
+    pub clip_height: Option<serde_json::Number>,
     /// Symbol drawn for each entry instead of the mark's.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub symbol_type: Option<VlLegendSymbol>,
@@ -2971,6 +2981,15 @@ pub enum VlLegendValue {
     Bool(bool),
     Number(serde_json::Number),
     String(String),
+}
+
+/// `legend.titleAnchor`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlLegendTitleAnchor {
+    Start,
+    Middle,
+    End,
 }
 
 /// `config.legend`: the defaults of every legend.
@@ -3035,6 +3054,16 @@ pub struct VlLegendConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "legend_length_schema")]
     pub gradient_thickness: Option<serde_json::Number>,
+    /// The side of the entries (or the color bar) that the title is on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_orient: Option<VlHeaderOrient>,
+    /// Where the title is along that side.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_anchor: Option<VlLegendTitleAnchor>,
+    /// The height of every entry, to which its symbol is cut; `0` leaves them whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "legend_length_schema")]
+    pub clip_height: Option<serde_json::Number>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub symbol_type: Option<VlLegendSymbol>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -8276,6 +8305,13 @@ pub struct VlThetaCountChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub stack: Option<Option<VlThetaStack>>,
+    /// `null` takes the values as angles in radians.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scale: Option<Option<VlThetaScale>>,
 }
 
 /// Arc `theta`: [`VlMeasureChannel`] plus `stack`.
@@ -8301,6 +8337,13 @@ pub struct VlThetaChannel {
         skip_serializing_if = "Option::is_none"
     )]
     pub stack: Option<Option<VlThetaStack>>,
+    /// `null` takes the values as angles in radians.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scale: Option<Option<VlThetaScale>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -8360,6 +8403,38 @@ pub struct VlRadiusScale {
     #[serde(rename = "rangeMax", skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0.0, max = 100_000.0))]
     pub range_max: Option<f64>,
+}
+
+/// `encoding.theta.scale`. `zero` defaults to true unless `domain` is set; the range defaults
+/// to one turn, 0 through 2π.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlThetaScale {
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub scale_type: Option<VlRadiusScaleType>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zero: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub domain: Option<[serde_json::Number; 2]>,
+    /// `[start, end]` in radians, clockwise from 12 o'clock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "theta_range_schema")]
+    pub range: Option<[f64; 2]>,
+    #[serde(rename = "rangeMin", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = -1000.0, max = 1000.0))]
+    pub range_min: Option<f64>,
+    #[serde(rename = "rangeMax", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = -1000.0, max = 1000.0))]
+    pub range_max: Option<f64>,
+}
+
+fn theta_range_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "type": ["array", "null"],
+        "items": {"type": "number", "minimum": -1000.0, "maximum": 1000.0},
+        "minItems": 2,
+        "maxItems": 2
+    })
 }
 
 fn radius_range_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {

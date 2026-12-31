@@ -352,17 +352,6 @@ fn check_unit(
     if mark == "rect" {
         check_rect(encoding)?;
     }
-    if mark == "arc"
-        && encoding
-            .object("theta")
-            .and_then(|theta| theta.get("scale"))
-            .is_some_and(|scale| !is_default_theta_scale(scale))
-    {
-        return Err((
-            "encoding.theta.scale".into(),
-            "is not supported on arc marks yet".into(),
-        ));
-    }
     Ok(())
 }
 
@@ -424,17 +413,6 @@ fn orders_by_position(encoding: &Encoding<'_, '_>, order: &Value) -> bool {
         && ["bin", "aggregate"]
             .iter()
             .all(|key| x.get(*key).is_none_or(|value| says_nothing(key, value)))
-}
-
-/// Whether a theta scale spells out what an arc uses without one.
-fn is_default_theta_scale(scale: &Value) -> bool {
-    scale.as_object().is_some_and(|scale| {
-        scale.iter().all(|(key, value)| match key.as_str() {
-            "type" => value.as_str() == Some("linear"),
-            "zero" => value.as_bool() == Some(true),
-            _ => false,
-        })
-    })
 }
 
 /// Channels whose field splits a stack (Vega-Lite's non-position channels but `tooltip`).

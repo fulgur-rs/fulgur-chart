@@ -711,7 +711,10 @@ on the same scale; without it or a mark `innerRadius`, slices start at the scale
 `radius` without `theta` stacks the values as concentric rings. `theta.stack` follows
 Vega-Lite: slices stack clockwise by default, but with `radius` (or `stack: false` / `null`) every
 slice starts at 12 o'clock and sweeps in proportion to the largest value. `encoding.theta2` gives
-each slice its own end angle on the `theta` scale, unstacked. Stacked slices are ordered as in
+each slice its own end angle on the `theta` scale, unstacked. `theta.scale` takes the same options
+as that of `radius`, with a range in radians (one turn by default), and `scale: null` reads the
+values as angles. With `stack: true` and a `radius` of another field, only slices of the same radius
+stack on each other. Stacked slices are ordered as in
 Vega-Lite: by the color values ascending (whatever `color.sort` says, which orders the legend), or by
 `encoding.order` (any field, `sort` ascending or descending), or in data order without a color
 field, when every slice takes the default mark color and no legend is drawn. `radius`, `theta2`
@@ -719,12 +722,14 @@ and `order` need one record per slice and no `aggregate`. `encoding.color.legend
 the legend as on other marks. `thetaOffset` and `radiusOffset` on arcs are not supported yet.
 
 A top-level `layer` of one `arc` and `text` marks draws pie labels in the arc's polar frame, as
-in Vega-Lite: one label per slice at the middle of a stacked slice (at its angle when unstacked),
+in Vega-Lite: one label per slice, at the middle of its slice with `theta.stack: true` (which needs
+the `color` and `order` of the arc on the text too) and else at
+the angle of its own value (texts do not stack by default, unlike arcs),
 `mark.radius` pixels from the centre, or on the arc's `radius` scale when the text encodes the
 same `radius` field, plus `mark.radiusOffset`, then `dx` / `dy`. A `color` field colors each
 label like its slice; otherwise `mark.fill` / `mark.color` or black. Text layers take
 `encoding.text` (field or value) or `mark.text`, `fontSize`, `font`, `fontWeight`, `fontStyle`,
-`align` and `baseline`, and must share the arc's data, `theta` field, stacking and `order`, `theta2` and `radius2` fields. Labels count against the same text budgets as `text` marks. Such layers
+`align` and `baseline`, and must share the arc's data, `theta` field and `order`, `theta2` and `radius2` fields. Labels count against the same text budgets as `text` marks. Such layers
 inside concatenations are not supported yet.
 
 ### Stack order
@@ -747,14 +752,15 @@ corner of the plot such as `top-left`), `title` (`null` removes it), `titleColor
 `labelColor`, and `labelFontSize`. The entries are arranged by `direction`, `columns`, `rowPadding`,
 `columnPadding`, `offset`, `padding`, `titleLimit`, `titlePadding`, `labelLimit`, and `labelOffset`,
 their symbols are set by `symbolType`, `symbolSize`, `symbolStrokeWidth`, and `symbolLimit`, and the
-bar by `gradientLength` and `gradientThickness`. These numbers range from 0 to 10,000. `values` lists
+bar by `gradientLength` and `gradientThickness`. `clipHeight` gives every entry the same height and
+cuts its symbol to it, and `titleOrient` and `titleAnchor` place the title. These numbers range from 0 to 10,000. `values` lists
 the values to show, also outside the domain of the scale, `tickCount` sets about how many a size or
 gradient legend labels, and `symbolFillColor`, `symbolStrokeColor`, `symbolOpacity`, and
 `gradientOpacity` paint what neither the scale nor the marks do. In shared legends, the marks of the
 first view that set a color or an opacity win over these options of the other views, as in Vega-Lite.
 `format` is a [d3 format](https://d3js.org/d3-format) for the labels; on nominal and ordinal fields it
-reads them as numbers, so texts become `NaN` as in Vega. Other legend properties (`clipHeight`,
-`formatType`, ...) are rejected for now, and so are `values` and `format` on dates and bins.
+reads them as numbers, so texts become `NaN` as in Vega. Other legend properties
+(`formatType`, ...) are rejected for now, and so are `values` and `format` on dates and bins.
 
 `config.legend` sets the defaults of these properties for every legend, except `direction`,
 `values` and `format`. There, `disable: true` hides the legends of channels without a `legend` object, `title:

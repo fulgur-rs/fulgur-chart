@@ -10,12 +10,12 @@
 use super::vega_composition::PlotRect;
 use super::{ChartSize, common, vega_text, vega_view};
 use crate::ir::{
-    ChartSpec, Color, DatasetPointStyle, LegendPos, SizeMode, TextBaseline, VegaColorRamp,
-    VegaLegend, VegaLegendGradient, VegaLegendOrient, VegaLegendShape, VegaLegendStyle,
-    VegaLegendSymbol,
+    ChartJsTitleAlign, ChartSpec, Color, DatasetPointStyle, LegendPos, SizeMode, TextBaseline,
+    VegaColorRamp, VegaHeaderOrient, VegaLegend, VegaLegendGradient, VegaLegendOrient,
+    VegaLegendShape, VegaLegendStyle, VegaLegendSymbol,
 };
 use crate::scale::D3Ticks;
-use crate::scene::{Anchor, GradientRect, Prim, Scene, StyledText};
+use crate::scene::{Anchor, ClipRect, GradientRect, Prim, Scene, StyledText};
 use crate::text::TextMeasurer;
 
 /// Distance between the chart and a legend (`config.legend.layout.offset`).
@@ -53,6 +53,8 @@ struct EntryBox<'a> {
     symbol: &'a VegaLegendSymbol,
     symbol_x: f64,
     symbol_y: f64,
+    /// The right and lower ends of the label.
+    size: (f64, f64),
     label: String,
     label_x: f64,
     label_y: f64,
@@ -70,13 +72,21 @@ struct GradientBox<'a> {
     labels: Vec<(f64, f64, Anchor, String)>,
 }
 
+/// The title, positioned inside its legend.
+struct TitleBox {
+    text: String,
+    x: f64,
+    y: f64,
+    anchor: Anchor,
+    rotate_deg: Option<f64>,
+}
+
 /// A measured legend.
 struct LegendBox<'a> {
     legend: &'a VegaLegend,
-    title: Option<String>,
+    title: Option<TitleBox>,
     entries: Vec<EntryBox<'a>>,
     gradient: Option<GradientBox<'a>>,
-    padding: f64,
     width: f64,
     height: f64,
 }
@@ -128,6 +138,11 @@ fn symbol_half_height(symbol: &VegaLegendSymbol) -> f64 {
     } else {
         0.0
     }
+}
+
+/// The height that the symbols of a legend are cut to.
+fn clip_height(legend: &VegaLegend) -> Option<f64> {
+    legend.style.clip_height.filter(|height| *height > 0.0)
 }
 
 /// Whether the entries of a legend, or its color bar, run horizontally.
@@ -327,48 +342,210 @@ fn measure<'a>(legend: &'a VegaLegend, view: (f64, f64), m: &TextMeasurer) -> Le
         .title
         .as_deref()
         .map(|title| vega_text::truncate_to(title, title_limit, None, title_size, m));
-    let title_width = title
-        .as_deref()
-        .map_or(0.0, |title| f64::from(m.width(title, title_size as f32)));
     let padding = style.padding.unwrap_or(0.0);
-    let top = padding
-        + if title.is_some() {
-            title_size + style.title_padding.unwrap_or(TITLE_PADDING)
-        } else {
-            0.0
-        };
+    let vertical_bar = legend.gradient.is_some() && !is_horizontal(legend);
     let (mut entries, mut gradient) = (Vec::new(), None);
-    let (width, height) = if let Some(ramp) = &legend.gradient {
+    let mut bar = None;
+    let content = if let Some(ramp) = &legend.gradient {
         let length = gradient_length(legend, view);
-        let vertical = !is_horizontal(legend);
-        let (bar, width, height) =
-            measure_gradient(ramp, vertical, length, (padding, top), style, m);
-        gradient = Some(bar);
+        let (measured, width, height) =
+            measure_gradient(ramp, vertical_bar, length, (0.0, 0.0), style, m);
+        bar = Some(if vertical_bar {
+            (measured.thickness, length)
+        } else {
+            (length, measured.thickness)
+        });
+        gradient = Some(measured);
         (width, height)
     } else {
         let (boxes, width, height) = measure_entries(legend, m);
         entries = boxes;
-        for entry in &mut entries {
-            entry.x += padding;
-            entry.y += top;
-        }
         (width, height)
     };
-    let height = if height > 0.0 {
-        top + height
-    } else if title.is_some() {
-        padding + title_size
-    } else {
-        padding
-    };
+    let placed = place_title(
+        style,
+        title.map(|text| {
+            let width = f64::from(m.width(&text, title_size as f32));
+            (text, width, title_size)
+        }),
+        content,
+        bar,
+        vertical_bar,
+    );
+    let (dx, dy) = placed.content;
+    for entry in &mut entries {
+        entry.x += dx;
+        entry.y += dy;
+    }
+    if let Some(gradient) = &mut gradient {
+        gradient.x += dx;
+        gradient.y += dy;
+        for label in &mut gradient.labels {
+            label.0 += dx;
+            label.1 += dy;
+        }
+    }
+    let (right, bottom) = placed.end;
     LegendBox {
         legend,
-        title,
+        title: placed.title,
         entries,
         gradient,
-        padding,
-        width: (width.max(title_width) + 2.0 * padding).ceil(),
-        height: (height + padding).ceil(),
+        width: (right + padding).ceil(),
+        height: (bottom + padding).ceil(),
+    }
+}
+
+/// Where the parts of a legend are.
+struct PlacedTitle {
+    title: Option<TitleBox>,
+    /// The start of the entries or the bar.
+    content: (f64, f64),
+    /// The right and lower ends of all.
+    end: (f64, f64),
+}
+
+/// Vega's `legendGroupLayout`. `title` is the text with its width and font size, `content` the
+/// size of the entries or of the bar with its labels, and `bar` that of the bar itself.
+fn place_title(
+    style: &VegaLegendStyle,
+    title: Option<(String, f64, f64)>,
+    content: (f64, f64),
+    bar: Option<(f64, f64)>,
+    vertical_bar: bool,
+) -> PlacedTitle {
+    use ChartJsTitleAlign::{Center, End, Start};
+    let padding = style.padding.unwrap_or(0.0);
+    let round = |value: f64| (value + 0.5).floor();
+    let Some((text, width, size)) = title else {
+        return PlacedTitle {
+            title: None,
+            content: (padding, padding),
+            end: (padding + content.0, padding + content.1),
+        };
+    };
+    let gap = style.title_padding.unwrap_or(TITLE_PADDING);
+    let orient = style.title_orient.unwrap_or(VegaHeaderOrient::Top);
+    let beside = matches!(orient, VegaHeaderOrient::Left | VegaHeaderOrient::Right);
+    let anchor = style
+        .title_anchor
+        .unwrap_or(if beside { Center } else { Start });
+    // A title beside a vertical bar runs along it.
+    let turned = vertical_bar && beside;
+    let align = match (turned, orient) {
+        (true, VegaHeaderOrient::Right) => match anchor {
+            Start => End,
+            Center => Center,
+            End => Start,
+        },
+        (false, VegaHeaderOrient::Left | VegaHeaderOrient::Right) => Start,
+        _ => anchor,
+    };
+    // The start of the text before its position, along its line.
+    let before = match align {
+        Start => 0.0,
+        Center => width / 2.0,
+        End => width,
+    };
+    // Vega's baselines: how far below the position the text stands.
+    let (top, middle, bottom) = (
+        (0.79 * size).round(),
+        (0.3 * size).round(),
+        -(0.21 * size).round(),
+    );
+    let below = match (turned, orient) {
+        (true, VegaHeaderOrient::Right) => bottom,
+        (true, _) => top,
+        (false, _) if beside => match anchor {
+            Start => top,
+            Center => middle,
+            End => bottom,
+        },
+        _ => top,
+    };
+    let line = below - (0.8 * size).round();
+    // The bounds around the position, and where the text starts to be drawn.
+    let ((x1, x2), (y1, y2), pen, rotate_deg) = match (turned, orient) {
+        (true, VegaHeaderOrient::Right) => (
+            (-line - size, -line),
+            (-before, width - before),
+            (-below, 0.0),
+            Some(90.0),
+        ),
+        (true, _) => (
+            (line, line + size),
+            (before - width, before),
+            (below, 0.0),
+            Some(-90.0),
+        ),
+        _ => (
+            (-before, width - before),
+            (line, line + size),
+            (0.0, below),
+            None,
+        ),
+    };
+    let (mut entry_x, mut entry_y) = (padding, padding);
+    match orient {
+        VegaHeaderOrient::Left => entry_x += (x2 - x1).ceil() + gap,
+        VegaHeaderOrient::Top => entry_y += (y2 - y1) + gap,
+        VegaHeaderOrient::Right | VegaHeaderOrient::Bottom => {}
+    }
+    let entry_end = (entry_x + content.0, entry_y + content.1);
+    // Vega's `legendTitleOffset`: along the bar or the entries. `along_side` is for titles
+    // left and right of them.
+    let offset = |anchor: ChartJsTitleAlign, vertical: bool, along_side: bool, whole: bool| {
+        // The bounds of the bar do not move with it.
+        let end = bar
+            .filter(|_| (along_side || !vertical_bar) && !whole)
+            .unwrap_or(entry_end);
+        let span = if vertical { end.1 } else { end.0 } - padding;
+        let (start, end) = if vertical_bar && along_side {
+            (span, 0.0)
+        } else {
+            (0.0, span)
+        };
+        round(match anchor {
+            Start => start,
+            Center => 0.5 * span,
+            End => end,
+        })
+    };
+    let (mut x, mut y) = (padding, padding);
+    match orient {
+        VegaHeaderOrient::Left => y += offset(anchor, true, true, false),
+        VegaHeaderOrient::Right => {
+            x += offset(End, false, false, false) + gap;
+            y += offset(anchor, true, true, false);
+        }
+        VegaHeaderOrient::Bottom => {
+            x += offset(anchor, false, false, false);
+            y += offset(End, true, false, true) + gap;
+        }
+        VegaHeaderOrient::Top => x += offset(anchor, false, false, false),
+    }
+    // A title that sticks out at the left moves all of it.
+    let shift = (-round(x + x1 - padding)).max(0.0);
+    x += shift;
+    entry_x += shift;
+    PlacedTitle {
+        title: Some(TitleBox {
+            text,
+            x: x + pen.0,
+            y: y + pen.1,
+            anchor: match align {
+                Start => Anchor::Start,
+                Center => Anchor::Middle,
+                End => Anchor::End,
+            },
+            rotate_deg,
+        }),
+        content: (entry_x, entry_y),
+        end: if content.1 > 0.0 {
+            ((entry_x + content.0).max(x + x2), entry_end.1.max(y + y2))
+        } else {
+            (x + x2, y + y2)
+        },
     }
 }
 
@@ -415,9 +592,10 @@ fn measure_entries<'a>(legend: &'a VegaLegend, m: &TextMeasurer) -> (Vec<EntryBo
     {
         let symbol = &entry.symbol;
         let size = entry_size(symbol, font);
-        let half = symbol_half_height(symbol);
-        let center = size / 2.0;
         let column = widest.unwrap_or(size);
+        // A cut symbol takes the height that it is cut to, whatever its size.
+        let center = clip_height(legend).unwrap_or(size) / 2.0;
+        let half = clip_height(legend).map_or_else(|| symbol_half_height(symbol), |h| h / 2.0);
         let label = vega_text::truncate_to(&entry.label, label_limit, None, font, m);
         let label_x = column + label_offset;
         let outline = if symbol.outline_room {
@@ -425,9 +603,12 @@ fn measure_entries<'a>(legend: &'a VegaLegend, m: &TextMeasurer) -> (Vec<EntryBo
         } else {
             0.0
         };
-        let left = column / 2.0 - symbol.radius - outline;
-        let right = (label_x + f64::from(m.width(&label, font as f32)))
-            .max(column / 2.0 + symbol.radius + outline);
+        let (mut left, mut right) = (0.0, label_x + f64::from(m.width(&label, font as f32)));
+        let label_end = right;
+        if clip_height(legend).is_none() {
+            left = column / 2.0 - symbol.radius - outline;
+            right = right.max(column / 2.0 + symbol.radius + outline);
+        }
         let top = (center - half).min(center + text_top);
         let bottom = (center + half).max(center + text_top + font);
         let (gap, width) = &mut column_widths[place % columns];
@@ -443,6 +624,7 @@ fn measure_entries<'a>(legend: &'a VegaLegend, m: &TextMeasurer) -> (Vec<EntryBo
             symbol,
             symbol_x: column / 2.0,
             symbol_y: center,
+            size: (label_end, center + text_top + font),
             label,
             label_x,
             label_y: center + baseline,
@@ -487,12 +669,28 @@ impl LegendBox<'_> {
         let font = label_font(legend);
         for entry in &self.entries {
             let (left, top) = (x + entry.x, y + entry.y);
+            let mut symbol = Vec::new();
             draw_symbol(
-                items,
+                &mut symbol,
                 entry.symbol,
                 left + entry.symbol_x,
                 top + entry.symbol_y,
             );
+            match clip_height(legend) {
+                Some(h) => items.push(Prim::Group {
+                    translate_x: 0.0,
+                    translate_y: 0.0,
+                    clip: Some(Box::new(ClipRect {
+                        x: left,
+                        y: top,
+                        w: entry.size.0,
+                        // Vega cuts at the end of the entry, which holds the label.
+                        h: h.max(entry.size.1),
+                    })),
+                    children: symbol,
+                }),
+                None => items.extend(symbol),
+            }
             items.push(Prim::Text {
                 x: left + entry.label_x,
                 y: top + entry.label_y,
@@ -507,16 +705,14 @@ impl LegendBox<'_> {
             gradient.draw(items, legend, x, y);
         }
         if let Some(title) = &self.title {
-            let size = title_font(legend);
             items.push(Prim::StyledText(Box::new(StyledText {
-                x: x + self.padding,
-                // Vega's `top` baseline.
-                y: y + self.padding + (0.79 * size).round(),
-                size,
-                anchor: Anchor::Start,
+                x: x + title.x,
+                y: y + title.y,
+                size: title_font(legend),
+                anchor: title.anchor,
                 fill: legend.style.title_color.unwrap_or(BLACK),
-                content: title.clone(),
-                rotate_deg: None,
+                content: title.text.clone(),
+                rotate_deg: title.rotate_deg,
                 baseline: TextBaseline::Alphabetic,
                 font_family: None,
                 font_weight: Some("bold".to_string()),

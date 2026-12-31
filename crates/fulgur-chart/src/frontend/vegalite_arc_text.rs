@@ -120,6 +120,7 @@ pub(super) fn parse_polar_layer(
     let mut arc_encoding = merged_encoding(top, arc)?;
     // A shared `text` channel is for the text layers; Vega-Lite drops it from the arc.
     arc_encoding.remove("text");
+    share_theta_scale(top, layers, &mut arc_encoding)?;
     let mut unit = Map::new();
     for key in ["$schema", "title", "background", "description", "padding"] {
         if let Some(value) = top.get(key) {
@@ -206,7 +207,8 @@ pub(super) fn parse_polar_layer(
     Ok(Some(spec))
 }
 
-/// The shared encoding with the layer's own channels on top.
+/// The shared encoding with the layer's own channels on top. A field takes the options that it
+/// does not set from the shared definition.
 fn merged_encoding(
     top: &Map<String, Value>,
     layer: &Map<String, Value>,
@@ -220,12 +222,76 @@ fn merged_encoding(
         None | Some(Value::Null) => {}
         Some(Value::Object(own)) => {
             for (channel, definition) in own {
-                encoding.insert(channel.clone(), definition.clone());
+                let is_field = |definition: &Map<String, Value>| {
+                    ["field", "datum"]
+                        .iter()
+                        .any(|key| definition.get(*key).is_some_and(|value| !value.is_null()))
+                        || definition.get("aggregate").and_then(Value::as_str) == Some("count")
+                };
+                let mut definition = definition.clone();
+                if let Some(own) = definition.as_object_mut().filter(|own| is_field(own))
+                    && let Some(shared) = encoding.get(channel).and_then(Value::as_object)
+                {
+                    // The own field wins over a shared constant, except for texts.
+                    let is_kept = |key: &str| key != "value" || channel == "text";
+                    for (key, value) in shared.iter().filter(|(key, _)| is_kept(key)) {
+                        own.entry(key.clone()).or_insert_with(|| value.clone());
+                    }
+                }
+                encoding.insert(channel.clone(), definition);
             }
         }
         Some(_) => return Err("layer encoding must be an object".into()),
     }
     Ok(encoding)
+}
+
+/// The layers draw on one `theta` scale: its options are those that any of them sets, the
+/// first one counting where they differ.
+fn share_theta_scale(
+    top: &Map<String, Value>,
+    layers: &[Value],
+    arc: &mut Map<String, Value>,
+) -> Result<(), String> {
+    let mut shared: Option<Map<String, Value>> = None;
+    for (index, layer) in layers.iter().enumerate() {
+        let Some(layer) = layer.as_object() else {
+            continue;
+        };
+        let encoding = merged_encoding(top, layer)?;
+        let Some(scale) = encoding.get("theta").and_then(|theta| theta.get("scale")) else {
+            continue;
+        };
+        let Some(scale) = scale.as_object() else {
+            // Without a scale, every layer has to do without one.
+            if scale.is_null()
+                && arc.get("theta").and_then(|theta| theta.get("scale")) == Some(scale)
+            {
+                continue;
+            }
+            return Err(format!(
+                "layer[{index}].encoding.theta.scale must be an object like in the other layers"
+            ));
+        };
+        let shared = shared.get_or_insert_default();
+        for (key, value) in scale {
+            if key == "domain" && shared.get(key).is_some_and(|domain| domain != value) {
+                return Err(format!(
+                    "layer[{index}].encoding.theta.scale.domain must be that of the other layers"
+                ));
+            }
+            shared.entry(key.clone()).or_insert_with(|| value.clone());
+        }
+    }
+    if let Some(shared) = shared
+        && let Some(theta) = arc.get_mut("theta").and_then(Value::as_object_mut)
+    {
+        if theta.get("scale").is_some_and(Value::is_null) {
+            return Err("encoding.theta.scale must be null in every layer or in none".into());
+        }
+        theta.insert("scale".into(), Value::Object(shared));
+    }
+    Ok(())
 }
 
 /// What the text layers must share with the arc.
@@ -238,6 +304,44 @@ struct ArcFrame {
     theta2: Option<String>,
     radius2: Option<String>,
     stacked: bool,
+    normalized: bool,
+    /// What orders the stack.
+    stack_sort: StackSort,
+}
+
+/// What a stack is sorted by: `order`, else the fields that split it.
+#[derive(Debug, PartialEq)]
+enum StackSort {
+    /// The field, its type and the direction.
+    Order([Option<String>; 3]),
+    Color(String),
+    Text(String),
+    Data,
+}
+
+impl StackSort {
+    fn new(encoding: &Map<String, Value>) -> Self {
+        if let Some(order) = encoding.get("order").filter(|order| !order.is_null()) {
+            let option = |key: &str, default: Option<&str>| {
+                let given = order.get(key).and_then(Value::as_str);
+                given.or(default).map(str::to_owned)
+            };
+            return Self::Order([
+                option("field", None),
+                option("type", Some("quantitative")),
+                option("sort", Some("ascending")),
+            ]);
+        }
+        super::channel_field(encoding, "color")
+            .map(Self::Color)
+            .or_else(|| super::channel_field(encoding, "text").map(Self::Text))
+            .unwrap_or(Self::Data)
+    }
+}
+
+fn is_normalized(encoding: &Map<String, Value>) -> bool {
+    let stack = encoding.get("theta").and_then(|theta| theta.get("stack"));
+    stack.and_then(Value::as_str) == Some("normalize")
 }
 
 /// What a `theta` channel measures: a field, or a field-less count.
@@ -273,6 +377,19 @@ impl ArcFrame {
             theta2: super::channel_field(encoding, "theta2"),
             radius2: super::channel_field(encoding, "radius2"),
             stacked: stacked(encoding),
+            normalized: is_normalized(encoding),
+            stack_sort: match StackSort::new(encoding) {
+                // The colors may be listed in an order that texts do not know.
+                StackSort::Color(field)
+                    if ["sort", "scale"].iter().all(|key| {
+                        let option = encoding.get("color").and_then(|color| color.get(key));
+                        option.is_none_or(Value::is_null)
+                    }) =>
+                {
+                    StackSort::Text(field)
+                }
+                sort => sort,
+            },
         }
     }
 }
@@ -285,13 +402,17 @@ fn stacked(encoding: &Map<String, Value>) -> bool {
     {
         return false;
     }
-    match encoding.get("theta").and_then(|theta| theta.get("stack")) {
-        Some(Value::Null | Value::Bool(false)) => false,
-        Some(_) => true,
-        None => !encoding
+    theta_stack(encoding).unwrap_or_else(|| {
+        !encoding
             .get("radius")
-            .is_some_and(|radius| !radius.is_null()),
-    }
+            .is_some_and(|radius| !radius.is_null())
+    })
+}
+
+/// What `theta.stack` says.
+fn theta_stack(encoding: &Map<String, Value>) -> Option<bool> {
+    let stack = encoding.get("theta")?.get("stack")?;
+    Some(!matches!(stack, Value::Null | Value::Bool(false)))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -351,7 +472,36 @@ fn text_labels(
     same("order", &frame.order)?;
     same("theta2", &frame.theta2)?;
     same("radius2", &frame.radius2)?;
-    if stacked(encoding) != frame.stacked {
+    // Unlike arcs, texts only stack when `theta.stack` says so.
+    let text_stacked = theta_stack(encoding) == Some(true);
+    if text_stacked
+        && text_radius.is_none()
+        && let Some(radius) = &frame.radius
+        && frame.theta != Some(ThetaKey::Field(radius.clone()))
+    {
+        // Slices of different radii are not stacked on each other, but such texts are.
+        return Err(format!(
+            "{path}.encoding.radius is required to stack text like the arc layer"
+        ));
+    }
+    let sorts_alike = match StackSort::new(encoding) {
+        StackSort::Color(field) => {
+            frame.color == Some(field) && !matches!(frame.stack_sort, StackSort::Order(_))
+        }
+        sort => sort == frame.stack_sort,
+    };
+    if text_stacked && !sorts_alike {
+        return Err(format!(
+            "{path} must repeat the color and order of the arc layer to stack its text alike"
+        ));
+    }
+    if frame.stacked && frame.normalized && !text_stacked {
+        // The values themselves would stretch the scale that the arcs share.
+        return Err(format!(
+            "{path}.encoding.theta must stack like the arc layer"
+        ));
+    }
+    if text_stacked && (!frame.stacked || is_normalized(encoding) != frame.normalized) {
         return Err(format!(
             "{path}.encoding.theta must stack like the arc layer"
         ));
@@ -408,7 +558,7 @@ fn text_labels(
 
     // The text of each slice: a field read per record, or one literal.
     enum Source {
-        Field(String),
+        Field { field: String, is_number: bool },
         Literal(String),
     }
     let source = match (encoding.get("text"), property("text")) {
@@ -421,8 +571,12 @@ fn text_labels(
                 )?;
             }
             match (channel.get("field"), channel.get("value")) {
-                (Some(Value::String(field)), None) => Source::Field(field.clone()),
-                (None, Some(value)) => {
+                (Some(Value::String(field)), None) => Source::Field {
+                    field: field.clone(),
+                    is_number: channel.get("type").and_then(Value::as_str) == Some("quantitative"),
+                },
+                // As in Vega-Lite, a constant wins over a field.
+                (_, Some(value)) => {
                     Source::Literal(scalar_text(Some(value), "encoding.text.value")?)
                 }
                 _ => {
@@ -440,10 +594,12 @@ fn text_labels(
         }
     };
 
+    let default_format = crate::d3format::NumberFormat::parse("")?;
+
     // One record per slice, indexed once by its category.
     let by_category = match &source {
         Source::Literal(_) => None,
-        Source::Field(_) => {
+        Source::Field { .. } => {
             let mut index = std::collections::HashMap::with_capacity(records.len());
             for record in records {
                 let category = super::field_category(record, frame.category.as_deref());
@@ -472,21 +628,25 @@ fn text_labels(
         };
         let text = match &source {
             Source::Literal(text) => text.clone(),
-            Source::Field(field) => {
+            Source::Field { field, is_number } => {
                 let record = by_category
                     .as_ref()
                     .and_then(|by_category| by_category.get(category))
                     .ok_or_else(|| format!("arc slice {category:?} has no record"))?;
                 match record.get(field) {
                     None | Some(Value::Null) => String::new(),
+                    // d3's default format, as on other text marks.
+                    Some(Value::Number(number)) if *is_number => {
+                        default_format.format(number.as_f64().unwrap_or(f64::NAN))
+                    }
                     value => scalar_text(value, &format!("{path} text field {field:?}"))?,
                 }
             }
         };
-        let angle = if frame.stacked {
-            (slice.start_angle + slice.end_angle) / 2.0
+        let angle = if text_stacked {
+            slice.middle_angle
         } else {
-            slice.start_angle
+            slice.value_angle
         };
         let radius = match (text_radius.is_some(), slice.outer) {
             (true, Some(t)) => VegaLabelRadius::Scaled(t),

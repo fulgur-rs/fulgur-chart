@@ -721,6 +721,11 @@ pub enum VegaLabelRadius {
 pub struct VegaArcSlice {
     pub start_angle: f64,
     pub end_angle: f64,
+    /// The middle of the slice's values, which only a linear scale puts in the middle of
+    /// its angles.
+    pub middle_angle: f64,
+    /// Where the value of the slice itself is on the scale, whatever is stacked below it.
+    pub value_angle: f64,
     pub inner: Option<f64>,
     pub outer: Option<f64>,
 }
@@ -2648,6 +2653,10 @@ pub struct VegaLegendStyle {
     pub title_font_size: Option<f64>,
     pub title_limit: Option<f64>,
     pub title_padding: Option<f64>,
+    /// `titleOrient`: the side of the entries that the title is on, the top by default.
+    pub title_orient: Option<VegaHeaderOrient>,
+    /// `titleAnchor`.
+    pub title_anchor: Option<ChartJsTitleAlign>,
     pub label_color: Option<Color>,
     pub label_font_size: Option<f64>,
     pub label_limit: Option<f64>,
@@ -2663,6 +2672,8 @@ pub struct VegaLegendStyle {
     pub padding: Option<f64>,
     pub gradient_length: Option<f64>,
     pub gradient_thickness: Option<f64>,
+    /// The height of every entry, to which the symbols are cut; zero leaves them whole.
+    pub clip_height: Option<f64>,
 }
 
 impl VegaLegendStyle {
@@ -2673,6 +2684,8 @@ impl VegaLegendStyle {
             title_font_size: self.title_font_size.or(other.title_font_size),
             title_limit: self.title_limit.or(other.title_limit),
             title_padding: self.title_padding.or(other.title_padding),
+            title_orient: self.title_orient.or(other.title_orient),
+            title_anchor: self.title_anchor.or(other.title_anchor),
             label_color: self.label_color.or(other.label_color),
             label_font_size: self.label_font_size.or(other.label_font_size),
             label_limit: self.label_limit.or(other.label_limit),
@@ -2685,6 +2698,7 @@ impl VegaLegendStyle {
             padding: self.padding.or(other.padding),
             gradient_length: self.gradient_length.or(other.gradient_length),
             gradient_thickness: self.gradient_thickness.or(other.gradient_thickness),
+            clip_height: self.clip_height.or(other.clip_height),
         }
     }
 }

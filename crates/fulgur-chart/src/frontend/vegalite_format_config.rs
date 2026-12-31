@@ -63,7 +63,11 @@ impl FormatConfig {
     }
 
     /// The format of a field definition whose text is not on an axis or a legend.
-    pub(super) fn of_text(&self, definition: &Map<String, Value>) -> Option<&str> {
+    pub(super) fn of_text(
+        &self,
+        definition: &Map<String, Value>,
+        format_type: Option<&str>,
+    ) -> Option<&str> {
         let given = |key: &str| {
             definition
                 .get(key)
@@ -73,6 +77,7 @@ impl FormatConfig {
             _ if given("timeUnit") => None,
             // The numbers of a bin, whatever its type.
             _ if given("bin") && definition["bin"] != "binned" => self.number.as_deref(),
+            _ if format_type == Some("time") => self.time.as_deref(),
             Some("quantitative") => self.number.as_deref(),
             Some("temporal") => self.time.as_deref(),
             None if given("aggregate") => self.number.as_deref(),
@@ -99,7 +104,8 @@ impl FormatConfig {
                                 .iter()
                                 .any(|key| text.contains_key(*key))
                             && text.get("format").is_none_or(Value::is_null)
-                            && let Some(format) = self.of_text(text)
+                            && let format_type = text.get("formatType").and_then(Value::as_str)
+                            && let Some(format) = self.of_text(text, format_type)
                         {
                             text.insert("format".to_owned(), format.into());
                         }
