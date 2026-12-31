@@ -666,4 +666,64 @@ fn point_style_width_stretches_the_dataset_point_style_sideways() {
         .find(|n| n.len() == 8 && close(n[2] - n[0], 40.0) && close(n[5] - n[3], 12.0))
         .is_some();
     assert!(rect, "{found:?}");
+
+    // rectRounded: Chart.js puts the arc centres `cos 45° · (w/2 − cornerRadius)` out
+    // sideways (cornerRadius = 0.516·r), so the shape spans twice that plus the radius.
+    let spec = chartjs::parse(
+        r##"{"type":"line","data":{"labels":["a"],"datasets":[
+            {"label":"A","data":[1],"pointStyle":"rectRounded","pointBorderWidth":0},
+            {"label":"B","data":[1],"pointStyle":"line","pointRotation":30,"pointBorderWidth":1}]},
+            "options":{"plugins":{"legend":{"labels":{"usePointStyle":true,"pointStyleWidth":40}}}}}"##,
+        true,
+    )
+    .unwrap();
+    let scene = build_scene(&spec, &m);
+    fn all_paths(items: &[Prim], out: &mut Vec<String>) {
+        for item in items {
+            match item {
+                Prim::Group { children, .. } | Prim::StrokeStyle { children, .. } => {
+                    all_paths(children, out)
+                }
+                Prim::Path { d, .. } => out.push(d.clone()),
+                _ => {}
+            }
+        }
+    }
+    let mut ds = Vec::new();
+    all_paths(&scene.items, &mut ds);
+    let rounded = ds
+        .iter()
+        .find(|d| d.matches(" A ").count() == 4)
+        .expect("a rounded rect marker");
+    let n = numbers(rounded);
+    assert!(!n.is_empty());
+    let x_values: Vec<f64> = rounded
+        .split(['M', 'L', 'A', 'Z'])
+        .flat_map(|chunk| {
+            let v: Vec<f64> = chunk
+                .split_whitespace()
+                .filter_map(|t| t.parse().ok())
+                .collect();
+            match v.len() {
+                2 => vec![v[0]],
+                7 => vec![v[5]],
+                _ => vec![],
+            }
+        })
+        .collect();
+    let span = x_values.iter().copied().fold(f64::MIN, f64::max)
+        - x_values.iter().copied().fold(f64::MAX, f64::min);
+    let corner = 0.516 * r;
+    let expected = 2.0 * (std::f64::consts::FRAC_1_SQRT_2 * (20.0 - corner) + corner);
+    assert!(
+        (span - expected).abs() < 0.02,
+        "rectRounded span {span}, expected {expected} in {rounded}"
+    );
+    // A rotated line spans `w` across and keeps `±sin·r` down.
+    let line = ds
+        .iter()
+        .map(|d| numbers(d))
+        .find(|n| n.len() == 4 && close(n[2] - n[0], 40.0))
+        .expect("a 40-wide line marker");
+    assert!((line[3] - line[1] - 2.0 * 0.5 * r).abs() < 0.01, "{line:?}");
 }

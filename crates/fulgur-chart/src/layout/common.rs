@@ -5701,7 +5701,7 @@ fn legend_marker(
 }
 
 /// The point-style legend marker drawn inside the `width` × `height` box at `(x, y)`.
-pub(crate) fn legend_point_marker(
+fn legend_point_marker(
     items: &mut Vec<Prim>,
     x: f64,
     y: f64,
@@ -6119,9 +6119,9 @@ pub fn chartjs_point_marker(
 }
 
 /// [`chartjs_point_marker`] stretched to `width` like Chart.js `drawPointLegend(…, w)`
-/// (a legend's `pointStyleWidth`): the shape keeps its height and its horizontal extent
-/// becomes `w / 2` around the centre, so a circle draws an ellipse, `rect` a rectangle and
-/// `line` a horizontal line `w` long whatever its rotation.
+/// (a legend's `pointStyleWidth`): the horizontal offsets that Chart.js scales by the
+/// radius are scaled by `w / 2` instead and the vertical ones are kept, so an upright
+/// circle draws an ellipse `w` wide, `rect` a rectangle and `line` spans `w` across.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn chartjs_point_marker_stretched(
     items: &mut Vec<Prim>,
