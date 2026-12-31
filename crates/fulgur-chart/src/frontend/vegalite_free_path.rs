@@ -216,13 +216,13 @@ pub(super) fn take_free_path(
     let is_unscaled = sizes.is_some() && encoding["size"].get("scale") == Some(&Value::Null);
     // Records without a number for their color are not drawn, but have their place on the
     // axes. The parser of points wants a color, so they take one of the others.
-    let colored = color.as_deref().filter(|_| is_trail).and_then(|field| {
-        let has_color = |record: &&Map<String, Value>| has_value(record, field);
-        records
-            .iter()
-            .find(has_color)
-            .filter(|_| super::channel_type(encoding, "color") == Some("quantitative"))
-    });
+    let colored = color
+        .as_deref()
+        .filter(|_| is_trail && super::channel_type(encoding, "color") == Some("quantitative"))
+        .and_then(|field| {
+            let value = filling(records.iter().map(|record| record.get(field)))?;
+            Some(Map::from_iter([(field.to_owned(), value)]))
+        });
     let is_uncolored = |record: &Map<String, Value>| {
         colored.is_some()
             && color
@@ -237,15 +237,15 @@ pub(super) fn take_free_path(
         let is_missing = size.is_none_or(Value::is_null);
         is_missing.then_some(if is_unscaled { NO_WIDTH } else { f64::NAN })
     };
-    let fillings = [sizes.as_deref(), colored.and(color.as_deref())]
+    let fillings = [sizes.as_deref(), colored.as_ref().and(color.as_deref())]
         .into_iter()
         .flatten()
         .map(str::to_owned)
         .collect::<Vec<_>>();
     let mut places = HashMap::<String, Vec<_>>::new();
     for (index, record) in records.iter().enumerate() {
-        let colored = colored.filter(|_| is_uncolored(record)).unwrap_or(record);
-        let name = super::field_category(colored, color.as_deref());
+        let colored = colored.as_ref().filter(|_| is_uncolored(record));
+        let name = super::field_category(colored.unwrap_or(record), color.as_deref());
         places.entry(name).or_default().push(Place {
             path: plan.place(index),
             is_undrawn: is_uncolored(record),
@@ -308,8 +308,20 @@ fn has_value(record: &Map<String, Value>, field: &str) -> bool {
     record.get(field).is_some_and(|value| !value.is_null())
 }
 
-/// Give the records without a value of `field` the first one of the others, which leaves
-/// the domain as it is: the parser of points wants one. [`FreePath::apply`] does not draw
+/// What records without a value take: the first one of the others, which leaves the domain
+/// as it is. There may be only `null`s, but a field that no record has is an error.
+fn filling<'a>(values: impl Iterator<Item = Option<&'a Value>>) -> Option<Value> {
+    let mut is_known = false;
+    for value in values.flatten() {
+        if !value.is_null() {
+            return Some(value.clone());
+        }
+        is_known = true;
+    }
+    is_known.then(|| 0.into())
+}
+
+/// Give the records without a value of `field` its [`filling`]: the parser of points wants one. [`FreePath::apply`] does not draw
 /// them.
 fn fill_missing(top: &mut Map<String, Value>, field: &str) {
     let Some(rows) = top
@@ -319,8 +331,7 @@ fn fill_missing(top: &mut Map<String, Value>, field: &str) {
     else {
         return;
     };
-    let mut known = rows.iter().filter_map(|row| row.get(field));
-    let Some(known) = known.find(|value| !value.is_null()).cloned() else {
+    let Some(known) = filling(rows.iter().map(|row| row.get(field))) else {
         return;
     };
     for row in rows.iter_mut().filter_map(Value::as_object_mut) {

@@ -742,7 +742,7 @@ A `trail` takes such a `y` as well, and always runs from left to right.
 `encoding.size` sets the width of a `trail` in pixels: a quantitative field or an `aggregate`, from 1 to 4 px
 by default, or `{"value": <pixels>}`. `scale` (`range`, `rangeMin`, `rangeMax`, `domain`, `zero`, `nice` and
 the types `linear`, `sqrt` and `pow`), `title` and `legend` work as on points, and `scale: null` uses the
-numbers as widths. Views share the scale as those of points do, and a width below 0 is an error. Without `size` a trail is 2 px wide. It breaks where the size is missing. A quantitative
+numbers as widths. Trails in several views share the scale, and a width below 0 is an error. Without `size` a trail is 2 px wide. It breaks where the size is missing. A quantitative
 `color` draws one trail per number, with a color ramp as the legend. `size.sort`, `size.condition`,
 `size.bin` and discrete sizes are rejected for now.
 

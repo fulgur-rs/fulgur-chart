@@ -264,6 +264,19 @@ fn a_record_without_a_color_keeps_its_place_on_the_scales() {
 }
 
 #[test]
+fn a_view_may_have_no_color_at_all() {
+    let rest = r#","color":{"field":"n","type":"quantitative"}"#;
+    let rows = r#"[{"day":1,"team":"a","n":null},{"day":2,"team":"b","n":null}]"#;
+    assert!(drawn(&trail_of(rows, DAY, TEAM, rest)).is_empty());
+    let rows = r#"[{"day":1,"team":"a","n":null,"g":"u"},{"day":2,"team":"b","n":null,"g":"u"},
+        {"day":1,"team":"a","n":3,"g":"v"},{"day":2,"team":"b","n":3,"g":"v"}]"#;
+    let faceted = format!(r#"{rest},"column":{{"field":"g","type":"nominal"}}"#);
+    assert_eq!(drawn(&trail_of(rows, DAY, TEAM, &faceted)).len(), 1);
+    let unknown = trail_of(r#"[{"day":1,"team":"a"}]"#, DAY, TEAM, rest);
+    assert!(vegalite::parse(&unknown, false).is_err());
+}
+
+#[test]
 fn composed_trails_share_the_scale_of_their_size() {
     let trail = |size: &str| {
         format!(r#"{{"mark":"trail","encoding":{{"x":{DAY},"y":{TEAM},"size":{size}}}}}"#)
