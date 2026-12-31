@@ -1,6 +1,9 @@
-use crate::ir::{GeoGeometry, GeoProjection, GeoProjectionType, GeoShape};
+use crate::ir::{
+    GeoFeature, GeoGeometry, GeoProjection, GeoProjectionType, GeoShape, GeoShapeStyle,
+};
 use crate::num::fmt_num;
 use crate::scene::ClipRect;
+use d3_geo_rs::Transform;
 use d3_geo_rs::projection::{
     Build, BuilderTrait, CenterSet, ClipAngleAdjust, ClipAngleSet, PrecisionAdjust,
     PrecisionBypass, Projector, RawBase, RotateSet, ScaleGet, ScaleSet, TranslateGet, TranslateSet,
@@ -10,6 +13,7 @@ use geo_types::{
     Coord, Geometry, GeometryCollection, LineString, MultiLineString, MultiPoint, MultiPolygon,
     Point, Polygon,
 };
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -25,6 +29,9 @@ struct ProjectionBudget {
     vertices: Rc<Cell<usize>>,
     primitives: Rc<Cell<usize>>,
     max_primitives: usize,
+    max_vertices: usize,
+    /// The vertices computed only to see how a polygon meets the parts of `albersUsa`.
+    examined: Rc<Cell<usize>>,
 }
 
 impl Default for ProjectionBudget {
@@ -39,14 +46,28 @@ impl ProjectionBudget {
             vertices: Rc::new(Cell::new(0)),
             primitives: Rc::new(Cell::new(0)),
             max_primitives: max_primitives.min(MAX_PROJECTED_GEO_PRIMITIVES),
+            max_vertices: MAX_PROJECTED_GEO_VERTICES,
+            examined: Rc::new(Cell::new(0)),
+        }
+    }
+
+    /// A budget for shapes that are not drawn yet: each part of `albersUsa` looks at all of them.
+    fn for_clipping(&self) -> Self {
+        Self {
+            vertices: Rc::clone(&self.examined),
+            primitives: Rc::new(Cell::new(0)),
+            max_primitives: usize::MAX,
+            max_vertices: MAX_PROJECTED_GEO_VERTICES * ALBERS_USA.len(),
+            examined: Rc::clone(&self.examined),
         }
     }
 
     fn add_vertex(&self) -> Result<(), String> {
         let count = self.vertices.get();
-        if count >= MAX_PROJECTED_GEO_VERTICES {
+        if count >= self.max_vertices {
             return Err(format!(
-                "projected coordinate vertex count exceeds limit {MAX_PROJECTED_GEO_VERTICES}"
+                "projected coordinate vertex count exceeds limit {}",
+                self.max_vertices
             ));
         }
         self.vertices.set(count + 1);
@@ -57,7 +78,7 @@ impl ProjectionBudget {
         let count = self.primitives.get();
         if count >= self.max_primitives {
             return Err(format!(
-                "projected primitive count exceeds limit {}",
+                "projected primitive count exceeds limit {} (max_geo_primitives)",
                 self.max_primitives
             ));
         }
@@ -263,6 +284,44 @@ fn normalize_geojson_ring_roles(rings: &mut [Vec<[f64; 2]>]) {
     }
 }
 
+/// Moves the ends of edges along a meridian apart by far less than a pixel. `d3_geo_rs` takes
+/// such an edge for one that crosses a clip circle of more than 90 degrees if its other half,
+/// on the far side of the globe, does.
+fn bend_meridians(geometry: &GeoGeometry) -> GeoGeometry {
+    const STEP: f64 = 1.0e-4;
+    let line = |points: &Vec<[f64; 2]>| {
+        let mut points = points.clone();
+        let last = points.len().saturating_sub(1);
+        for index in 1..last {
+            let (before, after) = (points[index - 1][0], points[last][0]);
+            let is_close = |longitude: f64| {
+                (longitude - before).abs() < STEP
+                    || index + 1 == last && (longitude - after).abs() < STEP
+            };
+            // Two steps get clear of both ends.
+            for _ in 0..3 {
+                if is_close(points[index][0]) {
+                    points[index][0] += STEP * 1.01;
+                }
+            }
+        }
+        points
+    };
+    let lines = |lines: &Vec<Vec<[f64; 2]>>| lines.iter().map(line).collect();
+    match geometry {
+        GeoGeometry::LineString(points) => GeoGeometry::LineString(line(points)),
+        GeoGeometry::MultiLineString(parts) => GeoGeometry::MultiLineString(lines(parts)),
+        GeoGeometry::Polygon(rings) => GeoGeometry::Polygon(lines(rings)),
+        GeoGeometry::MultiPolygon(polygons) => {
+            GeoGeometry::MultiPolygon(polygons.iter().map(lines).collect())
+        }
+        GeoGeometry::GeometryCollection(parts) => {
+            GeoGeometry::GeometryCollection(parts.iter().map(bend_meridians).collect())
+        }
+        points => points.clone(),
+    }
+}
+
 /// Project all features using one fit computed from the complete input collection.
 pub fn project_features(
     shape: &GeoShape,
@@ -276,6 +335,23 @@ pub(crate) fn project_features_with_primitive_limit(
     viewport: ClipRect,
     max_geo_primitives: usize,
 ) -> Result<Vec<ProjectedFeature>, String> {
+    project_and_fit(shape, viewport, max_geo_primitives).map(|(projected, _)| projected)
+}
+
+/// The place of a map in a view.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct GeoFit {
+    pub scale: f64,
+    pub translate: [f64; 2],
+    /// The width and the height of what the map is fitted to, where nothing sets its size.
+    pub content: Option<[f64; 2]>,
+}
+
+fn project_and_fit(
+    shape: &GeoShape,
+    viewport: ClipRect,
+    max_geo_primitives: usize,
+) -> Result<(Vec<ProjectedFeature>, GeoFit), String> {
     let requested_precision = shape
         .projection
         .precision
@@ -286,7 +362,7 @@ pub(crate) fn project_features_with_primitive_limit(
 
     let mut backend_precision = requested_precision;
     for _ in 0..MAX_PRECISION_FIT_ITERATIONS {
-        let (projected, fit_factor) = project_features_with_precision(
+        let (projected, fit_factor, fit) = project_features_with_precision(
             shape,
             viewport,
             backend_precision,
@@ -296,7 +372,7 @@ pub(crate) fn project_features_with_primitive_limit(
             || fit_factor == 0.0
             || backend_precision * fit_factor <= requested_precision
         {
-            return Ok(projected);
+            return Ok((projected, fit));
         }
         backend_precision = requested_precision / fit_factor * PRECISION_FIT_SAFETY_FACTOR;
         if !backend_precision.is_finite() || backend_precision <= 0.0 {
@@ -311,7 +387,7 @@ fn project_features_with_precision(
     viewport: ClipRect,
     backend_precision: f64,
     max_geo_primitives: usize,
-) -> Result<(Vec<ProjectedFeature>, f64), String> {
+) -> Result<(Vec<ProjectedFeature>, f64, GeoFit), String> {
     if !viewport.x.is_finite()
         || !viewport.y.is_finite()
         || !viewport.w.is_finite()
@@ -331,7 +407,8 @@ fn project_features_with_precision(
     for feature in &shape.features {
         let mut geometries = Vec::new();
         if let Some(geometry) = &feature.geometry {
-            let output = project_geometry(&projection, geometry, &budget)?;
+            let output =
+                project_geometry(&projection, ProjectionInput::Geometry(geometry), &budget)?;
             if default_scale.is_none() {
                 default_scale = Some(output.default_scale);
                 default_translate = Some(output.default_translate);
@@ -349,7 +426,7 @@ fn project_features_with_precision(
     }
 
     let Some(default_scale) = default_scale else {
-        return Ok((projected, 1.0));
+        return Ok((projected, 1.0, unfitted(&projection, viewport, 1.0)));
     };
     let default_translate = default_translate.unwrap_or([0.0, 0.0]);
     let mut bounds = [
@@ -371,10 +448,14 @@ fn project_features_with_precision(
         }
     }
     if !bounds[0].is_finite() {
-        return Ok((projected, 1.0));
+        // Vega computes no numbers for a map without anything to fit.
+        let is_fitted = projection.scale.is_none() && projection.translate.is_none();
+        let scale = if is_fitted { f64::NAN } else { default_scale };
+        return Ok((projected, 1.0, unfitted(&projection, viewport, scale)));
     }
 
-    let auto_scale = projection.scale.is_none();
+    // Vega-Lite fits a projection only if the spec says nothing about its place.
+    let auto_scale = projection.scale.is_none() && projection.translate.is_none();
     let factor = if auto_scale {
         // d3's `fitExtent` over the whole view, as Vega-Lite asks: neither the outline nor
         // a point's radius leaves room.
@@ -399,18 +480,17 @@ fn project_features_with_precision(
     if !factor.is_finite() || factor < 0.0 {
         return Err("projection scale must be finite and non-negative".to_string());
     }
-    let fitted_translate = if auto_scale && projection.translate.is_none() {
-        [
-            viewport.x + viewport.w / 2.0
-                - ((bounds[0] + bounds[2]) / 2.0 - default_translate[0]) * factor,
-            viewport.y + viewport.h / 2.0
-                - ((bounds[1] + bounds[3]) / 2.0 - default_translate[1]) * factor,
-        ]
-    } else {
-        projection
-            .translate
-            .unwrap_or([viewport.x + viewport.w / 2.0, viewport.y + viewport.h / 2.0])
-    };
+    let mut fit = unfitted(&projection, viewport, default_scale * factor);
+    if auto_scale {
+        fit.translate = [0, 1].map(|side| {
+            let origin = [viewport.x, viewport.y][side];
+            let middle = (bounds[side] + bounds[side + 2]) / 2.0;
+            origin + [viewport.w, viewport.h][side] / 2.0
+                - (middle - default_translate[side]) * factor
+        });
+        fit.content = Some([0, 1].map(|side| (bounds[side + 2] - bounds[side]) * factor));
+    }
+    let fitted_translate = fit.translate;
     let clip = projection_clip(projection.clip_extent, viewport);
     for feature in &mut projected {
         for geometry in &mut feature.geometries {
@@ -435,7 +515,84 @@ fn project_features_with_precision(
         }
         feature.clip = clip;
     }
-    Ok((projected, factor))
+    Ok((projected, factor, fit))
+}
+
+/// The place that the spec gives a map, or d3's `scale` in the middle of the view.
+fn unfitted(projection: &GeoProjection, viewport: ClipRect, scale: f64) -> GeoFit {
+    let [x, y] = projection
+        .translate
+        .unwrap_or([viewport.w / 2.0, viewport.h / 2.0]);
+    GeoFit {
+        scale,
+        translate: [viewport.x + x, viewport.y + y],
+        content: None,
+    }
+}
+
+/// The place of a map of all `features` in a view of this `size`.
+pub(crate) fn fit_projection(
+    features: Vec<GeoFeature>,
+    projection: &GeoProjection,
+    [width, height]: [f64; 2],
+    max_geo_primitives: usize,
+) -> Result<GeoFit, String> {
+    let viewport = ClipRect {
+        x: 0.0,
+        y: 0.0,
+        w: width,
+        h: height,
+    };
+    if projection.scale.is_some() || projection.translate.is_some() {
+        let scale = match projection.scale {
+            Some(scale) => scale,
+            None => project_places(projection, &[])?.default_scale,
+        };
+        return Ok(unfitted(projection, viewport, scale));
+    }
+    let shape = GeoShape {
+        features,
+        projection: projection.clone(),
+        style: GeoShapeStyle::default(),
+    };
+    let (_, mut fit) = project_and_fit(&shape, viewport, max_geo_primitives)?;
+    if fit.content == Some([0.0, 0.0]) {
+        // A single place has no scale, and Vega computes no numbers then.
+        fit.scale = f64::NAN;
+    }
+    Ok(fit)
+}
+
+/// Where a fitted map has these longitudes and latitudes. Places that it does not have are not
+/// numbers.
+pub(crate) fn project_points(
+    projection: &GeoProjection,
+    fit: &GeoFit,
+    points: &[[f64; 2]],
+) -> Result<Vec<[f64; 2]>, String> {
+    let output = project_places(projection, points)?;
+    let factor = fit.scale / output.default_scale;
+    Ok(output
+        .geometries
+        .into_iter()
+        .map(|geometry| match geometry {
+            RawProjectedGeometry::Point(place) => [0, 1].map(|side| {
+                (place[side] - output.default_translate[side]) * factor + fit.translate[side]
+            }),
+            RawProjectedGeometry::Path { .. } => [f64::NAN; 2],
+        })
+        .collect())
+}
+
+fn project_places(
+    projection: &GeoProjection,
+    points: &[[f64; 2]],
+) -> Result<GeometryProjection, String> {
+    project_geometry(
+        projection,
+        ProjectionInput::Points(points),
+        &ProjectionBudget::default(),
+    )
 }
 
 impl ProjectedGeometry {
@@ -447,6 +604,41 @@ impl ProjectedGeometry {
     }
 }
 
+/// What to project.
+#[derive(Clone, Copy)]
+enum ProjectionInput<'a> {
+    Geometry(&'a GeoGeometry),
+    /// Longitudes and latitudes that all get a place, in this order: one that the projection
+    /// clips has it where it would lie, and one without any is not a number.
+    Points(&'a [[f64; 2]]),
+}
+
+/// Where a projection puts a longitude and a latitude in degrees.
+trait PlacePoint {
+    fn place(&self, point: [f64; 2]) -> [f64; 2];
+}
+
+impl<CLIPU, DRAIN, PCNU, PR, RU, SOURCE> PlacePoint
+    for d3_geo_rs::projection::projector_common::Projector<CLIPU, DRAIN, PCNU, PR, RU, SOURCE, f64>
+where
+    PR: Transform<T = f64>,
+{
+    fn place(&self, [longitude, latitude]: [f64; 2]) -> [f64; 2] {
+        let placed = self.project_rotate_transform.transform(&Coord {
+            x: longitude.to_radians(),
+            y: latitude.to_radians(),
+        });
+        [placed.x, placed.y]
+    }
+}
+
+fn reflect(projection: &GeoProjection, [x, y]: [f64; 2]) -> [f64; 2] {
+    [
+        if projection.reflect_x { -x } else { x },
+        if projection.reflect_y { -y } else { y },
+    ]
+}
+
 struct GeometryProjection {
     geometries: Vec<RawProjectedGeometry>,
     default_scale: f64,
@@ -455,19 +647,41 @@ struct GeometryProjection {
 
 fn project_geometry(
     projection: &GeoProjection,
-    geometry: &GeoGeometry,
+    input: ProjectionInput<'_>,
     budget: &ProjectionBudget,
 ) -> Result<GeometryProjection, String> {
     if projection.projection_type == GeoProjectionType::Identity {
+        let geometries = match input {
+            ProjectionInput::Geometry(geometry) => project_identity(geometry, projection, budget)?,
+            ProjectionInput::Points(points) => points
+                .iter()
+                .map(|point| RawProjectedGeometry::Point(reflect(projection, *point)))
+                .collect(),
+        };
         return Ok(GeometryProjection {
-            geometries: project_identity(geometry, projection, budget)?,
+            geometries,
             default_scale: 1.0,
             default_translate: [0.0, 0.0],
         });
     }
     if projection.projection_type == GeoProjectionType::AlbersUsa {
-        return project_albers_usa(projection, geometry, budget);
+        return project_albers_usa(projection, input, budget);
     }
+
+    use GeoProjectionType as P;
+    let clip_angle = projection.clip_angle.or(match projection.projection_type {
+        P::Stereographic => Some(142.0),
+        P::AzimuthalEqualArea | P::AzimuthalEquidistant => Some(180.0),
+        _ => None,
+    });
+    let bent;
+    let input = match input {
+        ProjectionInput::Geometry(geometry) if clip_angle.is_some_and(|angle| angle > 90.0) => {
+            bent = bend_meridians(geometry);
+            ProjectionInput::Geometry(&bent)
+        }
+        input => input,
+    };
 
     macro_rules! run_projection {
         ($builder:expr) => {{
@@ -478,14 +692,14 @@ fn project_geometry(
                 let clipped = ClipAngleSet::clip_angle_set(&builder, angle);
                 project_with_precision_bypass(
                     &clipped,
-                    geometry,
+                    input,
                     budget,
                     projection.precision == Some(0.0),
                 )
             } else {
                 project_with_precision_bypass(
                     &builder,
-                    geometry,
+                    input,
                     budget,
                     projection.precision == Some(0.0),
                 )
@@ -502,16 +716,15 @@ fn project_geometry(
             }
             project_with_precision_bypass(
                 &builder,
-                geometry,
+                input,
                 budget,
                 projection.precision == Some(0.0),
             )
         }};
     }
-    use GeoProjectionType as P;
     match projection.projection_type {
         P::Albers => project_conic_raw::<d3_geo_rs::projection::equal_area::EqualArea<f64>>(
-            geometry,
+            input,
             projection,
             budget,
             [29.5, 45.5],
@@ -530,7 +743,7 @@ fn project_geometry(
             >()
         ),
         P::ConicConformal => project_conic_raw::<d3_geo_rs::projection::conformal::Conformal>(
-            geometry,
+            input,
             projection,
             budget,
             [30.0, 30.0],
@@ -540,7 +753,7 @@ fn project_geometry(
         ),
         P::ConicEqualArea => {
             project_conic_raw::<d3_geo_rs::projection::equal_area::EqualArea<f64>>(
-                geometry,
+                input,
                 projection,
                 budget,
                 [0.0, 60.0],
@@ -551,7 +764,7 @@ fn project_geometry(
         }
         P::ConicEquidistant => {
             project_conic_raw::<d3_geo_rs::projection::equidistant::Equidistant>(
-                geometry,
+                input,
                 projection,
                 budget,
                 [0.0, 60.0],
@@ -582,13 +795,13 @@ fn project_geometry(
             d3_geo_rs::projection::stereographic::Stereographic::<f64>::builder::<GeoPathEndpoint>(
             )
         ),
-        P::TransverseMercator => project_transverse_mercator(geometry, projection, budget),
+        P::TransverseMercator => project_transverse_mercator(input, projection, budget),
         P::AlbersUsa | P::Identity => unreachable!("handled above"),
     }
 }
 
 fn project_transverse_mercator(
-    geometry: &GeoGeometry,
+    input: ProjectionInput<'_>,
     projection: &GeoProjection,
     budget: &ProjectionBudget,
 ) -> Result<GeometryProjection, String> {
@@ -603,19 +816,14 @@ fn project_transverse_mercator(
         configure_precision(&mut clipped_builder.base, projection)?;
         project_with_precision_bypass(
             &clipped_builder,
-            geometry,
+            input,
             budget,
             projection.precision == Some(0.0),
         )
     } else {
         configure_builder(&mut builder, projection)?;
         configure_precision(&mut builder.base, projection)?;
-        project_with_precision_bypass(
-            &builder,
-            geometry,
-            budget,
-            projection.precision == Some(0.0),
-        )
+        project_with_precision_bypass(&builder, input, budget, projection.precision == Some(0.0))
     }
 }
 
@@ -636,7 +844,7 @@ where
 }
 
 fn project_conic_raw<PR>(
-    geometry: &GeoGeometry,
+    input: ProjectionInput<'_>,
     projection: &GeoProjection,
     budget: &ProjectionBudget,
     default_parallels: [f64; 2],
@@ -661,7 +869,7 @@ where
         GeoPathEndpoint,
         PR,
         f64,
-    > as Build>::Projector: Projector<EP = GeoPathEndpoint>,
+    > as Build>::Projector: Projector<EP = GeoPathEndpoint> + PlacePoint,
     <<d3_geo_rs::projection::builder::types::BuilderAntimeridianResampleNoClip<
         GeoPathEndpoint,
         PR,
@@ -685,19 +893,9 @@ where
     configure_precision(&mut builder, projection)?;
     if let Some(angle) = projection.clip_angle {
         let clipped = ClipAngleSet::clip_angle_set(&builder, angle);
-        project_with_precision_bypass(
-            &clipped,
-            geometry,
-            budget,
-            projection.precision == Some(0.0),
-        )
+        project_with_precision_bypass(&clipped, input, budget, projection.precision == Some(0.0))
     } else {
-        project_with_precision_bypass(
-            &builder,
-            geometry,
-            budget,
-            projection.precision == Some(0.0),
-        )
+        project_with_precision_bypass(&builder, input, budget, projection.precision == Some(0.0))
     }
 }
 
@@ -716,35 +914,36 @@ where
 
 fn project_with_precision_bypass<B>(
     builder: &B,
-    geometry: &GeoGeometry,
+    input: ProjectionInput<'_>,
     budget: &ProjectionBudget,
     bypass_resampling: bool,
 ) -> Result<GeometryProjection, String>
 where
     B: Build + ScaleGet<T = f64> + TranslateGet<T = f64> + PrecisionBypass<T = f64>,
-    B::Projector: Projector<EP = GeoPathEndpoint>,
+    B::Projector: Projector<EP = GeoPathEndpoint> + PlacePoint,
     <B::Projector as Projector>::Transformer: Stream<EP = GeoPathEndpoint, T = f64>,
     <B as PrecisionBypass>::Output: Build + ScaleGet<T = f64> + TranslateGet<T = f64>,
-    <<B as PrecisionBypass>::Output as Build>::Projector: Projector<EP = GeoPathEndpoint>,
+    <<B as PrecisionBypass>::Output as Build>::Projector:
+        Projector<EP = GeoPathEndpoint> + PlacePoint,
     <<<B as PrecisionBypass>::Output as Build>::Projector as Projector>::Transformer:
         Stream<EP = GeoPathEndpoint, T = f64>,
 {
     if bypass_resampling {
         let builder = builder.precision_bypass();
-        project_with_builder(&builder, geometry, budget)
+        project_with_builder(&builder, input, budget)
     } else {
-        project_with_builder(builder, geometry, budget)
+        project_with_builder(builder, input, budget)
     }
 }
 
 fn project_with_builder<B>(
     builder: &B,
-    geometry: &GeoGeometry,
+    input: ProjectionInput<'_>,
     budget: &ProjectionBudget,
 ) -> Result<GeometryProjection, String>
 where
     B: Build + ScaleGet<T = f64> + TranslateGet<T = f64>,
-    B::Projector: Projector<EP = GeoPathEndpoint>,
+    B::Projector: Projector<EP = GeoPathEndpoint> + PlacePoint,
     <B::Projector as Projector>::Transformer: Stream<EP = GeoPathEndpoint, T = f64>,
 {
     let scale = builder.scale();
@@ -752,6 +951,20 @@ where
     if !scale.is_finite() || scale <= 0.0 {
         return Err("projection default scale must be finite and positive".to_string());
     }
+    let geometry = match input {
+        ProjectionInput::Geometry(geometry) => geometry,
+        ProjectionInput::Points(points) => {
+            let projector = builder.build();
+            return Ok(GeometryProjection {
+                geometries: points
+                    .iter()
+                    .map(|point| RawProjectedGeometry::Point(projector.place(*point)))
+                    .collect(),
+                default_scale: scale,
+                default_translate: [translate.x, translate.y],
+            });
+        }
+    };
     let geos = to_geo_geometries(geometry);
     let mut geometries = Vec::new();
     for geo in &geos {
@@ -846,92 +1059,6 @@ fn geometry_leaves<'a>(geometry: &'a GeoGeometry, output: &mut Vec<&'a GeoGeomet
     }
 }
 
-fn geo_bounds(geometry: &GeoGeometry) -> Option<[f64; 4]> {
-    fn extend(bounds: &mut [f64; 4], point: [f64; 2]) {
-        bounds[0] = bounds[0].min(point[0]);
-        bounds[1] = bounds[1].min(point[1]);
-        bounds[2] = bounds[2].max(point[0]);
-        bounds[3] = bounds[3].max(point[1]);
-    }
-
-    fn visit(geometry: &GeoGeometry, bounds: &mut [f64; 4]) {
-        let mut extend_points = |points: &[[f64; 2]]| {
-            for point in points {
-                extend(bounds, *point);
-            }
-        };
-        match geometry {
-            GeoGeometry::Point(point) => extend(bounds, *point),
-            GeoGeometry::MultiPoint(points) | GeoGeometry::LineString(points) => {
-                extend_points(points)
-            }
-            GeoGeometry::MultiLineString(lines) | GeoGeometry::Polygon(lines) => {
-                for line in lines {
-                    extend_points(line);
-                }
-            }
-            GeoGeometry::MultiPolygon(polygons) => {
-                for polygon in polygons {
-                    for ring in polygon {
-                        extend_points(ring);
-                    }
-                }
-            }
-            GeoGeometry::GeometryCollection(geometries) => {
-                for geometry in geometries {
-                    visit(geometry, bounds);
-                }
-            }
-        }
-    }
-
-    let mut bounds = [
-        f64::INFINITY,
-        f64::INFINITY,
-        f64::NEG_INFINITY,
-        f64::NEG_INFINITY,
-    ];
-    visit(geometry, &mut bounds);
-    bounds[0].is_finite().then_some(bounds)
-}
-
-fn project_albers_component<B>(
-    builder: &B,
-    geometry: &GeoGeometry,
-    region: [f64; 4],
-    budget: &ProjectionBudget,
-    bypass_resampling: bool,
-) -> Result<Vec<RawProjectedGeometry>, String>
-where
-    B: Build + ScaleGet<T = f64> + TranslateGet<T = f64> + PrecisionBypass<T = f64>,
-    B::Projector: Projector<EP = GeoPathEndpoint>,
-    <B::Projector as Projector>::Transformer: Stream<EP = GeoPathEndpoint, T = f64>,
-    <B as PrecisionBypass>::Output: Build + ScaleGet<T = f64> + TranslateGet<T = f64>,
-    <<B as PrecisionBypass>::Output as Build>::Projector: Projector<EP = GeoPathEndpoint>,
-    <<<B as PrecisionBypass>::Output as Build>::Projector as Projector>::Transformer:
-        Stream<EP = GeoPathEndpoint, T = f64>,
-{
-    let mut output = Vec::new();
-    let mut leaves = Vec::new();
-    geometry_leaves(geometry, &mut leaves);
-    for leaf in leaves {
-        let Some(bounds) = geo_bounds(leaf) else {
-            continue;
-        };
-        if bounds[2] < region[0]
-            || bounds[0] > region[2]
-            || bounds[3] < region[1]
-            || bounds[1] > region[3]
-        {
-            continue;
-        }
-        output.extend(
-            project_with_precision_bypass(builder, leaf, budget, bypass_resampling)?.geometries,
-        );
-    }
-    Ok(output)
-}
-
 fn project_identity(
     geometry: &GeoGeometry,
     projection: &GeoProjection,
@@ -987,12 +1114,7 @@ fn project_identity(
         projection: &GeoProjection,
         output: &mut Vec<RawProjectedGeometry>,
     ) {
-        let point = |xy: [f64; 2]| {
-            [
-                if projection.reflect_x { -xy[0] } else { xy[0] },
-                if projection.reflect_y { -xy[1] } else { xy[1] },
-            ]
-        };
+        let point = |xy: [f64; 2]| reflect(projection, xy);
         let path = |paths: Vec<Vec<[f64; 2]>>, fillable| {
             let mut subpaths = paths
                 .into_iter()
@@ -1051,117 +1173,236 @@ fn project_identity(
     Ok(output)
 }
 
+/// The builder of one of the maps that make up `albersUsa`.
+type AlbersComponent = d3_geo_rs::projection::builder::types::BuilderAntimeridianResampleNoClip<
+    GeoPathEndpoint,
+    d3_geo_rs::projection::equal_area::EqualArea<f64>,
+    f64,
+>;
+
+/// The scale and the center of d3's `geoAlbersUsa`.
+const ALBERS_USA_SCALE: f64 = 1070.0;
+const ALBERS_USA_CENTER: [f64; 2] = [480.0, 250.0];
+
+/// One of the maps that make up `albersUsa`. Lengths on the page are shares of the scale.
+struct AlbersInset {
+    parallels: [f64; 2],
+    scale: f64,
+    center: [f64; 2],
+    rotate: f64,
+    translate: [f64; 2],
+    /// The part of the page that it draws on.
+    extent: [[f64; 2]; 2],
+}
+
+/// The lower 48 states, Alaska and Hawaii, with the numbers of d3. A place belongs to the first
+/// one that draws it.
+const ALBERS_USA: [AlbersInset; 3] = [
+    AlbersInset {
+        parallels: [29.5, 45.5],
+        scale: 1.0,
+        center: [-0.6, 38.7],
+        rotate: 96.0,
+        translate: [0.0, 0.0],
+        extent: [[-0.455, -0.238], [0.455, 0.238]],
+    },
+    AlbersInset {
+        parallels: [55.0, 65.0],
+        scale: 0.35,
+        center: [-2.0, 58.5],
+        rotate: 154.0,
+        translate: [-0.307, 0.201],
+        extent: [[-0.425, 0.120], [-0.214, 0.234]],
+    },
+    AlbersInset {
+        parallels: [8.0, 18.0],
+        scale: 1.0,
+        center: [-3.0, 19.9],
+        rotate: 157.0,
+        translate: [-0.205, 0.212],
+        extent: [[-0.214, 0.166], [-0.115, 0.234]],
+    },
+];
+
 fn project_albers_usa(
     projection: &GeoProjection,
-    geometry: &GeoGeometry,
+    input: ProjectionInput<'_>,
     budget: &ProjectionBudget,
 ) -> Result<GeometryProjection, String> {
     use d3_geo_rs::projection::ClipExtentSet;
     use d3_geo_rs::projection::builder_conic::PRConic;
 
-    let scale = 1070.0;
-    let translate = [480.0, 250.0];
-    let coord = |x, y| Coord { x, y };
-    let extent = |x0, y0, x1, y1| [coord(x0, y0), coord(x1, y1)];
-    type ComponentBuilder =
-        d3_geo_rs::projection::builder::types::BuilderAntimeridianResampleNoClip<
-            GeoPathEndpoint,
-            d3_geo_rs::projection::equal_area::EqualArea<f64>,
-            f64,
-        >;
-    let component = |parallels: [f64; 2],
-                     component_scale: f64,
-                     center: [f64; 2],
-                     rotate: [f64; 2],
-                     component_translate: [f64; 2]| {
-        let raw = d3_geo_rs::projection::equal_area::EqualArea::<f64>::default()
-            .generate(parallels[0].to_radians(), parallels[1].to_radians());
-        let mut builder = <ComponentBuilder as BuilderTrait>::new(raw);
-        builder.scale_set(component_scale);
-        builder.center_set(&coord(center[0], center[1]));
-        builder.rotate2_set(&rotate);
-        builder.translate_set(&coord(component_translate[0], component_translate[1]));
-        builder
+    let on_page = |[x, y]: [f64; 2]| Coord {
+        x: ALBERS_USA_CENTER[0] + x * ALBERS_USA_SCALE,
+        y: ALBERS_USA_CENTER[1] + y * ALBERS_USA_SCALE,
     };
     let mut geometries = Vec::new();
-
-    let mut lower48 = component([29.5, 45.5], scale, [-0.6, 38.7], [96.0, 0.0], translate);
-    configure_builder(&mut lower48, projection)?;
-    configure_precision(&mut lower48, projection)?;
-    let lower48_clip = ClipExtentSet::clip_extent_set(
-        &lower48,
-        &extent(
-            translate[0] - 0.455 * scale,
-            translate[1],
-            translate[0] + 0.455 * scale,
-            translate[1] + 0.234 * scale,
-        ),
-    );
-    geometries.extend(project_albers_component(
-        &lower48_clip,
-        geometry,
-        [-130.0, 20.0, -60.0, 60.0],
-        budget,
-        projection.precision == Some(0.0),
-    )?);
-
-    let mut alaska = component(
-        [55.0, 65.0],
-        0.35 * scale,
-        [-2.0, 58.5],
-        [154.0, 0.0],
-        [translate[0] - 0.307 * scale, translate[1] + 0.201 * scale],
-    );
-    configure_builder(&mut alaska, projection)?;
-    configure_precision(&mut alaska, projection)?;
-    let alaska_clip = ClipExtentSet::clip_extent_set(
-        &alaska,
-        &extent(
-            translate[0] - 0.425 * scale,
-            translate[1] + 0.120 * scale,
-            translate[0] - 0.214 * scale,
-            translate[1] + 0.234 * scale,
-        ),
-    );
-    geometries.extend(project_albers_component(
-        &alaska_clip,
-        geometry,
-        [-180.0, 48.0, -128.0, 75.0],
-        budget,
-        projection.precision == Some(0.0),
-    )?);
-
-    let mut hawaii = component(
-        [8.0, 18.0],
-        scale,
-        [-3.0, 19.9],
-        [157.0, 0.0],
-        [translate[0] - 0.205 * scale, translate[1] + 0.212 * scale],
-    );
-    configure_builder(&mut hawaii, projection)?;
-    configure_precision(&mut hawaii, projection)?;
-    let hawaii_clip = ClipExtentSet::clip_extent_set(
-        &hawaii,
-        &extent(
-            translate[0] - 0.214 * scale,
-            translate[1] + 0.166 * scale,
-            translate[0] - 0.115 * scale,
-            translate[1] + 0.234 * scale,
-        ),
-    );
-    geometries.extend(project_albers_component(
-        &hawaii_clip,
-        geometry,
-        [-163.0, 18.0, -152.0, 25.0],
-        budget,
-        projection.precision == Some(0.0),
-    )?);
-
+    let mut places = match input {
+        ProjectionInput::Geometry(_) => Vec::new(),
+        ProjectionInput::Points(points) => vec![[f64::NAN; 2]; points.len()],
+    };
+    for inset in &ALBERS_USA {
+        let raw = d3_geo_rs::projection::equal_area::EqualArea::<f64>::default().generate(
+            inset.parallels[0].to_radians(),
+            inset.parallels[1].to_radians(),
+        );
+        let mut builder = <AlbersComponent as BuilderTrait>::new(raw);
+        builder.scale_set(inset.scale * ALBERS_USA_SCALE);
+        builder.center_set(&Coord {
+            x: inset.center[0],
+            y: inset.center[1],
+        });
+        builder.rotate2_set(&[inset.rotate, 0.0]);
+        builder.translate_set(&on_page(inset.translate));
+        configure_builder(&mut builder, projection)?;
+        configure_precision(&mut builder, projection)?;
+        let [first, last] = inset.extent.map(on_page);
+        match input {
+            ProjectionInput::Points(points) => {
+                let projector = builder.build();
+                for (place, point) in places.iter_mut().zip(points) {
+                    if place[0].is_nan() {
+                        let [x, y] = projector.place(*point);
+                        if (first.x..=last.x).contains(&x) && (first.y..=last.y).contains(&y) {
+                            *place = [x, y];
+                        }
+                    }
+                }
+            }
+            ProjectionInput::Geometry(geometry) => {
+                let clipped = ClipExtentSet::clip_extent_set(&builder, &[first, last]);
+                let mut leaves = Vec::new();
+                geometry_leaves(geometry, &mut leaves);
+                let is_exact = projection.precision == Some(0.0);
+                for leaf in leaves.into_iter().flat_map(single_polygons) {
+                    let input = ProjectionInput::Geometry(&leaf);
+                    if matches!(*leaf, GeoGeometry::Polygon(_)) {
+                        // `d3_geo_rs` panics for a polygon around the extent whose edges do not
+                        // cross its border.
+                        let whole = project_with_precision_bypass(
+                            &builder,
+                            input,
+                            &budget.for_clipping(),
+                            is_exact,
+                        )?;
+                        if let Some(subpaths) = uncrossed(&whole.geometries, first, last) {
+                            if !subpaths.is_empty() {
+                                for _ in subpaths.iter().flatten() {
+                                    budget.add_vertex()?;
+                                }
+                                budget.add_primitive()?;
+                                geometries.push(RawProjectedGeometry::Path {
+                                    subpaths,
+                                    fillable: true,
+                                });
+                            }
+                            continue;
+                        }
+                    }
+                    let output = project_with_precision_bypass(&clipped, input, budget, is_exact)?;
+                    geometries.extend(output.geometries);
+                }
+            }
+        }
+    }
+    geometries.extend(places.into_iter().map(RawProjectedGeometry::Point));
     Ok(GeometryProjection {
         geometries,
-        default_scale: scale,
-        default_translate: translate,
+        default_scale: ALBERS_USA_SCALE,
+        default_translate: ALBERS_USA_CENTER,
     })
+}
+
+/// The polygons of a geometry one by one, and anything else as it is.
+fn single_polygons(geometry: &GeoGeometry) -> Vec<Cow<'_, GeoGeometry>> {
+    match geometry {
+        GeoGeometry::MultiPolygon(polygons) => polygons
+            .iter()
+            .map(|rings| Cow::Owned(GeoGeometry::Polygon(rings.clone())))
+            .collect(),
+        other => vec![Cow::Borrowed(other)],
+    }
+}
+
+/// The edges of rings, with the ones that close them.
+fn edges<'a>(rings: &'a [&Vec<[f64; 2]>]) -> impl Iterator<Item = [[f64; 2]; 2]> + 'a {
+    rings.iter().flat_map(|ring| {
+        let next = ring.iter().cycle().skip(1);
+        ring.iter().zip(next).map(|(from, to)| [*from, *to])
+    })
+}
+
+/// The part of a projected polygon in the rectangle between two corners, if no edge crosses the
+/// border: the rectangle itself, if the polygon is around it, and the rings inside.
+fn uncrossed(
+    geometries: &[RawProjectedGeometry],
+    first: Coord<f64>,
+    last: Coord<f64>,
+) -> Option<Vec<Vec<[f64; 2]>>> {
+    let rings = geometries.iter().flat_map(|geometry| match geometry {
+        RawProjectedGeometry::Path { subpaths, .. } => subpaths.as_slice(),
+        RawProjectedGeometry::Point(_) => &[],
+    });
+    let rings: Vec<_> = rings.collect();
+    let is_inside =
+        |[x, y]: &[f64; 2]| (first.x..=last.x).contains(x) && (first.y..=last.y).contains(y);
+    if edges(&rings)
+        .any(|[from, to]| !(is_inside(&from) && is_inside(&to)) && enters([from, to], first, last))
+    {
+        return None;
+    }
+    let mut parts = Vec::new();
+    if surrounds(&rings, first) {
+        parts.push(vec![
+            [first.x, first.y],
+            [last.x, first.y],
+            [last.x, last.y],
+            [first.x, last.y],
+        ]);
+    }
+    let inner = rings.iter().filter(|ring| ring.iter().all(is_inside));
+    parts.extend(inner.map(|ring| (*ring).clone()));
+    Some(parts)
+}
+
+/// Whether an edge passes through the inside of the rectangle between two corners.
+fn enters([from, to]: [[f64; 2]; 2], first: Coord<f64>, last: Coord<f64>) -> bool {
+    let sides = [
+        (from[0], to[0], first.x, last.x),
+        (from[1], to[1], first.y, last.y),
+    ];
+    let mut inside = [0.0_f64, 1.0];
+    for (from, to, low, high) in sides {
+        let length = to - from;
+        if length == 0.0 {
+            if from <= low || from >= high {
+                return false;
+            }
+            continue;
+        }
+        let (one, other) = ((low - from) / length, (high - from) / length);
+        inside[0] = inside[0].max(one.min(other));
+        inside[1] = inside[1].min(one.max(other));
+    }
+    inside[0] < inside[1]
+}
+
+/// Whether rings wind around a point.
+fn surrounds(rings: &[&Vec<[f64; 2]>], point: Coord<f64>) -> bool {
+    let winding: i32 = edges(rings)
+        .map(|[from, to]| {
+            let side =
+                (to[0] - from[0]) * (point.y - from[1]) - (point.x - from[0]) * (to[1] - from[1]);
+            if from[1] <= point.y && to[1] > point.y && side > 0.0 {
+                1
+            } else if from[1] > point.y && to[1] <= point.y && side < 0.0 {
+                -1
+            } else {
+                0
+            }
+        })
+        .sum();
+    winding != 0
 }
 
 pub(crate) fn write_path(
@@ -1227,10 +1468,10 @@ fn extend_bounds(bounds: &mut [f64; 4], x: f64, y: f64) {
 
 fn projection_clip(extent: Option<[[f64; 2]; 2]>, viewport: ClipRect) -> Option<ClipRect> {
     let [[x0, y0], [x1, y1]] = extent?;
-    let left = viewport.x.max(x0);
-    let top = viewport.y.max(y0);
-    let right = (viewport.x + viewport.w).min(x1);
-    let bottom = (viewport.y + viewport.h).min(y1);
+    let left = viewport.x + x0.max(0.0);
+    let top = viewport.y + y0.max(0.0);
+    let right = viewport.x + x1.min(viewport.w);
+    let bottom = viewport.y + y1.min(viewport.h);
     Some(ClipRect {
         x: left,
         y: top,

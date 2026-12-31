@@ -223,7 +223,11 @@ pub(in crate::frontend) fn unit_styles(unit: &Value) -> Result<Vec<Style>, Strin
                 unit.get("encoding")
                     .and_then(|encoding| encoding.get(channel))
                     .and_then(Value::as_object)
-                    .is_some_and(|channel| !channel.is_empty())
+                    // A place on a map is no position.
+                    .is_some_and(|channel| {
+                        let field = channel.get("field").and_then(Value::as_str);
+                        !channel.is_empty() && !field.is_some_and(super::geo::is_place)
+                    })
             };
             Ok(vec![if has("x") || has("y") {
                 Style::Cell

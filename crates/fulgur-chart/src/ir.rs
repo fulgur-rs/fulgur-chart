@@ -2071,6 +2071,8 @@ pub struct VegaScaleSpec {
     pub range: Option<VegaScaleRange>,
     /// `scale: null`: the values are pixels already.
     pub pixels: bool,
+    /// The map that the pixels are places on.
+    pub map: Option<VegaMapView>,
     /// What the scale uses for the properties above that no view sets.
     pub implicit: VegaImplicitScale,
 }
@@ -2089,6 +2091,7 @@ impl VegaScaleSpec {
         let range = placed(self.range, vertical)?;
         Some(VegaRange {
             pixels: self.pixels,
+            map: self.map,
             ..range
         })
     }
@@ -2299,6 +2302,8 @@ pub struct VegaRange {
     pub view: Option<f64>,
     /// There is no scale: the values are pixels.
     pub pixels: bool,
+    /// The pixels are places on this map.
+    pub map: Option<VegaMapView>,
 }
 
 /// What the range properties of a position scale say together.
@@ -2325,6 +2330,7 @@ fn placed(range: Option<VegaScaleRange>, vertical: bool) -> Option<VegaRange> {
         vertical,
         view: None,
         pixels: false,
+        map: None,
     })
 }
 
@@ -3544,6 +3550,49 @@ pub struct GeoProjection {
     pub translate: Option<[f64; 2]>,
     pub reflect_x: bool,
     pub reflect_y: bool,
+    /// Set where `scale` and `translate` place a map that other marks share.
+    pub view: Option<VegaMapView>,
+}
+
+/// The view that a map and the marks on it were placed in. A view of another size moves and
+/// scales all of them together, as if the map had been fitted to it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VegaMapView {
+    pub size: [f64; 2],
+    pub place: VegaMapPlace,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum VegaMapPlace {
+    /// Fills one side of the view at least. Holds the size of what the map has to show.
+    Fitted([f64; 2]),
+    /// In the middle of these sides, whatever the size of the view.
+    Centered([bool; 2]),
+    /// Where the spec says.
+    Fixed,
+}
+
+impl VegaMapView {
+    /// The scale and the move that turn a pixel of the view the map was placed in into one of
+    /// a view of this `size`.
+    pub(crate) fn placed_in(self, size: [f64; 2]) -> (f64, [f64; 2]) {
+        let (scale, moves) = match self.place {
+            VegaMapPlace::Fixed => return (1.0, [0.0, 0.0]),
+            VegaMapPlace::Centered(sides) => (1.0, sides),
+            VegaMapPlace::Fitted(content) => {
+                let scale = (size[0] / content[0]).min(size[1] / content[1]);
+                (if scale.is_finite() { scale } else { 1.0 }, [true; 2])
+            }
+        };
+        let offset = [0, 1].map(|side| {
+            if moves[side] {
+                size[side] / 2.0 - self.size[side] / 2.0 * scale
+            } else {
+                0.0
+            }
+        });
+        (scale, offset)
+    }
 }
 
 impl Default for GeoProjection {
@@ -3561,6 +3610,7 @@ impl Default for GeoProjection {
             translate: None,
             reflect_x: false,
             reflect_y: false,
+            view: None,
         }
     }
 }
@@ -3568,9 +3618,23 @@ impl Default for GeoProjection {
 /// Constant styling shared by all GeoJSON features.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GeoShapeStyle {
+    /// The color of the features fills only the points and polygons if they are `filled`, and
+    /// is that of the outlines otherwise.
+    pub outlined: bool,
     pub fill: Option<Color>,
     pub stroke: Option<Color>,
     pub stroke_width: f64,
+}
+
+impl GeoShapeStyle {
+    /// The color that `encoding.color` sets.
+    pub(crate) fn painted(&mut self) -> &mut Option<Color> {
+        if self.outlined {
+            &mut self.stroke
+        } else {
+            &mut self.fill
+        }
+    }
 }
 
 /// GeoJSON data and projection settings for a Vega-Lite geoshape mark.

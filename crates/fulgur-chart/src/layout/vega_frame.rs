@@ -178,7 +178,8 @@ pub(super) fn check_fitted_ranges(
         ("x", &spec.x_axis, fits.0, view.0),
         ("y", &spec.y_axis, fits.1, view.1),
     ] {
-        let Some(range) = axis.range().filter(|_| fits) else {
+        // A map gets smaller with its view.
+        let Some(range) = axis.range().filter(|range| fits && range.map.is_none()) else {
             continue;
         };
         let inside = |end: f64| (0.0..=view + 1e-6).contains(&end);

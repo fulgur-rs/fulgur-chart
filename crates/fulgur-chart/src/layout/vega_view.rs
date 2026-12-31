@@ -2,7 +2,7 @@
 //! size of the view, and the canvas is grown until the plot area has that size.
 
 use super::vega_composition::{self, PlotRect, plot_rect_for_spec};
-use super::{common, pie, vega_axes, vega_legend};
+use super::{pie, vega_axes, vega_legend};
 use crate::ir::{ChartKind, ChartSpec, SizeMode, VegaCompositionNode, VegaLayerNode};
 use crate::text::TextMeasurer;
 use std::borrow::Cow;
@@ -77,9 +77,9 @@ fn set_extents(spec: &mut ChartSpec, extents: Option<(f64, f64)>) {
     let (x, y) = (&mut spec.x_axis.band_padding, &mut spec.y_axis.band_padding);
     x.length = extents.map(|(width, _)| width).filter(|_| x.round);
     y.length = extents.map(|(_, height)| height).filter(|_| y.round);
-    for (axis, extent) in [
-        (&mut spec.x_axis, extents.map(|(width, _)| width)),
-        (&mut spec.y_axis, extents.map(|(_, height)| height)),
+    for (axis, extent, vertical) in [
+        (&mut spec.x_axis, extents.map(|(width, _)| width), false),
+        (&mut spec.y_axis, extents.map(|(_, height)| height), true),
     ] {
         let range = axis
             .ticks
@@ -88,6 +88,13 @@ fn set_extents(spec: &mut ChartSpec, extents: Option<(f64, f64)>) {
             .and_then(|vega| vega.range.as_mut());
         for range in range.into_iter().chain(&mut axis.band_padding.range) {
             range.view = extent;
+            if let Some(map) = range.map {
+                // The whole map moves with the view, whose size sets where a pixel ends up.
+                let (scale, offset) =
+                    extents.map_or((1.0, [0.0; 2]), |(w, h)| map.placed_in([w, h]));
+                let first = offset[usize::from(vertical)];
+                (range.first, range.last) = (Some(first), Some(first + scale));
+            }
         }
     }
 }
@@ -374,19 +381,6 @@ fn clamped_intersection(a: PlotRect, b: PlotRect) -> PlotRect {
 pub(crate) fn plot_rect(spec: &ChartSpec, m: &TextMeasurer) -> Option<PlotRect> {
     let (left, top, right, bottom) = match &spec.kind {
         ChartKind::Pie { .. } => pie::plot_rect(spec, m),
-        ChartKind::GeoShape { .. } => {
-            let title_band = if spec.title.is_some() {
-                common::TITLE_BAND
-            } else {
-                0.0
-            };
-            (
-                common::OUTER_PAD,
-                common::OUTER_PAD + title_band,
-                spec.width - common::OUTER_PAD,
-                spec.height - common::OUTER_PAD,
-            )
-        }
         _ => return plot_rect_for_spec(spec, m),
     };
     [left, top, right, bottom]

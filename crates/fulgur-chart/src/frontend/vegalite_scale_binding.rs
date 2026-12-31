@@ -86,7 +86,10 @@ pub(super) fn apply_scale_bindings(spec: &mut Value, limits: &InputLimits) -> Re
     }
     let (clipped, domains) = bindings.resolve();
     for path in clipped {
-        if let Some(mark) = view_at(spec, &path).and_then(|view| view.get_mut("mark")) {
+        let view = view_at(spec, &path).and_then(Value::as_object_mut);
+        // Maps have no scales.
+        let view = view.filter(|view| super::read_mark_name(view) != Some("geoshape"));
+        if let Some(mark) = view.and_then(|view| view.get_mut("mark")) {
             clip(mark);
         }
     }
@@ -180,13 +183,11 @@ fn view_at<'a>(spec: &'a mut Value, path: &[Step]) -> Option<&'a mut Value> {
 }
 
 /// A mark that says nothing about `clip` is clipped.
-fn clip(mark: &mut Value) {
+pub(super) fn clip(mark: &mut Value) {
     if let Value::String(name) = mark {
         *mark = Value::Object(Map::from_iter([("type".to_owned(), name.as_str().into())]));
     }
-    if let Some(mark) = mark.as_object_mut()
-        && mark.get("type").and_then(Value::as_str) != Some("geoshape")
-    {
+    if let Some(mark) = mark.as_object_mut() {
         mark.entry("clip").or_insert(Value::Bool(true));
     }
 }

@@ -1,9 +1,9 @@
 //! Vega-Lite inline GeoJSON rendering through the shared projection pipeline.
 
-use super::common::{OUTER_PAD, TITLE_BAND, TITLE_FONT};
+use super::common::{OUTER_PAD, TITLE_FONT, map_viewport};
 use crate::geoshape::{ProjectedGeometry, project_features_with_primitive_limit, write_path};
 use crate::ir::{ChartKind, ChartSpec};
-use crate::scene::{Anchor, ClipRect, Prim, Scene};
+use crate::scene::{Anchor, Prim, Scene};
 use crate::text::TextMeasurer;
 
 pub fn build(spec: &ChartSpec, _measurer: &TextMeasurer) -> Result<Scene, String> {
@@ -23,17 +23,7 @@ pub(crate) fn build_with_primitive_limit(
         unreachable!("geoshape::build called on non-geoshape kind");
     };
 
-    let title_band = if spec.title.is_some() {
-        TITLE_BAND
-    } else {
-        0.0
-    };
-    let viewport = ClipRect {
-        x: OUTER_PAD,
-        y: OUTER_PAD + title_band,
-        w: (spec.width - 2.0 * OUTER_PAD).max(0.0),
-        h: (spec.height - 2.0 * OUTER_PAD - title_band).max(0.0),
-    };
+    let viewport = map_viewport(spec);
     let mut items = Vec::new();
     if let Some(title) = &spec.title {
         items.push(Prim::Text {
@@ -47,10 +37,26 @@ pub(crate) fn build_with_primitive_limit(
         });
     }
 
+    let mut data = std::borrow::Cow::Borrowed(&**data);
+    if let Some(view) = data.projection.view {
+        let (scale, offset) = view.placed_in([viewport.w, viewport.h]);
+        if scale != 1.0 || offset != [0.0, 0.0] {
+            let projection = &mut data.to_mut().projection;
+            projection.scale = projection.scale.map(|natural| natural * scale);
+            projection.translate = projection
+                .translate
+                .map(|[x, y]| [x * scale + offset[0], y * scale + offset[1]]);
+        }
+    }
+    let data = data.as_ref();
     let features = project_features_with_primitive_limit(data, viewport, max_geo_primitives)?;
     let mut remaining_path_bytes = crate::geoshape::MAX_GEOSHAPE_PATH_BYTES;
     for feature in features {
-        let fill = feature.fill.or(data.style.fill);
+        let (fill, line) = if data.style.outlined {
+            (data.style.fill, feature.fill.or(data.style.stroke))
+        } else {
+            (feature.fill.or(data.style.fill), data.style.stroke)
+        };
         for geometry in feature.geometries {
             match geometry {
                 ProjectedGeometry::Path { subpaths, fillable } => {
@@ -59,9 +65,7 @@ pub(crate) fn build_with_primitive_limit(
                         continue;
                     }
                     let fill = fillable.then_some(fill).flatten();
-                    let stroke = (data.style.stroke_width > 0.0)
-                        .then_some(data.style.stroke)
-                        .flatten();
+                    let stroke = (data.style.stroke_width > 0.0).then_some(line).flatten();
                     if let Some(clip) = feature.clip {
                         items.push(Prim::ClippedPath {
                             d,
@@ -98,7 +102,7 @@ pub(crate) fn build_with_primitive_limit(
                         a: 0.0,
                     });
                     let stroke = if data.style.stroke_width > 0.0 {
-                        data.style.stroke.unwrap_or(fill)
+                        line.unwrap_or(fill)
                     } else {
                         crate::ir::Color {
                             r: 0,
@@ -146,6 +150,7 @@ mod tests {
     use crate::ir::{
         Color, GeoFeature, GeoGeometry, GeoProjection, GeoProjectionType, GeoShape, GeoShapeStyle,
     };
+    use crate::scene::ClipRect;
 
     fn rectangle(x0: f64, y0: f64, x1: f64, y1: f64) -> GeoGeometry {
         GeoGeometry::Polygon(vec![vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]])
@@ -230,7 +235,7 @@ mod tests {
     }
 
     #[test]
-    fn explicit_translate_keeps_automatic_scale_fit() {
+    fn explicit_translate_ends_the_automatic_fit() {
         let shape = GeoShape {
             features: vec![GeoFeature {
                 geometry: Some(rectangle(-40.0, -15.0, 40.0, 15.0)),
@@ -248,10 +253,9 @@ mod tests {
             w: 320.0,
             h: 200.0,
         };
-        let default_fit = project_features(&shape, viewport).unwrap();
-        let mut translated_shape = shape;
-        translated_shape.projection.translate = Some([120.0, 70.0]);
-        let explicit_translate = project_features(&translated_shape, viewport).unwrap();
+        let mut translated = shape;
+        translated.projection.translate = Some([120.0, 70.0]);
+        let projected = project_features(&translated, viewport).unwrap();
         let bounds = |features: &[crate::geoshape::ProjectedFeature]| {
             let points = features
                 .iter()
@@ -283,18 +287,12 @@ mod tests {
                 .fold(f64::NEG_INFINITY, f64::max);
             [min_x, min_y, max_x, max_y]
         };
-        let default_bounds = bounds(&default_fit);
-        let translated_bounds = bounds(&explicit_translate);
-        assert!(
-            (default_bounds[2] - default_bounds[0] - (translated_bounds[2] - translated_bounds[0]))
-                .abs()
-                < 1e-6
-        );
-        assert!(
-            (default_bounds[3] - default_bounds[1] - (translated_bounds[3] - translated_bounds[1]))
-                .abs()
-                < 1e-6
-        );
+        // 80 degrees in d3's default scale of 152.63 pixels per radian.
+        let half = 40.0_f64.to_radians() * 152.63;
+        let [left, top, right, bottom] = bounds(&projected);
+        assert!((left - (120.0 - half)).abs() < 0.01, "{left}");
+        assert!((right - (120.0 + half)).abs() < 0.01, "{right}");
+        assert!(((top + bottom) / 2.0 - 70.0).abs() < 0.01, "{top} {bottom}");
     }
 
     #[test]
@@ -514,6 +512,7 @@ mod tests {
                 ],
                 projection: GeoProjection::default(),
                 style: GeoShapeStyle {
+                    outlined: false,
                     fill: Some(color(100, 160, 210)),
                     stroke: Some(color(20, 20, 20)),
                     stroke_width: 1.0,
@@ -572,6 +571,7 @@ mod tests {
                 }],
                 projection: GeoProjection::default(),
                 style: GeoShapeStyle {
+                    outlined: false,
                     fill: None,
                     stroke: Some(stroke),
                     stroke_width: 1.0,
@@ -591,6 +591,7 @@ mod tests {
 
     #[test]
     fn point_radius_is_clipped_to_projection_clip_extent() {
+        let middle = [160.0, 100.0].map(|middle| middle - super::super::common::OUTER_PAD);
         let mut spec = crate::frontend::chartjs::parse(
             r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[1]}]}}"#,
             false,
@@ -603,7 +604,11 @@ mod tests {
                     fill: Some(color(20, 120, 210)),
                 }],
                 projection: GeoProjection {
-                    clip_extent: Some([[160.0, 90.0], [180.0, 110.0]]),
+                    // From the corner of the view, whose middle is the point.
+                    clip_extent: Some([
+                        [middle[0], middle[1] - 10.0],
+                        [middle[0] + 20.0, middle[1] + 10.0],
+                    ]),
                     ..GeoProjection::default()
                 },
                 style: GeoShapeStyle::default(),
