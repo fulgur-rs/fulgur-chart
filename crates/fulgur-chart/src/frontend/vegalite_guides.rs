@@ -653,6 +653,11 @@ impl LegendContext {
             encoding
                 .get(channel)
                 .is_some_and(|channel| channel.get("title").is_some())
+                // Vega-Lite takes the title of a constant for a default one.
+                && !encoding[channel]
+                    .get("field")
+                    .and_then(Value::as_str)
+                    .is_some_and(super::fields::is_constant)
         };
         let outlined = matches!(paint, SymbolPaint::Outline | SymbolPaint::Line);
         let side = if outlined { "stroke" } else { "fill" };

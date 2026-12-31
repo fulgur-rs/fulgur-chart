@@ -148,20 +148,19 @@ fn color_and_fill_color_single_color_marks() {
 }
 
 #[test]
-fn a_color_field_wins_over_mark_color() {
-    let plain = parse_both(&spec("bar", "", true));
-    let styled = parse_both(&spec("bar", r#","color":"red","fill":"green""#, true));
+fn mark_fill_wins_over_a_color_field_and_mark_color_does_not() {
+    let fills = |props: &str| {
+        let parsed = parse_both(&spec("bar", props, true));
+        let fills = parsed.series.iter().map(|s| s.fill.clone());
+        fills.collect::<Vec<_>>()
+    };
+    let plain = fills("");
+    assert_ne!(plain[0], plain[1]);
+    assert_eq!(fills(r#","color":"red""#), plain);
+    let green = vec![GREEN];
     assert_eq!(
-        plain
-            .series
-            .iter()
-            .map(|s| s.fill.clone())
-            .collect::<Vec<_>>(),
-        styled
-            .series
-            .iter()
-            .map(|s| s.fill.clone())
-            .collect::<Vec<_>>()
+        fills(r#","color":"red","fill":"green""#),
+        [green.clone(), green]
     );
 }
 
@@ -227,7 +226,7 @@ fn unfilled_symbols_keep_only_their_outline() {
         );
     }
 
-    // On hollow symbols a color field owns the stroke, as on lines.
+    // A mark stroke wins over the color field of hollow symbols, as on lines.
     let plain = parse_both(&encoded(
         "circle",
         r#","filled":false"#,
@@ -244,8 +243,9 @@ fn unfilled_symbols_keep_only_their_outline() {
             .map(|series| series.stroke.clone())
             .collect::<Vec<_>>()
     };
-    assert_eq!(strokes(&plain), strokes(&stroked));
     assert_ne!(strokes(&plain)[0], strokes(&plain)[1]);
+    let red = vec![with_alpha(RED, 0.7)];
+    assert_eq!(strokes(&stroked), [red.clone(), red]);
 }
 
 #[test]
@@ -311,8 +311,7 @@ fn invalid_style_values_are_rejected_in_both_modes() {
 #[test]
 fn strict_mode_rejects_mark_properties_it_does_not_draw() {
     for (mark, props, key) in [
-        ("bar", r#","cornerRadius":3"#, "mark.cornerRadius"),
-        ("bar", r#","stroke":"red""#, "mark.stroke"),
+        ("bar", r#","strokeDash":[2,2]"#, "mark.strokeDash"),
         ("area", r#","strokeWidth":2"#, "mark.strokeWidth"),
         ("point", r#","aria":false"#, "mark.aria"),
         ("circle", r#","shape":"cross""#, "mark.shape"),
@@ -398,20 +397,20 @@ fn constant_encoding_values_style_the_mark() {
 
 #[test]
 fn encoding_values_win_over_mark_properties() {
-    // Vega-Lite: an encoding `color` value replaces the mark's fill on filled marks ...
+    // Vega-Lite: the `fill` of a filled mark still wins over an encoding `color` value ...
     let parsed = parse_both(&encoded(
         "bar",
         r#","fill":"green","opacity":0.2"#,
         r#","color":{"value":"red"},"opacity":{"value":1}"#,
     ));
-    assert_eq!(parsed.series[0].fill, vec![RED]);
-    // ... and the stroke of lines, while an encoding `fill` beats an encoding `color`.
+    assert_eq!(parsed.series[0].fill, vec![GREEN]);
+    // ... and so does the stroke of lines, while an encoding `fill` beats an encoding `color`.
     let parsed = parse_both(&encoded(
         "line",
         r#","stroke":"green""#,
         r#","color":{"value":"red"}"#,
     ));
-    assert_eq!(parsed.series[0].stroke, vec![RED]);
+    assert_eq!(parsed.series[0].stroke, vec![GREEN]);
     let parsed = parse_both(&encoded(
         "point",
         "",
@@ -469,10 +468,10 @@ fn invalid_encoding_values_are_rejected_in_both_modes() {
         "encoding.strokeWidth.value must be a number from 0 to 100"
     );
     // Channels a mark does not draw stay unsupported in strict mode.
-    let json = encoded("bar", "", r#","strokeWidth":{"value":2}"#);
+    let json = encoded("bar", "", r#","strokeDash":{"value":[2]}"#);
     assert_eq!(
         vegalite::parse(&json, true).expect_err(&json),
-        "unknown key: encoding.strokeWidth"
+        "unknown key: encoding.strokeDash"
     );
     assert!(serde_json::from_str::<VegaLiteSpec>(&json).is_err());
 }
@@ -511,7 +510,7 @@ fn encoding_fill_and_stroke_win_over_a_color_field() {
     assert_eq!(sparse.series.len(), 1);
     assert_eq!(sparse.series[0].stroke, vec![RED]);
 
-    // A mark `stroke` does not beat a line's color field, an encoding `stroke` does.
+    // A mark `stroke` paints every line of a color field, an encoding `stroke` drops the field.
     // Color-split lines need every category at every x.
     let line = |mark_props: &str, channels: &str| {
         parse_both(&format!(
@@ -523,20 +522,9 @@ fn encoding_fill_and_stroke_win_over_a_color_field() {
                 "color":{{"field":"c","type":"nominal"}}{channels}}}}}"#
         ))
     };
-    let plain = line("", "");
     let marked = line(r#","stroke":"red""#, "");
-    assert_eq!(
-        plain
-            .series
-            .iter()
-            .map(|s| s.stroke.clone())
-            .collect::<Vec<_>>(),
-        marked
-            .series
-            .iter()
-            .map(|s| s.stroke.clone())
-            .collect::<Vec<_>>()
-    );
+    let strokes = marked.series.iter().map(|s| s.stroke.clone());
+    assert_eq!(strokes.collect::<Vec<_>>(), [vec![RED], vec![RED]]);
     let encoded_stroke = line("", r#","stroke":{"value":"red"}"#);
     assert_eq!(encoded_stroke.series.len(), 1);
     assert_eq!(encoded_stroke.series[0].stroke, vec![RED]);
@@ -590,19 +578,16 @@ fn an_overridden_color_field_leaves_no_legend_or_grouping() {
 }
 
 #[test]
-fn explicit_null_fill_and_stroke_ignore_the_mark_color() {
-    // Vega-Lite: `fill: null` makes the fill fall back to the default color, not `color`.
-    let plain = parse_both(&encoded("circle", "", ""));
+fn explicit_null_paints_draw_nothing() {
+    // Vega-Lite: neither the default color nor `color` takes the place of a `null`.
     let parsed = parse_both(&encoded(
         "circle",
         r#","color":"red","fill":null,"stroke":"black""#,
         "",
     ));
-    assert_eq!(parsed.series[0].fill, plain.series[0].fill);
-    assert_ne!(parsed.series[0].fill, vec![RED]);
-    let line_plain = parse_both(&encoded("line", "", ""));
+    assert_eq!(parsed.series[0].fill[0].a, 0.0);
     let line = parse_both(&encoded("line", r#","color":"red","stroke":null"#, ""));
-    assert_eq!(line.series[0].stroke, line_plain.series[0].stroke);
+    assert_eq!(line.series[0].stroke[0].a, 0.0);
 }
 
 #[test]
@@ -637,19 +622,19 @@ fn an_inherited_null_color_legend_hides_the_legend_of_each_leaf() {
 }
 
 #[test]
-fn an_encoding_color_value_beats_a_null_mark_channel() {
+fn a_null_mark_channel_beats_an_encoding_color_value() {
     let bar = parse_both(&encoded(
         "bar",
         r#","fill":null"#,
         r#","color":{"value":"red"}"#,
     ));
-    assert_eq!(bar.series[0].fill, vec![RED]);
+    assert_eq!(bar.series[0].fill[0].a, 0.0);
     let line = parse_both(&encoded(
         "line",
         r#","stroke":null"#,
         r#","color":{"value":"red"}"#,
     ));
-    assert_eq!(line.series[0].stroke, vec![RED]);
+    assert_eq!(line.series[0].stroke[0].a, 0.0);
 }
 
 #[test]

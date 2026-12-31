@@ -1,5 +1,6 @@
 //! Parser for Vega-Lite's Cartesian `rule` mark subset.
 
+use super::channels::{Number, Paint, RecordColor, RecordStyles};
 use super::*;
 use crate::ir::{
     AxisBorder, AxisGrid, AxisSpec, ChartKind, ChartSpec, Color, Decimation, LegendOptions,
@@ -8,6 +9,14 @@ use crate::ir::{
 };
 use serde_json::{Map, Value};
 use std::collections::HashMap;
+
+/// `config.rule.color`.
+const DEFAULT_RULE_COLOR: Color = Color {
+    r: 0,
+    g: 0,
+    b: 0,
+    a: 1.0,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PositionKind {
@@ -69,6 +78,7 @@ pub(super) fn parse_rule_spec(
     limits: &crate::guard::InputLimits,
     scale_overrides: &super::super::vegalite_composition::VegaUnitScaleOverrides,
     color_time_key: Option<&super::timeunit::ColorTimeKey>,
+    looks: &RecordStyles,
 ) -> Result<ChartSpec, String> {
     let mark_name = super::read_mark_name(top).unwrap_or_default();
     let range_mark = matches!(mark_name, "bar" | "rect");
@@ -150,18 +160,26 @@ pub(super) fn parse_rule_spec(
         validate_endpoint_kind(&records, encoding, "y2", field, kind)?;
     }
 
-    // A bar ranged on one axis spans its quantitative other axis from the zero
-    // baseline, as Vega-Lite does (histograms: x / x2 bins with a y count).
+    // A bar over bins, or one with an aggregate on its other axis, spans that axis from the
+    // zero baseline (histograms: x / x2 bins with a y count). Others mark a place on it.
+    // `write_range_orientation` turned the aggregate into an orientation.
+    let orient = mark
+        .and_then(|mark| mark.get("orient"))
+        .and_then(Value::as_str);
+    let from_base =
+        |ranged: &str, along: &str| is_binned(encoding, ranged) || orient == Some(along);
     let x_baseline = mark_name == "bar"
         && has_y2
         && !has_x2
         && y_field.is_some()
-        && x_kind == Some(PositionKind::Quantitative);
+        && x_kind == Some(PositionKind::Quantitative)
+        && from_base("y", "horizontal");
     let y_baseline = mark_name == "bar"
         && has_x2
         && !has_y2
         && x_field.is_some()
-        && y_kind == Some(PositionKind::Quantitative);
+        && y_kind == Some(PositionKind::Quantitative)
+        && from_base("x", "vertical");
     check_bar_orient(mark, has_x2, has_y2, x_baseline, y_baseline)?;
     // A rule with both positions and no range runs along its orientation, from the baseline
     // of a number or the start of any other axis.
@@ -237,10 +255,11 @@ pub(super) fn parse_rule_spec(
                     let center = VegaRulePosition::FullAxisCenter;
                     (center, y, center, y2)
                 } else {
+                    // Vega draws it from the right, where its dashes begin.
                     (
-                        VegaRulePosition::FullAxisStart,
-                        y,
                         VegaRulePosition::FullAxisEnd,
+                        y,
+                        VegaRulePosition::FullAxisStart,
                         y,
                     )
                 }
@@ -396,7 +415,11 @@ pub(super) fn parse_rule_spec(
         .filter(|value| !value.is_null())
         .map(|value| parse_color_value(value, "mark.color"))
         .transpose()?
-        .unwrap_or(VEGALITE_PALETTE[0]);
+        .unwrap_or(if range_mark {
+            VEGALITE_PALETTE[0]
+        } else {
+            DEFAULT_RULE_COLOR
+        });
     let color_constant = color_value
         .map(|value| {
             super::parse_color(&value)
@@ -428,7 +451,7 @@ pub(super) fn parse_rule_spec(
                 })
         })
         .transpose()?
-        .unwrap_or(1.5);
+        .unwrap_or(1.0);
     let stroke_dash = parse_stroke_dash(mark)?;
     let clip = mark
         .and_then(|mark| mark.get("clip"))
@@ -456,6 +479,23 @@ pub(super) fn parse_rule_spec(
         } else {
             mark_color
         };
+        let look = looks.row(index);
+        let own_side = if range_mark {
+            Paint::Fill
+        } else {
+            Paint::Stroke
+        };
+        for paint in [Paint::Color, own_side] {
+            match look.and_then(|look| look.paint(paint)) {
+                Some(RecordColor::Set(set)) => color = set,
+                Some(RecordColor::Default) => color = mark_color,
+                Some(RecordColor::Nothing) => color.a = 0.0,
+                None => {}
+            }
+        }
+        let opacity = look
+            .and_then(|look| look.number(Number::Opacity))
+            .unwrap_or(opacity);
         color.a = (color.a * opacity as f32).clamp(0.0, 1.0);
         segments.push(VegaRuleSegment {
             x1,
@@ -463,9 +503,11 @@ pub(super) fn parse_rule_spec(
             x2,
             y2,
             color,
+            stroke: color,
         });
     }
 
+    let mut stacks = false;
     if x_baseline || y_baseline {
         let value_channel = if y_baseline { "y" } else { "x" };
         // Vega-Lite stacks by default only when a non-position channel splits the
@@ -477,8 +519,12 @@ pub(super) fn parse_rule_spec(
         if series.is_empty() && explicit {
             series = vec![0; segments.len()];
         }
+        let is_split = color_field
+            .as_deref()
+            .is_some_and(|field| !super::fields::is_constant(field));
+        stacks = explicit || is_split;
     }
-    if series.len() == segments.len() && (x_baseline || y_baseline) {
+    if series.len() == segments.len() && stacks {
         let stack = super::value_stack(encoding, if y_baseline { "y" } else { "x" })?;
         if stack != super::StackMode::Overlay {
             let whole_total = scale_overrides.stack_total;
@@ -572,15 +618,11 @@ pub(super) fn parse_rule_spec(
             }
         }
         // config.bar.binSpacing: 1px between adjacent bins (rect has none).
-        let bin_spacing = |binned: bool| {
-            if binned && mark_name == "bar" {
-                1.0
-            } else {
-                0.0
-            }
-        };
+        let bin_spacing =
+            |binned: bool| binned.then_some(if mark_name == "bar" { 1.0 } else { 0.0 });
         VegaRuleShape::Rect {
             continuous_size: 5.0,
+            whole_share: if mark_name == "bar" { 0.9 } else { 1.0 },
             x_ranged: has_x2 || x_baseline,
             y_ranged: has_y2 || y_baseline,
             x_spacing: bin_spacing(x_binned),
@@ -610,6 +652,7 @@ pub(super) fn parse_rule_spec(
         stroke_dash,
         clip,
         shape,
+        look: crate::ir::VegaBarLook::default(),
     };
 
     Ok(ChartSpec {
@@ -849,7 +892,13 @@ fn check_unknown_keys(top: &Map<String, Value>) -> Result<(), String> {
         .get("encoding")
         .and_then(Value::as_object)
         .ok_or_else(|| "rule mark requires an encoding object".to_string())?;
-    super::check_object(encoding, &["x", "y", "x2", "y2", "color"], "encoding")?;
+    let mut channels = vec!["x", "y", "x2", "y2", "color"];
+    if mark_name == Some("rule") {
+        // It splits the groups of an aggregate, which is resolved by now. Every record has a
+        // rule of its own.
+        channels.push("detail");
+    }
+    super::check_object(encoding, &channels, "encoding")?;
     for key in ["x", "y", "x2", "y2"] {
         if let Some(channel) = encoding.get(key).and_then(Value::as_object) {
             // A ranged bar / rect may be pre-binned (`bin: "binned"`).
@@ -1320,11 +1369,12 @@ fn stack_baseline_bars(
 ) -> Result<(), String> {
     let is_share = mode == super::StackMode::Normalize;
     let by_magnitude = is_share || mode == super::StackMode::Center;
+    // Vega-Lite stacks by the first field of a range alone.
     let range_key = |segment: &VegaRuleSegment| {
         if vertical {
-            format!("{:?}", (&segment.x1, &segment.x2))
+            format!("{:?}", segment.x1)
         } else {
-            format!("{:?}", (&segment.y1, &segment.y2))
+            format!("{:?}", segment.y1)
         }
     };
     let value_of = |segment: &VegaRuleSegment| match if vertical { segment.y1 } else { segment.x1 }
@@ -1418,6 +1468,7 @@ mod tests {
             &limits,
             &overrides,
             None,
+            &RecordStyles::default(),
         )
         .expect_err("the full shared color domain must honor max_series");
 

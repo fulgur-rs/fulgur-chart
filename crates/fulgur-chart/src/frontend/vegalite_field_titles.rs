@@ -67,6 +67,13 @@ impl FieldTitles {
         keys: Option<&ColorTimeKeys>,
     ) -> Option<String> {
         let source = Source::of(definition, keys);
+        if source
+            .field
+            .as_deref()
+            .is_some_and(super::fields::is_constant)
+        {
+            return Some(String::new());
+        }
         match self.style {
             Style::Verbal => self.verbal(definition, &source),
             Style::Functional => source.functional(definition),

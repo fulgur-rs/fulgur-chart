@@ -57,10 +57,11 @@ fn ranged_bar_with_temporal_x2_draws_gantt_rows() {
         data.shape,
         VegaRuleShape::Rect {
             continuous_size: 5.0,
+            whole_share: 0.9,
             x_ranged: true,
             y_ranged: false,
-            x_spacing: 0.0,
-            y_spacing: 0.0,
+            x_spacing: None,
+            y_spacing: None,
         }
     );
     assert_eq!(data.y_categories, ["A", "B"]);
@@ -163,15 +164,15 @@ fn bar_and_rect_without_secondary_channels_keep_their_existing_renderers() {
 }
 
 #[test]
-fn ranged_bar_rejects_unsupported_mark_properties() {
+fn strict_ranged_bar_rejects_unsupported_mark_properties() {
     let error = vegalite::parse(
-        r##"{"mark":{"type":"bar","cornerRadius":3},"data":{"values":[{"c":"A","lo":1,"hi":2}]},
+        r##"{"mark":{"type":"bar","strokeDash":[3]},"data":{"values":[{"c":"A","lo":1,"hi":2}]},
         "encoding":{"x":{"field":"c","type":"nominal"},"y":{"field":"lo","type":"quantitative"},
           "y2":{"field":"hi"}}}"##,
         false,
     )
     .unwrap_err();
-    assert!(error.contains("cornerRadius"), "{error}");
+    assert!(error.contains("strokeDash"), "{error}");
 }
 
 const RANGE_AREA: &str = r##"{"width":400,"height":200,
@@ -482,26 +483,22 @@ fn typed_schema_accepts_ranged_marks() {
 }
 
 #[test]
-fn ranged_bar_spans_a_quantitative_other_axis_from_zero() {
-    // Vega-Lite draws a bar's quantitative y down to the zero baseline when only x is
-    // ranged (and vice versa), unlike rect.
-    let spec = parse_both(
-        r##"{"width":300,"height":200,"mark":{"type":"bar","color":"red"},
-        "data":{"values":[{"y":5,"x":1,"x2":4},{"y":2,"x":4,"x2":6}]},
-        "encoding":{"y":{"field":"y","type":"quantitative"},
-          "x":{"field":"x","type":"quantitative"},"x2":{"field":"x2"}}}"##,
-    );
-    let rects = red_rects(&spec);
+fn ranged_bar_stands_across_a_quantitative_other_axis() {
+    // Vega-Lite marks the place on y with 5 px, unless `orient` points the bar along it.
+    let bars = |orient: &str| {
+        red_rects(&parse_both(&format!(
+            r##"{{"width":300,"height":200,"mark":{{"type":"bar","color":"red"{orient}}},
+            "data":{{"values":[{{"y":5,"x":1,"x2":4}},{{"y":2,"x":4,"x2":6}}]}},
+            "encoding":{{"y":{{"field":"y","type":"quantitative"}},
+              "x":{{"field":"x","type":"quantitative"}},"x2":{{"field":"x2"}}}}}}"##
+        )))
+    };
+    let rects = bars("");
     assert_eq!(rects.len(), 2);
+    assert!((rects[0].3 - 5.0).abs() < 1e-6, "{rects:?}");
+    assert!((rects[1].1 - rects[0].1 - 150.0).abs() < 1e-6, "{rects:?}");
+    let rects = bars(r#","orient":"vertical""#);
     // Both bars share the baseline (their bottom edges) and the taller one is 2.5x as tall.
     assert!((rects[0].1 + rects[0].3 - (rects[1].1 + rects[1].3)).abs() < 1e-6);
     assert!((rects[0].3 / rects[1].3 - 2.5).abs() < 1e-6, "{rects:?}");
-    let horizontal = parse_both(
-        r##"{"width":300,"height":200,"mark":{"type":"bar","color":"red"},
-        "data":{"values":[{"x":3,"y":1,"y2":4}]},
-        "encoding":{"x":{"field":"x","type":"quantitative"},
-          "y":{"field":"y","type":"quantitative"},"y2":{"field":"y2"}}}"##,
-    );
-    let rects = red_rects(&horizontal);
-    assert!(rects[0].2 > 5.0, "the bar spans x from 0 to 3: {rects:?}");
 }

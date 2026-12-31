@@ -551,6 +551,55 @@ pub struct BarGeometryOptions {
     /// slot ratio (`barThickness` set, pixels or `"flex"`, or
     /// `categoryPercentage * barPercentage == 1`).
     pub inflate_amount: f64,
+    /// Vega-Lite's own shape of the bar. It replaces every option above but the ones that
+    /// place the band.
+    pub vega: Option<VegaBarLook>,
+}
+
+/// A thickness that a Vega-Lite mark gives its bars.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum VegaBarSize {
+    Pixels(f64),
+    /// A share of the band (`{"band": 0.7}`).
+    Band(f64),
+}
+
+/// How a Vega-Lite `bar`, ranged `rect` or `rule` departs from the plain mark.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VegaBarLook {
+    /// The thickness across the bar.
+    pub thickness: Option<VegaBarSize>,
+    /// Pixels added to `x`, `y`, `x2` and `y2`, the ends the marks run between. The bars of
+    /// a bar chart take the first two along the values.
+    pub offset: [f64; 4],
+    /// Pixels that a bar chart moves its bars along the categories.
+    pub across: f64,
+    /// Corner radii: top left, top right, bottom right, bottom left.
+    pub radii: [f64; 4],
+    /// The radius of the corners at the end that shows the value.
+    pub end_radius: Option<f64>,
+    /// The width of the outline, which is centered on the edge. Series and segments hold
+    /// its color.
+    pub stroke_width: Option<f64>,
+    /// The color of the outline around a whole rounded stack, which `opacity` leaves alone.
+    pub outline: Option<Color>,
+    /// The bars of one position are one stack, which is moved and rounded as a whole.
+    pub stacked: bool,
+    /// Whether a bar between ends of its own shows values from zero, and along y. `None`
+    /// where both of its ends are values. A bar chart tells it by its bars.
+    pub upright: Option<bool>,
+}
+
+impl VegaBarLook {
+    pub fn is_rounded(&self) -> bool {
+        self.radii.iter().any(|radius| *radius > 0.0)
+            || self.end_radius.is_some_and(|radius| radius > 0.0)
+    }
+
+    /// Whether its bars are the parts of rounded stacks.
+    pub fn rounds_stacks(&self) -> bool {
+        self.stacked && self.is_rounded()
+    }
 }
 
 /// A chartjs-chart-financial dataset (`candlestick` / `ohlc`), drawn over the floating
@@ -3372,6 +3421,8 @@ pub struct VegaRuleSegment {
     pub x2: VegaRulePosition,
     pub y2: VegaRulePosition,
     pub color: Color,
+    /// The color of the outline of a rectangle that has one ([`VegaBarLook::stroke_width`]).
+    pub stroke: Color,
 }
 
 /// How a [`VegaRuleData`] segment is drawn.
@@ -3382,16 +3433,18 @@ pub enum VegaRuleShape {
     Line,
     /// Ranged `bar` / `rect` (`x2` / `y2`): a filled rectangle spanning both endpoints.
     /// A category endpoint covers its band (`AxisSpec::band_padding`), and a missing channel
-    /// spans the whole axis. A quantitative or temporal axis without its secondary
+    /// spans `whole_share` of the axis. A quantitative or temporal axis without its secondary
     /// channel (`x_ranged` / `y_ranged` false) is `continuous_size` pixels thick.
     Rect {
         continuous_size: f64,
+        /// The part of the axis that a missing channel spans: bars leave a tenth free.
+        whole_share: f64,
         x_ranged: bool,
         y_ranged: bool,
-        /// Gap in pixels left at the start of each binned (`bin: "binned"`) x / y
-        /// range: Vega-Lite's `config.bar.binSpacing`.
-        x_spacing: f64,
-        y_spacing: f64,
+        /// Gap in pixels between adjacent binned (`bin: "binned"`) x / y ranges:
+        /// Vega-Lite's `binSpacing`. `None` on an axis without bins.
+        x_spacing: Option<f64>,
+        y_spacing: Option<f64>,
     },
 }
 
@@ -3406,6 +3459,7 @@ pub struct VegaRuleData {
     pub stroke_dash: Vec<f64>,
     pub clip: bool,
     pub shape: VegaRuleShape,
+    pub look: VegaBarLook,
 }
 
 /// Orientation of a Vega-Lite `tick` mark. Horizontal ticks use width for their length;

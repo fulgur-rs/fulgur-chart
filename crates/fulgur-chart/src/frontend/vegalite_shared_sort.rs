@@ -8,12 +8,13 @@ use super::{
     BoxplotLayers, CategoryOrders, CategorySort, SortOp, field_category, index_labels,
     natural_sort, order_labels, parse_sort,
 };
+use crate::frontend::vegalite::fields::{hash_data, is_constant, is_same_data};
 use crate::frontend::vegalite::missing::is_missing_label;
 use crate::frontend::vegalite::{distinct_categories, is_aggregate, stack_by_fields};
 use crate::frontend::vegalite_boxplot::DEFAULT_EXTENT;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::hash::{DefaultHasher, Hasher};
 use std::rc::Rc;
 
 /// One view's contribution to a shared discrete scale.
@@ -160,9 +161,12 @@ struct DataIds<'a> {
 impl<'a> DataIds<'a> {
     fn id(&mut self, data: Option<&'a Value>) -> usize {
         let mut hasher = DefaultHasher::new();
-        data.hash(&mut hasher);
+        hash_data(data, &mut hasher);
         let same_hash = self.seen.entry(hasher.finish()).or_default();
-        if let Some((id, _)) = same_hash.iter().find(|(_, other)| *other == data) {
+        if let Some((id, _)) = same_hash
+            .iter()
+            .find(|(_, other)| is_same_data(*other, data))
+        {
             return *id;
         }
         let id = self.count;
@@ -234,6 +238,11 @@ pub(in crate::frontend) fn shared_order(domains: Vec<SharedDomain<'_>>) -> Vec<S
         let first = ends.next();
         first.is_none_or(|first| ends.all(|end| end.is_same(first)))
             && !sources.iter().any(Source::reads_several_tables)
+            // A constant is a domain besides the ones that read a table.
+            && !sources
+                .iter()
+                .flat_map(|source| &source.ends)
+                .any(|end| is_constant(end.field))
     };
     let sort = if single_domain {
         let mut other_ops = sorts.iter().filter(|sort| !sort.is_min());
@@ -277,7 +286,11 @@ pub(in crate::frontend) fn shared_order(domains: Vec<SharedDomain<'_>>) -> Vec<S
 
 impl<'a> Source<'a> {
     fn new(mut domain: SharedDomain<'a>, data: &mut DataIds<'a>) -> Self {
-        let (sort, listed) = domain.parse_sort();
+        let (mut sort, listed) = domain.parse_sort();
+        // A constant joins the domain and leaves the order to the fields.
+        if is_constant(domain.field) {
+            sort = None;
+        }
         let drawn_table = Table {
             data: data.id(domain.unit.get("data")),
             time_units: domain.has_time_unit,
@@ -291,13 +304,25 @@ impl<'a> Source<'a> {
             (None, Some(groups)) => Rc::new(grouped_rows(&records, groups)),
             (None, None) => Rc::clone(&records),
         };
-        let end = |field, table, records| End {
-            field,
-            table,
-            records,
-            ranked: domain.field,
-            listed: listed.clone(),
-            chronology: domain.chronology,
+        let end = |field, table, records: Rc<Vec<Map<String, Value>>>| {
+            // The constant itself has no measures that a sort could rank it by.
+            let constant = is_constant(field).then(|| {
+                let row = records.first().and_then(|row| row.get_key_value(field));
+                let row = row.map(|(name, value)| (name.clone(), value.clone()));
+                Rc::new(Vec::from_iter(row.map(|cell| Map::from_iter([cell]))))
+            });
+            End {
+                field,
+                table,
+                listed: listed
+                    .iter()
+                    .filter(|_| constant.is_none())
+                    .cloned()
+                    .collect(),
+                records: constant.unwrap_or(records),
+                ranked: domain.field,
+                chronology: domain.chronology,
+            }
         };
         // The default order and `null` read the rows that the mark draws, the other sorts
         // rank by the records. The second end always reads the drawn rows.

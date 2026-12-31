@@ -1,7 +1,8 @@
 //! bar チャートのレイアウト: ChartSpec → Scene。
 //! 縦棒・横棒に対応。決定的に組み立て、NaN/Inf/panic を出さない。
 
-use crate::ir::{BarBorderRadius, BarGeometryOptions, BarThickness, ChartSpec};
+use super::vega_bar::StackShape;
+use crate::ir::{BarBorderRadius, BarGeometryOptions, BarThickness, ChartSpec, VegaBarSize};
 use crate::scale::NiceTicks;
 use crate::scene::{ClipRect, Prim, Scene};
 use crate::text::TextMeasurer;
@@ -37,6 +38,48 @@ struct StackedHorizontalSegment {
     base: f64,
     head: f64,
     bounds: BarBounds,
+}
+
+impl StackedHorizontalSegment {
+    fn base_side(&self) -> BarSide {
+        if self.base <= self.head {
+            BarSide::Left
+        } else {
+            BarSide::Right
+        }
+    }
+}
+
+/// Whether Vega-Lite rounds the corners of some bars.
+fn has_rounded_vega_bars(spec: &ChartSpec) -> bool {
+    spec.series
+        .iter()
+        .filter_map(|series| series.bar_geometry?.vega)
+        .any(|look| look.is_rounded())
+}
+
+/// The outlines of rounded stacks, for the bars of which `series_bar_primitive` got them.
+fn stack_outlines<'a>(
+    spec: &ChartSpec,
+    stacks: impl IntoIterator<Item = &'a Option<StackShape>>,
+) -> Vec<Prim> {
+    let look = spec
+        .series
+        .iter()
+        .find_map(|series| series.bar_geometry?.vega);
+    look.map_or_else(Vec::new, |look| {
+        let stacks = stacks.into_iter().flatten();
+        stacks
+            .filter_map(|stack| super::vega_bar::outline(stack, &look))
+            .collect()
+    })
+}
+
+fn join_stack(stack: &mut Option<StackShape>, bar: StackShape) {
+    match stack {
+        Some(stack) => stack.join(bar),
+        None => *stack = Some(bar),
+    }
 }
 
 /// The edges of a bar that Chart.js leaves square (`borderSkipped`): no corner touching a
@@ -231,8 +274,34 @@ pub(crate) fn series_bar_primitive(
     base_side: BarSide,
     uniform_enabled: bool,
     stack: Option<StackPosition>,
+    vega_stack: Option<StackShape>,
 ) -> Prim {
     let geometry = ser.bar_geometry.unwrap_or_default();
+    if let Some(look) = &geometry.vega {
+        let moved = super::vega_bar::moved_along(bounds, base_side, look);
+        let vega_stack = vega_stack.filter(|_| look.stacked);
+        // An offset does not move the outline of a stack.
+        let still = if look.stacked { bounds } else { moved };
+        let whole = vega_stack.unwrap_or_else(|| StackShape::of(still, base_side));
+        let bounds = moved;
+        let outline = super::vega_bar::outline(&whole, look).filter(|_| vega_stack.is_none());
+        let bar = super::vega_bar::primitive(
+            bounds,
+            whole,
+            look,
+            ser.point_fill_at(index),
+            ser.point_stroke_at(index),
+        );
+        return match outline {
+            Some(outline) => Prim::Group {
+                translate_x: 0.0,
+                translate_y: 0.0,
+                clip: None,
+                children: vec![bar, outline],
+            },
+            None => bar,
+        };
+    }
     let (edges, force_enabled) = skipped_edges(geometry.border_skipped, base_side, stack);
     if geometry.border_width > 0.0 || geometry.inflate_amount != 0.0 {
         return bordered_bar_primitive(
@@ -324,7 +393,11 @@ fn bar_corner_radii(
 /// SVG path data of a rectangle with corner radii `[tl, tr, br, bl]`, clockwise from the
 /// top-left corner (Chart.js `addRoundedRectPath`), or counter-clockwise when `reverse`,
 /// so that it cuts a hole out of a clockwise path under the nonzero rule.
-fn rounded_rect_path(bounds: BarBounds, [tl, tr, br, bl]: [f64; 4], reverse: bool) -> String {
+pub(crate) fn rounded_rect_path(
+    bounds: BarBounds,
+    [tl, tr, br, bl]: [f64; 4],
+    reverse: bool,
+) -> String {
     const KAPPA: f64 = 0.5522847498307936;
     let BarBounds { x, y, w, h } = bounds;
     // Each corner: where its arc starts, its two control points and where it ends, going
@@ -760,7 +833,27 @@ pub(crate) fn category_bar_bounds(
     slot_count: usize,
     options: Option<BarGeometryOptions>,
 ) -> (f64, f64) {
-    let options = options.unwrap_or_default();
+    let mut options = options.unwrap_or_default();
+    if let Some(look) = options.vega.take() {
+        // Vega-Lite centers bars with a thickness of their own on the band they have
+        // without one.
+        let (start, band) =
+            category_bar_bounds(center, category_size, slot, slot_count, Some(options));
+        let has_band = options.bar_thickness.is_none();
+        if let Some(VegaBarSize::Band(share)) = look.thickness
+            && has_band
+            && slot_count > 1
+        {
+            // Vega-Lite moves the bars of a group by a share of the whole band.
+            let whole = band * slot_count as f64;
+            let start = start + (1.0 - share) / 2.0 * whole;
+            return (start + look.across, share * band);
+        }
+        let width = look.thickness.map_or(band, |size| {
+            super::vega_bar::thickness(size, has_band.then_some(band)).clamp(0.0, MAX_BAR_THICKNESS)
+        });
+        return (start + (band - width) / 2.0 + look.across, width);
+    }
     let slot_count = slot_count.max(1) as f64;
     let category_percentage = options
         .category_percentage
@@ -1712,6 +1805,27 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     // 箱は全件を Vec に溜めず逐次描画する。積み上げ時の「同じ stack・同符号の後続
     // セグメントがあるか」はカテゴリ内で完結するので、1 カテゴリ分(最大で系列数)だけ保持する。
     let middle = MiddleStacks::of(spec);
+    // Vega-Lite rounds the corners of a whole stack.
+    let mut vega_stacks: Vec<Option<StackShape>> = Vec::new();
+    if value_stacked && has_rounded_vega_bars(spec) {
+        vega_stacks = vec![None; spec.categories.len()];
+        for_each_vertical_bar_box(spec, &frame, |b| {
+            let bounds = BarBounds {
+                x: b.x,
+                y: b.y,
+                w: b.w,
+                h: b.h,
+            };
+            let base = if b.base_at_bottom {
+                BarSide::Bottom
+            } else {
+                BarSide::Top
+            };
+            if let Some(stack) = vega_stacks.get_mut(b.index) {
+                join_stack(stack, StackShape::of(bounds, base));
+            }
+        });
+    }
     let mut render_box = |b: &BarBox, has_later_same_sign: bool| {
         let ser = &spec.series[b.series];
         if let Some(financial) = ser.financial.as_deref() {
@@ -1766,6 +1880,7 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             middle
                 .as_ref()
                 .and_then(|middle| middle.position(spec, b.series, b.index)),
+            vega_stacks.get(b.index).copied().flatten(),
         );
         let primitive = if matches!(spec.x_positions, crate::ir::XPositions::Category)
             && !spec.x_axis.offset
@@ -1854,6 +1969,7 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
         pending.push(b);
     });
     flush(&mut pending);
+    items.extend(stack_outlines(spec, &vega_stacks));
     let datasets_end = items.len();
     items.extend(super::datalabels::draw(
         spec,
@@ -3123,6 +3239,13 @@ fn lay_out_horizontal(
                 }),
                 stack_group_count,
             );
+            let mut vega_stack = None;
+            if has_rounded_vega_bars(spec) {
+                for segment in &stacked_segments {
+                    let base = segment.base_side();
+                    join_stack(&mut vega_stack, StackShape::of(segment.bounds, base));
+                }
+            }
             for (segment_index, segment) in stacked_segments.iter().enumerate() {
                 let ser = &spec.series[segment.series_index];
                 let sink = if paint_by_series {
@@ -3143,20 +3266,18 @@ fn lay_out_horizontal(
                         segment.bounds,
                         ser,
                         i,
-                        if segment.base <= segment.head {
-                            BarSide::Left
-                        } else {
-                            BarSide::Right
-                        },
+                        segment.base_side(),
                         // Chart.js `enableBorderRadius` always rounds a floating bar.
                         !has_later_same_sign[segment_index] || ser.bar_start(i).is_some(),
                         middle
                             .as_ref()
                             .and_then(|middle| middle.position(spec, segment.series_index, i)),
+                        vega_stack,
                     ),
                     segment.bounds,
                 ));
             }
+            items.extend(stack_outlines(spec, [&vega_stack]));
         } else if placement_stacked {
             // stack ID ごとのレーンへ配置し、各系列を baseline から描画する。Chart.js では
             // 同じレーンで重なる棒を後ろの dataset から描くため、先頭が手前になる。
@@ -3249,6 +3370,7 @@ fn lay_out_horizontal(
                             BarSide::Right
                         },
                         true,
+                        None,
                         None,
                     ),
                     bounds,
@@ -3348,6 +3470,7 @@ fn lay_out_horizontal(
                             BarSide::Right
                         },
                         true,
+                        None,
                         None,
                     ),
                     bounds,

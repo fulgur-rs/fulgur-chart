@@ -6011,6 +6011,7 @@ fn parse_chart(
                             .border_width
                             .filter(|width| width.is_finite() && *width > 0.0)
                             .unwrap_or(0.0),
+                        vega: None,
                         inflate_amount: chartjs_bar_inflate_amount(
                             ds.bar_thickness.as_ref(),
                             ds.category_percentage,

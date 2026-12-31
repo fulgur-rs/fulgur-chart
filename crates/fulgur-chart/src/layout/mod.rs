@@ -35,6 +35,7 @@ pub mod scatter;
 pub mod sparkline;
 pub mod treemap;
 pub(crate) mod vega_axes;
+mod vega_bar;
 pub(crate) mod vega_boxplot;
 pub(crate) mod vega_composition;
 pub(crate) mod vega_composition_frame;

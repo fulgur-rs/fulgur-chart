@@ -14,7 +14,7 @@ use super::vega_composition::PlotRect;
 use crate::guard::InputLimits;
 use crate::ir::{
     ChartJsTitle, ChartJsTitleAlign, ChartJsTitlePosition, ChartKind, ChartSpec, LineJoin,
-    SizeMode, TextBaseline, VegaLegendOrient, ViewFrame, ViewSide,
+    SizeMode, TextBaseline, VegaLegendOrient, VegaRuleShape, ViewFrame, ViewSide,
 };
 use crate::scene::{Anchor, Prim, Scene, StyledText};
 use crate::text::TextMeasurer;
@@ -524,7 +524,11 @@ impl Strokes {
     pub(super) fn of(kind: &ChartKind) -> Self {
         Self {
             join: LineJoin::Miter,
-            boxes_are_bars: matches!(kind, ChartKind::Bar { .. } | ChartKind::VegaRect { .. }),
+            boxes_are_bars: match kind {
+                ChartKind::Bar { .. } | ChartKind::VegaRect { .. } => true,
+                ChartKind::VegaRule(rule) => matches!(rule.shape, VegaRuleShape::Rect { .. }),
+                _ => false,
+            },
         }
     }
 }
@@ -922,11 +926,13 @@ pub(super) fn text_block_bounds(
     )
 }
 
-/// Whether a path is a closed polygon with only horizontal and vertical sides, as outlined
-/// bars are drawn. Vega bounds those as rectangles, whose corners add no tips.
+/// Whether a path is a closed polygon with only horizontal and vertical sides, and maybe
+/// rounded corners, as outlined bars are drawn. Vega bounds those as rectangles, whose corners
+/// add no tips.
 fn is_upright_box(d: &str) -> bool {
     let mut tokens = d.split_ascii_whitespace();
     let mut previous: Option<(f64, f64)> = None;
+    let mut has_side = false;
     let number = |tokens: &mut std::str::SplitAsciiWhitespace| -> Option<f64> {
         tokens.next()?.parse().ok()
     };
@@ -939,9 +945,20 @@ fn is_upright_box(d: &str) -> bool {
                 if command == "L" && previous.is_some_and(|(px, py)| px != x && py != y) {
                     return false;
                 }
+                has_side |= command == "L";
                 previous = Some((x, y));
             }
-            "Z" => return tokens.next().is_none(),
+            "A" | "C" => {
+                // An arc has its radii, rotation and flags before the end, a curve two points.
+                let before = if command == "A" { 5 } else { 4 };
+                let end = tokens.by_ref().skip(before).take(2).map(str::parse::<f64>);
+                let Ok(&[x, y]) = end.collect::<Result<Vec<_>, _>>().as_deref() else {
+                    return false;
+                };
+                previous = Some((x, y));
+            }
+            // Circles have no straight side.
+            "Z" => return has_side && tokens.next().is_none(),
             _ => return false,
         }
     }

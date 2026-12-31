@@ -226,10 +226,10 @@ fn rule_is_supported_as_a_layer_leaf_and_shared_category_scale() {
 
 #[test]
 fn rule_rejects_unsupported_encodings_and_accepts_optional_endpoints() {
-    let unsupported = r##"{"mark":"rule","data":{"values":[{"x":1,"y":2}]},"encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"y","type":"quantitative"},"size":{"value":2}}}"##;
+    let unsupported = r##"{"mark":"rule","data":{"values":[{"x":1,"y":2}]},"encoding":{"x":{"field":"x","type":"quantitative"},"y":{"field":"y","type":"quantitative"},"shape":{"value":"cross"}}}"##;
     let error = vegalite::parse(unsupported, false).unwrap_err();
     assert!(
-        error.contains("encoding.size") || error.contains("unsupported"),
+        error.contains("encoding.shape") || error.contains("unsupported"),
         "{error}"
     );
 

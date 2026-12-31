@@ -818,6 +818,7 @@ fn draw_bar_dataset(
             // Chart.js `enableBorderRadius` always rounds a floating bar.
             ser.bar_start(i).is_some() || position != Some(StackPosition::Inner),
             middle,
+            None,
         );
         // With `offset: false` the edge categories sit on the plot edges and Chart.js clips
         // their bars to the chart area.

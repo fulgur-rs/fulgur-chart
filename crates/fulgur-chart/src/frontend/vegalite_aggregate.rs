@@ -143,6 +143,7 @@ fn aggregate_channels(
         "text" => Some(&["x", "y", "text", "color", "size", "opacity", "detail"]),
         "arc" => Some(&["theta"]),
         "rect" => Some(&["color"]),
+        "rule" => Some(&["x", "y", "x2", "y2"]),
         _ => None,
     }
 }
@@ -674,6 +675,7 @@ fn renderer_group_channels(mark: &str, encoding: &Map<String, Value>) -> &'stati
         "arc" => &["x"],
         // Cells that `detail` splits are drawn over each other.
         "rect" => &["x", "y", "x2", "y2", "detail"],
+        "rule" => &["x", "y", "x2", "y2", "color", "detail"],
         _ => &[],
     }
 }
