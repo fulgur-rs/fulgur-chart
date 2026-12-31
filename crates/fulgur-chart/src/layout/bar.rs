@@ -837,9 +837,9 @@ pub(crate) fn horizontal_label_targets(
 
 /// Computes the pixel bounds for one dataset's category-axis bar slot.
 ///
-/// Numeric `barThickness` defines a fixed slot and ignores both percentage options. `flex` uses
-/// the neighboring category interval; category positions in this renderer are evenly spaced, so
-/// that interval is the same as `category_size`.
+/// Numeric `barThickness` defines a fixed slot and ignores both percentage options. `flex`
+/// reaches halfway to the neighbouring data: `category_size` on either side, or the
+/// options' `flex_span` where the data skip or revisit categories.
 pub(crate) fn category_bar_bounds(
     center: f64,
     category_size: f64,
@@ -885,21 +885,37 @@ pub(crate) fn category_bar_bounds(
         .unwrap_or(f64::INFINITY)
         .max(0.0);
 
-    let (slot_size, fill_ratio) = match options.bar_thickness {
-        Some(BarThickness::Pixels(value)) => (
+    let (slot_size, fill_ratio, group_start) = match (options.bar_thickness, options.flex_span) {
+        (Some(BarThickness::Pixels(value)), _) => (
             if value.is_finite() {
                 value.clamp(0.0, MAX_BAR_THICKNESS)
             } else {
                 0.0
             },
             1.0,
+            None,
         ),
-        Some(BarThickness::Flex) | None => (
+        // Chart.js `computeFlexCategoryTraits`: the group reaches halfway to the pixels
+        // of the data before and after this one.
+        (Some(BarThickness::Flex), Some((start, size))) => {
+            let scale = category_size.max(0.0) * category_percentage;
+            let group = (scale * size.abs()).min(MAX_BAR_THICKNESS);
+            // The clamp keeps the group's place along the axis: shrink it about its middle.
+            let middle = center + scale * (start + size.abs() / 2.0);
+            (
+                group / slot_count,
+                bar_percentage,
+                Some(middle - group / 2.0),
+            )
+        }
+        (Some(BarThickness::Flex) | None, _) => (
             (category_size.max(0.0) * category_percentage).min(MAX_BAR_THICKNESS) / slot_count,
             bar_percentage,
+            None,
         ),
     };
-    let slot_center = center - slot_size * slot_count / 2.0 + slot_size * (slot as f64 + 0.5);
+    let group_start = group_start.unwrap_or(center - slot_size * slot_count / 2.0);
+    let slot_center = group_start + slot_size * (slot as f64 + 0.5);
     let natural_width = (slot_size * fill_ratio).min(MAX_BAR_THICKNESS);
     let width = natural_width.min(max_bar_thickness).max(0.0);
     (slot_center - width / 2.0, width)
@@ -1430,8 +1446,13 @@ pub(crate) fn for_each_vertical_bar_box(
                 }
                 let stack_group = stack_groups[sidx];
                 let (slot, slot_count) = slots.at(spec, sidx, i);
-                let (bx, bar_width) =
-                    category_bar_bounds(center, band_w, slot, slot_count, ser.bar_geometry);
+                let (bx, bar_width) = category_bar_bounds(
+                    center,
+                    band_w,
+                    slot,
+                    slot_count,
+                    ser.bar_geometry_at(i, spec.categories.len()),
+                );
                 if let Some(start) = ser.bar_start(i) {
                     // A floating bar stacks its end like any bar; it floats `[start, end]`
                     // above the earlier bars' visual ends (Chart.js `applyStack` reads
@@ -1600,8 +1621,13 @@ pub(crate) fn for_each_vertical_bar_box(
                     (&**axis_frame, *is_log, *baseline_y)
                 };
                 let (slot, slot_count) = slots.at(spec, sidx, i);
-                let (bx, bar_width) =
-                    category_bar_bounds(center, band_w, slot, slot_count, ser.bar_geometry);
+                let (bx, bar_width) = category_bar_bounds(
+                    center,
+                    band_w,
+                    slot,
+                    slot_count,
+                    ser.bar_geometry_at(i, spec.categories.len()),
+                );
                 let Some(&v) = ser.values.get(i) else {
                     continue;
                 };
@@ -3181,8 +3207,13 @@ fn lay_out_horizontal(
                     continue;
                 }
                 let (slot, slot_count) = slots.at(spec, series_index, i);
-                let (by, bar_height) =
-                    category_bar_bounds(center_y, band_h, slot, slot_count, ser.bar_geometry);
+                let (by, bar_height) = category_bar_bounds(
+                    center_y,
+                    band_h,
+                    slot,
+                    slot_count,
+                    ser.bar_geometry_at(i, spec.categories.len()),
+                );
                 if let Some(start) = ser.bar_start(i) {
                     // A floating bar stacks its end like any bar; it floats `[start, end]`
                     // above the earlier bars' visual ends (Chart.js `applyStack` reads
@@ -3411,8 +3442,13 @@ fn lay_out_horizontal(
                     &mut items
                 };
                 let (slot, slot_count) = slots.at(spec, series_index, i);
-                let (by, bar_height) =
-                    category_bar_bounds(center_y, band_h, slot, slot_count, ser.bar_geometry);
+                let (by, bar_height) = category_bar_bounds(
+                    center_y,
+                    band_h,
+                    slot,
+                    slot_count,
+                    ser.bar_geometry_at(i, spec.categories.len()),
+                );
                 let Some(&v) = ser.values.get(i) else {
                     continue;
                 };
@@ -3525,8 +3561,13 @@ fn lay_out_horizontal(
                     &mut items
                 };
                 let (slot, slot_count) = slots.at(spec, sidx, i);
-                let (by, bar_height) =
-                    category_bar_bounds(center_y, band_h, slot, slot_count, ser.bar_geometry);
+                let (by, bar_height) = category_bar_bounds(
+                    center_y,
+                    band_h,
+                    slot,
+                    slot_count,
+                    ser.bar_geometry_at(i, spec.categories.len()),
+                );
                 let Some(&v) = ser.values.get(i) else {
                     continue;
                 };

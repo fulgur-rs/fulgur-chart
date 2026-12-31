@@ -679,3 +679,102 @@ fn string_values_are_read_with_plus_raw_on_linear_scales() {
         .is_err()
     );
 }
+
+#[test]
+fn flex_bars_of_sparse_object_data_reach_halfway_to_their_neighbours() {
+    use fulgur_chart::ir::FlexSpan::{self, Between, Whole};
+    let spans = |spec: &ChartSpec, series: usize| -> Vec<Option<FlexSpan>> {
+        spec.series[series].flex_spans.as_deref().cloned().unwrap()
+    };
+    // Chart.js `computeFlexCategoryTraits` measures from the pixels of the data before and
+    // after each datum, so a gap between data widens the bars beside it.
+    let spec = parse(
+        r#"{"type":"bar","data":{"labels":["a","b","c","d","e"],"datasets":[
+          {"barThickness":"flex","data":[{"x":"a","y":1},{"x":"e","y":2}]},
+          {"barThickness":"flex","data":[{"x":"b","y":3},{"x":"c","y":2},{"x":"e","y":1}]},
+          {"data":[{"x":"a","y":1},{"x":"e","y":2}]}]}}"#,
+    );
+    let wide = Some(Between {
+        start: -2.0,
+        size: 4.0,
+    });
+    assert_eq!(spans(&spec, 0), [wide, None, None, None, wide]);
+    assert_eq!(
+        spans(&spec, 1),
+        [
+            None,
+            Some(Between {
+                start: -0.5,
+                size: 1.0
+            }),
+            Some(Between {
+                start: -0.5,
+                size: 1.5
+            }),
+            None,
+            Some(Between {
+                start: -1.0,
+                size: 2.0
+            }),
+        ]
+    );
+    assert!(spec.series[2].flex_spans.is_none());
+    let geometry = spec.series[0].bar_geometry_at(4, 5).unwrap();
+    assert_eq!(geometry.flex_span, Some((-2.0, 4.0)));
+    // A lone datum spans the whole axis; a reversed axis turns the neighbours around.
+    let spec = parse(
+        r#"{"type":"bar","data":{"labels":["a","b","c","d","e"],"datasets":[
+          {"barThickness":"flex","data":[{"x":"c","y":1}]},
+          {"barThickness":"flex","data":[{"x":"d","y":3},{"x":"a","y":2}]}]},
+          "options":{"scales":{"x":{"reverse":true}}}}"#,
+    );
+    assert_eq!(spans(&spec, 0)[2], Some(Whole));
+    assert_eq!(
+        spec.series[0].bar_geometry_at(2, 5).unwrap().flex_span,
+        Some((-2.5, 5.0))
+    );
+    let far = Some(Between {
+        start: -1.5,
+        size: 3.0,
+    });
+    assert_eq!(spans(&spec, 1), [far, None, None, far, None]);
+}
+
+#[test]
+fn flex_bar_widths_follow_the_gaps_between_data() {
+    // (x, width) of the bars filled with `color`, legend boxes left out.
+    let bars = |svg: &str, color: &str| -> Vec<(f64, f64)> {
+        svg.split("<rect ")
+            .skip(1)
+            .filter(|rect| rect.contains(&format!(r#"fill="{color}""#)))
+            .filter_map(|rect| {
+                let attr = |name: &str| -> f64 {
+                    rect.split(&format!(r#" {name}=""#))
+                        .nth(1)
+                        .or_else(|| rect.strip_prefix(&format!(r#"{name}=""#)))
+                        .and_then(|rest| rest.split('"').next())
+                        .and_then(|value| value.parse().ok())
+                        .unwrap()
+                };
+                (attr("height") > 20.0).then(|| (attr("x"), attr("width")))
+            })
+            .collect()
+    };
+    let svg = render_800x400(
+        r##"{"type":"bar","data":{"labels":["a","b","c","d","e"],"datasets":[
+          {"backgroundColor":"#123456","barThickness":"flex","data":[{"x":"b","y":3},{"x":"c","y":2},{"x":"e","y":1}]}]}}"##,
+    );
+    let widths: Vec<f64> = bars(&svg, "#123456").iter().map(|bar| bar.1).collect();
+    assert_eq!(widths.len(), 3);
+    // Halfway to c on both sides of b, from b to e around c, and two categories at e.
+    assert!((widths[1] / widths[0] - 1.5).abs() < 0.02, "{widths:?}");
+    assert!((widths[2] / widths[0] - 2.0).abs() < 0.02, "{widths:?}");
+    // On a time index axis the gaps are timestamps, not categories: widths stay as they were.
+    let time = parse(
+        r#"{"type":"bar","data":{"datasets":[
+          {"barThickness":"flex","data":[{"x":0,"y":1},{"x":100000,"y":2}]},
+          {"barThickness":"flex","data":[{"x":10000,"y":1}]}]},
+          "options":{"scales":{"x":{"type":"time"}}}}"#,
+    );
+    assert!(time.series.iter().all(|series| series.flex_spans.is_none()));
+}
