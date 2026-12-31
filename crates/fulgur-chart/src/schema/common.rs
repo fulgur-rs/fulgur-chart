@@ -417,7 +417,7 @@ pub struct DataLabelPaddingSides {
 }
 
 /// chartjs-plugin-annotation options (`options.plugins.annotation`) for bar, line and mixed
-/// charts: line, box, label, point, ellipse and polygon annotations. Events, animations, callouts, arrow heads and
+/// charts: line, box, label, point, ellipse and polygon annotations. Events, animations and
 /// scriptable options are not supported.
 #[derive(Serialize, Deserialize, JsonSchema, Default)]
 #[serde(deny_unknown_fields)]
@@ -751,6 +751,59 @@ pub struct AnnotationOptions {
     /// (`y`) it, in pixels or percent of its length (default `{y: "-50%"}`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub control_point: Option<AnnotationControlPoint>,
+    /// A label annotation's callout: a line from the box to `xValue` / `yValue`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub callout: Option<AnnotationCallout>,
+}
+
+/// A label annotation's `callout`. It is drawn only when the point lies outside the box
+/// (`margin` away from the chosen side).
+#[derive(Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AnnotationCallout {
+    /// Shows the callout (default false).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<bool>,
+    /// Defaults to Chart.js's default color (`#666`), not the label's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_color: Option<ColorString>,
+    /// Default 1; 0 hides the callout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub border_width: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_dash: Option<Vec<f64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_dash_offset: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_cap_style: Option<crate::schema::chartjs::BorderCapStyle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_join_style: Option<crate::schema::chartjs::BorderJoinStyle>,
+    /// Gap between the box and the separator line along its side (default 5; 0 draws no
+    /// separator unless the label has no border).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub margin: Option<f64>,
+    /// The side the callout leaves from (default `auto`: the side nearest the point).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<AnnotationCalloutPosition>,
+    /// Length of the short line out of the separator (default 5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side: Option<f64>,
+    /// Where that line leaves the separator, from the box's top or left edge, in pixels or
+    /// percent (0–100) of the side (default `"50%"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<AnnotationOffset>,
+}
+
+/// A callout's side.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum AnnotationCalloutPosition {
+    Auto,
+    Left,
+    Bottom,
+    Top,
+    Right,
 }
 
 /// A line annotation's `arrowHeads`: options for both heads, and `start` / `end` for each.

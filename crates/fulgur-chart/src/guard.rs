@@ -4015,7 +4015,13 @@ fn validate_annotations(spec: &ChartSpec, limits: &InputLimits) -> Result<(), St
         };
         let dash_too_long = annotation.border_dash.len() > MAX_BORDER_DASH_ELEMENTS
             || head_dash_too_long
-            || label.is_some_and(|label| label.border_dash.len() > MAX_BORDER_DASH_ELEMENTS);
+            || label.is_some_and(|label| {
+                label.border_dash.len() > MAX_BORDER_DASH_ELEMENTS
+                    || label
+                        .callout
+                        .as_ref()
+                        .is_some_and(|callout| callout.border_dash.len() > MAX_BORDER_DASH_ELEMENTS)
+            });
         if dash_too_long {
             return Err(format!(
                 "annotation {index}: borderDash must contain at most {MAX_BORDER_DASH_ELEMENTS} numbers"
