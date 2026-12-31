@@ -3040,7 +3040,7 @@ pub struct VlLegend {
     pub clip_height: Option<serde_json::Number>,
     /// Symbol drawn for each entry instead of the mark's.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub symbol_type: Option<VlLegendSymbol>,
+    pub symbol_type: Option<VlSymbol>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "legend_length_schema")]
     pub symbol_size: Option<serde_json::Number>,
@@ -3171,7 +3171,7 @@ pub struct VlLegendConfig {
     #[schemars(schema_with = "legend_length_schema")]
     pub clip_height: Option<serde_json::Number>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub symbol_type: Option<VlLegendSymbol>,
+    pub symbol_type: Option<VlSymbol>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "legend_length_schema")]
     pub symbol_size: Option<serde_json::Number>,
@@ -3215,21 +3215,6 @@ pub enum VlLegendOrient {
 pub enum VlLegendDirection {
     Horizontal,
     Vertical,
-}
-
-/// Legend symbol: a point shape, or `stroke` for a line.
-#[derive(Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
-pub enum VlLegendSymbol {
-    Circle,
-    Square,
-    Cross,
-    Diamond,
-    TriangleUp,
-    TriangleDown,
-    TriangleRight,
-    TriangleLeft,
-    Stroke,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -7109,8 +7094,8 @@ pub enum VlDetailType {
     Temporal,
 }
 
-/// A discrete `strokeDash` / `strokeWidth` (line) or `shape` (point) field: one series per
-/// value, with a legend.
+/// A discrete `strokeDash` / `strokeWidth` field of a line: one series per value, with a
+/// legend.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlDiscreteFieldChannel {
@@ -8853,34 +8838,118 @@ pub struct VlPointEncoding {
     pub stroke_opacity: Option<VlNumberChannel<VlUnitNumber>>,
     #[serde(rename = "strokeWidth", skip_serializing_if = "Option::is_none")]
     pub stroke_width: Option<VlNumberChannel<VlStrokeWidthNumber>>,
-    /// Point symbol: a field gives each series a symbol from the default range, with a
-    /// legend; a value sets one symbol for every point.
+    /// Point symbol: a field gives each of its values a symbol, with a legend; a value sets
+    /// one symbol for every point.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub shape: Option<VlFieldOrValue<VlDiscreteFieldChannel, VlShapeValueDef>>,
+    pub shape: Option<VlShapeChannel>,
     /// Turn of the symbol in degrees, clockwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub angle: Option<VlNumberChannel<f64>>,
 }
 
-/// A constant `encoding.shape`.
+/// `encoding.shape`: a field, a constant symbol, or symbols for the records that pass a test.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct VlShapeValueDef {
-    pub value: VlSymbol,
+#[schemars(extend(
+    "anyOf" = [{"required": ["field"]}, {"required": ["value"]}, {"required": ["condition"]}],
+    "not" = {"required": ["field", "value"]},
+    "dependentRequired" = {
+        "type": ["field"], "scale": ["field"], "legend": ["field"], "title": ["field"]
+    }
+))]
+pub struct VlShapeChannel {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlDiscreteChannelType>,
+    /// The symbols and the domain. With `null` the values name the symbols.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scale: Option<Option<VlShapeScale>>,
+    /// Legend: `null` hides it (see [`VlLegend`]).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub legend: Option<Option<Box<VlLegend>>>,
+    /// Legend title, or `null` for none. The default names the field.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<VlSymbol>,
+    /// Symbols for the records that pass a test.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub condition: Option<VlShapeConditions>,
 }
 
-/// Vega symbol names fulgur draws.
+/// The `scale` of a shape.
 #[derive(Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
-pub enum VlSymbol {
-    Circle,
-    Square,
-    Cross,
-    Diamond,
-    TriangleUp,
-    TriangleDown,
-    TriangleLeft,
-    TriangleRight,
+#[serde(deny_unknown_fields)]
+pub struct VlShapeScale {
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub scale_type: Option<VlShapeScaleType>,
+    /// The values in the order of the symbols. Other values are circles.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub domain: Option<Vec<VlShapeDomainValue>>,
+    /// The symbols, repeated for further values.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1))]
+    pub range: Option<Vec<VlSymbol>>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlShapeScaleType {
+    Ordinal,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlShapeDomainValue {
+    Text(String),
+    Number(serde_json::Number),
+    Flag(bool),
+}
+
+/// A symbol: one of Vega's names (`circle`, `square`, `cross`, `diamond`, `triangle`,
+/// `triangle-up`, `triangle-down`, `triangle-left`, `triangle-right`, `arrow`, `wedge`,
+/// `stroke`) or an SVG path, which spans -1 to 1 for the size of the point.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct VlSymbol(
+    #[serde(deserialize_with = "deserialize_symbol")]
+    #[schemars(schema_with = "symbol_schema")]
+    pub String,
+);
+
+fn deserialize_symbol<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<String, D::Error> {
+    let name = String::deserialize(deserializer)?;
+    crate::frontend::vegalite::named_symbol(&name)
+        .map_err(|error| serde::de::Error::custom(format!("the symbol {error}")))?;
+    Ok(name)
+}
+
+fn symbol_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type": "string", "anyOf": [
+        {"enum": [
+            "circle", "square", "cross", "diamond", "triangle", "triangle-up",
+            "triangle-down", "triangle-left", "triangle-right", "arrow", "wedge", "stroke"
+        ]},
+        {
+            "pattern": "^\\s*[Mm][\\sMmLlHhVvZzCcSsQqTtAaEe0-9.,+-]*$",
+            "maxLength": crate::symbol_path::MAX_PATH_BYTES
+        }
+    ]})
 }
 
 /// A color by its name or by its place on the scale.
@@ -9030,6 +9099,45 @@ pub struct VlConditionalNumber {
     pub value: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub condition: Option<VlConditions>,
+}
+
+/// [`VlConditions`] of `shape`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlShapeConditions {
+    One(Box<VlShapeCondition>),
+    Many(Vec<VlShapeCondition>),
+}
+
+/// The symbol of the points that pass `test`, or the field that gives it.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(extend("oneOf" = [{"required": ["value"]}, {"required": ["field"]}]))]
+pub struct VlShapeCondition {
+    pub test: VlPredicate,
+    #[serde(
+        default,
+        deserialize_with = "super::chartjs::deserialize_optional_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub value: Option<VlSymbol>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlDiscreteChannelType>,
+    /// See [`VlShapeChannel::scale`].
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scale: Option<Option<VlShapeScale>>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_explicit_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub legend: Option<Option<Box<VlLegend>>>,
 }
 
 /// `condition`: one or more tests; the first that holds decides.

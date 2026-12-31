@@ -709,7 +709,9 @@ impl Defaults {
             if own == &Value::Bool(true) {
                 *own = Value::Object(Map::new());
             }
-            if let (Value::Object(own), Value::Object(default)) = (own, self.copy(default)?) {
+            if let Value::Object(own) = own
+                && let Value::Object(default) = self.copy(default)?
+            {
                 for (key, value) in default {
                     if !own.contains_key(&key) {
                         own.insert(key, value);

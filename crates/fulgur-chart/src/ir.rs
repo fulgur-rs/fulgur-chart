@@ -297,7 +297,7 @@ pub enum StepMode {
 }
 
 /// Shape for a dataset's data-point marker.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DatasetPointStyle {
     Circle,
     Cross,
@@ -318,6 +318,9 @@ pub enum DatasetPointStyle {
     VegaTriangleDown,
     VegaTriangleLeft,
     VegaTriangleRight,
+    /// A Vega symbol drawn from a path: an SVG path string, or one of Vega's `arrow`, `wedge`
+    /// and `triangle`.
+    VegaPath(std::sync::Arc<crate::symbol_path::SymbolPath>),
 }
 
 /// How a stroke ends (canvas `lineCap`, SVG `stroke-linecap`).
@@ -1211,6 +1214,23 @@ impl Series {
             .and_then(|points| points.fill.first().copied())
             .unwrap_or_else(|| self.fill_at(0))
     }
+    /// Shape of the first datum's point (Chart.js legend `getStyle(0).pointStyle`); `None`
+    /// is the default circle.
+    pub fn legend_marker_style(&self) -> Option<DatasetPointStyle> {
+        let style = self.line_style.as_deref()?;
+        style
+            .points
+            .style
+            .first()
+            .or(style.point_style.as_ref())
+            .cloned()
+    }
+    /// Rotation of the first datum's point in degrees (`getStyle(0).rotation`).
+    pub fn legend_marker_rotation(&self) -> f64 {
+        self.point_markers()
+            .and_then(|points| points.rotation.first().copied())
+            .unwrap_or(0.0)
+    }
     /// Outline of the first datum's point; see [`Series::legend_marker_fill`].
     pub fn legend_marker_stroke(&self) -> Color {
         self.point_markers()
@@ -1244,10 +1264,10 @@ impl Series {
     pub fn marker_style_at(&self, i: usize) -> Option<DatasetPointStyle> {
         let style = self.line_style.as_deref()?;
         if style.points.style.is_empty() {
-            return style.point_style;
+            return style.point_style.clone();
         }
         let index = i.saturating_add(self.color_index_offset);
-        Some(style.points.style[index % style.points.style.len()])
+        Some(style.points.style[index % style.points.style.len()].clone())
     }
 
     /// Chart.js `pointRotation` of the point marker at data index `i`, in degrees.
@@ -2570,6 +2590,23 @@ pub enum LegendPointStyle {
     Triangle,
 }
 
+impl From<LegendPointStyle> for DatasetPointStyle {
+    fn from(style: LegendPointStyle) -> Self {
+        match style {
+            LegendPointStyle::Circle => DatasetPointStyle::Circle,
+            LegendPointStyle::Cross => DatasetPointStyle::Cross,
+            LegendPointStyle::CrossRot => DatasetPointStyle::CrossRot,
+            LegendPointStyle::Dash => DatasetPointStyle::Dash,
+            LegendPointStyle::Line => DatasetPointStyle::Line,
+            LegendPointStyle::Rect => DatasetPointStyle::Rect,
+            LegendPointStyle::RectRounded => DatasetPointStyle::RectRounded,
+            LegendPointStyle::RectRot => DatasetPointStyle::RectRot,
+            LegendPointStyle::Star => DatasetPointStyle::Star,
+            LegendPointStyle::Triangle => DatasetPointStyle::Triangle,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LegendTitlePadding {
     pub top: f64,
@@ -2910,7 +2947,7 @@ pub struct VegaLegendSymbol {
     pub outline_room: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VegaLegendShape {
     /// A horizontal line (Vega's `stroke` symbol).
     Stroke,
@@ -2925,6 +2962,10 @@ pub struct HiddenLegendEntry {
     pub name: String,
     pub color: Color,
     pub stroke: Option<LegendBoxStroke>,
+    /// The first point's shape and rotation, for a point-style legend
+    /// ([`Series::legend_marker_style`]).
+    pub point_style: Option<DatasetPointStyle>,
+    pub rotation: f64,
 }
 
 /// The outline of a Chart.js legend box.

@@ -342,3 +342,86 @@ fn second_axes_and_quantiles_draw() {
     }));
     assert!(attributes(&normal, "circle", "cx").len() + normal.matches("<path").count() >= 10);
 }
+
+#[test]
+fn a_constant_fill_leaves_no_color_to_share_the_legend_of_an_opacity() {
+    let mut spec = ranged("bar", quantitative("o"));
+    spec["encoding"]["fill"] = json!({"value": "#ff0000"});
+    let expected = svg(&spec);
+    spec["encoding"]["color"] = quantitative("o");
+    assert_eq!(render(&spec, false).unwrap(), expected);
+}
+
+#[test]
+fn a_hidden_part_takes_no_copy_of_its_defaults() {
+    let layer = |median: Value| json!({"mark": {"type": "boxplot", "median": median}, "encoding": {"y": quantitative("a")}});
+    let spec = |median: Value| {
+        json!({
+            "data": {"values": [{"a": 1}, {"a": 2}, {"a": 4}]},
+            "layer": vec![layer(median); 40],
+            "config": {"boxplot": {"median": {"color": "x".repeat(500_000)}}}
+        })
+    };
+    let error = render(&spec(json!({})), false).unwrap_err();
+    assert!(error.contains("too large"), "{error}");
+    let hidden = render(&spec(json!(false)), false);
+    assert!(hidden.is_ok(), "{hidden:?}");
+}
+
+#[test]
+fn what_other_channels_read_of_a_missing_value_stays_missing() {
+    let points = |rows: Value, y: Value| {
+        json!({
+            "data": {"values": rows},
+            "mark": {"type": "point", "invalid": null},
+            "encoding": {"x": quantitative("a"), "y": y},
+        })
+    };
+    let rows = json!([{"a": null, "b": 1}, {"a": 0, "b": 2}, {"a": 1, "b": 3}]);
+    // The names of the categories still need the missing value.
+    let names = points(rows.clone(), json!({"field": "a", "type": "nominal"}));
+    assert!(render(&names, false).unwrap_err().contains("invalid"));
+    // A description draws nothing, so it changes nothing.
+    let mut described = points(rows, quantitative("b"));
+    let expected = svg(&described);
+    described["encoding"]["description"] = json!({"field": "a"});
+    assert_eq!(render(&described, false).unwrap(), expected);
+}
+
+#[test]
+fn distributions_treat_missing_arguments_as_vega_does() {
+    for (expression, expected) in [
+        // A missing lower end is no number, `null` is zero, and a single end is the upper one.
+        ("isNaN(quantileUniform(0.5, datum.none, 10)) ? 1 : 0", 1.0),
+        ("isNaN(cumulativeUniform(3, datum.none, 10)) ? 1 : 0", 1.0),
+        ("cumulativeUniform(13, datum.none, 10)", 1.0),
+        ("densityUniform(3, datum.none, 10)", 0.0),
+        ("quantileUniform(0.5, null, 10)", 5.0),
+        ("quantileUniform(0.5, datum.none)", 0.5),
+        ("quantileUniform(0.5, 4, datum.none)", 2.0),
+        ("cumulativeNormal(0, datum.none, 2)", 0.5),
+        ("cumulativeLogNormal(-1)", 0.0),
+        // The density at 10 before it is divided by 10 is infinite.
+        (
+            "densityLogNormal(10, log(10), 1e-309) / 3.989422804014317e307",
+            1.0,
+        ),
+    ] {
+        let bar = |transform: Value| {
+            svg(&json!({
+                "data": {"values": [{"k": "a", "v": expected}]},
+                "transform": transform,
+                "mark": "bar",
+                "encoding": {
+                    "x": {"field": "k", "type": "nominal"},
+                    "y": {"field": "v", "type": "quantitative", "scale": {"domain": [0, 5]}}
+                }
+            }))
+        };
+        assert_eq!(
+            bar(json!([{"calculate": expression, "as": "v"}])),
+            bar(json!([])),
+            "{expression}"
+        );
+    }
+}

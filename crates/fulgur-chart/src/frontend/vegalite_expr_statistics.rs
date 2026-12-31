@@ -25,7 +25,7 @@ pub(super) fn distribution(name: &str) -> Option<(&'static str, Distribution)> {
             if value <= 0.0 {
                 0.0
             } else {
-                density_normal(value.ln(), mean, deviation) / value
+                density_normal_over(value.ln(), mean, deviation, value)
             }
         }),
         "quantileLogNormal" => ("quantileLogNormal", |share, mean, deviation| {
@@ -75,9 +75,14 @@ fn center(mean: Option<f64>) -> f64 {
 }
 
 fn density_normal(value: f64, mean: Option<f64>, deviation: Option<f64>) -> f64 {
+    density_normal_over(value, mean, deviation, 1.0)
+}
+
+/// The density divided by `divisor`, in one division: the density alone may be infinite.
+fn density_normal_over(value: f64, mean: Option<f64>, deviation: Option<f64>, divisor: f64) -> f64 {
     let deviation = deviation.unwrap_or(1.0);
     let z = (value - center(mean)) / deviation;
-    (-0.5 * z * z).exp() / (deviation * (2.0 * std::f64::consts::PI).sqrt())
+    (-0.5 * z * z).exp() / (deviation * (2.0 * std::f64::consts::PI).sqrt() * divisor)
 }
 
 fn cumulative_normal(value: f64, mean: Option<f64>, deviation: Option<f64>) -> f64 {

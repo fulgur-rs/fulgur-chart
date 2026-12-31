@@ -19,6 +19,7 @@ pub mod scale;
 pub mod scene;
 pub mod schema;
 pub mod svg;
+pub mod symbol_path;
 pub mod temporal;
 pub mod text;
 

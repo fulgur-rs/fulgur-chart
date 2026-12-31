@@ -636,7 +636,7 @@ fn key_role(mark: &str, path_scale: Option<super::path::PathScale>, channel: &st
         ("bar", "y" | "x2" | "y2" | "xOffset" | "yOffset") => KeyRole::Category,
         ("bar" | "line" | "area" | "trail", "x" | "color") => KeyRole::Category,
         ("point" | "circle" | "square", "x" | "y") => KeyRole::Number,
-        ("point" | "circle" | "square", "color") => KeyRole::Category,
+        ("point" | "circle" | "square", "color" | "shape") => KeyRole::Category,
         ("text", "x" | "y") => KeyRole::Number,
         ("arc" | "text", "color") | ("arc", "x") => KeyRole::Category,
         ("rect", "x" | "y" | "x2" | "y2") => KeyRole::Category,
@@ -667,6 +667,7 @@ fn renderer_group_channels(mark: &str, encoding: &Map<String, Value>) -> &'stati
             "strokeOpacity",
             "strokeWidth",
             "angle",
+            "shape",
             "detail",
         ],
         "text" => &[

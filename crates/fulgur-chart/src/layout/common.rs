@@ -6522,6 +6522,12 @@ pub fn dataset_point_marker(
             };
             items.push(polygon(&points.map(|(x, y)| (cx + x, cy + y))));
         }
+        DatasetPointStyle::VegaPath(path) => items.push(Prim::Path {
+            d: path.data(cx, cy, r),
+            fill: Some(fill),
+            stroke: (stroke_width > 0.0).then_some(stroke),
+            stroke_width,
+        }),
     }
 }
 

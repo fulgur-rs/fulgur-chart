@@ -136,22 +136,27 @@ pub(super) fn place_invalid_points(top: &mut Map<String, Value>) {
     let Some(rows) = rows.and_then(Value::as_array) else {
         return;
     };
+    let is_plain = |channel: &str, definition: &Value| {
+        definition.get("type").and_then(Value::as_str) == Some("quantitative")
+            && ["aggregate", "bin", "timeUnit", "scale", "stack"]
+                .iter()
+                .all(|key| definition.get(key).is_none_or(Value::is_null))
+            && !encoding.contains_key(&format!("{channel}2"))
+    };
     let mut fields: Vec<String> = Vec::new();
     for channel in ["x", "y"] {
         let Some(definition) = encoding.get(channel) else {
             continue;
         };
-        let is_plain = definition.get("type").and_then(Value::as_str) == Some("quantitative")
-            && ["aggregate", "bin", "timeUnit", "scale", "stack"]
-                .iter()
-                .all(|key| definition.get(key).is_none_or(Value::is_null))
-            && !encoding.contains_key(&format!("{channel}2"));
-        let Some(field) = field_of(definition).filter(|_| is_plain) else {
+        let Some(field) = field_of(definition).filter(|_| is_plain(channel, definition)) else {
             continue;
         };
         // The other channels still read what is missing.
         let is_shared = encoding.iter().any(|(name, other)| {
-            !matches!(name.as_str(), "x" | "y" | "tooltip") && names_field(other, &field)
+            let takes_zero = matches!(name.as_str(), "x" | "y") && is_plain(name, other);
+            !takes_zero
+                && !super::ignored::UNDRAWN_CHANNELS.contains(&name.as_str())
+                && names_field(other, &field)
         });
         let starts_at_zero = rows
             .iter()

@@ -369,7 +369,7 @@ fn check_unit(
     encoding: &Encoding<'_, '_>,
 ) -> Result<(), Ignored> {
     let is_ranged = super::is_ranged_bar_or_rect(object);
-    if is_ranged && shares_number_legend(encoding) {
+    if is_ranged && !color_is_overridden(object, encoding) && shares_number_legend(encoding) {
         return Err((
             "encoding.opacity".into(),
             format!(

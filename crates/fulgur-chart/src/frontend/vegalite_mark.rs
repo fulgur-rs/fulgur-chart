@@ -21,7 +21,9 @@
 use super::bar_look::{BarLook, take_bar_look};
 use super::channels::{Number, Paint, RecordColor, RecordStyle, RecordStyles};
 use crate::color::parse_color;
-use crate::ir::{ChartKind, ChartSpec, Color, DatasetLineStyle, PointMarkerOptions};
+use crate::ir::{
+    ChartKind, ChartSpec, Color, DatasetLineStyle, DatasetPointStyle, PointMarkerOptions,
+};
 use serde_json::{Map, Value};
 
 /// Vega-Lite's default opacity of `point`, `circle`, `square` and `tick` marks.
@@ -736,6 +738,9 @@ impl Looks {
         let count = records.len().max(series.values.len());
         let mut points = PointMarkerOptions::default();
         let plain = RecordStyle::default();
+        let shape = series.line_style.as_ref();
+        let shape = shape.and_then(|style| style.point_style.clone());
+        let shape = shape.unwrap_or(DatasetPointStyle::Circle);
         for index in 0..count {
             let record = records
                 .get(index)
@@ -795,10 +800,16 @@ impl Looks {
             points
                 .rotation
                 .push(record.number(Number::Angle).unwrap_or(self.angle));
+            points
+                .style
+                .push(record.shape.clone().unwrap_or_else(|| shape.clone()));
         }
         if self.symbol {
             if points.rotation.iter().all(|angle| *angle == 0.0) {
                 points.rotation.clear();
+            }
+            if points.style.iter().all(|style| *style == shape) {
+                points.style.clear();
             }
             *markers(series) = points;
         } else {

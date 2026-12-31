@@ -414,6 +414,7 @@ the start (0) and the end (1), so `0.5` puts a label in the middle of a segment 
 Raster output uses the supplied font face for text marks. An explicit `mark.font` must match that
 font's family; the bundled Noto Sans JP font also accepts `sans-serif`. Incompatible families
 return an error instead of being silently ignored. SVG output retains the requested CSS family.
+Titles, axes and legends are always drawn with the supplied face in raster output.
 
 Native and WASM use the same Scene for SVG and PNG output.
 See the [text mark example](examples/specs/vegalite_text.json).
@@ -643,14 +644,15 @@ around their views, and a `"container"` view inside a layer or concatenation has
 Mark definitions take Vega-Lite's style properties, including inside layers and concatenated
 views. `bar`, `area`, and `trail` take `color`, `fill`, `opacity`, and `fillOpacity`. `line` takes
 `color`, `stroke`, `opacity`, `strokeOpacity`, and `strokeWidth`, `fill` and `fillOpacity` for the shape that
-it encloses, and `xOffset` and `yOffset`, which move the line but not its points. `point`, `circle`, and `square`
+it encloses. `point`, `circle`, and `square`
 take all of these, `size` (square pixels), `angle` (degrees) and `filled` (`filled: false` moves `color` to the outline; an explicit `fill` still draws). `fill` and `stroke` win over `color`, opacities multiply, and a
 `color` encoding field wins over `mark.color` but not over `mark.fill` (or `mark.stroke` on lines, hollow symbols and rules). The same channels also take a constant
 `{"value": ...}` in `encoding`, which wins over the mark property of the same name as in Vega-Lite
 (a `fill` of the mark, or the `stroke` of lines, still wins over an encoding `color`, and an encoding `fill` (filled
 marks) or `stroke` (lines and hollow symbols) value drops a `color` field). `fill: null` on filled marks and
 `stroke: null` on lines and hollow symbols draw nothing there. `tooltip` is accepted and
-ignored. So are the channels `tooltip`, `href`, `description` and `key`, except in strict mode, but on
+ignored. A `line` also takes `xOffset` and `yOffset`, which move it but not its points. Ignored
+too are the channels `tooltip`, `href`, `description` and `key`, except in strict mode, but on
 `errorbar`, `errorband` and `boxplot` a field that would split the groups of the mark is an error. Other
 mark properties (`shape`, `strokeDash` on bars, ...) are rejected in strict mode for
 now.
@@ -748,17 +750,25 @@ channels, and fields on these channels in layered or concatenated views are reje
 
 ### Shape
 
-`encoding.shape` on `point` marks follows Vega-Lite. A nominal or ordinal field draws one series
-per value with symbols from Vega's default range (`circle`, `square`, `triangle-up`, `cross`,
-`diamond`, `triangle-right`, `triangle-down`, `triangle-left`, repeated) in sorted value order, in
-the single mark color, and the legend shows each entry as its symbol. A `color` field on the same
-field keeps its colors in one merged legend; symbols still follow the sorted values whatever
-`color.sort` says. `shape.legend` takes the same properties as `color.legend` and styles the merged
-legend when `color` has none. A constant `{"value": "<symbol>"}` or `mark.shape` sets one symbol for
-every point, the encoding winning. A color field on another field, `scale` / `sort` / `timeUnit` on
-the channel, `color.scale` or both legends with a same-field shape, other symbol names or SVG paths,
-field values of different types with the same label, and `shape` in layered or concatenated views
-are rejected for now.
+`encoding.shape` on `point` marks follows Vega-Lite. A nominal or ordinal field gives each value a
+symbol of Vega's default range (`circle`, `square`, `triangle-up`, `cross`, `diamond`,
+`triangle-right`, `triangle-down`, `triangle-left`, repeated) in sorted value order.
+`scale.domain` and `scale.range` set the values and their symbols; a value outside the domain is a
+circle, and `scale: null` takes the values themselves as symbols. A constant
+`{"value": "<symbol>"}` or `mark.shape` sets one symbol for every point, the encoding winning, and
+`condition` chooses symbols point by point.
+
+A symbol is one of the names above, `arrow`, `wedge`, `triangle`, `stroke`, or an SVG path such as
+`"M-1,-1H1V1H-1Z"`, drawn with half the square root of the point's size as its unit. Paths take
+every SVG command, up to 16,384 bytes each, and all symbols of a chart together up to 250,000
+path commands.
+
+Layered, faceted and concatenated views share one shape scale and its legend. A `color` and a
+`shape` on the same field share one legend, which lists the values of the shape scale; their
+`legend` options are merged as in Vega-Lite. `shape.legend` takes the same properties as
+`color.legend`. `sort`, `timeUnit`, `bin` and `aggregate` on the channel, different `domain`s or
+`range`s in views that share the scale, and field values of different types with the same label are
+rejected for now.
 
 ### Line and area interpolate
 

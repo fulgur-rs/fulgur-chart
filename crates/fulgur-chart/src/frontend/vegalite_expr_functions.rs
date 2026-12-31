@@ -45,7 +45,13 @@ impl Builtin {
                 };
                 (|| {
                     let value = arguments.number(0)?;
-                    Ok(V::Num(distribution(value, given(1)?, given(2)?)))
+                    let (mut first, second) = (given(1)?, given(2)?);
+                    // `undefined` before a given end is no number, unlike `null`. A mean that
+                    // is no number is zero anyway.
+                    if second.is_some() && matches!(arguments.get(1), V::Undefined) {
+                        first = Some(f64::NAN);
+                    }
+                    Ok(V::Num(distribution(value, first, second)))
                 })()
             }
         };

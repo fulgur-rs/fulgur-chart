@@ -1240,6 +1240,8 @@ fn hidden_legend_entries(
             };
             HiddenLegendEntry {
                 position,
+                point_style: series.legend_marker_style(),
+                rotation: series.legend_marker_rotation(),
                 stroke: series.legend_stroke,
                 name: series.name,
                 color,
@@ -2168,21 +2170,21 @@ impl CategoryObjects {
     /// Per-datum colors (`backgroundColor: [...]`) moved to the categories their data
     /// name, after the dataset-level color at index 0 (read with
     /// `Series::color_index_offset` 1); a single color stays as it is.
-    fn by_category<T: Copy>(&self, colors: Vec<T>) -> Vec<T> {
+    fn by_category<T: Clone>(&self, colors: Vec<T>) -> Vec<T> {
         if colors.len() <= 1 {
             return colors;
         }
         // In data order each vertex is its datum, so the colors keep their indices.
         if let Some(path) = &self.path {
-            return std::iter::once(colors[0])
-                .chain((0..path.len()).map(|index| colors[index % colors.len()]))
+            return std::iter::once(colors[0].clone())
+                .chain((0..path.len()).map(|index| colors[index % colors.len()].clone()))
                 .collect();
         }
-        std::iter::once(colors[0])
+        std::iter::once(colors[0].clone())
             .chain(
                 self.item_at
                     .iter()
-                    .map(|item| colors[item.unwrap_or(0) % colors.len()]),
+                    .map(|item| colors[item.unwrap_or(0) % colors.len()].clone()),
             )
             .collect()
     }
@@ -2760,10 +2762,13 @@ fn apply_category_window(
             .filter(|(_, p)| p.x >= lo as f64 && p.x <= hi as f64)
             .map(|(index, _)| index + s.color_index_offset)
             .collect();
-        fn gather<T: Copy>(values: &mut Vec<T>, kept: &[usize]) {
+        fn gather<T: Clone>(values: &mut Vec<T>, kept: &[usize]) {
             if values.len() > 1 {
-                *values = std::iter::once(values[0])
-                    .chain(kept.iter().map(|&index| values[index % values.len()]))
+                *values = std::iter::once(values[0].clone())
+                    .chain(
+                        kept.iter()
+                            .map(|&index| values[index % values.len()].clone()),
+                    )
                     .collect();
             }
         }
