@@ -87,7 +87,10 @@ impl Uses {
             };
         match field {
             Some(field) if is_number => {
-                self.fields.insert((channel.to_owned(), field.to_owned()));
+                // An aggregate is a number whatever it reads.
+                if definition.get("aggregate").is_none_or(Value::is_null) {
+                    self.fields.insert((channel.to_owned(), field.to_owned()));
+                }
                 self.numbers.insert(field.to_owned());
             }
             Some(field) => {
@@ -96,7 +99,9 @@ impl Uses {
             None => {}
         }
         // Categories sorted by a channel can follow the order of its texts.
-        if let Some(Value::String(sort)) = definition.get("sort") {
+        let sort = definition.get("sort");
+        let sort = sort.and_then(|sort| sort.get("encoding")).or(sort);
+        if let Some(Value::String(sort)) = sort {
             self.sorts.insert(sort.trim_start_matches('-').to_owned());
         }
         for (key, member) in definition {
@@ -147,6 +152,11 @@ fn read_view(view: &mut Value, outer: Option<&Around<'_>>, depth: usize) -> Uses
             .kind(channel)
             .or_else(|| main.and_then(|main| around.kind(main)));
         uses.add_channel(channel, definition, kind);
+    }
+    // Vega-Lite reads the lengths of bars and areas as numbers before it sorts by them.
+    if matches!(super::read_mark_name(view), Some("bar" | "area")) {
+        uses.fields
+            .retain(|(channel, _)| !matches!(channel.as_str(), "x" | "y"));
     }
     for key in ["mark", "facet"] {
         if let Some(value) = view.get(key) {
@@ -339,7 +349,7 @@ mod tests {
             json!({
                 "encoding": {"x": {"field": "a", "type": "nominal", "sort": x}},
                 "layer": [{
-                    "mark": "bar",
+                    "mark": "point",
                     "data": {"values": [{"a": "1", "b": "2"}]},
                     "encoding": {
                         "x": {"field": "a", "type": "quantitative"},
@@ -351,6 +361,10 @@ mod tests {
         for (sort, values) in [
             (Value::Null, json!([{"a": 1, "b": 2}])),
             (json!("-y"), json!([{"a": 1, "b": "2"}])),
+            (
+                json!({"encoding": "y", "order": "descending"}),
+                json!([{"a": 1, "b": "2"}]),
+            ),
             (json!({"field": "b"}), json!([{"a": 1, "b": "2"}])),
         ] {
             let mut spec = spec(sort);
