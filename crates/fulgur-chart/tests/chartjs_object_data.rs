@@ -170,10 +170,12 @@ fn strict_mode_checks_parsing_options() {
 }
 
 #[test]
-fn object_data_on_a_time_index_scale_is_rejected() {
+fn object_data_on_a_labelled_time_index_scale_is_still_rejected() {
     let json = r#"{"type":"line","options":{"scales":{"x":{"type":"time"}}},
-      "data":{"datasets":[{"data":[{"x":"2024-01-01T00:00:00Z","y":1}]}]}}"#;
+      "data":{"labels":["2024-01-01"],"datasets":[{"data":[{"x":"2024-01-01T00:00:00Z","y":1}]}]}}"#;
     assert!(chartjs::parse(json, false).is_err());
+    let unlabelled = json.replace(r#""labels":["2024-01-01"],"#, "");
+    assert!(chartjs::parse(&unlabelled, true).is_ok());
 }
 
 #[test]
@@ -526,4 +528,54 @@ fn linear_x_offset_insets_the_ends_and_hidden_datasets_leave_the_domain() {
     let labels = centred_texts(&svg);
     assert_eq!(labels.first(), Some(&(68.87, "1".to_owned())));
     assert_eq!(labels.last(), Some(&(756.78, "10".to_owned())));
+}
+
+#[test]
+fn line_charts_on_a_time_x_scale_place_object_data_at_their_times() {
+    // Chart.js 4.6.2 (date-fns adapter): ticks every day Jan 1..Feb 1, points at Jan 1,
+    // Jan 5 and Feb 1.
+    let svg = render_800x400(
+        r#"{"type":"line","data":{"datasets":[{"data":[
+          {"x":"2024-01-01","y":3},{"x":"2024-01-05","y":1},{"x":"2024-02-01","y":5}]}]},
+          "options":{"scales":{"x":{"type":"time"}}}}"#,
+    );
+    assert_eq!(polylines(&svg), ["30.66,179.5 128.12,348.8 785.97,10.2"]);
+}
+
+#[test]
+fn bar_charts_on_a_time_x_scale_merge_the_datasets_times() {
+    let svg = render_800x400(
+        r#"{"type":"bar","data":{"datasets":[
+          {"label":"A","data":[{"x":"2024-01-01","y":3},{"x":"2024-01-03","y":1},{"x":"2024-01-08","y":5}]},
+          {"label":"B","data":[{"x":"2024-01-03","y":2},{"x":"2024-01-05","y":4}]}]},
+          "options":{"scales":{"x":{"type":"time","time":{"unit":"day"}}}}}"#,
+    );
+    let rect = |x: &str, height: &str| {
+        svg.split("<rect ").any(|rect| {
+            rect.starts_with(&format!(r#"x="{x}" "#))
+                && rect.contains(&format!(r#"height="{height}""#))
+        })
+    };
+    // A at Jan 1, Jan 3 and Jan 8, B at Jan 3 and Jan 5; each time keeps a slot per dataset.
+    assert!(rect("42.2", "203.76"), "{svg}");
+    assert!(rect("234.53", "67.92"), "{svg}");
+    assert!(rect("273", "135.84"), "{svg}");
+    assert!(rect("465.34", "271.68"), "{svg}");
+    assert!(rect("715.37", "339.6"), "{svg}");
+}
+
+#[test]
+fn hidden_datasets_leave_a_time_x_scale_built_from_object_data() {
+    let with_hidden = render_800x400(
+        r#"{"type":"line","data":{"datasets":[
+          {"label":"A","data":[{"x":"2024-01-01","y":3},{"x":"2024-01-05","y":1},{"x":"2024-02-01","y":5}]},
+          {"label":"H","hidden":true,"data":[{"x":"2025-06-01","y":2}]}]},
+          "options":{"scales":{"x":{"type":"time"}}}}"#,
+    );
+    let without = render_800x400(
+        r#"{"type":"line","data":{"datasets":[
+          {"label":"A","data":[{"x":"2024-01-01","y":3},{"x":"2024-01-05","y":1},{"x":"2024-02-01","y":5}]}]},
+          "options":{"scales":{"x":{"type":"time"}}}}"#,
+    );
+    assert_eq!(polylines(&with_hidden), polylines(&without));
 }

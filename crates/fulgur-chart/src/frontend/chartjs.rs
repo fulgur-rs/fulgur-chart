@@ -5556,6 +5556,63 @@ fn parse_chart(
     } else {
         None
     };
+    // A line or vertical bar chart on a time x scale places object data at their parsed
+    // times (Chart.js `TimeScale.parse`; unparsable values are dropped). Without labels of
+    // its own, the data's times, merged and sorted, become the labels; each datum then names
+    // its label.
+    let x_temporal_objects = x_is_temporal
+        && index_axis_name == Some("x")
+        && matches!(
+            kind,
+            ChartKind::Line { .. }
+                | ChartKind::Bar {
+                    horizontal: false,
+                    ..
+                }
+        )
+        && raw.data.labels.is_empty()
+        && !object_datasets.is_empty()
+        && object_datasets.iter().all(Option::is_some);
+    if x_temporal_objects {
+        let time = x_time.as_ref().expect("temporal x axis has options");
+        let parse = |value: &RawChartValue| -> Option<i64> {
+            match value {
+                RawChartValue::Number(number) => {
+                    parse_epoch_millis(String::new, *number, time).ok()
+                }
+                RawChartValue::String(text) => parse_temporal_string("", text, time).ok(),
+            }
+        };
+        // Hidden datasets leave the axis (Chart.js reads visible metas only); their points
+        // are dropped with them.
+        let hidden: Vec<bool> = raw
+            .data
+            .datasets
+            .iter()
+            .map(|dataset| dataset.hidden.as_ref().is_some_and(json_truthy))
+            .collect();
+        let mut times: Vec<i64> = object_datasets
+            .iter()
+            .zip(&hidden)
+            .filter(|(_, hidden)| !**hidden)
+            .flat_map(|(objects, _)| objects.iter().flatten())
+            .filter_map(|datum| parse(&datum.index))
+            .collect();
+        times.sort_unstable();
+        times.dedup();
+        for datum in object_datasets.iter_mut().flatten().flatten() {
+            datum.index = match parse(&datum.index) {
+                Some(millis) if times.binary_search(&millis).is_ok() => {
+                    RawChartValue::String(crate::num::fmt_num(millis as f64))
+                }
+                _ => RawChartValue::Number(f64::NAN),
+            };
+        }
+        raw.data.labels = times
+            .iter()
+            .map(|&millis| RawChartValue::Number(millis as f64))
+            .collect();
+    }
     let x_linear_index = x_linear_values.is_some();
     let x_positions = if let Some(values) = x_linear_values {
         XPositions::Linear { values }
@@ -5594,7 +5651,7 @@ fn parse_chart(
     } else {
         CategoryLabelLookup::new()
     };
-    if has_object_data && temporal_index {
+    if has_object_data && temporal_index && !x_temporal_objects {
         return Err(
             "オブジェクト形式の data は時間軸の bar/line チャートでは未対応です".to_string(),
         );
