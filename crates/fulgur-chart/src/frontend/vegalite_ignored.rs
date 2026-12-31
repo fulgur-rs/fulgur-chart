@@ -181,38 +181,57 @@ impl<'a> Encoding<'_, 'a> {
 pub(super) const UNDRAWN_CHANNELS: [&str; 4] = ["tooltip", "href", "description", "key"];
 
 /// Take [`UNDRAWN_CHANNELS`] out of a unit whose aggregates are resolved, since the parsers of
-/// some marks accept only what they draw. Composite marks keep, and report, the fields that
-/// would split their groups.
-pub(super) fn drop_undrawn_channels(top: &mut Map<String, Value>) {
-    let mark = super::read_mark_name(top).unwrap_or_default();
-    let is_composite = matches!(mark, "boxplot" | "errorbar" | "errorband");
-    let is_boxplot = mark == "boxplot";
+/// some marks accept only what they draw. On composite marks, a field that would split their
+/// groups is an error.
+pub(super) fn drop_undrawn_channels(top: &mut Map<String, Value>) -> Result<(), String> {
+    let mark = super::read_mark_name(top).unwrap_or_default().to_owned();
+    let is_composite = matches!(mark.as_str(), "boxplot" | "errorbar" | "errorband");
     let Some(encoding) = top.get_mut("encoding").and_then(Value::as_object_mut) else {
-        return;
+        return Ok(());
     };
-    let is_undrawn = |channel: &str| UNDRAWN_CHANNELS.contains(&channel);
     let field_of = |definition: &Value| {
         let is_grouped = definition.get("aggregate").is_none_or(Value::is_null);
         let field = definition.get("field").filter(|_| is_grouped);
         field.and_then(Value::as_str).map(str::to_owned)
     };
-    let grouped: Vec<String> = encoding
-        .iter()
-        .filter(|(channel, _)| is_composite && !is_undrawn(channel))
-        .filter_map(|(_, definition)| field_of(definition))
-        .collect();
-    encoding.retain(|channel, definition| {
-        let splits = |definition: &Value| {
-            field_of(definition).is_some_and(|field| !grouped.contains(&field))
-        };
-        !is_undrawn(channel)
-            || is_composite
-                && !(is_boxplot && channel == "tooltip")
-                && match definition {
+    // The measured position does not group.
+    let groups = |channel: &str, definition: &Value| match channel {
+        "x" | "y" => matches!(
+            definition.get("type").and_then(Value::as_str),
+            Some("nominal" | "ordinal" | "temporal")
+        ),
+        _ => matches!(channel, "color" | "fill" | "stroke" | "detail"),
+    };
+    if is_composite {
+        let grouped: Vec<String> = encoding
+            .iter()
+            .filter(|(channel, definition)| groups(channel, definition))
+            .filter_map(|(_, definition)| field_of(definition))
+            .collect();
+        for channel in UNDRAWN_CHANNELS {
+            // Vega-Lite draws box plots over all records whatever their tooltip says.
+            if mark == "boxplot" && channel == "tooltip" {
+                continue;
+            }
+            let splits = |definition: &Value| {
+                field_of(definition).is_some_and(|field| !grouped.contains(&field))
+            };
+            if encoding
+                .get(channel)
+                .is_some_and(|definition| match definition {
                     Value::Array(all) => all.iter().any(splits),
                     one => splits(one),
-                }
-    });
+                })
+            {
+                return Err(format!(
+                    "encoding.{channel} with a field that splits the groups of {mark} marks is \
+                     not supported yet"
+                ));
+            }
+        }
+    }
+    encoding.retain(|channel, _| !UNDRAWN_CHANNELS.contains(&channel.as_str()));
+    Ok(())
 }
 
 /// Whether `definition` takes `channel` of `mark` from the data in a way that is not drawn.
@@ -327,19 +346,16 @@ fn check_path(
 }
 
 /// Whether Vega-Lite draws one legend for the opacity and the color of a view: both read the
-/// numbers of one field over the same domain.
+/// numbers of one field.
 fn shares_number_legend(encoding: &Encoding<'_, '_>) -> bool {
     let read = |channel: &str| {
         let definition = encoding.object(channel)?;
         let field = definition.get("field").and_then(Value::as_str)?;
-        let domain = definition
-            .get("scale")
-            .and_then(|scale| scale.get("domain"));
         let is_quantitative =
             definition.get("type").and_then(Value::as_str) == Some("quantitative");
         let has_scale = definition.get("scale") != Some(&Value::Null);
         let has_legend = definition.get("legend") != Some(&Value::Null);
-        (is_quantitative && has_scale).then_some(((field, domain), has_legend))
+        (is_quantitative && has_scale).then_some((field, has_legend))
     };
     match (read("opacity"), read("color")) {
         (Some((opacity, shows)), Some((color, colors))) => opacity == color && (shows || colors),

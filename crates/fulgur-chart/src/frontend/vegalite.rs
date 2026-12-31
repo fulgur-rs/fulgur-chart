@@ -724,7 +724,7 @@ fn parse_unit_value_without_arc_geometry(
         records = channels::take_channels(top, strict, &context)?;
         // The aggregates have read them by now, and some marks accept only what they draw.
         if !strict {
-            ignored::drop_undrawn_channels(top);
+            ignored::drop_undrawn_channels(top)?;
         }
     }
     // Discrete / temporal positions on point marks (vegalite_point_scale.rs).

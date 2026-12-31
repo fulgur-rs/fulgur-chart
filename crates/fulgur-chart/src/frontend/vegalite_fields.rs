@@ -249,9 +249,11 @@ pub(in crate::frontend) fn drop_empty_positions(view: &mut Value) {
     let Some(view) = view.as_object_mut() else {
         return;
     };
-    if !matches!(super::read_mark_name(view), Some("text" | "rule")) {
-        return;
-    }
+    let is_rule = match super::read_mark_name(view) {
+        Some("rule") => true,
+        Some("text") => false,
+        _ => return,
+    };
     if let Some(Value::Object(encoding)) = view.get_mut("encoding") {
         for channel in ["x", "y"] {
             let is_empty = encoding
@@ -261,6 +263,11 @@ pub(in crate::frontend) fn drop_empty_positions(view: &mut Value) {
                     ["field", "aggregate", "datum", "value", "bin", "timeUnit"]
                         .iter()
                         .all(|key| !definition.contains_key(*key))
+                        // The parser of rules reports what it does not know.
+                        && (!is_rule
+                            || definition.keys().all(|key| {
+                                matches!(key.as_str(), "type" | "title" | "axis" | "scale")
+                            }))
                 });
             if is_empty {
                 encoding.remove(channel);

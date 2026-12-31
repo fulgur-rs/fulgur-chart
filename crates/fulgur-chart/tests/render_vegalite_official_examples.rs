@@ -189,7 +189,10 @@ fn undrawn_channels_that_split_a_composite_mark_are_errors() {
             if mark == "boxplot" && channel == "tooltip" {
                 assert_eq!(split.unwrap(), plain);
             } else {
-                assert!(split.is_err(), "{mark} {channel}");
+                let error = split.unwrap_err();
+                assert!(error.contains("splits the groups"), "{error}");
+                // The measured field makes a group of each value.
+                assert!(spec(mark, channel, quantitative("v")).is_err());
             }
             let grouped = spec(mark, channel, json!({"field": "k", "type": "nominal"}));
             assert_eq!(grouped.unwrap(), plain, "{mark} {channel}");
@@ -239,6 +242,8 @@ fn a_rule_leaves_out_an_empty_position() {
     let mut plain = rule(Value::Null);
     plain["encoding"].as_object_mut().unwrap().remove("y");
     assert_eq!(svg(&rule(json!({"type": "quantitative"}))), svg(&plain));
+    let error = render(&rule(json!({"feild": "b"})), false).unwrap_err();
+    assert!(error.contains("encoding.y.feild"), "{error}");
 }
 
 #[test]
