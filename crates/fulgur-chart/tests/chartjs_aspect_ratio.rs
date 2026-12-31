@@ -359,6 +359,8 @@ fn lenient_mode_coerces_aspect_ratio_like_js() {
     for (value, same_as) in [
         (json!("3"), json!(3)),
         (json!(" 2 "), json!(2)),
+        (json!("\u{feff}\t3\u{2028}"), json!(3)),
+        (json!("\u{85}3"), json!("abc")),
         (json!("0x3"), json!(3)),
         (json!(true), json!(1)),
         (json!([4]), json!(4)),
@@ -382,4 +384,7 @@ fn lenient_mode_coerces_aspect_ratio_like_js() {
     };
     assert_eq!(unresponsive(json!("3")), (300.0, 100.0));
     assert_eq!(unresponsive(json!("")), (300.0, 150.0));
+    // `300 / -2` set as the canvas height wraps past 2^31 - 1, so the element keeps 150.
+    assert_eq!(unresponsive(json!("-2")), (300.0, 150.0));
+    assert_eq!(unresponsive(json!(-2)), (300.0, 150.0));
 }

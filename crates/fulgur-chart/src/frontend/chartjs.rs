@@ -2034,7 +2034,8 @@ impl<'de> Deserialize<'de> for RawPoint {
 
 /// JavaScript `+text` for a value, NaN when it is not a finite number.
 pub(super) fn js_string_to_number(text: &str) -> f64 {
-    let text = text.trim();
+    // ECMAScript's StrWhiteSpaceChar: Rust's `trim` set without U+0085, plus U+FEFF.
+    let text = text.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}');
     if text.is_empty() {
         return 0.0;
     }
@@ -4628,10 +4629,28 @@ fn unresponsive_canvas_size(
         } else {
             ratio
         };
-        // A canvas height attribute is an unsigned integer: the DOM truncates it.
-        (width / ratio).trunc().max(0.0)
+        canvas_dimension(width / ratio, INITIAL_CANVAS_HEIGHT)
     });
     (width, height)
+}
+
+/// Height of a canvas element without a `height` attribute.
+const INITIAL_CANVAS_HEIGHT: f64 = 150.0;
+
+/// What a canvas `width` / `height` reads back after a script sets it to `value`: Web IDL
+/// turns the number into an `unsigned long` (NaN and infinities are 0, others truncate and
+/// wrap modulo 2^32), and HTML stores the element default for a result above 2^31 - 1, so
+/// a negative height falls back to 150 rather than 0.
+fn canvas_dimension(value: f64, default: f64) -> f64 {
+    if !value.is_finite() {
+        return 0.0;
+    }
+    let wrapped = value.trunc().rem_euclid(4_294_967_296.0);
+    if wrapped > 2_147_483_647.0 {
+        default
+    } else {
+        wrapped
+    }
 }
 
 /// Chart types whose controller overrides `aspectRatio` to 1 (Chart.js doughnut, pie,
