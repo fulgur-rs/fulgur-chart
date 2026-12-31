@@ -48,6 +48,8 @@ pub(super) mod channels;
 pub(super) mod color_range;
 #[path = "vegalite_color_schemes.rs"]
 mod color_schemes;
+#[path = "vegalite_columns.rs"]
+mod columns;
 #[path = "vegalite_composed_legends.rs"]
 pub(super) mod composed_legends;
 #[path = "vegalite_condition.rs"]
@@ -232,6 +234,8 @@ fn parse_prepared_value(
     }
     // `filter` and `calculate` are applied to the data first (vegalite_transform.rs).
     transform::apply_transforms(&mut value, strict)?;
+    // Columns that nothing reads are not copied from here on (vegalite_columns.rs).
+    columns::drop_unread_columns(&mut value);
     // A `fill` or `stroke` field that colors the mark is its `color` (vegalite_channels.rs).
     channels::merge_paint_fields(&mut value)?;
     // Bars without a category axis get the band of one (vegalite_lone_bars.rs).
@@ -3227,9 +3231,9 @@ pub(super) fn category_value(value: &Value) -> String {
 pub(super) fn number_category(value: &serde_json::Number) -> String {
     match value.as_f64() {
         Some(number) if value.is_f64() && number.fract() == 0.0 && number.abs() < 1e21 => {
-            if number == 0.0 {
-                // -0.0 も "0"。
-                "0".to_owned()
+            if number.abs() < 9_007_199_254_740_992.0 {
+                // i64 の表記の方がずっと速い。-0.0 も "0"。
+                (number as i64).to_string()
             } else {
                 // 整数値の f64 は `{:.0}` で正確な十進表記になる。
                 format!("{number:.0}")

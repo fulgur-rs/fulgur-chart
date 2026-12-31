@@ -245,9 +245,36 @@ const MAX_DEPTH: usize = 64;
 /// Vega-Lite gives `color`, `fill` and `stroke` a scale each, so views that share none of
 /// them get independent color scales.
 pub(super) fn merge_paint_fields(value: &mut Value) -> Result<(), String> {
-    split_paint_scales(value, PaintContext::default(), 0)?;
+    if mixes_paints(value, 0, &mut [false; Paint::ALL.len()]) {
+        split_paint_scales(value, PaintContext::default(), 0)?;
+    }
     merge_paints(value, 0);
     Ok(())
+}
+
+/// Whether a composition reads scales of several color channels, or resolves them. Others need
+/// no look at their data.
+fn mixes_paints(node: &Value, depth: usize, seen: &mut [bool; Paint::ALL.len()]) -> bool {
+    let Some(object) = node.as_object().filter(|_| depth <= MAX_DEPTH) else {
+        return false;
+    };
+    for (paint, seen) in Paint::ALL.iter().zip(seen.iter_mut()) {
+        let definition = object
+            .get("encoding")
+            .and_then(|encoding| encoding.get(paint.name()));
+        *seen |= definition.is_some_and(reads_field);
+    }
+    let resolves = object
+        .get("resolve")
+        .and_then(|resolve| resolve.get("scale")?.get("color"))
+        .is_some();
+    resolves
+        || seen.iter().filter(|seen| **seen).count() > 1
+        || ["layer", "hconcat", "vconcat", "concat"]
+            .iter()
+            .filter_map(|operator| object.get(*operator)?.as_array())
+            .flatten()
+            .any(|child| mixes_paints(child, depth + 1, seen))
 }
 
 /// What a view gives one channel of [`Paint::ALL`].
