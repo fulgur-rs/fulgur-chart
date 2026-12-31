@@ -368,13 +368,20 @@ fn point_style_width_stretches_the_marker() {
         let m = TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
         build_scene(&spec, &m).items
     };
-    // Chart.js `drawPointLegend(…, w)`: a rect is `w` wide, a circle an ellipse of `w / 2`.
+    // Chart.js `drawPointLegend(…, w)`: a rect is `w` wide, a circle an ellipse of `w / 2`
+    // across and the point radius (boxHeight·√2/2) down.
     let rect = marker("rect");
     let has_wide_rect = |items: &[Prim]| {
         fn walk(items: &[Prim]) -> bool {
             items.iter().any(|item| match item {
                 Prim::Group { children, .. } => walk(children),
-                Prim::Rect { w, h, .. } => close(*w, 60.0) && close(*h, 12.0),
+                Prim::Path { d, .. } => {
+                    let n: Vec<f64> = d
+                        .split_whitespace()
+                        .filter_map(|token| token.parse().ok())
+                        .collect();
+                    n.len() == 8 && close(n[2] - n[0], 60.0) && close(n[5] - n[3], 12.0)
+                }
                 _ => false,
             })
         }
@@ -386,7 +393,7 @@ fn point_style_width_stretches_the_marker() {
         fn walk(items: &[Prim]) -> bool {
             items.iter().any(|item| match item {
                 Prim::Group { children, .. } => walk(children),
-                Prim::Path { d, .. } => d.contains(" A 30 6 "),
+                Prim::Path { d, .. } => d.contains(" A 30 8.49 "),
                 _ => false,
             })
         }
@@ -600,4 +607,63 @@ fn a_dashed_radar_dataset_outlines_its_box_with_its_dash_caps_and_joins() {
             .as_ref()
             .is_none_or(|s| s.dash.is_empty())
     );
+}
+
+#[test]
+fn point_style_width_stretches_the_dataset_point_style_sideways() {
+    // Chart.js `drawPointLegend(…, w = pointStyleWidth)`: the shape keeps its height
+    // (radius boxHeight·√2/2) and spans `w` across, filled and outlined like the dataset's
+    // first point. A circle becomes an ellipse, an upright rect a w-wide rectangle.
+    let spec = chartjs::parse(
+        r##"{"type":"line","data":{"labels":["a"],"datasets":[
+            {"label":"A","data":[1],"pointStyle":"circle","pointBorderWidth":2,"pointBorderColor":"#000000"},
+            {"label":"B","data":[1],"pointStyle":"rect","pointBorderWidth":2,"pointBorderColor":"#000000"}]},
+            "options":{"plugins":{"legend":{"labels":{"usePointStyle":true,"pointStyleWidth":40}}}}}"##,
+        true,
+    )
+    .unwrap();
+    let m = TextMeasurer::new(fulgur_chart::font::DEFAULT_FONT).unwrap();
+    let scene = build_scene(&spec, &m);
+    fn paths(items: &[Prim], out: &mut Vec<(String, f64)>) {
+        for item in items {
+            match item {
+                Prim::Group { children, .. } | Prim::StrokeStyle { children, .. } => {
+                    paths(children, out)
+                }
+                Prim::Path {
+                    d,
+                    fill: Some(_),
+                    stroke: Some(_),
+                    stroke_width,
+                } => out.push((d.clone(), *stroke_width)),
+                _ => {}
+            }
+        }
+    }
+    let mut found = Vec::new();
+    paths(&scene.items, &mut found);
+    let numbers = |d: &str| -> Vec<f64> {
+        d.split_whitespace()
+            .filter_map(|token| token.parse().ok())
+            .collect()
+    };
+    // Radius 12·√2/2 ≈ 8.485 (boxHeight is the 12px font size).
+    let r = 12.0 * std::f64::consts::SQRT_2 / 2.0;
+    let ellipse = found
+        .iter()
+        .find(|(d, _)| d.contains(" A "))
+        .expect("an elliptical legend marker");
+    let n = numbers(&ellipse.0);
+    // M x0 y A rx ry 0 1 0 x1 y …
+    assert!(close(n[2], 20.0), "rx {}", n[2]);
+    assert!((n[3] - r).abs() < 0.01, "ry {}", n[3]);
+    assert!(close(n[7] - n[0], 40.0));
+    assert_eq!(ellipse.1, 2.0);
+    // The rect: 40 wide, 2·r·√½ = 12 tall.
+    let rect = found
+        .iter()
+        .map(|(d, _)| numbers(d))
+        .find(|n| n.len() == 8 && close(n[2] - n[0], 40.0) && close(n[5] - n[3], 12.0))
+        .is_some();
+    assert!(rect, "{found:?}");
 }
