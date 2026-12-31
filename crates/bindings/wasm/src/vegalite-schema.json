@@ -28,6 +28,9 @@
       "$ref": "#/$defs/VlCategoricalTrailSpec"
     },
     {
+      "$ref": "#/$defs/VlFreeTrailSpec"
+    },
+    {
       "$ref": "#/$defs/VlTemporalLineSpec"
     },
     {
@@ -13358,7 +13361,7 @@
         "size": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlTrailSizeChannel"
+              "$ref": "#/$defs/VlTrailSize"
             },
             {
               "type": "null"
@@ -13727,10 +13730,21 @@
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
-          "$ref": "#/$defs/VlTemporalColorChannel"
+          "$ref": "#/$defs/VlTrailColorChannel"
         },
         {
           "$ref": "#/$defs/VlFieldOrValue9"
+        }
+      ]
+    },
+    "VlTrailColorChannel": {
+      "description": "The color of a trail. The records of one color make one trail, also for numbers.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlTemporalColorChannel"
+        },
+        {
+          "$ref": "#/$defs/VlTrailNumericColorChannel"
         }
       ]
     },
@@ -13830,6 +13844,62 @@
         ]
       }
     },
+    "VlTrailNumericColorChannel": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/VlQuantitativeType"
+        },
+        "sort": {
+          "description": "Which end of the scale takes the largest number.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlSort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "legend": {
+          "description": "Legend: `null` hides it (see [`VlLegend`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLegend"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scale": {
+          "description": "Color scale (see [`VlColorScale`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlColorScale"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "description": "Legend title: a string, or `null` for none. The default names the field.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "field",
+        "type"
+      ]
+    },
     "VlFieldOrValue9": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
@@ -13841,12 +13911,36 @@
         }
       ]
     },
+    "VlTrailSize": {
+      "description": "`encoding.size` of a trail: its width, from 1 to 4 px for the numbers of a field.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlTrailSizeChannel"
+        },
+        {
+          "$ref": "#/$defs/VlTrailSizeCount"
+        },
+        {
+          "$ref": "#/$defs/VlTrailSizeValueDef"
+        }
+      ]
+    },
     "VlTrailSizeChannel": {
       "description": "Quantitative trail size channel. Unlike point/square size, this maps to path width.",
       "type": "object",
       "properties": {
         "field": {
           "type": "string"
+        },
+        "aggregate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAggregate"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "timeUnit": {
           "description": "Time unit that truncates a temporal field (see [`VlTimeUnit`]).",
@@ -13879,6 +13973,24 @@
               "type": "null"
             }
           ]
+        },
+        "scale": {
+          "description": "From `rangeMin` 1 to `rangeMax` 4 by default. `null` uses the numbers as widths.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlNumberScale"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "description": "Legend title: a string, or `null` for none. The default names the field.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
@@ -13909,6 +14021,74 @@
           "type"
         ]
       }
+    },
+    "VlTrailSizeCount": {
+      "description": "The width shows the number of records.",
+      "type": "object",
+      "properties": {
+        "aggregate": {
+          "$ref": "#/$defs/VlCountOp"
+        },
+        "type": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlQuantitativeType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "legend": {
+          "description": "Size legend: `null` hides it (see [`VlLegend`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLegend"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scale": {
+          "description": "From `rangeMin` 1 to `rangeMax` 4 by default. `null` uses the numbers as widths.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlNumberScale"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "description": "Legend title: a string, or `null` for none. The default names the field.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "aggregate"
+      ]
+    },
+    "VlTrailSizeValueDef": {
+      "description": "`{\"value\": <pixels>}`: a constant width.",
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "number",
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 65536.0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "value"
+      ]
     },
     "VlDetails": {
       "description": "One `detail` field or several.",
@@ -14157,7 +14337,7 @@
         "size": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlTrailSizeChannel"
+              "$ref": "#/$defs/VlTrailSize"
             },
             {
               "type": "null"
@@ -14517,10 +14697,21 @@
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
-          "$ref": "#/$defs/VlCategoricalColorChannel"
+          "$ref": "#/$defs/VlTrailColorChannel2"
         },
         {
           "$ref": "#/$defs/VlFieldOrValue9"
+        }
+      ]
+    },
+    "VlTrailColorChannel2": {
+      "description": "The color of a trail. The records of one color make one trail, also for numbers.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlCategoricalColorChannel"
+        },
+        {
+          "$ref": "#/$defs/VlTrailNumericColorChannel"
         }
       ]
     },
@@ -14620,6 +14811,462 @@
           "type"
         ]
       }
+    },
+    "VlFreeTrailSpec": {
+      "description": "A trail (mark: \"trail\") on ranks, names or dates: `y` is not a measure.",
+      "type": "object",
+      "properties": {
+        "mark": {
+          "$ref": "#/$defs/MarkTrail"
+        },
+        "data": {
+          "$ref": "#/$defs/VlData"
+        },
+        "datasets": {
+          "description": "Data that views read by `data.name`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
+        "transform": {
+          "description": "Applied to the data before everything else.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlTransform"
+          }
+        },
+        "encoding": {
+          "$ref": "#/$defs/VlFreeTrailEncoding"
+        },
+        "$schema": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "width": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewSize"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "height": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewSize"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlUnitTitle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "padding": {
+          "description": "Space around everything drawn, 5 px by default.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPadding"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "autosize": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAutosize"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "description": {
+          "description": "Accessibility description. Accepted and not drawn.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "background": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "view": {
+          "description": "The rectangle behind the view, over `config.view`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewBackground"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "config": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlChartConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "mark",
+        "data",
+        "encoding"
+      ]
+    },
+    "VlFreeTrailEncoding": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "$ref": "#/$defs/VlMeasure4"
+        },
+        "x2": {
+          "description": "The ends of the bins of `x` with `bin: \"binned\"`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlErrorAxisChannel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "y": {
+          "$ref": "#/$defs/VlFreeLineYChannel"
+        },
+        "color": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlFieldOrValue8"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "size": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTrailSize"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlFieldOrValue8"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "opacity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlUnitValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fillOpacity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlUnitValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "detail": {
+          "description": "Splits the data into one mark per value without a color or legend.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlDetails"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "order": {
+          "description": "The order in which the records are connected.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPathOrder"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "x",
+        "y"
+      ]
+    },
+    "VlMeasure4": {
+      "description": "A quantitative measure channel: either a field channel (optionally aggregated)\nor a field-less `{\"aggregate\": \"count\"}`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlPointMeasureChannel"
+        },
+        {
+          "$ref": "#/$defs/VlPositionCountChannel"
+        }
+      ]
+    },
+    "VlPointMeasureChannel": {
+      "description": "Point / circle / square position channel: [`VlMeasureChannel`] plus a\nquantitative `scale`.",
+      "type": "object",
+      "properties": {
+        "field": {
+          "description": "Name of the field in each record of data.values.",
+          "type": "string"
+        },
+        "timeUnit": {
+          "description": "Time unit that truncates a temporal field (see [`VlTimeUnit`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTimeUnit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "description": "Type hint: \"quantitative\", \"temporal\", or \"nominal\" / \"ordinal\" for a point scale.\nMust be \"quantitative\" when `aggregate` or `scale` is set.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bin": {
+          "description": "Draws the records in the middle of their bin.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBin"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "aggregate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAggregate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stack": {
+          "description": "Puts the marks at the ends of their parts of a stack: \"zero\" / true or \"normalize\".\nUnlike bars, these marks do not stack unless told to.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPlaceStack"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bandPosition": {
+          "description": "Where between the start (0) and the end (1, the default) of its part a mark stands.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "scale": {
+          "description": "Scale of the channel's type (see [`VlAnyPositionScale`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAnyPositionScale"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axis": {
+          "description": "The axis: `null` for none (see [`VlPositionAxis`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sort": {
+          "description": "Sort of a nominal / ordinal position (a point scale): \"ascending\" (default) /\n\"descending\", null (data order), an array of values, \"x\" / \"-y\" or\n`{field, op, order}`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlSort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "description": "Axis title: a string, or `null` for none. The default names the field.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "field"
+      ]
+    },
+    "VlPlaceStack": {
+      "description": "`stack` on the position of a point, circle, square or text mark.",
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/VlPlaceStackMode"
+        }
+      ]
+    },
+    "VlPlaceStackMode": {
+      "type": "string",
+      "enum": [
+        "zero",
+        "normalize"
+      ]
+    },
+    "VlFreeLineYChannel": {
+      "description": "The y of a line that is not a measure.",
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/VlFreeLineYType"
+        },
+        "timeUnit": {
+          "description": "Time unit that truncates a temporal field (see [`VlTimeUnit`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTimeUnit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scale": {
+          "description": "Scale of the channel's type (see [`VlAnyPositionScale`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAnyPositionScale"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "axis": {
+          "description": "The axis: `null` for none (see [`VlPositionAxis`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPositionAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sort": {
+          "description": "Discrete sort: \"ascending\" (default) / \"descending\", null (data order), an\narray of values, \"x\" / \"-x\" (by another channel) or `{field, op, order}`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlSort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "description": "Axis title: a string, or `null` for none. The default names the field.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "field",
+        "type"
+      ]
+    },
+    "VlFreeLineYType": {
+      "type": "string",
+      "enum": [
+        "nominal",
+        "ordinal",
+        "temporal"
+      ]
     },
     "VlTemporalLineSpec": {
       "type": "object",
@@ -14955,7 +15602,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue8"
+              "$ref": "#/$defs/VlFieldOrValue11"
             },
             {
               "type": "null"
@@ -14965,7 +15612,7 @@
         "stroke": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue8"
+              "$ref": "#/$defs/VlFieldOrValue11"
             },
             {
               "type": "null"
@@ -15018,7 +15665,7 @@
           "description": "Stroke width: a discrete field spreads the lines over 1 to 4 px, with a legend.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue11"
+              "$ref": "#/$defs/VlFieldOrValue12"
             },
             {
               "type": "null"
@@ -15051,7 +15698,7 @@
           "description": "Dash pattern: a field gives each line a dash from the default range, with a\nlegend; a value dashes every line.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue12"
+              "$ref": "#/$defs/VlFieldOrValue13"
             },
             {
               "type": "null"
@@ -15077,6 +15724,17 @@
       ]
     },
     "VlFieldOrValue11": {
+      "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlTemporalColorChannel"
+        },
+        {
+          "$ref": "#/$defs/VlFieldOrValue9"
+        }
+      ]
+    },
+    "VlFieldOrValue12": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
@@ -15143,7 +15801,7 @@
         "value"
       ]
     },
-    "VlFieldOrValue12": {
+    "VlFieldOrValue13": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
@@ -15484,7 +16142,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue10"
+              "$ref": "#/$defs/VlFieldOrValue14"
             },
             {
               "type": "null"
@@ -15494,7 +16152,7 @@
         "stroke": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue10"
+              "$ref": "#/$defs/VlFieldOrValue14"
             },
             {
               "type": "null"
@@ -15547,7 +16205,7 @@
           "description": "Stroke width: a discrete field spreads the lines over 1 to 4 px, with a legend.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue11"
+              "$ref": "#/$defs/VlFieldOrValue12"
             },
             {
               "type": "null"
@@ -15580,7 +16238,7 @@
           "description": "Dash pattern: a field gives each line a dash from the default range, with a\nlegend; a value dashes every line.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue12"
+              "$ref": "#/$defs/VlFieldOrValue13"
             },
             {
               "type": "null"
@@ -15603,6 +16261,17 @@
       "required": [
         "x",
         "y"
+      ]
+    },
+    "VlFieldOrValue14": {
+      "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlCategoricalColorChannel"
+        },
+        {
+          "$ref": "#/$defs/VlFieldOrValue9"
+        }
       ]
     },
     "VlFreeLineSpec": {
@@ -15758,7 +16427,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue8"
+              "$ref": "#/$defs/VlFieldOrValue11"
             },
             {
               "type": "null"
@@ -15768,7 +16437,7 @@
         "stroke": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue8"
+              "$ref": "#/$defs/VlFieldOrValue11"
             },
             {
               "type": "null"
@@ -15821,7 +16490,7 @@
           "description": "Stroke width: a discrete field spreads the lines over 1 to 4 px, with a legend.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue11"
+              "$ref": "#/$defs/VlFieldOrValue12"
             },
             {
               "type": "null"
@@ -15854,7 +16523,7 @@
           "description": "Dash pattern: a field gives each line a dash from the default range, with a\nlegend; a value dashes every line.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue12"
+              "$ref": "#/$defs/VlFieldOrValue13"
             },
             {
               "type": "null"
@@ -15877,233 +16546,6 @@
       "required": [
         "x",
         "y"
-      ]
-    },
-    "VlMeasure4": {
-      "description": "A quantitative measure channel: either a field channel (optionally aggregated)\nor a field-less `{\"aggregate\": \"count\"}`.",
-      "anyOf": [
-        {
-          "$ref": "#/$defs/VlPointMeasureChannel"
-        },
-        {
-          "$ref": "#/$defs/VlPositionCountChannel"
-        }
-      ]
-    },
-    "VlPointMeasureChannel": {
-      "description": "Point / circle / square position channel: [`VlMeasureChannel`] plus a\nquantitative `scale`.",
-      "type": "object",
-      "properties": {
-        "field": {
-          "description": "Name of the field in each record of data.values.",
-          "type": "string"
-        },
-        "timeUnit": {
-          "description": "Time unit that truncates a temporal field (see [`VlTimeUnit`]).",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlTimeUnit"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "type": {
-          "description": "Type hint: \"quantitative\", \"temporal\", or \"nominal\" / \"ordinal\" for a point scale.\nMust be \"quantitative\" when `aggregate` or `scale` is set.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "bin": {
-          "description": "Draws the records in the middle of their bin.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlBin"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "aggregate": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlAggregate"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "stack": {
-          "description": "Puts the marks at the ends of their parts of a stack: \"zero\" / true or \"normalize\".\nUnlike bars, these marks do not stack unless told to.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlPlaceStack"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "bandPosition": {
-          "description": "Where between the start (0) and the end (1, the default) of its part a mark stands.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "minimum": 0.0,
-          "maximum": 1.0
-        },
-        "scale": {
-          "description": "Scale of the channel's type (see [`VlAnyPositionScale`]).",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlAnyPositionScale"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "axis": {
-          "description": "The axis: `null` for none (see [`VlPositionAxis`]).",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlPositionAxis"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "sort": {
-          "description": "Sort of a nominal / ordinal position (a point scale): \"ascending\" (default) /\n\"descending\", null (data order), an array of values, \"x\" / \"-y\" or\n`{field, op, order}`.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlSort"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "title": {
-          "description": "Axis title: a string, or `null` for none. The default names the field.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlAxisTitleText"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "field"
-      ]
-    },
-    "VlPlaceStack": {
-      "description": "`stack` on the position of a point, circle, square or text mark.",
-      "anyOf": [
-        {
-          "type": "boolean"
-        },
-        {
-          "$ref": "#/$defs/VlPlaceStackMode"
-        }
-      ]
-    },
-    "VlPlaceStackMode": {
-      "type": "string",
-      "enum": [
-        "zero",
-        "normalize"
-      ]
-    },
-    "VlFreeLineYChannel": {
-      "description": "The y of a line that is not a measure.",
-      "type": "object",
-      "properties": {
-        "field": {
-          "type": "string"
-        },
-        "type": {
-          "$ref": "#/$defs/VlFreeLineYType"
-        },
-        "timeUnit": {
-          "description": "Time unit that truncates a temporal field (see [`VlTimeUnit`]).",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlTimeUnit"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "scale": {
-          "description": "Scale of the channel's type (see [`VlAnyPositionScale`]).",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlAnyPositionScale"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "axis": {
-          "description": "The axis: `null` for none (see [`VlPositionAxis`]).",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlPositionAxis"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "sort": {
-          "description": "Discrete sort: \"ascending\" (default) / \"descending\", null (data order), an\narray of values, \"x\" / \"-x\" (by another channel) or `{field, op, order}`.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlSort"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "title": {
-          "description": "Axis title: a string, or `null` for none. The default names the field.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlAxisTitleText"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "field",
-        "type"
-      ]
-    },
-    "VlFreeLineYType": {
-      "type": "string",
-      "enum": [
-        "nominal",
-        "ordinal",
-        "temporal"
       ]
     },
     "VlTemporalAreaSpec": {
@@ -16389,7 +16831,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue8"
+              "$ref": "#/$defs/VlFieldOrValue11"
             },
             {
               "type": "null"
@@ -16399,7 +16841,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue8"
+              "$ref": "#/$defs/VlFieldOrValue11"
             },
             {
               "type": "null"
@@ -16790,7 +17232,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue10"
+              "$ref": "#/$defs/VlFieldOrValue14"
             },
             {
               "type": "null"
@@ -16800,7 +17242,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue10"
+              "$ref": "#/$defs/VlFieldOrValue14"
             },
             {
               "type": "null"
@@ -17491,7 +17933,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue13"
+              "$ref": "#/$defs/VlFieldOrValue15"
             },
             {
               "type": "null"
@@ -17824,7 +18266,7 @@
       },
       "additionalProperties": false
     },
-    "VlFieldOrValue13": {
+    "VlFieldOrValue15": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
@@ -18358,7 +18800,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue14"
+              "$ref": "#/$defs/VlFieldOrValue16"
             },
             {
               "type": "null"
@@ -18378,7 +18820,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue14"
+              "$ref": "#/$defs/VlFieldOrValue16"
             },
             {
               "type": "null"
@@ -18388,7 +18830,7 @@
         "stroke": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue14"
+              "$ref": "#/$defs/VlFieldOrValue16"
             },
             {
               "type": "null"
@@ -18588,7 +19030,7 @@
         }
       ]
     },
-    "VlFieldOrValue14": {
+    "VlFieldOrValue16": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
@@ -19926,7 +20368,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue14"
+              "$ref": "#/$defs/VlFieldOrValue16"
             },
             {
               "type": "null"
@@ -19946,7 +20388,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue14"
+              "$ref": "#/$defs/VlFieldOrValue16"
             },
             {
               "type": "null"
@@ -19956,7 +20398,7 @@
         "stroke": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue14"
+              "$ref": "#/$defs/VlFieldOrValue16"
             },
             {
               "type": "null"
@@ -20463,7 +20905,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue14"
+              "$ref": "#/$defs/VlFieldOrValue16"
             },
             {
               "type": "null"
@@ -20483,7 +20925,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue14"
+              "$ref": "#/$defs/VlFieldOrValue16"
             },
             {
               "type": "null"
@@ -20493,7 +20935,7 @@
         "stroke": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue14"
+              "$ref": "#/$defs/VlFieldOrValue16"
             },
             {
               "type": "null"
@@ -20929,7 +21371,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue15"
+              "$ref": "#/$defs/VlFieldOrValue17"
             },
             {
               "type": "null"
@@ -20940,7 +21382,7 @@
           "description": "The same as `color`.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue15"
+              "$ref": "#/$defs/VlFieldOrValue17"
             },
             {
               "type": "null"
@@ -21304,7 +21746,7 @@
         "field"
       ]
     },
-    "VlFieldOrValue15": {
+    "VlFieldOrValue17": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
@@ -21488,7 +21930,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue16"
+              "$ref": "#/$defs/VlFieldOrValue18"
             },
             {
               "type": "null"
@@ -21499,7 +21941,7 @@
           "description": "The same as `color`, over it.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue16"
+              "$ref": "#/$defs/VlFieldOrValue18"
             },
             {
               "type": "null"
@@ -21635,7 +22077,7 @@
         "ordinal"
       ]
     },
-    "VlFieldOrValue16": {
+    "VlFieldOrValue18": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
@@ -25251,7 +25693,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue15"
+              "$ref": "#/$defs/VlFieldOrValue17"
             },
             {
               "type": "null"

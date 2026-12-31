@@ -1801,8 +1801,10 @@ fn share_number_scale<'a>(
         ExpandedCompositionNode::Unit(unit) => {
             let spec = unit.effective_spec.as_object_mut();
             let spec = spec.filter(|spec| {
-                super::vegalite::channels::drawn_mark(spec)
-                    .is_some_and(|mark| super::vegalite::channels::takes_field(mark, channel))
+                super::vegalite::channels::drawn_mark(spec).is_some_and(|mark| {
+                    super::vegalite::channels::takes_field(mark, channel)
+                        || mark == "trail" && channel == "size"
+                })
             });
             views.extend(
                 spec.and_then(|spec| spec.get_mut("encoding"))
@@ -4276,6 +4278,8 @@ fn expand_node(
             )
             .map_err(|error| prefix_path(path, error))?;
             super::vegalite::channels::strip_channels(&mut checked)
+                .map_err(|error| prefix_path(path, error))?;
+            super::vegalite::free_path::strip_trail_size(&mut checked)
                 .map_err(|error| prefix_path(path, error))?;
             super::vegalite::point_scale::strip_places(&mut checked)
                 .map_err(|error| prefix_path(path, error))?;

@@ -1,7 +1,7 @@
 //! Vega-Lite's default type of a position with text: `"y": {"field": "genre"}` is nominal.
 //!
 //! The parsers of symbols and texts take a position without a type for a number, so those
-//! whose field holds text get their type here.
+//! whose field holds text get their type here. So do the ones of lines and trails.
 
 use std::collections::HashMap;
 
@@ -124,8 +124,10 @@ fn write(
     }
     let types = if is_placed {
         ["x", "y"].map(|channel| category_field(&around, channel, data, columns))
-    } else if super::read_mark_name(view) == Some("line") {
-        if has_free_y(&around)
+    } else if let Some(mark @ ("line" | "trail")) = super::read_mark_name(view) {
+        let y = category_field(&around, "y", data, columns);
+        let is_free = y.is_some() || has_free_y(&around);
+        if is_free
             && !around.lacks_field("x")
             // Aggregates report unknown fields, and a count takes any.
             && around.member("x", "aggregate").is_none()
@@ -133,7 +135,10 @@ fn write(
         {
             columns.check(data, field);
         }
-        [free_line_category(&around), None]
+        // Numbers name categories as well, and the type tells the direction of the line. Trails
+        // may be drawn as points on any y.
+        let x = plain_field(&around, "x").filter(|_| is_free || mark == "trail");
+        [x.map(str::to_owned), y]
     } else {
         [None, None]
     };
@@ -158,14 +163,7 @@ fn write(
     }
 }
 
-/// The field of x on a line whose y is not a measure (vegalite_free_path.rs), if it names
-/// categories. Numbers do as well, as the type tells the direction of the line.
-fn free_line_category(around: &Around<'_>) -> Option<String> {
-    plain_field(around, "x")
-        .filter(|_| has_free_y(around))
-        .map(str::to_owned)
-}
-
+/// Whether the y of a line is not a measure (vegalite_free_path.rs).
 fn has_free_y(around: &Around<'_>) -> bool {
     let kind = around.member("y", "type").and_then(Value::as_str);
     matches!(kind, Some("nominal" | "ordinal" | "temporal"))
