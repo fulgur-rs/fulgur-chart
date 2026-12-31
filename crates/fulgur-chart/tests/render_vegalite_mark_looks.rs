@@ -716,4 +716,42 @@ fn color_fill_and_stroke_have_scales_of_their_own() {
     assert_eq!(texts(&equal).iter().filter(|text| *text == "k").count(), 2);
     let mixed = error(layers(json!([bars, bars, rule(&goal)])));
     assert!(mixed.contains("same channel"), "{mixed}");
+    // `resolve` for `color` leaves the scale of `stroke` alone.
+    let resolved = |mode: &str, views: Value| {
+        let mut spec = layers(views);
+        spec["resolve"] = json!({"scale": {"color": mode}});
+        svg(spec)
+    };
+    let shared = resolved("shared", json!([bars, rule(&goal)]));
+    assert!(!lines(&shared, "#4c78a8").is_empty());
+    let independent = resolved(
+        "independent",
+        json!([rule(&goal), rule(&json!({"datum": "low"}))]),
+    );
+    assert!(!lines(&independent, "#f58518").is_empty());
+    // The parts of a facet would each get a scale of their own.
+    let facet = error(json!({
+        "data": {"values": measures()},
+        "facet": {"column": {"field": "s", "type": "nominal"}},
+        "spec": {"layer": [bars, rule(&goal)]}
+    }));
+    assert!(facet.contains("layers of a facet"), "{facet}");
+}
+
+#[test]
+fn a_constant_color_leaves_binned_bars_on_their_own_scale() {
+    let spec = |color: Value| {
+        unit(
+            json!([{"n": 1}, {"n": 2}, {"n": 12}, {"n": 13}, {"n": 14}]),
+            json!("bar"),
+            json!({
+                "x": {"field": "n", "type": "quantitative", "bin": true},
+                "y": {"aggregate": "count", "scale": {"domain": [0.5, 3]}},
+                "color": color
+            }),
+        )
+    };
+    let constant = svg(spec(json!({"datum": "one", "legend": null})));
+    let plain = svg(spec(Value::Null));
+    assert_eq!(rects(&constant, "#4c78a8"), rects(&plain, "#4c78a8"));
 }

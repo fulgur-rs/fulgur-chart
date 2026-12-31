@@ -8,7 +8,7 @@ use super::{
     BoxplotLayers, CategoryOrders, CategorySort, SortOp, field_category, index_labels,
     natural_sort, order_labels, parse_sort,
 };
-use crate::frontend::vegalite::fields::is_constant;
+use crate::frontend::vegalite::fields::{hash_data, is_constant, is_same_data};
 use crate::frontend::vegalite::missing::is_missing_label;
 use crate::frontend::vegalite::{distinct_categories, is_aggregate, stack_by_fields};
 use crate::frontend::vegalite_boxplot::DEFAULT_EXTENT;
@@ -161,9 +161,12 @@ struct DataIds<'a> {
 impl<'a> DataIds<'a> {
     fn id(&mut self, data: Option<&'a Value>) -> usize {
         let mut hasher = DefaultHasher::new();
-        data.hash(&mut hasher);
+        hash_data(data, &mut hasher);
         let same_hash = self.seen.entry(hasher.finish()).or_default();
-        if let Some((id, _)) = same_hash.iter().find(|(_, other)| *other == data) {
+        if let Some((id, _)) = same_hash
+            .iter()
+            .find(|(_, other)| is_same_data(*other, data))
+        {
             return *id;
         }
         let id = self.count;

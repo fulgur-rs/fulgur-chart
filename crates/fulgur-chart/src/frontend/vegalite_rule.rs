@@ -507,6 +507,7 @@ pub(super) fn parse_rule_spec(
         });
     }
 
+    let mut stacks = false;
     if x_baseline || y_baseline {
         let value_channel = if y_baseline { "y" } else { "x" };
         // Vega-Lite stacks by default only when a non-position channel splits the
@@ -518,8 +519,12 @@ pub(super) fn parse_rule_spec(
         if series.is_empty() && explicit {
             series = vec![0; segments.len()];
         }
+        let is_split = color_field
+            .as_deref()
+            .is_some_and(|field| !super::fields::is_constant(field));
+        stacks = explicit || is_split;
     }
-    if series.len() == segments.len() && (x_baseline || y_baseline) {
+    if series.len() == segments.len() && stacks {
         let stack = super::value_stack(encoding, if y_baseline { "y" } else { "x" })?;
         if stack != super::StackMode::Overlay {
             let whole_total = scale_overrides.stack_total;

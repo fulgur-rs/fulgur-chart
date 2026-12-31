@@ -263,6 +263,8 @@ enum PaintSource {
 struct PaintContext {
     paints: [Option<PaintSource>; Paint::ALL.len()],
     data: u64,
+    /// Whether the views are drawn once for each part of a facet.
+    is_divided: bool,
 }
 
 impl PaintContext {
@@ -278,6 +280,8 @@ impl PaintContext {
         Self {
             paints: std::array::from_fn(|index| own[index].or(self.paints[index])),
             data: node.get("data").map_or(self.data, hash_of),
+            // vegalite_facet.rs keeps the definition beside a `concat` of the one view.
+            is_divided: self.is_divided || node.contains_key("facet"),
         }
     }
 }
@@ -336,11 +340,28 @@ fn split_paint_scales(
         return Ok(used);
     }
     let channels = used.children.iter().filter(|count| **count > 0).count();
-    let mode = object
-        .get("resolve")
-        .and_then(|resolve| resolve.get("scale")?.get("color"));
-    if channels < 2 || used.definitions.len() < 2 || mode.is_some_and(|mode| !mode.is_null()) {
+    if channels == 1 && used.children[Paint::Color as usize] == 0 {
+        // `resolve.scale.color` says nothing about the scales of `fill` and `stroke`.
+        let scales = object
+            .get_mut("resolve")
+            .and_then(|resolve| resolve.get_mut("scale"));
+        if let Some(Value::Object(scales)) = scales
+            && scales
+                .get("color")
+                .is_some_and(|mode| mode == "independent")
+        {
+            scales.remove("color");
+        }
+    }
+    if channels < 2 || used.definitions.len() < 2 {
         return Ok(used);
+    }
+    if context.is_divided {
+        return Err(
+            "layers of a facet must all take their colors from the same channel: \
+             color, fill or stroke"
+                .to_owned(),
+        );
     }
     if used.children.iter().any(|count| *count > 1) {
         return Err(

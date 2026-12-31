@@ -4001,15 +4001,13 @@ fn expand_node(
                 node_path(path)
             ));
         }
-        let data = effective_object
-            .get("data")
-            .cloned()
-            .or_else(|| inherited.data.clone());
-        if let Some(data) = data {
-            effective_object.insert("data".into(), data);
-        }
         let own_encoding = effective_object.get("encoding").cloned();
         let encoding = merge_encoding(inherited.encoding.as_ref(), own_encoding.as_ref(), path)?;
+        let data = effective_object.get("data").or(inherited.data.as_ref());
+        if let Some(data) = data {
+            let data = super::vegalite::fields::data_of(data, encoding.as_ref());
+            effective_object.insert("data".into(), data);
+        }
         if let Some(encoding) = encoding {
             effective_object.insert("encoding".into(), encoding);
         }

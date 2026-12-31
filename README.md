@@ -665,7 +665,7 @@ the channels other than `size` and `opacity` need a `scale.domain`.
 
 A `fill` field on filled marks and a `stroke` field on lines, rules and hollow points work like `color`, and
 a `fill` field on a hollow point keeps the default outline. Views that share none of `color`, `fill` and
-`stroke` have color scales and legends of their own; views that mix them within a shared scale are errors. Binned `x` and `y` draw points in the
+`stroke` have color scales and legends of their own; views that mix them within a shared scale or in the layers of a facet are errors. Binned `x` and `y` draw points in the
 middle of their bins.
 
 `condition` switches a channel to a constant for the records that pass a `test` (the predicates and

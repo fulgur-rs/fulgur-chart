@@ -7,6 +7,7 @@
 //! Both columns go into the data of the view, or of the nearest view around it.
 
 use std::collections::BTreeMap;
+use std::hash::{Hash, Hasher};
 
 use serde_json::{Map, Value};
 
@@ -52,6 +53,80 @@ pub(in crate::frontend) fn is_constant(field: &str) -> bool {
 /// Write the constants in an error as `datum "a"`.
 pub(super) fn name_constants(error: String) -> String {
     error.replace(CONSTANT_PREFIX, "datum ")
+}
+
+/// A copy of the `data` for a view with this `encoding`, without the constants that only
+/// others read: many layers with one each would copy them all.
+pub(in crate::frontend) fn data_of(data: &Value, encoding: Option<&Value>) -> Value {
+    let read: Vec<&str> = encoding
+        .and_then(Value::as_object)
+        .into_iter()
+        .flat_map(Map::values)
+        .filter_map(|definition| definition.get("field")?.as_str())
+        .collect();
+    match data {
+        Value::Object(data) => Value::Object(
+            data.iter()
+                .map(|(key, value)| match (key.as_str(), value) {
+                    ("values", Value::Array(records)) => {
+                        let records = records
+                            .iter()
+                            .map(|record| without_constants(record, &read));
+                        (key.clone(), Value::Array(records.collect()))
+                    }
+                    _ => (key.clone(), value.clone()),
+                })
+                .collect(),
+        ),
+        data => data.clone(),
+    }
+}
+
+/// A record without its constants, but for the ones in `kept`.
+fn without_constants(record: &Value, kept: &[&str]) -> Value {
+    let Value::Object(record) = record else {
+        return record.clone();
+    };
+    record
+        .iter()
+        .filter(|(name, _)| !is_constant(name) || kept.contains(&name.as_str()))
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect()
+}
+
+/// The records of the data of a view, as they were before the constants.
+fn plain_records(data: &Value) -> Option<impl Iterator<Item = Vec<(&String, &Value)>>> {
+    let records = data.get("values")?.as_array()?;
+    Some(records.iter().map(|record| {
+        let cells = record.as_object().into_iter().flatten();
+        cells.filter(|(name, _)| !is_constant(name)).collect()
+    }))
+}
+
+/// What data says besides its records.
+fn options(data: &Value) -> impl Iterator<Item = (&String, &Value)> {
+    let members = data.as_object().into_iter().flatten();
+    members.filter(|(name, _)| *name != "values")
+}
+
+/// Whether two views have the same data, whatever constants they read.
+pub(in crate::frontend) fn is_same_data(a: Option<&Value>, b: Option<&Value>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) if std::ptr::eq(a, b) => true,
+        (Some(a), Some(b)) => match (plain_records(a), plain_records(b)) {
+            (Some(records), Some(others)) => options(a).eq(options(b)) && records.eq(others),
+            _ => a == b,
+        },
+        (a, b) => a.is_none() && b.is_none(),
+    }
+}
+
+/// Hashes what [`is_same_data`] compares.
+pub(in crate::frontend) fn hash_data(data: Option<&Value>, hasher: &mut impl Hasher) {
+    match data.and_then(plain_records) {
+        Some(records) => records.for_each(|record| record.hash(hasher)),
+        None => data.hash(hasher),
+    }
 }
 
 /// Turn the constants and nested fields of all views into columns of their data.
@@ -312,4 +387,34 @@ fn read<'a>(record: &'a Map<String, Value>, path: &[String]) -> Option<&'a Value
             Value::Array(items) => items.get(part.parse::<usize>().ok()?),
             _ => None,
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_view_copies_only_the_constants_it_reads() {
+        let mut spec = json!({
+            "data": {"values": [{"q": 1}]},
+            "layer": [
+                {"mark": "rule", "encoding": {"y": {"datum": 1}}},
+                {"mark": "rule", "encoding": {"y": {"datum": 2}}}
+            ]
+        });
+        write_columns(&mut spec, true).unwrap();
+        let copy = |layer: usize| {
+            let encoding = spec["layer"][layer].get("encoding");
+            data_of(&spec["data"], encoding)
+        };
+        assert_eq!(spec["data"]["values"][0].as_object().unwrap().len(), 3);
+        for (layer, value) in [(0, 1), (1, 2)] {
+            let name = format!("{CONSTANT_PREFIX}{value}");
+            assert_eq!(copy(layer), json!({"values": [{"q": 1, name: value}]}));
+        }
+        // The copies still count as the same data.
+        assert!(is_same_data(Some(&copy(0)), Some(&copy(1))));
+        assert!(!is_same_data(Some(&copy(0)), Some(&json!({"values": []}))));
+    }
 }
