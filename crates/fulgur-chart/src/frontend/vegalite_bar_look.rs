@@ -76,6 +76,8 @@ pub(super) struct BarLook {
     is_hollow: bool,
     /// What the color channel reads.
     color_source: ColorSource,
+    /// The alpha of the constant that paints the bars, before any opacity.
+    color_alpha: f32,
     width: Option<VegaBarSize>,
     height: Option<VegaBarSize>,
     bin_spacing: Option<f64>,
@@ -292,6 +294,12 @@ pub(super) fn take_bar_look(top: &mut Map<String, Value>) -> Result<Option<BarLo
     } else {
         ColorSource::Constant
     };
+    let own_color = match (of_color("value"), of_color("field")) {
+        (None, None) => top.get("mark").and_then(|mark| mark.get("color")),
+        (value, _) => value,
+    };
+    let own_color = own_color.and_then(Value::as_str).and_then(parse_color);
+    look.color_alpha = own_color.map_or(1.0, |color| color.a);
     let mut mark = match top.get_mut("mark") {
         Some(Value::Object(mark)) => std::mem::take(mark),
         Some(Value::String(name)) if own_colors || !encoded.is_empty() => {
@@ -479,7 +487,7 @@ impl BarLook {
         }
         self.is_hollow = match mark.remove("filled") {
             None => false,
-            // Neither side has a default color in Vega-Lite with a null here.
+            // With a null here, Vega-Lite leaves bars without their default color.
             Some(Value::Bool(filled)) => !filled,
             Some(_) => return Err("mark.filled must be a boolean".into()),
         };
@@ -786,7 +794,7 @@ impl BarLook {
         let whole = if opacity > 0.0 {
             color.a / opacity
         } else {
-            1.0
+            self.color_alpha
         };
         Some(Color {
             a: whole * self.stroke_opacity as f32,

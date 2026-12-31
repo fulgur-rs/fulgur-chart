@@ -233,6 +233,24 @@ fn the_opacity_of_the_data_leaves_the_outline_of_a_stack_alone() {
 }
 
 #[test]
+fn an_invisible_stack_keeps_the_alpha_of_its_color() {
+    let alpha = |mark: Value, encoding: Value| {
+        let svg = svg(&chart(mark, encoding)).unwrap();
+        let outline = svg.rsplit("<path").next().unwrap();
+        let opacity = outline.split("stroke-opacity=\"").nth(1);
+        opacity.map(|rest| rest.split('"').next().unwrap().to_owned())
+    };
+    for opacity in [0.0, 0.5] {
+        let mark = |color: &str| json!({"cornerRadius": 5, "opacity": opacity, "color": color});
+        let half = alpha(mark("rgba(255, 0, 0, 0.5)"), json!({}));
+        assert_eq!(half.as_deref(), Some("0.5"), "{opacity}");
+        let value = json!({"color": {"value": "rgba(255, 0, 0, 0.5)"}});
+        assert_eq!(alpha(mark("blue"), value).as_deref(), Some("0.5"));
+        assert_eq!(alpha(mark("blue"), json!({})), None);
+    }
+}
+
+#[test]
 fn what_is_not_drawn_yet_is_an_error() {
     let condition = |value: Value, other: Value| json!({"condition": {"test": "datum.v > 2", "value": value}, "value": other});
     let gradient = json!({"gradient": "linear", "stops": [{"offset": 0, "color": "red"}]});
