@@ -44,8 +44,6 @@ pub(in crate::frontend) struct ComposedLegend {
     pub(super) disabled: bool,
     /// Whether an explicit `legend` hides (or shows) it.
     pub(super) hidden: Option<bool>,
-    /// `orient: "none"`, a side that is not drawn.
-    pub(super) off_chart: bool,
     /// An explicit side.
     pub(super) orient: Option<VegaLegendOrient>,
     /// `None` for `title: null`. An empty title yields to those of the other views.
@@ -168,9 +166,7 @@ impl ComposedLegend {
     fn conflicts(&self, other: &Self) -> bool {
         match (self.orient, other.orient) {
             (Some(a), Some(b)) => a != b,
-            (Some(_), None) => other.off_chart,
-            (None, Some(_)) => self.off_chart,
-            (None, None) => false,
+            _ => false,
         }
     }
 
@@ -212,7 +208,6 @@ impl ComposedLegend {
             return;
         }
         merge_title(self, &mut other);
-        self.off_chart |= other.off_chart;
         self.orient = self.orient.or(other.orient);
         self.style = std::mem::take(&mut self.style).or(other.style);
         self.symbols = std::mem::take(&mut self.symbols).or(other.symbols);
@@ -260,7 +255,7 @@ impl ComposedLegend {
 
     /// The legend as it is drawn. `config` is `config.legend`.
     fn into_legend(mut self, config: &LegendProperties) -> Option<VegaLegend> {
-        if self.off_chart || self.hidden.unwrap_or(config.hidden) {
+        if self.hidden.unwrap_or(config.hidden) {
             return None;
         }
         let title = self
@@ -284,9 +279,6 @@ impl ComposedLegend {
             ..LegendProperties::default()
         }
         .or_config(config);
-        if properties.hidden {
-            return None;
-        }
         if runs_like_a_bar && properties.orient.unwrap_or_default().is_corner() {
             properties.style.horizontal.get_or_insert(true);
         }
@@ -359,7 +351,7 @@ fn share(
                 .flat_map(|child| &child.own)
                 .filter(move |legend| legend.channel == channel)
         };
-        let first_side = legends().find(|legend| legend.orient.is_some() || legend.off_chart);
+        let first_side = legends().find(|legend| legend.orient.is_some());
         let conflict =
             first_side.is_some_and(|first| legends().any(|legend| first.conflicts(legend)));
         if modes(channel) == VegaResolutionMode::Independent || conflict {

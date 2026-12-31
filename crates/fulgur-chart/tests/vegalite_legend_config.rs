@@ -134,12 +134,14 @@ fn disabled_legends_come_back_with_a_legend_object() {
 
 #[test]
 fn an_orient_none_in_the_config_holds_for_legend_objects() {
-    let config = r#"{"legend":{"orient":"none"}}"#;
+    let config = r#"{"legend":{"orient":"none","legendX":40,"legendY":-9.5}}"#;
     let look = r##","legend":{"labelColor":"#ff0000"}"##;
     for channel in [color, ramp, size] {
         for legend in ["", r#","legend":{}"#, r#","legend":{"orient":null}"#, look] {
             let json = chart("point", &channel(legend), config);
-            assert!(legends(&json).is_empty(), "{json}");
+            let legend = only_legend(&json);
+            assert_eq!(legend.orient, VegaLegendOrient::Free, "{json}");
+            assert_eq!(legend.style.position, (Some(40.0), Some(-9.5)), "{json}");
         }
         let json = chart("point", &channel(r#","legend":{"orient":"left"}"#), config);
         assert_eq!(only_legend(&json).orient, VegaLegendOrient::Left);
@@ -156,10 +158,9 @@ fn an_orient_none_in_the_config_holds_for_legend_objects() {
             unit(look),
             unit(look)
         );
-        assert!(legends(&json).is_empty(), "{json}");
+        assert_eq!(only_legend(&json).orient, VegaLegendOrient::Free, "{json}");
     }
-    // The config is no side of its own, so a view that sets one brings the shared legend back
-    // with the look of the others.
+    // The config is no side of its own, so a view that sets one moves the shared legend.
     let left = r#","legend":{"orient":"left"}"#;
     for (first, second) in [(look, left), (left, look), ("", left), (left, "")] {
         let json = format!(
@@ -514,4 +515,57 @@ fn an_empty_choice_keeps_the_title_of_a_shape_legend_beside_a_gradient() {
     let titled = titled.expect("the shape legend");
     assert_eq!(titled.title.as_deref(), Some("S"));
     assert!(titled.entries.is_empty());
+}
+
+#[test]
+fn a_free_legend_stands_where_it_is_told_to() {
+    let render = |legend: &str| {
+        let json = chart("point", &color(&format!(r#","legend":{legend}"#)), "{}");
+        let json = json.replacen('{', r#"{"width":100,"height":100,"#, 1);
+        render_chart(&parse(&json))
+    };
+    let title = |svg: &str| {
+        let end = svg.find(">c</text>").expect(svg);
+        let text = &svg[svg[..end].rfind("<text").unwrap()..end];
+        ["x", "y"].map(|key| {
+            let value = text.split_once(&format!(" {key}=\"")).unwrap().1;
+            value.split_once('"').unwrap().0.parse::<f64>().unwrap()
+        })
+    };
+    let origin = title(&render(r#"{"orient":"none"}"#));
+    // The sizes are Vega's. It makes no room along an axis without a position.
+    for (position, size) in [
+        ((None, None), (145, 149)),
+        ((Some(0), Some(0)), (145, 149)),
+        ((Some(130), None), (190, 149)),
+        ((Some(130), Some(20)), (190, 149)),
+        ((Some(0), Some(150)), (145, 233)),
+        ((Some(-60), Some(-30)), (177, 172)),
+    ] {
+        let (x, y) = position;
+        let value = |place: Option<i32>| place.map_or("null".to_owned(), |v| v.to_string());
+        let (left, top) = (value(x), value(y));
+        let svg = render(&format!(
+            r#"{{"orient":"none","legendX":{left},"legendY":{top}}}"#
+        ));
+        let (width, height) = size;
+        assert!(
+            svg.contains(&format!(r#"width="{width}" height="{height}""#)),
+            "{position:?}: {}",
+            &svg[..200]
+        );
+        if x.unwrap_or(0) >= 0 {
+            let moved = [x, y].map(|place| f64::from(place.unwrap_or(0)));
+            let expected = [origin[0] + moved[0], origin[1] + moved[1]];
+            assert_eq!(title(&svg), expected, "{position:?}");
+        }
+    }
+    for legend in [r#"{"legendX":"3"}"#, r#"{"legendY":10001}"#] {
+        let json = chart("point", &color(&format!(r#","legend":{legend}"#)), "{}");
+        let error = vegalite::parse(&json, false).expect_err(&json);
+        assert!(
+            error.contains("must be a number between -10000 and 10000"),
+            "{error}"
+        );
+    }
 }

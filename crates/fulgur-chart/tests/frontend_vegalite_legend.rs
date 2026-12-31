@@ -87,12 +87,10 @@ fn charts_without_a_color_field_have_no_color_legend() {
 }
 
 #[test]
-fn null_or_none_hides_the_legend() {
+fn null_hides_the_legend() {
     for mark in ["bar", "line", "point", "square"] {
-        for legend in [r#","legend":null"#, r#","legend":{"orient":"none"}"#] {
-            let chart = parse_both(&colored(mark, legend));
-            assert_eq!(chart.legend, LegendPos::None, "{mark} {legend}");
-        }
+        let chart = parse_both(&colored(mark, r#","legend":null"#));
+        assert_eq!(chart.legend, LegendPos::None, "{mark}");
     }
     // Next to a size legend, only the color entries go.
     let sized = parse_both(&format!(
@@ -525,10 +523,14 @@ fn size_legends_take_the_same_options() {
             assert_eq!(legend.title.as_deref(), Some("Big"));
             assert_eq!(legend.style.title_color.map(|color| color.r), Some(0xcc));
             assert_eq!(legend.style.label_font_size, Some(12.0));
-            for hidden in ["null", r#"{"orient":"none"}"#] {
-                let hidden = spec(mark, hidden, strict).unwrap();
-                assert!(hidden.legend_options.vega_legends.is_empty());
-            }
+            let hidden = spec(mark, "null", strict).unwrap();
+            assert!(hidden.legend_options.vega_legends.is_empty());
+            let free = spec(mark, r#"{"orient":"none","legendX":-5}"#, strict).unwrap();
+            let [legend] = &free.legend_options.vega_legends[..] else {
+                panic!("{mark}");
+            };
+            assert_eq!(legend.orient, VegaLegendOrient::Free);
+            assert_eq!(legend.style.position, (Some(-5.0), None));
             assert_eq!(
                 spec(mark, r#"{"symbolDash":10}"#, strict).unwrap_err(),
                 "encoding.size.legend.symbolDash is not supported yet"

@@ -149,8 +149,7 @@ fn clip_height(legend: &VegaLegend) -> Option<f64> {
 fn is_horizontal(legend: &VegaLegend) -> bool {
     legend.style.horizontal.unwrap_or(match legend.orient {
         VegaLegendOrient::Top | VegaLegendOrient::Bottom => true,
-        VegaLegendOrient::Left | VegaLegendOrient::Right => false,
-        _ => legend.gradient.is_some(),
+        orient => orient.is_corner() && legend.gradient.is_some(),
     })
 }
 
@@ -1034,6 +1033,12 @@ pub(crate) fn arrange<'a>(
     for (side, x, y) in corners {
         side.place(dx + x, dy + y, true, &mut placed);
     }
+    for legend in side(VegaLegendOrient::Free).boxes {
+        let (x, y) = legend.legend.style.position;
+        let origin = (dx + plot.left, dy + plot.top);
+        let (x, y) = (origin.0 + x.unwrap_or(0.0), origin.1 + y.unwrap_or(0.0));
+        placed.push((x, y, legend));
+    }
     Placement {
         dx,
         dy,
@@ -1120,9 +1125,17 @@ pub(crate) fn natural_inner_size(spec: &ChartSpec, m: &TextMeasurer) -> Option<C
 impl Placement<'_> {
     /// The side and the `[x, y, width, height]` of each legend.
     pub(crate) fn boxes(&self) -> impl Iterator<Item = (VegaLegendOrient, [f64; 4])> + '_ {
-        self.placed
-            .iter()
-            .map(|(x, y, legend)| (legend.legend.orient, [*x, *y, legend.width, legend.height]))
+        self.placed.iter().map(|(x, y, legend)| {
+            let orient = legend.legend.orient;
+            let (mut width, mut height) = (legend.width, legend.height);
+            if orient == VegaLegendOrient::Free {
+                // Vega makes no room along an axis without a position.
+                let position = legend.legend.style.position;
+                width = position.0.map_or(0.0, |_| width);
+                height = position.1.map_or(0.0, |_| height);
+            }
+            (orient, [*x, *y, width, height])
+        })
     }
 
     /// The scene of the inner chart with the legends around it.

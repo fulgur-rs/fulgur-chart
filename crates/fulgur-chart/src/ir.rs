@@ -2672,7 +2672,8 @@ pub struct VegaLegend {
     pub gradient: Option<VegaLegendGradient>,
 }
 
-/// Where a Vega-Lite legend goes: on a side of the chart, or in a corner of its plot area.
+/// Where a Vega-Lite legend goes: on a side of the chart, in a corner of its plot area, or at
+/// a position of its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum VegaLegendOrient {
     Top,
@@ -2684,9 +2685,16 @@ pub enum VegaLegendOrient {
     TopRight,
     BottomLeft,
     BottomRight,
+    /// `"none"`: at the `position` of its style, from the top left of the plot area.
+    Free,
 }
 
 impl VegaLegendOrient {
+    /// Whether the legend lies on the plot area instead of beside the chart.
+    pub fn is_inside(self) -> bool {
+        self.is_corner() || self == Self::Free
+    }
+
     pub fn is_corner(self) -> bool {
         matches!(
             self,
@@ -2723,6 +2731,8 @@ pub struct VegaLegendStyle {
     pub gradient_thickness: Option<f64>,
     /// The height of every entry, to which the symbols are cut; zero leaves them whole.
     pub clip_height: Option<f64>,
+    /// `legendX` and `legendY`, which only count with `orient: "none"`.
+    pub position: (Option<f64>, Option<f64>),
 }
 
 impl VegaLegendStyle {
@@ -2748,6 +2758,10 @@ impl VegaLegendStyle {
             gradient_length: self.gradient_length.or(other.gradient_length),
             gradient_thickness: self.gradient_thickness.or(other.gradient_thickness),
             clip_height: self.clip_height.or(other.clip_height),
+            position: (
+                self.position.0.or(other.position.0),
+                self.position.1.or(other.position.1),
+            ),
         }
     }
 }

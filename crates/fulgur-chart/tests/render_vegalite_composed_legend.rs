@@ -244,8 +244,9 @@ fn the_first_explicit_visibility_decides_for_a_shared_legend() {
         ("{}", "null", 1),
         ("null", "", 0),
         ("", "null", 0),
-        (r#"{"orient":"none"}"#, "", 0),
-        (r#"{"orient":"none"}"#, top, 1),
+        (r#"{"orient":"none"}"#, "", 1),
+        // Two sides, so each view keeps its own.
+        (r#"{"orient":"none"}"#, top, 2),
     ] {
         assert_eq!(shown(first, second), expected, "{first} then {second}");
     }
