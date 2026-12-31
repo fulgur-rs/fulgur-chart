@@ -2,8 +2,8 @@ use crate::guard::InputLimits;
 use crate::ir::GeoGeometry;
 use serde_json::{Map, Value};
 use std::sync::Arc;
-/// Error returned when a geoshape is rendered without the `geo` feature.
-pub const GEO_FEATURE_DISABLED: &str = "geoshape rendering requires the fulgur-chart `geo` feature";
+/// Error returned when a map is rendered without the `geo` feature.
+pub const GEO_FEATURE_DISABLED: &str = "maps (geoshape marks, places by longitude and latitude) require the fulgur-chart `geo` feature";
 
 #[cfg(feature = "geo")]
 mod projection;

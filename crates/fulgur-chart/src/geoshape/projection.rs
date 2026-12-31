@@ -60,7 +60,7 @@ impl ProjectionBudget {
         let count = self.primitives.get();
         if count >= self.max_primitives {
             return Err(format!(
-                "projected primitive count exceeds limit {}",
+                "projected primitive count exceeds limit {} (max_geo_primitives)",
                 self.max_primitives
             ));
         }

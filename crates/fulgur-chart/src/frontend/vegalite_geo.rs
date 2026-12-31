@@ -81,7 +81,17 @@ const PROJECTION_KEYS: [&str; 12] = [
 ];
 
 /// What a channel of a place can have. The title would name an axis or a tooltip.
-const PLACE_KEYS: [&str; 5] = ["field", "datum", "value", "type", "title"];
+/// The last three have an error of their own.
+const PLACE_KEYS: [&str; 8] = [
+    "field",
+    "datum",
+    "value",
+    "type",
+    "title",
+    "aggregate",
+    "bin",
+    "timeUnit",
+];
 
 /// Whether `field` holds pixels of a map.
 pub(super) fn is_place(field: &str) -> bool {
@@ -277,7 +287,7 @@ fn reject_unread_keys(view: &Value, depth: usize) -> Result<(), String> {
     views(view).try_for_each(|(_, view)| reject_unread_keys(view, depth + 1))
 }
 
-fn views<'a>(view: &'a Map<String, Value>) -> impl Iterator<Item = (&'static str, &'a Value)> {
+fn views(view: &Map<String, Value>) -> impl Iterator<Item = (&'static str, &Value)> {
     std::iter::once("layer")
         .chain(CONCATS)
         .filter_map(|key| Some((key, view.get(key)?)))

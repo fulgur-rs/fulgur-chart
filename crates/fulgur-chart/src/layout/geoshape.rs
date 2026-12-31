@@ -150,6 +150,7 @@ mod tests {
     use crate::ir::{
         Color, GeoFeature, GeoGeometry, GeoProjection, GeoProjectionType, GeoShape, GeoShapeStyle,
     };
+    use crate::scene::ClipRect;
 
     fn rectangle(x0: f64, y0: f64, x1: f64, y1: f64) -> GeoGeometry {
         GeoGeometry::Polygon(vec![vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]])
@@ -234,7 +235,7 @@ mod tests {
     }
 
     #[test]
-    fn explicit_translate_keeps_automatic_scale_fit() {
+    fn explicit_translate_ends_the_automatic_fit() {
         let shape = GeoShape {
             features: vec![GeoFeature {
                 geometry: Some(rectangle(-40.0, -15.0, 40.0, 15.0)),
@@ -252,10 +253,9 @@ mod tests {
             w: 320.0,
             h: 200.0,
         };
-        let default_fit = project_features(&shape, viewport).unwrap();
-        let mut translated_shape = shape;
-        translated_shape.projection.translate = Some([120.0, 70.0]);
-        let explicit_translate = project_features(&translated_shape, viewport).unwrap();
+        let mut translated = shape;
+        translated.projection.translate = Some([120.0, 70.0]);
+        let projected = project_features(&translated, viewport).unwrap();
         let bounds = |features: &[crate::geoshape::ProjectedFeature]| {
             let points = features
                 .iter()
@@ -287,18 +287,12 @@ mod tests {
                 .fold(f64::NEG_INFINITY, f64::max);
             [min_x, min_y, max_x, max_y]
         };
-        let default_bounds = bounds(&default_fit);
-        let translated_bounds = bounds(&explicit_translate);
-        assert!(
-            (default_bounds[2] - default_bounds[0] - (translated_bounds[2] - translated_bounds[0]))
-                .abs()
-                < 1e-6
-        );
-        assert!(
-            (default_bounds[3] - default_bounds[1] - (translated_bounds[3] - translated_bounds[1]))
-                .abs()
-                < 1e-6
-        );
+        // 80 degrees in d3's default scale of 152.63 pixels per radian.
+        let half = 40.0_f64.to_radians() * 152.63;
+        let [left, top, right, bottom] = bounds(&projected);
+        assert!((left - (120.0 - half)).abs() < 0.01, "{left}");
+        assert!((right - (120.0 + half)).abs() < 0.01, "{right}");
+        assert!(((top + bottom) / 2.0 - 70.0).abs() < 0.01, "{top} {bottom}");
     }
 
     #[test]
@@ -597,6 +591,7 @@ mod tests {
 
     #[test]
     fn point_radius_is_clipped_to_projection_clip_extent() {
+        let middle = [160.0, 100.0].map(|middle| middle - super::super::common::OUTER_PAD);
         let mut spec = crate::frontend::chartjs::parse(
             r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[1]}]}}"#,
             false,
@@ -609,7 +604,11 @@ mod tests {
                     fill: Some(color(20, 120, 210)),
                 }],
                 projection: GeoProjection {
-                    clip_extent: Some([[160.0, 90.0], [180.0, 110.0]]),
+                    // From the corner of the view, whose middle is the point.
+                    clip_extent: Some([
+                        [middle[0], middle[1] - 10.0],
+                        [middle[0] + 20.0, middle[1] + 10.0],
+                    ]),
                     ..GeoProjection::default()
                 },
                 style: GeoShapeStyle::default(),

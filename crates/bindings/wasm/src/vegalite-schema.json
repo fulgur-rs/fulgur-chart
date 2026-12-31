@@ -26268,6 +26268,7 @@
           "format": "double"
         },
         "value": {
+          "description": "The same as `datum`.",
           "type": [
             "number",
             "null"
