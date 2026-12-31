@@ -524,6 +524,18 @@ pub struct ChartJsTitle {
     pub full_size: bool,
 }
 
+/// Where a Chart.js `barThickness: "flex"` bar group sits around its datum
+/// (`computeFlexCategoryTraits`), measured in categories along the pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FlexSpan {
+    /// The group starts `start` categories from the datum (negative: towards smaller
+    /// pixels) and is `size` categories wide, before `categoryPercentage`.
+    Between { start: f64, size: f64 },
+    /// The only datum of its dataset: Chart.js takes the index scale's length as the
+    /// distance to both neighbours, here one category per label (`offset: true`).
+    Whole,
+}
+
 /// Optional Chart.js per-dataset bar geometry overrides.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BarGeometryOptions {
@@ -552,6 +564,9 @@ pub struct BarGeometryOptions {
     /// slot ratio (`barThickness` set, pixels or `"flex"`, or
     /// `categoryPercentage * barPercentage == 1`).
     pub inflate_amount: f64,
+    /// The `"flex"` group of one category, `(start, size)` in categories
+    /// ([`Series::bar_geometry_at`]); `None` centres a one-category group.
+    pub flex_span: Option<(f64, f64)>,
     /// Vega-Lite's own shape of the bar. It replaces every option above but the ones that
     /// place the band.
     pub vega: Option<VegaBarLook>,
@@ -897,6 +912,10 @@ pub struct Series {
     /// scatter / bubble datasets append labels); elsewhere they are `values` past the
     /// categories. Read them through [`Series::values_past_labels`].
     pub past_label_values: Vec<f64>,
+    /// Per category, where a Chart.js `barThickness: "flex"` bar group sits around the
+    /// datum drawn there, from its neighbours in data order. `None` (or a `None` entry):
+    /// halfway to the neighbouring categories, as for data on every category.
+    pub flex_spans: Option<Box<Vec<Option<FlexSpan>>>>,
     /// chartjs-plugin-datalabels options resolved for this dataset; `None` draws no labels.
     /// Boxed so the rarely used options do not enlarge every series.
     pub data_label: Option<Box<DataLabelStyle>>,
@@ -1061,6 +1080,32 @@ impl Series {
     /// How many values the series should have on an axis of `category_count` categories.
     pub fn expected_values(&self, category_count: usize) -> usize {
         self.row_categories().map_or(category_count, <[usize]>::len)
+    }
+
+    /// [`Series::bar_geometry`] for the bars of `category`, on an index axis of
+    /// `categories` categories, with its `"flex"` group ([`Series::flex_spans`]).
+    pub fn bar_geometry_at(
+        &self,
+        category: usize,
+        categories: usize,
+    ) -> Option<BarGeometryOptions> {
+        let mut geometry = self.bar_geometry?;
+        if geometry.ungrouped {
+            // Chart.js `grouped: false` never asks for the flex traits.
+            return Some(geometry);
+        }
+        geometry.flex_span = self
+            .flex_spans
+            .as_ref()
+            .and_then(|spans| spans.get(category).copied().flatten())
+            .map(|span| match span {
+                FlexSpan::Between { start, size } => (start, size),
+                FlexSpan::Whole => {
+                    let length = categories.max(1) as f64;
+                    (-length / 2.0, length)
+                }
+            });
+        Some(geometry)
     }
 
     /// The values with no category, in data order: [`Series::past_label_values`] when the
@@ -4525,6 +4570,7 @@ mod tests {
             index_scale: 0,
             color_index_offset: 0,
             past_label_values: Vec::new(),
+            flex_spans: None,
             data_label: None,
             bar_starts: None,
             financial: None,
@@ -4563,6 +4609,7 @@ mod tests {
             index_scale: 0,
             color_index_offset: 0,
             past_label_values: Vec::new(),
+            flex_spans: None,
             data_label: None,
             bar_starts: None,
             financial: None,
@@ -4616,6 +4663,7 @@ mod tests {
             index_scale: 0,
             color_index_offset: 0,
             past_label_values: Vec::new(),
+            flex_spans: None,
             data_label: None,
             bar_starts: None,
             financial: None,

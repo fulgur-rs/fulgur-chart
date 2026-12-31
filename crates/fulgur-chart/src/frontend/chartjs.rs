@@ -2118,6 +2118,42 @@ impl CategoryObjects {
         Ok(layout)
     }
 
+    /// Per category, the `"flex"` group of the bar there (Chart.js
+    /// `computeFlexCategoryTraits`): it reaches halfway to the pixels of the data before
+    /// and after its datum in data order. `positions` are the data's category positions
+    /// and `direction` is -1 on a reversed index scale.
+    fn flex_spans(&self, positions: &[f64], direction: f64) -> Vec<Option<crate::ir::FlexSpan>> {
+        use crate::ir::FlexSpan;
+        self.item_at
+            .iter()
+            .map(|item| {
+                let index = (*item)?;
+                let at = positions.get(index).copied()?;
+                let offset = |neighbour: Option<usize>| {
+                    let position = positions.get(neighbour?).copied()?;
+                    // A datum without a position has no pixel to measure from. Chart.js
+                    // gets NaN there and draws its neighbours nowhere; they are kept and
+                    // measured from their other side instead.
+                    position.is_finite().then_some((position - at) * direction)
+                };
+                let previous = offset(index.checked_sub(1));
+                let next = offset(index.checked_add(1));
+                Some(match (previous, next) {
+                    (Some(previous), Some(next)) => FlexSpan::Between {
+                        start: previous.min(next) / 2.0,
+                        size: (next - previous).abs() / 2.0,
+                    },
+                    // A missing neighbour mirrors the other one.
+                    (Some(one), None) | (None, Some(one)) => FlexSpan::Between {
+                        start: -one.abs() / 2.0,
+                        size: one.abs(),
+                    },
+                    (None, None) => FlexSpan::Whole,
+                })
+            })
+            .collect()
+    }
+
     /// The data label texts: per datum in data order, or per category.
     fn label_texts(&self) -> Vec<Option<String>> {
         match &self.path {
@@ -2640,6 +2676,7 @@ fn apply_category_window(
         for s in series.iter_mut() {
             s.values.clear();
             s.past_label_values.clear();
+            s.flex_spans = None;
             s.bar_starts = None;
             s.points.clear();
             s.violin_samples.clear();
@@ -2692,6 +2729,9 @@ fn apply_category_window(
         }
         if let Some(starts) = s.bar_starts.as_mut() {
             **starts = window(starts, lo, hi);
+        }
+        if let Some(spans) = s.flex_spans.as_mut() {
+            **spans = window(spans, lo, hi);
         }
         s.violin_samples = window(&s.violin_samples, lo, hi);
         s.box_points = window(&s.box_points, lo, hi);
@@ -6071,6 +6111,30 @@ fn parse_chart(
                     bar_starts = starts;
                     (values, vec![], vec![], vec![])
                 };
+                // `"flex"` bars of object data measure their width from their neighbours.
+                let flex_spans = match (&objects, &category_xs) {
+                    // A time index axis spaces its categories by their timestamps, which
+                    // category steps cannot measure.
+                    (Some(objects), Some(xs))
+                        if series_types[i] == SeriesType::Bar
+                            && !x_is_temporal
+                            && !y_is_temporal
+                            && matches!(
+                                ds.bar_thickness,
+                                Some(SchemaBarThickness::Mode(
+                                    crate::schema::chartjs::BarThicknessMode::Flex
+                                ))
+                            ) =>
+                    {
+                        let direction = if x_index_reverse || y_index_reverse {
+                            -1.0
+                        } else {
+                            1.0
+                        };
+                        Some(Box::new(objects.flex_spans(xs, direction)))
+                    }
+                    _ => None,
+                };
                 let n = if let Some(objects) = &objects {
                     objects.path.as_ref().map_or(objects.item_at.len(), Vec::len)
                 } else if is_point_based || category_xs.is_some() {
@@ -6209,6 +6273,7 @@ fn parse_chart(
                             .filter(|width| width.is_finite() && *width > 0.0)
                             .unwrap_or(0.0),
                         vega: None,
+                        flex_span: None,
                         inflate_amount: chartjs_bar_inflate_amount(
                             ds.bar_thickness.as_ref(),
                             ds.category_percentage,
@@ -6279,6 +6344,7 @@ fn parse_chart(
                     index_scale: index_scales.dataset_slots.get(i).copied().unwrap_or(0),
                     color_index_offset,
                     past_label_values,
+                    flex_spans,
                     data_label,
                     bar_starts: bar_starts
                         .filter(|starts| starts.iter().any(|start| !start.is_nan()))
@@ -8840,6 +8906,7 @@ fn parse_treemap(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         index_scale: 0,
         color_index_offset: 0,
         past_label_values: Vec::new(),
+        flex_spans: None,
         data_label: None,
         bar_starts: None,
         financial: None,
@@ -9345,6 +9412,7 @@ fn parse_matrix(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
             index_scale: 0,
             color_index_offset: 0,
             past_label_values: Vec::new(),
+            flex_spans: None,
             data_label: None,
             bar_starts: None,
             financial: None,
@@ -9752,6 +9820,7 @@ fn parse_sankey(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
         index_scale: 0,
         color_index_offset: 0,
         past_label_values: Vec::new(),
+        flex_spans: None,
         data_label: None,
         bar_starts: None,
         financial: None,
@@ -10020,6 +10089,7 @@ fn parse_gauge(input: ChartJsInput<'_>, radial: bool) -> Result<ChartSpec, Strin
         index_scale: 0,
         color_index_offset: 0,
         past_label_values: Vec::new(),
+        flex_spans: None,
         data_label: None,
         bar_starts: None,
         financial: None,
@@ -10313,6 +10383,7 @@ fn parse_wordcloud(input: ChartJsInput<'_>) -> Result<ChartSpec, String> {
             index_scale: 0,
             color_index_offset: 0,
             past_label_values: Vec::new(),
+            flex_spans: None,
             data_label: None,
             bar_starts: None,
             financial: None,

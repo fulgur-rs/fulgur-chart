@@ -743,8 +743,13 @@ fn draw_bar_dataset(
         }
         let (center, _, band_w) = common::x_index_band(spec, frame, i, n);
         let (slot, slot_count) = slots.at(spec, series_index, i);
-        let (bx, bar_w) =
-            super::bar::category_bar_bounds(center, band_w, slot, slot_count, ser.bar_geometry);
+        let (bx, bar_w) = super::bar::category_bar_bounds(
+            center,
+            band_w,
+            slot,
+            slot_count,
+            ser.bar_geometry_at(i, spec.categories.len()),
+        );
         let (start_v, end_v) = match stacked {
             Some(ranges) => match ranges.get(i).copied() {
                 Some(range) if range.1.is_finite() => range,
