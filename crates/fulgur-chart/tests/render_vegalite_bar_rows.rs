@@ -337,6 +337,10 @@ fn listed_colors_order_a_stack_unless_an_order_or_an_offset_does() {
     let mut sorted = detail();
     sorted["sort"] = json!("ascending");
     let kept = heights(&beside(sorted));
+    // A null is no order.
+    let mut null = beside(detail());
+    null["encoding"]["order"] = json!(null);
+    assert_eq!(edges(&null), edges(&beside(detail())));
     // A constant has no order to take.
     let constant = heights(&beside(json!({"datum": "u"})));
     assert_eq!(constant, heights(&plain));

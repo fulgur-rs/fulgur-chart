@@ -1553,7 +1553,9 @@ fn stack_ranks(
         let place = |label: &String| times.get(label).map_or(0, |millis| places[millis]);
         let ranks = categories.iter().map(|label| (label.clone(), place(label)));
         return ranks.collect();
-    } else if sort.is_some_and(|sort| sort != "ascending") || encoding.contains_key("order") {
+    } else if sort.is_some_and(|sort| sort != "ascending")
+        || encoding.get("order").is_some_and(|order| !order.is_null())
+    {
         let numeric: std::collections::HashSet<String> = records
             .iter()
             .filter(|record| {

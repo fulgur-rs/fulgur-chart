@@ -386,7 +386,7 @@ impl ColorRange {
         };
         let offset = ["xOffset", "yOffset"].into_iter().find(is_offset);
         if let Some(offset) = offset
-            && !encoding.contains_key("order")
+            && encoding.get("order").is_none_or(Value::is_null)
             && let Some(Value::Object(offset)) = encoding.get_mut(offset)
         {
             if offset.get("sort").is_none_or(Value::is_null) {
