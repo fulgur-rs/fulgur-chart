@@ -797,11 +797,11 @@ fn concerns(mark: &str, key: &str) -> bool {
         | "lineHeight" | "limit" | "ellipsis" => mark == "text",
         "angle" => matches!(mark, "point" | "circle" | "square" | "text"),
         "innerRadius" | "outerRadius" | "radius" | "padAngle" => mark == "arc",
-        "align" => matches!(mark, "bar" | "rect" | "tick" | "image" | "text"),
+        "align" => matches!(mark, "bar" | "rect" | "tick" | "image" | "text" | "boxplot"),
         "baseline" => mark == "text",
         "text" | "aspect" | "dir" | "smooth" | "theta" | "startAngle" | "endAngle" | "url" => false,
         "shape" | "point" | "line" | "width" | "height" | "orient" => false,
-        "cornerRadiusEnd" => mark == "bar",
+        "cornerRadiusEnd" => matches!(mark, "bar" | "boxplot"),
         key if key.starts_with("cornerRadius") => {
             matches!(mark, "bar" | "rect" | "arc" | "tick" | "boxplot")
         }

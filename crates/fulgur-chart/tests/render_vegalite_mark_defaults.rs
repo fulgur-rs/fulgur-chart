@@ -132,6 +132,7 @@ fn strict_mode_rejects_defaults_that_a_drawn_mark_ignores() {
         part(json!("bar"), json!({"mark": {"filled": false}})),
         part(json!("bar"), json!({"mark": {"align": "left"}})),
         part(json!("boxplot"), json!({"mark": {"color": "red"}})),
+        part(json!("boxplot"), json!({"mark": {"align": "left"}})),
         part(json!("boxplot"), json!({"rule": {"color": "red"}})),
         part(
             json!("boxplot"),
@@ -264,6 +265,25 @@ fn large_defaults_are_not_copied_without_a_bound() {
     });
     let error = vegalite::parse(&spec.to_string(), false).unwrap_err();
     assert!(error.contains("too large"), "{error}");
+}
+
+#[test]
+fn layers_inherit_the_categories_of_a_position_without_a_type() {
+    let spec = |x: Value| {
+        json!({
+            "data": rows(),
+            "encoding": {"x": x, "y": {"field": "b", "type": "quantitative"}},
+            "layer": [
+                {"mark": "point"},
+                {"mark": "text", "encoding": {"text": {"field": "a", "type": "nominal"}}},
+                {"mark": "point", "encoding": {"x": {"value": 5}}}
+            ]
+        })
+    };
+    assert_eq!(
+        svg(&spec(json!({"field": "a"}))),
+        svg(&spec(json!({"field": "a", "type": "nominal"})))
+    );
 }
 
 #[test]

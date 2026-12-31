@@ -30,14 +30,11 @@ impl<'a> Around<'a> {
             .or_else(|| self.outer?.member(channel, key))
     }
 
-    /// Whether the nearest definition of a channel is a constant or none, whatever field the
-    /// ones around it name.
-    fn is_constant(&self, channel: &str) -> bool {
+    /// Whether the nearest definition of a channel has no field, whatever the ones around it
+    /// name: only a definition with a field takes over their properties.
+    fn lacks_field(&self, channel: &str) -> bool {
         match self.encoding.and_then(|encoding| encoding.get(channel)) {
-            Some(Value::Object(own)) => {
-                own.get("field").is_none()
-                    && (own.contains_key("value") || own.contains_key("datum"))
-            }
+            Some(Value::Object(own)) => own.get("field").is_none_or(Value::is_null),
             Some(Value::Null) => true,
             _ => false,
         }
@@ -99,8 +96,9 @@ fn write(
         }
     }
     if is_placed {
-        let nominal = ["x", "y"].map(|channel| names_categories(&around, channel, data, columns));
-        for (channel, _) in ["x", "y"].into_iter().zip(nominal).filter(|(_, is)| *is) {
+        let fields = ["x", "y"].map(|channel| category_field(&around, channel, data, columns));
+        for (channel, field) in ["x", "y"].into_iter().zip(fields) {
+            let Some(field) = field else { continue };
             let encoding = encoding.get_or_insert_with(|| Value::Object(Map::new()));
             let definition = encoding.as_object_mut().map(|encoding| {
                 encoding
@@ -108,6 +106,8 @@ fn write(
                     .or_insert_with(|| Value::Object(Map::new()))
             });
             if let Some(Value::Object(definition)) = definition {
+                // A definition without a field would replace the inherited one.
+                definition.insert("field".into(), field.into());
                 definition.insert("type".into(), "nominal".into());
             }
         }
@@ -119,14 +119,15 @@ fn write(
     }
 }
 
-fn names_categories(
+/// The field of a position that names categories.
+fn category_field(
     around: &Around<'_>,
     channel: &str,
     data: Option<&Value>,
     columns: &mut TextColumns,
-) -> bool {
-    if around.is_constant(channel) {
-        return false;
+) -> Option<String> {
+    if around.lacks_field(channel) {
+        return None;
     }
     let is_plain = ["type", "aggregate", "bin", "timeUnit"]
         .iter()
@@ -135,8 +136,6 @@ fn names_categories(
     let has_scale_type = around
         .member(channel, "scale")
         .is_some_and(|scale| scale.get("type").is_some());
-    let Some(field) = around.member(channel, "field").and_then(Value::as_str) else {
-        return false;
-    };
-    is_plain && !has_scale_type && columns.has(data, field)
+    let field = around.member(channel, "field").and_then(Value::as_str)?;
+    (is_plain && !has_scale_type && columns.has(data, field)).then(|| field.to_owned())
 }
