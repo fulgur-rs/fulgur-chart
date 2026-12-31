@@ -556,3 +556,25 @@ fn a_chart_area_side_legend_widens_to_the_columns_the_chart_area_needs() {
         .expect("the 0 tick label");
     assert!(zero.1 > 210.0, "tick label end at {}", zero.1);
 }
+
+#[test]
+fn a_dashed_radar_dataset_outlines_its_box_with_its_dash_caps_and_joins() {
+    // A radar dataset is a line element too, so its legend item carries the line's
+    // `lineDash` / `lineDashOffset` / `lineCap` / `lineJoin`.
+    let spec = chartjs::parse(
+        r##"{"type":"radar","data":{"labels":["a","b","c"],"datasets":[
+            {"label":"A","data":[1,2,3],"borderWidth":3,"borderDash":[6,4],"borderDashOffset":1,"borderCapStyle":"round","borderJoinStyle":"bevel"},
+            {"label":"B","data":[3,2,1],"borderWidth":2}]}}"##,
+        true,
+    )
+    .unwrap();
+    let stroke = spec.series[0].legend_stroke.as_ref().unwrap();
+    assert_eq!(stroke.width, 3.0);
+    assert_eq!(stroke.dash, [6.0, 4.0]);
+    assert_eq!(stroke.dash_offset, 1.0);
+    assert_eq!(stroke.cap, fulgur_chart::ir::LineCap::Round);
+    assert_eq!(stroke.join, fulgur_chart::ir::LineJoin::Bevel);
+    let solid = spec.series[1].legend_stroke.as_ref().unwrap();
+    assert_eq!(solid.width, 2.0);
+    assert!(solid.dash.is_empty());
+}

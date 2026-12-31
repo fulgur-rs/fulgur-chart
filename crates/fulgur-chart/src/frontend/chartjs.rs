@@ -7352,6 +7352,23 @@ fn chartjs_legend_stroke(
         SeriesType::Bar if matches!(kind, ChartKind::BoxPlot | ChartKind::Violin { .. }) => {
             (series.stroke_at(0), series.stroke_width)
         }
+        // A radar dataset is drawn as a line element: its dash, caps and joins style the
+        // box outline too.
+        SeriesType::Bar if matches!(kind, ChartKind::Radar) && !use_point_style => {
+            let style = series.line_style.as_ref();
+            return legend_box_stroke(series.stroke_at(0), border_width.unwrap_or(0.0)).map(
+                |stroke| match style {
+                    Some(style) => LegendBoxStroke {
+                        dash: style.border_dash.clone(),
+                        dash_offset: style.border_dash_offset,
+                        cap: style.cap,
+                        join: style.join,
+                        ..stroke
+                    },
+                    None => stroke,
+                },
+            );
+        }
         // A bar has no dataset element; its datum's `borderWidth` defaults to 0.
         SeriesType::Bar => (series.stroke_at(0), border_width.unwrap_or(0.0)),
         SeriesType::Scatter | SeriesType::Bubble => (
