@@ -83,6 +83,7 @@ pub(super) mod fields;
 pub(super) mod format_config;
 #[path = "vegalite_free_path.rs"]
 pub(in crate::frontend) mod free_path;
+#[cfg_attr(not(feature = "geo"), allow(dead_code, unused_imports))]
 #[path = "vegalite_geo.rs"]
 mod geo;
 #[path = "vegalite_grid.rs"]
@@ -263,7 +264,7 @@ fn parse_prepared_value(
     transform::apply_transforms(&mut value, strict)?;
     sources::drop_names(&mut value, 0);
     // Places on a map become pixels (vegalite_geo.rs).
-    geo::place_marks(&mut value, limits)?;
+    geo::place_marks(&mut value, strict, limits)?;
     // Columns that nothing reads are not copied from here on (vegalite_columns.rs).
     columns::drop_unread_columns(&mut value);
     // A `fill` or `stroke` field that colors the mark is its `color` (vegalite_channels.rs).

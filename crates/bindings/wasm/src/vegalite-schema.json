@@ -79,6 +79,9 @@
       "$ref": "#/$defs/VlGeoShapeSpec"
     },
     {
+      "$ref": "#/$defs/VlMapSpec"
+    },
+    {
       "$ref": "#/$defs/VlArcLayerSpec"
     },
     {
@@ -6045,6 +6048,17 @@
             }
           ]
         },
+        "projection": {
+          "description": "The defaults of all map projections.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlProjection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "mark": {
           "description": "The defaults of all marks. Those of a type and of a style count before them.",
           "anyOf": [
@@ -7456,6 +7470,168 @@
         }
       },
       "additionalProperties": false
+    },
+    "VlProjection": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlProjectionType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "center": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "rotate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlProjectionRotate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "clipAngle": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "clipExtent": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "parallels": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "pointRadius": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "precision": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "scale": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "translate": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "reflectX": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "reflectY": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "VlProjectionType": {
+      "type": "string",
+      "enum": [
+        "albers",
+        "albersUsa",
+        "azimuthalEqualArea",
+        "azimuthalEquidistant",
+        "conicConformal",
+        "conicEqualArea",
+        "conicEquidistant",
+        "equalEarth",
+        "equirectangular",
+        "gnomonic",
+        "identity",
+        "mercator",
+        "naturalEarth1",
+        "orthographic",
+        "stereographic",
+        "transverseMercator"
+      ]
+    },
+    "VlProjectionRotate": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      ]
     },
     "VlMarkDefaults": {
       "description": "Defaults of marks in `config`. A mark takes those it can draw; strict mode rejects others.",
@@ -13382,6 +13558,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlScaleConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projection": {
+          "description": "The defaults of all map projections.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlProjection"
             },
             {
               "type": "null"
@@ -25342,6 +25529,16 @@
           ],
           "additionalProperties": true
         },
+        "transform": {
+          "description": "Applied to the data before everything else.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlTransform"
+          }
+        },
         "encoding": {
           "anyOf": [
             {
@@ -25510,6 +25707,20 @@
             "null"
           ],
           "format": "double"
+        },
+        "filled": {
+          "description": "Whether colors fill the shapes (the default) or draw their outlines.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "clip": {
+          "description": "Cuts off what lies outside the view.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
@@ -25724,165 +25935,383 @@
         "value"
       ]
     },
-    "VlProjection": {
+    "VlMapSpec": {
+      "description": "Points, lines, texts and other marks placed on a map by `longitude` and `latitude`.",
       "type": "object",
       "properties": {
-        "type": {
+        "mark": {
+          "$ref": "#/$defs/VlCompositionMark"
+        },
+        "data": {
+          "$ref": "#/$defs/VlCompositionData"
+        },
+        "encoding": {
+          "$ref": "#/$defs/VlCompositionEncoding",
+          "required": [
+            "longitude",
+            "latitude"
+          ]
+        },
+        "projection": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlProjectionType"
+              "$ref": "#/$defs/VlProjection"
             },
             {
               "type": "null"
             }
           ]
         },
-        "center": {
+        "datasets": {
+          "description": "Data that views read by `data.name`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
+        "transform": {
+          "description": "Applied to the data before everything else.",
           "type": [
             "array",
             "null"
           ],
           "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "minItems": 2,
-          "maxItems": 2
+            "$ref": "#/$defs/VlTransform"
+          }
         },
-        "rotate": {
+        "$schema": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "width": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlProjectionRotate"
+              "$ref": "#/$defs/VlViewSize"
             },
             {
               "type": "null"
             }
           ]
         },
-        "clipAngle": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "clipExtent": {
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "array",
-            "items": {
-              "type": "number",
-              "format": "double"
+        "height": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewSize"
             },
-            "minItems": 2,
-            "maxItems": 2
-          },
-          "minItems": 2,
-          "maxItems": 2
+            {
+              "type": "null"
+            }
+          ]
         },
-        "parallels": {
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "minItems": 2,
-          "maxItems": 2
+        "title": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlUnitTitle"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
-        "pointRadius": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
+        "padding": {
+          "description": "Space around everything drawn, 5 px by default.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlPadding"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
-        "precision": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
+        "autosize": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAutosize"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
-        "scale": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
+        "config": {
+          "$ref": "#/$defs/VlUnitConfig"
         },
-        "translate": {
+        "description": {
+          "description": "Accessibility description. Accepted and not drawn.",
           "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "minItems": 2,
-          "maxItems": 2
-        },
-        "reflectX": {
-          "type": [
-            "boolean",
+            "string",
             "null"
           ]
         },
-        "reflectY": {
+        "background": {
           "type": [
-            "boolean",
+            "string",
             "null"
+          ]
+        },
+        "view": {
+          "description": "The rectangle behind the view, over `config.view`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlViewBackground"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "mark",
+        "data",
+        "encoding"
+      ]
+    },
+    "VlCompositionMark": {
+      "description": "Mark union for a composition leaf. Detailed encoding validation is performed after inheritance.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MarkBar"
+        },
+        {
+          "$ref": "#/$defs/MarkLine"
+        },
+        {
+          "$ref": "#/$defs/MarkTrail"
+        },
+        {
+          "$ref": "#/$defs/MarkArea"
+        },
+        {
+          "$ref": "#/$defs/MarkPoint"
+        },
+        {
+          "$ref": "#/$defs/MarkCircle"
+        },
+        {
+          "$ref": "#/$defs/MarkSquare"
+        },
+        {
+          "$ref": "#/$defs/MarkArc"
+        },
+        {
+          "$ref": "#/$defs/MarkRect"
+        },
+        {
+          "$ref": "#/$defs/MarkImageObject"
+        },
+        {
+          "$ref": "#/$defs/MarkGeoShape"
+        },
+        {
+          "$ref": "#/$defs/MarkErrorBar"
+        },
+        {
+          "$ref": "#/$defs/MarkErrorBand"
+        },
+        {
+          "$ref": "#/$defs/MarkTick"
+        },
+        {
+          "$ref": "#/$defs/MarkRule"
+        },
+        {
+          "$ref": "#/$defs/MarkRangedRect"
+        },
+        {
+          "$ref": "#/$defs/MarkRangedArea"
+        },
+        {
+          "$ref": "#/$defs/MarkBoxPlot"
+        },
+        {
+          "$ref": "#/$defs/MarkText"
+        }
+      ]
+    },
+    "VlCompositionData": {
+      "description": "Composition data accepts the Vega-Lite data forms so unsupported URL data can be reported by\nthe frontend with a stable path instead of disappearing at schema validation.",
+      "type": "object",
+      "properties": {
+        "values": true,
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "format": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlGeoDataFormat"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "description": "Name of the data in `datasets`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sequence": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlSequence"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
       "additionalProperties": false
     },
-    "VlProjectionType": {
-      "type": "string",
-      "enum": [
-        "albers",
-        "albersUsa",
-        "azimuthalEqualArea",
-        "azimuthalEquidistant",
-        "conicConformal",
-        "conicEqualArea",
-        "conicEquidistant",
-        "equalEarth",
-        "equirectangular",
-        "gnomonic",
-        "identity",
-        "mercator",
-        "naturalEarth1",
-        "orthographic",
-        "stereographic",
-        "transverseMercator"
-      ]
+    "VlCompositionEncoding": {
+      "description": "Partial encoding accepted on a child and resolved before mark-specific parsing.",
+      "type": "object",
+      "properties": {
+        "x": true,
+        "y": true,
+        "longitude": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMapPlace"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "latitude": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMapPlace"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "longitude2": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMapPlace"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "latitude2": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMapPlace"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "color": true,
+        "size": true,
+        "opacity": true,
+        "fill": true,
+        "stroke": true,
+        "fillOpacity": true,
+        "strokeOpacity": true,
+        "strokeWidth": true,
+        "text": true,
+        "theta": true,
+        "theta2": true,
+        "radius": true,
+        "radius2": true,
+        "shape": true,
+        "angle": true,
+        "order": true,
+        "url": true,
+        "x2": true,
+        "y2": true,
+        "xError": true,
+        "xError2": true,
+        "yError": true,
+        "yError2": true,
+        "detail": true,
+        "xOffset": true,
+        "yOffset": true
+      },
+      "additionalProperties": false
     },
-    "VlProjectionRotate": {
+    "VlMapPlace": {
+      "description": "The longitude or latitude of a mark on a map, in degrees: a `field` or a number.",
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "datum": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "value": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "type": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlQuantitativeType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "description": "Accepted and not drawn: a map has no axes.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
       "anyOf": [
         {
-          "type": "array",
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "minItems": 2,
-          "maxItems": 2
+          "required": [
+            "field"
+          ]
         },
         {
-          "type": "array",
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "minItems": 3,
-          "maxItems": 3
+          "required": [
+            "datum"
+          ]
+        },
+        {
+          "required": [
+            "value"
+          ]
         }
       ]
     },
@@ -26539,6 +26968,16 @@
             }
           ]
         },
+        "projection": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlProjection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "resolve": {
           "anyOf": [
             {
@@ -26827,47 +27266,6 @@
       "required": [
         "hconcat"
       ]
-    },
-    "VlCompositionData": {
-      "description": "Composition data accepts the Vega-Lite data forms so unsupported URL data can be reported by\nthe frontend with a stable path instead of disappearing at schema validation.",
-      "type": "object",
-      "properties": {
-        "values": true,
-        "url": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "format": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlGeoDataFormat"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "name": {
-          "description": "Name of the data in `datasets`.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "sequence": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlSequence"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "additionalProperties": false
     },
     "VlCompositionResolve": {
       "type": "object",
@@ -27507,6 +27905,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlScaleConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projection": {
+          "description": "The defaults of all map projections.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlProjection"
             },
             {
               "type": "null"
@@ -29013,103 +29422,6 @@
         "mark"
       ]
     },
-    "VlCompositionMark": {
-      "description": "Mark union for a composition leaf. Detailed encoding validation is performed after inheritance.",
-      "anyOf": [
-        {
-          "$ref": "#/$defs/MarkBar"
-        },
-        {
-          "$ref": "#/$defs/MarkLine"
-        },
-        {
-          "$ref": "#/$defs/MarkTrail"
-        },
-        {
-          "$ref": "#/$defs/MarkArea"
-        },
-        {
-          "$ref": "#/$defs/MarkPoint"
-        },
-        {
-          "$ref": "#/$defs/MarkCircle"
-        },
-        {
-          "$ref": "#/$defs/MarkSquare"
-        },
-        {
-          "$ref": "#/$defs/MarkArc"
-        },
-        {
-          "$ref": "#/$defs/MarkRect"
-        },
-        {
-          "$ref": "#/$defs/MarkImageObject"
-        },
-        {
-          "$ref": "#/$defs/MarkGeoShape"
-        },
-        {
-          "$ref": "#/$defs/MarkErrorBar"
-        },
-        {
-          "$ref": "#/$defs/MarkErrorBand"
-        },
-        {
-          "$ref": "#/$defs/MarkTick"
-        },
-        {
-          "$ref": "#/$defs/MarkRule"
-        },
-        {
-          "$ref": "#/$defs/MarkRangedRect"
-        },
-        {
-          "$ref": "#/$defs/MarkRangedArea"
-        },
-        {
-          "$ref": "#/$defs/MarkBoxPlot"
-        },
-        {
-          "$ref": "#/$defs/MarkText"
-        }
-      ]
-    },
-    "VlCompositionEncoding": {
-      "description": "Partial encoding accepted on a child and resolved before mark-specific parsing.",
-      "type": "object",
-      "properties": {
-        "x": true,
-        "y": true,
-        "color": true,
-        "size": true,
-        "opacity": true,
-        "fill": true,
-        "stroke": true,
-        "fillOpacity": true,
-        "strokeOpacity": true,
-        "strokeWidth": true,
-        "text": true,
-        "theta": true,
-        "theta2": true,
-        "radius": true,
-        "radius2": true,
-        "shape": true,
-        "angle": true,
-        "order": true,
-        "url": true,
-        "x2": true,
-        "y2": true,
-        "xError": true,
-        "xError2": true,
-        "yError": true,
-        "yError2": true,
-        "detail": true,
-        "xOffset": true,
-        "yOffset": true
-      },
-      "additionalProperties": false
-    },
     "VlConfig": {
       "type": "object",
       "properties": {
@@ -29406,6 +29718,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlScaleConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projection": {
+          "description": "The defaults of all map projections.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlProjection"
             },
             {
               "type": "null"
@@ -29847,6 +30170,46 @@
         },
         "x": true,
         "y": true,
+        "longitude": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMapPlace"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "latitude": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMapPlace"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "longitude2": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMapPlace"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "latitude2": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlMapPlace"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "color": true,
         "size": true,
         "opacity": true,

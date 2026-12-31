@@ -643,6 +643,21 @@ fn project_geometry(
         return project_albers_usa(projection, input, budget);
     }
 
+    use GeoProjectionType as P;
+    let clip_angle = projection.clip_angle.or(match projection.projection_type {
+        P::Stereographic => Some(142.0),
+        P::AzimuthalEqualArea | P::AzimuthalEquidistant => Some(180.0),
+        _ => None,
+    });
+    let bent;
+    let input = match input {
+        ProjectionInput::Geometry(geometry) if clip_angle.is_some_and(|angle| angle > 90.0) => {
+            bent = bend_meridians(geometry);
+            ProjectionInput::Geometry(&bent)
+        }
+        input => input,
+    };
+
     macro_rules! run_projection {
         ($builder:expr) => {{
             let mut builder = $builder;
@@ -682,20 +697,6 @@ fn project_geometry(
             )
         }};
     }
-    use GeoProjectionType as P;
-    let clip_angle = projection.clip_angle.or(match projection.projection_type {
-        P::Stereographic => Some(142.0),
-        P::AzimuthalEqualArea | P::AzimuthalEquidistant => Some(180.0),
-        _ => None,
-    });
-    let bent;
-    let input = match input {
-        ProjectionInput::Geometry(geometry) if clip_angle.is_some_and(|angle| angle > 90.0) => {
-            bent = bend_meridians(geometry);
-            ProjectionInput::Geometry(&bent)
-        }
-        input => input,
-    };
     match projection.projection_type {
         P::Albers => project_conic_raw::<d3_geo_rs::projection::equal_area::EqualArea<f64>>(
             input,

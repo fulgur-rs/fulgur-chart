@@ -65,6 +65,24 @@ const SHARED_PROPERTIES: [&str; 17] = [
     "tilt",
 ];
 
+const PROJECTION_KEYS: [&str; 12] = [
+    "type",
+    "center",
+    "rotate",
+    "clipAngle",
+    "clipExtent",
+    "parallels",
+    "pointRadius",
+    "precision",
+    "scale",
+    "translate",
+    "reflectX",
+    "reflectY",
+];
+
+/// What a channel of a place can have. The title would name an axis or a tooltip.
+const PLACE_KEYS: [&str; 5] = ["field", "datum", "value", "type", "title"];
+
 /// Whether `field` holds pixels of a map.
 pub(super) fn is_place(field: &str) -> bool {
     field.starts_with(PLACE_PREFIX)
@@ -171,9 +189,20 @@ struct Maps {
 }
 
 /// Turn the places of all marks into pixels.
-pub(super) fn place_marks(spec: &mut Value, limits: &InputLimits) -> Result<(), String> {
+pub(super) fn place_marks(
+    spec: &mut Value,
+    strict: bool,
+    limits: &InputLimits,
+) -> Result<(), String> {
     if !has_map(spec, 0) {
         return Ok(());
+    }
+    if strict {
+        let config = spec
+            .get("config")
+            .and_then(|config| config.get("projection"));
+        reject_unknown_keys(config, "config.projection", &PROJECTION_KEYS)?;
+        reject_unread_keys(spec, 0)?;
     }
     let mut maps = Maps {
         config: take_config(spec)?,
@@ -217,6 +246,35 @@ pub(super) fn place_marks(spec: &mut Value, limits: &InputLimits) -> Result<(), 
         )?;
     }
     Ok(())
+}
+
+fn reject_unknown_keys(value: Option<&Value>, path: &str, known: &[&str]) -> Result<(), String> {
+    let mut keys = value.and_then(Value::as_object).into_iter().flatten();
+    match keys.find(|(key, _)| !known.contains(&key.as_str())) {
+        Some((key, _)) => Err(format!("strict violation: unknown key: {path}.{key}")),
+        None => Ok(()),
+    }
+}
+
+/// The error of strict mode for what the places and the projections of a view do not use.
+fn reject_unread_keys(view: &Value, depth: usize) -> Result<(), String> {
+    let Some(view) = view.as_object().filter(|_| depth <= MAX_DEPTH) else {
+        return Ok(());
+    };
+    reject_unknown_keys(view.get("projection"), "projection", &PROJECTION_KEYS)?;
+    let encoding = members(view.get("encoding"));
+    for [longitude, latitude, x, y] in PAIRS {
+        for (channel, position) in [(longitude, x), (latitude, y)] {
+            let path = format!("encoding.{channel}");
+            reject_unknown_keys(encoding.get(channel), &path, &PLACE_KEYS)?;
+            if encoding.contains_key(channel) && encoding.contains_key(position) {
+                return Err(format!(
+                    "strict violation: encoding.{position} is not used beside encoding.{channel}"
+                ));
+            }
+        }
+    }
+    views(view).try_for_each(|(_, view)| reject_unread_keys(view, depth + 1))
 }
 
 fn views<'a>(view: &'a Map<String, Value>) -> impl Iterator<Item = (&'static str, &'a Value)> {
