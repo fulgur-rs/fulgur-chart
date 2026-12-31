@@ -1,0 +1,48 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
+  "title": "Price and volume in one view",
+  "width": 420,
+  "height": 260,
+  "data": {
+    "values": [
+      { "date": "2024-03-01", "price": 41.2, "volume": 310 },
+      { "date": "2024-03-04", "price": 42.8, "volume": 420 },
+      { "date": "2024-03-05", "price": 42.1, "volume": 280 },
+      { "date": "2024-03-06", "price": 44.6, "volume": 610 },
+      { "date": "2024-03-07", "price": 45.9, "volume": 540 },
+      { "date": "2024-03-08", "price": 45.1, "volume": 390 },
+      { "date": "2024-03-11", "price": 43.7, "volume": 450 },
+      { "date": "2024-03-12", "price": 46.3, "volume": 700 },
+      { "date": "2024-03-13", "price": 47.5, "volume": 520 },
+      { "date": "2024-03-14", "price": 47.0, "volume": 360 }
+    ]
+  },
+  "encoding": {
+    "x": { "field": "date", "type": "temporal", "axis": { "format": "%b %d", "title": null, "tickCount": 6, "grid": false } }
+  },
+  "layer": [
+    {
+      "mark": { "type": "line", "point": true },
+      "encoding": {
+        "y": {
+          "field": "price",
+          "type": "quantitative",
+          "scale": { "zero": false, "range": [160, 0] },
+          "axis": { "title": "Price", "tickCount": 5 }
+        }
+      }
+    },
+    {
+      "mark": { "type": "bar", "width": 14, "color": "#9ecae9" },
+      "encoding": {
+        "y": {
+          "field": "volume",
+          "type": "quantitative",
+          "scale": { "range": [260, 185] },
+          "axis": { "title": "Volume", "tickCount": 3, "orient": "right" }
+        }
+      }
+    }
+  ],
+  "resolve": { "scale": { "y": "independent" } }
+}

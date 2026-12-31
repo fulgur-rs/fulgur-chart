@@ -1759,6 +1759,14 @@ fn extra_value_axis_ticks(
 /// The pixel ends a continuous scale maps its minimum and maximum to: `(start, end)`, or
 /// swapped when the scale runs backwards (Chart.js `reverse`).
 pub(crate) fn oriented(axis: &AxisSpec, start: f64, end: f64) -> (f64, f64) {
+    let (start, end) = match axis.ticks.vega.and_then(|vega| vega.range) {
+        Some(range) => {
+            let origin = start.min(end);
+            let (first, last) = range.ends((end - start).abs());
+            (origin + first, origin + last)
+        }
+        None => (start, end),
+    };
     if axis.ticks.reverse {
         (end, start)
     } else {
@@ -2152,7 +2160,7 @@ fn vega_time_domain(axis: &AxisSpec, min: i64, max: i64) -> (i64, i64) {
     let Some(scale) = axis.ticks.vega_scale.as_deref() else {
         return (min, max);
     };
-    let extent = axis.ticks.vega.and_then(|vega| vega.extent);
+    let extent = axis.ticks.vega.and_then(|vega| vega.span());
     let (min, max) = match scale.padding() {
         Some(padding) => {
             let (min, max) =

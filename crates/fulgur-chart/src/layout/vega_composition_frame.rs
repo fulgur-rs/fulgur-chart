@@ -248,14 +248,33 @@ pub(super) fn build(
         height,
         padding: frame.padding,
     };
-    let scene =
-        if spec.size_mode == SizeMode::Canvas && is_concat(root) && has_corner_legends(root) {
-            fit_concat_corners(root, fit, m, limits)?
-        } else {
-            fit_image(root, fit, m, limits)?
-        }
-        .framed
-        .scene;
+    let scene = if spec.size_mode == SizeMode::Canvas && is_concat(root) && has_corner_legends(root)
+    {
+        fit_concat_corners(root, fit, m, limits)?
+    } else {
+        fit_image(root, fit, m, limits)?
+    };
+    if spec.size_mode == SizeMode::Canvas {
+        let kept = spec.legend_options.vega_inner_size;
+        let forced = (kept.0.is_none(), kept.1.is_none());
+        let needed = scene.framed.needed;
+        let cut = (
+            fit.width.overflows(needed.0),
+            fit.height.overflows(needed.1),
+        );
+        check_ranges(root, forced, scene.scale, &|spec, sides, view| {
+            super::vega_frame::check_forced_ranges(spec, sides, view, cut)
+        })?;
+    } else {
+        let fitted = (fits(frame.width), fits(frame.height));
+        check_ranges(
+            root,
+            fitted,
+            scene.scale,
+            &super::vega_frame::check_fitted_ranges,
+        )?;
+    }
+    let scene = scene.framed.scene;
     for (name, value) in [("width", scene.width), ("height", scene.height)] {
         if !value.is_finite() || value > limits.max_dimension_px {
             return Err(format!(
@@ -265,6 +284,33 @@ pub(super) fn build(
         }
     }
     Ok(scene)
+}
+
+/// Run `check` on every view, with its size once the views are scaled.
+fn check_ranges(
+    node: &VegaCompositionNode,
+    sides: (bool, bool),
+    scale: (f64, f64),
+    check: &impl Fn(&ChartSpec, (bool, bool), (f64, f64)) -> Result<(), String>,
+) -> Result<(), String> {
+    let children = match node {
+        VegaCompositionNode::Unit(leaf) => {
+            let view = match scale {
+                (1.0, 1.0) => (leaf.spec.width, leaf.spec.height),
+                (x, y) => (
+                    (leaf.spec.width * x).max(MIN_VIEW_SIDE),
+                    (leaf.spec.height * y).max(MIN_VIEW_SIDE),
+                ),
+            };
+            return check(&leaf.spec, sides, view)
+                .map_err(|error| format!("{}: {error}", leaf.path));
+        }
+        VegaCompositionNode::Layer(layer) => &layer.children,
+        VegaCompositionNode::Concat(concat) => &concat.children,
+    };
+    children
+        .iter()
+        .try_for_each(|child| check_ranges(child, sides, scale, check))
 }
 
 /// Lay out a concatenation on an image of a given size. Growing views never cover the
@@ -817,6 +863,8 @@ fn view_cell(
         bounds.union(title);
     }
     let reach = layout.axes;
+    bounds.right = bounds.right.max(view.0 + reach.beyond.0);
+    bounds.bottom = bounds.bottom.max(view.1 + reach.beyond.1);
     if parts.x_axis == AxisPart::Grid {
         bounds.top = bounds.top.min(-reach.top);
         bounds.bottom = bounds.bottom.max(view.1 + reach.bottom);

@@ -308,14 +308,16 @@ impl RectAxis<'_> {
                     };
                     let trim = (high - low) * (1.0 - share) / 2.0;
                     // Vega draws `x2` on the first edge of a bin and `x` on the second. Half
-                    // a pixel puts them on the pixels of the ticks. A reversed scale swaps
-                    // the sides that face each other.
-                    let gap = (high - low).signum() * spacing / 2.0;
+                    // a pixel puts them on the pixels of the ticks. The scale's `reverse`
+                    // swaps the sides that face each other. A `range` or a domain that
+                    // runs the other way does not, so there the gap makes bars overlap.
+                    let direction = frame.direction(self.axis);
+                    let gap = direction * spacing / 2.0;
                     let (first, second) = (low + trim + 0.5, high - trim + 0.5);
                     // Spacing larger than a bin turns it around. Bins that are hardly wide
                     // get a width instead.
                     let gap = if (high - low).abs() < MIN_BIN_SIZE {
-                        ((high - low).abs() - MIN_BIN_SIZE) / 2.0 * (high - low).signum()
+                        ((high - low).abs() - MIN_BIN_SIZE) / 2.0 * direction
                     } else {
                         gap
                     };

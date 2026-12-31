@@ -163,6 +163,57 @@ fn fit_image(
     Ok(fitted)
 }
 
+/// Vega fits a view only once. That is enough unless something of a fixed length, such as a
+/// `range` in pixels, sticks out of the smaller view.
+pub(super) fn check_fitted_ranges(
+    spec: &ChartSpec,
+    fits: (bool, bool),
+    view: (f64, f64),
+) -> Result<(), String> {
+    for (channel, axis, fits, view) in [
+        ("x", &spec.x_axis, fits.0, view.0),
+        ("y", &spec.y_axis, fits.1, view.1),
+    ] {
+        let Some(range) = axis.range().filter(|_| fits) else {
+            continue;
+        };
+        let inside = |end: f64| (0.0..=view + 1e-6).contains(&end);
+        if range.pixels || ![range.first, range.last].into_iter().flatten().all(inside) {
+            return Err(format!(
+                "encoding.{channel}.scale: the range does not fit in the view that autosize \"fit\" \
+                 leaves; pixels outside of the view are not supported with it yet"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// A `range` in pixels does not shrink with the view of an image of a given size. `cut` tells
+/// the sides where the image has no room for everything.
+pub(super) fn check_forced_ranges(
+    spec: &ChartSpec,
+    forced: (bool, bool),
+    view: (f64, f64),
+    cut: (bool, bool),
+) -> Result<(), String> {
+    for (channel, axis, forced, view, cut) in [
+        ("x", &spec.x_axis, forced.0, view.0, cut.0),
+        ("y", &spec.y_axis, forced.1, view.1, cut.1),
+    ] {
+        let Some(range) = axis.range().filter(|range| forced && !range.pixels) else {
+            continue;
+        };
+        let end = |end: Option<f64>| end.unwrap_or(0.0);
+        let (first, last) = (end(range.first), end(range.last));
+        if first.max(last) > view + 1e-6 || cut && first.min(last) < 0.0 {
+            return Err(format!(
+                "the image size is too small for the range of encoding.{channel}.scale"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Shrink the view until it fits the canvas with its titles, starting from the size
 /// `titled_from`, or find the largest one that fits without the length of its titles.
 fn fit_view(
@@ -226,6 +277,26 @@ fn fit_view(
     if let Some(inside) = inside.filter(|_| overflows) {
         framed = inside;
     }
+    let size = (
+        framed.view.right - framed.view.left,
+        framed.view.bottom - framed.view.top,
+    );
+    check_fitted_ranges(spec, (fits(frame.width), fits(frame.height)), size)?;
+    let forced = |side, image: Option<f64>, kept: Option<f64>| {
+        side == ViewSide::Pad && image.is_some() && kept.is_none()
+    };
+    check_forced_ranges(
+        spec,
+        (
+            forced(frame.width, width, kept.0),
+            forced(frame.height, height, kept.1),
+        ),
+        size,
+        (
+            missing(width, framed.needed.0) < -1e-6,
+            missing(height, framed.needed.1) < -1e-6,
+        ),
+    )?;
     framed.scene.width = width.unwrap_or(framed.scene.width);
     framed.scene.height = height.unwrap_or(framed.scene.height);
     Ok(framed)
@@ -269,6 +340,14 @@ fn frame_view(
         if !is_grid(item, view, shift) {
             bounds.add_prims(std::slice::from_ref(item), strokes, shift, m);
         }
+    }
+    if [&inner.x_axis, &inner.y_axis]
+        .iter()
+        .any(|axis| axis.range().is_some())
+    {
+        let beyond = super::vega_axes::unit_reach(inner, m).beyond;
+        bounds.right = bounds.right.max(view.right + beyond.0);
+        bounds.bottom = bounds.bottom.max(view.bottom + beyond.1);
     }
     // Legends only reach away from the view here, not along it.
     let mut fitted = bounds;
@@ -930,7 +1009,13 @@ pub(super) fn is_grid(prim: &Prim, view: PlotRect, (dx, dy): (f64, f64)) -> bool
     let is_line = |prim: &Prim| matches!(prim, Prim::Line { x1, y1, x2, y2, .. } if inside(*x1, *y1) && inside(*x2, *y2));
     matches!(prim, Prim::Group { translate_x, translate_y, children, .. }
         if (*translate_x, *translate_y) == (AXIS_SHIFT, AXIS_SHIFT)
-            && children.iter().all(is_line))
+            && (children.iter().all(is_line) || is_ranged_grid(children)))
+}
+
+/// Whether these are grid lines as long as the `range` of the other axis.
+fn is_ranged_grid(children: &[Prim]) -> bool {
+    matches!(children, [Prim::Group { translate_x: 0.0, translate_y: 0.0, children, .. }]
+        if children.iter().all(|child| matches!(child, Prim::Line { .. })))
 }
 
 /// How far a group moves the box of its content: Vega bounds its axes without their shift

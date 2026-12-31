@@ -1305,7 +1305,7 @@ pub(crate) fn vega_padded_domain(
 /// The domain of a numeric Vega scale with its `padding` and `nice`, in this order.
 fn vega_scale_domain(min: f64, max: f64, vega: crate::ir::VegaTicks) -> (f64, f64) {
     let (mut min, mut max) = if min < max {
-        vega_padded_curve((min, max), vega.curve, vega.padding, vega.extent)
+        vega_padded_curve((min, max), vega.curve, vega.padding, vega.span())
     } else {
         (min, max)
     };

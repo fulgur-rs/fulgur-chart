@@ -67,15 +67,20 @@ fn zero_can_be_turned_off_or_on() {
 }
 
 #[test]
-fn null_scales_are_rejected() {
-    // The values would be pixels, without an axis.
-    let json = spec(
+fn null_scales_are_only_accepted_on_numbers() {
+    // The values are pixels, without an axis.
+    let numbers = spec(
         "bar",
         r#"{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative","scale":null}}"#,
     );
+    let categories = spec(
+        "bar",
+        r#"{"x":{"field":"a","type":"nominal","scale":null},"y":{"field":"b","type":"quantitative"}}"#,
+    );
     for strict in [false, true] {
-        let error = vegalite::parse(&json, strict).unwrap_err();
-        assert!(error.contains("encoding.y.scale null"), "{error}");
+        vegalite::parse(&numbers, strict).unwrap();
+        let error = vegalite::parse(&categories, strict).unwrap_err();
+        assert!(error.contains("encoding.x.scale null"), "{error}");
     }
 }
 

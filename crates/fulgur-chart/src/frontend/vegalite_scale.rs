@@ -9,7 +9,7 @@ use super::scale_config::ScaleConfig;
 use crate::ir::{
     AxisSpec, BandKind, BandPadding, BarThickness, ChartKind, ChartSpec, TimeUnit, VegaBandConfig,
     VegaBandOptions, VegaBandSpec, VegaBase, VegaImplicitScale, VegaNice, VegaNumericType,
-    VegaRuleShape, VegaScaleCurve, VegaScaleSpec, VegaTimeNice, XPositions,
+    VegaRuleShape, VegaScaleCurve, VegaScaleRange, VegaScaleSpec, VegaTimeNice, XPositions,
 };
 use crate::layout::vega_composition::{category_labels, remap_categories};
 use serde_json::{Map, Value};
@@ -32,6 +32,9 @@ const SUPPORTED_KEYS: &[&str] = &[
     "exponent",
     "constant",
     "clamp",
+    "range",
+    "rangeMin",
+    "rangeMax",
 ];
 
 /// Scale properties of a temporal position channel.
@@ -45,6 +48,9 @@ const TIME_KEYS: &[&str] = &[
     "type",
     // No date is a zero.
     "zero",
+    "range",
+    "rangeMin",
+    "rangeMax",
 ];
 
 /// Scale properties of a discrete position channel.
@@ -57,6 +63,9 @@ const BAND_KEYS: &[&str] = &[
     "align",
     "round",
     "reverse",
+    "range",
+    "rangeMin",
+    "rangeMax",
 ];
 
 /// Properties Vega-Lite ignores on a discrete position scale.
@@ -202,6 +211,14 @@ impl PositionScales {
         scales.config = *config;
         scales.stacked = stacked_from_zero(top);
         let fills = matches!(super::read_mark_name(top), Some("bar" | "area"));
+        let stands_on_zero = fills
+            && scales.stacked != Some("y")
+            && (super::read_mark_name(top) == Some("area")
+                || top
+                    .get("encoding")
+                    .and_then(Value::as_object)
+                    .and_then(|encoding| is_horizontal_bar(top, encoding))
+                    == Some(false));
         // The other marks can stand on dates as on categories, in this order.
         let is_numeric = matches!(
             super::read_mark_name(top),
@@ -246,14 +263,61 @@ impl PositionScales {
             let Some(raw) = channel.remove("scale") else {
                 continue;
             };
-            if raw.is_null() {
-                // The values are pixels.
-                return Err(format!("encoding.{name}.scale null is not supported yet"));
-            }
             let kind = channel.get("type").and_then(Value::as_str);
+            if raw.is_null() {
+                if kind.is_some_and(|kind| kind != "quantitative") {
+                    return Err(format!(
+                        "encoding.{name}.scale null is only supported on quantitative channels"
+                    ));
+                }
+                if name == "y" && stands_on_zero && !ranged {
+                    // Vega-Lite draws these up to the bottom of the view.
+                    return Err(
+                        "encoding.y.scale null is not supported on bars and areas without a \
+                         stack yet"
+                            .into(),
+                    );
+                }
+                *slot = Some(PositionScale::Numeric(VegaScaleSpec {
+                    domain: Some((0.0, 1.0)),
+                    domain_base: VegaBase::Zero,
+                    nice: Some(VegaNice::Off),
+                    range: Some(VegaScaleRange::Both(0.0, 1.0)),
+                    pixels: true,
+                    ..Default::default()
+                }));
+                continue;
+            }
             *slot = Some(PositionScale::parse(raw, name, kind)?);
         }
         Ok(scales)
+    }
+
+    /// The channels with `scale: null`, whose values are pixels.
+    pub(in crate::frontend) fn pixels(&self) -> impl Iterator<Item = &'static str> {
+        [("x", &self.x), ("y", &self.y)]
+            .into_iter()
+            .filter(
+                |(_, scale)| matches!(scale, Some(PositionScale::Numeric(scale)) if scale.pixels),
+            )
+            .map(|(channel, _)| channel)
+    }
+
+    /// Forget the ends that Vega-Lite puts in place of those of the view on the sides (`x`
+    /// and `y`) where categories take their places by a step.
+    pub(in crate::frontend) fn drop_ends(&mut self, stepped: (bool, bool)) {
+        for (scale, stepped) in [(&mut self.x, stepped.0), (&mut self.y, stepped.1)] {
+            match scale {
+                Some(PositionScale::Band(band)) if stepped => {
+                    let options = &mut band.options;
+                    if matches!(options.range, Some(VegaScaleRange::Ends(..))) {
+                        options.range = None;
+                    }
+                }
+                Some(PositionScale::Untyped(raw)) if stepped => drop_range_ends(raw),
+                _ => {}
+            }
+        }
     }
 
     /// Apply the scales to the parsed chart's axes. In a `composed` view the categories get
@@ -340,7 +404,7 @@ impl PositionScales {
                          encoding.{channel}"
                     ));
                 }
-                set_time_scale(position_axis(spec, channel), scale)
+                set_time_scale(position_axis(spec, channel), scale, channel == "y")
                     .map_err(|error| format!("encoding.{channel}.scale {error}"))?;
                 continue;
             }
@@ -383,7 +447,9 @@ impl PositionScales {
                 continue;
             }
             let mut scale = scale.numeric(channel)?;
-            scale.implicit = implicit;
+            if !scale.pixels {
+                scale.implicit = implicit;
+            }
             let axis = position_axis(spec, channel);
             let Some(vega) = axis.ticks.vega else {
                 if own {
@@ -407,9 +473,23 @@ impl PositionScales {
                     "encoding.{channel}.scale.type is not supported on a binned channel yet"
                 ));
             }
-            set_scale(axis, scale, zero, vega.nice && !bounded)
+            let pixels = scale.pixels;
+            set_scale(axis, scale, zero, vega.nice && !bounded, channel == "y")
                 .and_then(|()| bins.map_or(Ok(()), |bins| cover_bins(axis, bins)))
                 .map_err(|error| format!("encoding.{channel}.scale {error}"))?;
+            if let ChartKind::VegaRule(rule) = &mut spec.kind
+                && pixels
+                && channel == "y"
+            {
+                // Without a scale, Vega-Lite takes the bottom of the view for zero.
+                for segment in &mut rule.segments {
+                    for end in [&mut segment.y1, &mut segment.y2] {
+                        if *end == crate::ir::VegaRulePosition::Baseline {
+                            *end = crate::ir::VegaRulePosition::FullAxisEnd;
+                        }
+                    }
+                }
+            }
             // Views that share a scale are checked once it is merged.
             if !composed {
                 let domains = super::super::vegalite_composition::parsed_leaf_domains(spec);
@@ -418,6 +498,31 @@ impl PositionScales {
         }
         super::path::follow_axis(spec);
         Ok(())
+    }
+}
+
+/// Values without a scale are pixels, and Vega-Lite draws no axis for them.
+pub(in crate::frontend) fn hide_axes_of_pixels(view: &mut Value) {
+    let Some(encoding) = view.get_mut("encoding").and_then(Value::as_object_mut) else {
+        return;
+    };
+    for name in ["x", "y"] {
+        if let Some(channel) = encoding.get_mut(name).and_then(Value::as_object_mut)
+            && channel.get("scale").is_some_and(Value::is_null)
+        {
+            channel.insert("axis".into(), Value::Null);
+        }
+    }
+}
+
+/// Remove `rangeMin` and `rangeMax`, unless they are invalid.
+pub(in crate::frontend) fn drop_range_ends(scale: &mut Value) {
+    if let Some(scale) = scale.as_object_mut() {
+        for key in ["rangeMin", "rangeMax"] {
+            if scale.get(key).is_some_and(Value::is_number) {
+                scale.remove(key);
+            }
+        }
     }
 }
 
@@ -614,12 +719,32 @@ pub(in crate::frontend) fn is_temporal(spec: &ChartSpec, channel: &str) -> bool 
 pub(in crate::frontend) fn set_time_scale(
     axis: &mut AxisSpec,
     mut scale: VegaScaleSpec,
+    vertical: bool,
 ) -> Result<(), String> {
     let flipped = set_bounds(axis, &scale, false)?;
     axis.ticks.reverse = scale.reverses() != flipped;
     scale.descending = flipped;
+    if let Some(vega) = axis.ticks.vega.as_mut() {
+        vega.range = scale.placed(vertical);
+    }
+    check_padded_range(&scale)?;
     axis.ticks.vega_scale = Some(Box::new(scale));
     Ok(())
+}
+
+/// Vega turns the domain around when the padding takes more than the whole range.
+fn check_padded_range(scale: &VegaScaleSpec) -> Result<(), String> {
+    let padding = scale.padding().unwrap_or(0.0);
+    match scale.range {
+        Some(VegaScaleRange::Both(first, last) | VegaScaleRange::Ends(Some(first), Some(last)))
+            if padding > 0.0 && (last - first).abs() <= 2.0 * padding =>
+        {
+            Err(format!(
+                "range must be longer than the padding of {padding} pixels at both ends"
+            ))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Set the ends that a scale fixes, and return whether its domain runs downwards.
@@ -790,6 +915,7 @@ pub(in crate::frontend) fn merge_bands(
         align: first.align.or(second.align),
         round: first.round.or(second.round),
         reverse: first.reverse.or(second.reverse),
+        range: first.range.or(second.range),
     }
 }
 
@@ -828,6 +954,8 @@ pub(in crate::frontend) fn merge(first: &VegaScaleSpec, second: &VegaScaleSpec) 
         exponent: first.exponent.or(second.exponent),
         constant: first.constant.or(second.constant),
         clamp: first.clamp.or(second.clamp),
+        range: first.range.or(second.range),
+        pixels: first.pixels,
         implicit: VegaImplicitScale {
             padding: first.implicit.padding.or(second.implicit.padding),
             clamp: first.implicit.clamp.or(second.implicit.clamp),
@@ -875,6 +1003,7 @@ pub(in crate::frontend) fn set_scale(
     mut scale: VegaScaleSpec,
     zero: bool,
     nice: bool,
+    vertical: bool,
 ) -> Result<(), String> {
     let curve = scale.curve();
     check_curve(curve)?;
@@ -902,9 +1031,53 @@ pub(in crate::frontend) fn set_scale(
         vega.padding = scale.padding().unwrap_or(0.0);
         vega.curve = curve;
         vega.clamp = scale.clamps();
+        vega.range = scale.placed(vertical);
     }
+    check_padded_range(&scale)?;
     axis.ticks.vega_scale = Some(Box::new(scale));
     Ok(())
+}
+
+/// The farthest that a `range` may reach.
+const MAX_RANGE: f64 = 100_000.0;
+
+/// `range`, or `rangeMin` and `rangeMax` where there is none.
+fn parse_range(
+    scale: &Map<String, Value>,
+    channel: &str,
+    path: &str,
+) -> Result<Option<VegaScaleRange>, String> {
+    let end = |key: &str| match finite(scale, key, path)? {
+        Some(end) if end.abs() > MAX_RANGE => Err(format!(
+            "{path}.{key} must be from -{MAX_RANGE} to {MAX_RANGE}"
+        )),
+        end => Ok(end),
+    };
+    let (min, max) = (end("rangeMin")?, end("rangeMax")?);
+    let side = if channel == "x" { "width" } else { "height" };
+    match scale.get("range") {
+        None | Some(Value::Null) => {
+            Ok((min.is_some() || max.is_some()).then_some(VegaScaleRange::Ends(min, max)))
+        }
+        Some(Value::String(name)) if name == side => Ok(Some(VegaScaleRange::Side)),
+        Some(Value::Array(ends)) => match ends[..] {
+            [Value::Number(ref first), Value::Number(ref last)] => {
+                let ends = (first.as_f64(), last.as_f64());
+                match ends {
+                    (Some(first), Some(last)) if first.abs().max(last.abs()) <= MAX_RANGE => {
+                        Ok(Some(VegaScaleRange::Both(first, last)))
+                    }
+                    _ => Err(format!(
+                        "{path}.range must hold numbers from -{MAX_RANGE} to {MAX_RANGE}"
+                    )),
+                }
+            }
+            _ => Err(format!("{path}.range must be two numbers of pixels")),
+        },
+        Some(_) => Err(format!(
+            "{path}.range is only supported as two numbers of pixels"
+        )),
+    }
 }
 
 fn parse_position_scale(raw: &Value, channel: &str) -> Result<VegaScaleSpec, String> {
@@ -1012,6 +1185,7 @@ fn parse_position_scale(raw: &Value, channel: &str) -> Result<VegaScaleSpec, Str
         exponent: number("exponent")?,
         constant: number("constant")?,
         clamp: boolean("clamp")?,
+        range: parse_range(scale, channel, &path)?,
         ..Default::default()
     })
 }
@@ -1078,6 +1252,7 @@ fn parse_time_scale(raw: &Value, channel: &str) -> Result<VegaScaleSpec, String>
         reverse,
         time_nice,
         utc,
+        range: parse_range(scale, channel, &path)?,
         ..Default::default()
     })
 }
@@ -1243,6 +1418,7 @@ fn parse_band_scale(raw: &Value, channel: &str) -> Result<VegaBandSpec, String> 
             align: share("align")?,
             round: boolean("round")?,
             reverse: boolean("reverse")?,
+            range: parse_range(scale, channel, &path)?,
         },
         domain,
         point_bar_size: None,

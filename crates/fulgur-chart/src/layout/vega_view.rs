@@ -77,6 +77,19 @@ fn set_extents(spec: &mut ChartSpec, extents: Option<(f64, f64)>) {
     let (x, y) = (&mut spec.x_axis.band_padding, &mut spec.y_axis.band_padding);
     x.length = extents.map(|(width, _)| width).filter(|_| x.round);
     y.length = extents.map(|(_, height)| height).filter(|_| y.round);
+    for (axis, extent) in [
+        (&mut spec.x_axis, extents.map(|(width, _)| width)),
+        (&mut spec.y_axis, extents.map(|(_, height)| height)),
+    ] {
+        let range = axis
+            .ticks
+            .vega
+            .as_mut()
+            .and_then(|vega| vega.range.as_mut());
+        for range in range.into_iter().chain(&mut axis.band_padding.range) {
+            range.view = extent;
+        }
+    }
 }
 
 /// Forget the plot area the tick counts were settled for, after resizing the canvas.
@@ -90,6 +103,7 @@ fn unsettled_ticks(spec: &ChartSpec) -> bool {
         let bands = axis.band_padding;
         axis.ticks.vega.is_some_and(|vega| vega.extent.is_none())
             || (bands.round && bands.length.is_none())
+            || bands.range.is_some_and(|range| range.view.is_none())
     })
 }
 
