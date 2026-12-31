@@ -281,7 +281,7 @@ fn frame_view(
                 right: x + width,
                 bottom: y + height,
             };
-            if !orient.is_corner() || corners != CornerRoom::Never {
+            if !orient.is_inside() || corners != CornerRoom::Never {
                 bounds.union(legend);
             }
             match orient {
@@ -293,11 +293,12 @@ fn frame_view(
                     fitted.left = fitted.left.min(legend.left);
                     fitted.right = fitted.right.max(legend.right);
                 }
-                // Legends in a corner lie on the view.
+                // These lie on the view.
                 VegaLegendOrient::TopLeft
                 | VegaLegendOrient::TopRight
                 | VegaLegendOrient::BottomLeft
-                | VegaLegendOrient::BottomRight => {}
+                | VegaLegendOrient::BottomRight
+                | VegaLegendOrient::Free => {}
             }
         }
         base = frame.placement.wrap(base);
@@ -365,7 +366,7 @@ fn frame_view(
             .legend_options
             .vega_legends
             .iter()
-            .any(|legend| legend.orient.is_corner())
+            .any(|legend| legend.orient.is_inside())
     {
         return frame_view(spec, frame, cut_titles, CornerRoom::Never, m, limits);
     }

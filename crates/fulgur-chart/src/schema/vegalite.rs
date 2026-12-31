@@ -2863,7 +2863,8 @@ pub struct VlLegendColorChannel {
     pub scale: Option<Option<Box<VlColorScale>>>,
 }
 
-/// The `legend` of a color or size channel: where it goes (`orient: "none"` hides it), its title
+/// The `legend` of a color or size channel: where it goes (`orient: "none"` puts it at
+/// `legendX` and `legendY` from the top left of the view), its title
 /// (`null` for none), the title and label styles, how the entries are arranged and their
 /// symbols.
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2874,6 +2875,14 @@ pub struct VlLegend {
     pub format: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub orient: Option<VlLegendOrient>,
+    /// With `orient: "none"`: from the left of the view, `0` by default.
+    #[serde(default, rename = "legendX", skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "legend_position_schema")]
+    pub legend_x: Option<serde_json::Number>,
+    /// With `orient: "none"`: from the top of the view, `0` by default.
+    #[serde(default, rename = "legendY", skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "legend_position_schema")]
+    pub legend_y: Option<serde_json::Number>,
     #[serde(
         default,
         deserialize_with = "deserialize_explicit_null",
@@ -3001,6 +3010,14 @@ pub struct VlLegendConfig {
     pub disable: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub orient: Option<VlLegendOrient>,
+    /// With `orient: "none"`: from the left of the view, `0` by default.
+    #[serde(default, rename = "legendX", skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "legend_position_schema")]
+    pub legend_x: Option<serde_json::Number>,
+    /// With `orient: "none"`: from the top of the view, `0` by default.
+    #[serde(default, rename = "legendY", skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "legend_position_schema")]
+    pub legend_y: Option<serde_json::Number>,
     /// `null` removes the titles that come from field names.
     #[serde(
         default,
@@ -3135,6 +3152,10 @@ pub enum VlNumberFormatType {
 /// A length of a legend; `null` reads as unset, as in the renderer.
 fn legend_length_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({"type": ["number", "null"], "minimum": 0, "maximum": 10_000})
+}
+
+fn legend_position_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type": ["number", "null"], "minimum": -10_000, "maximum": 10_000})
 }
 
 fn legend_count_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {

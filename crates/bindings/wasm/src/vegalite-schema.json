@@ -4137,7 +4137,7 @@
       ]
     },
     "VlLegend": {
-      "description": "The `legend` of a color or size channel: where it goes (`orient: \"none\"` hides it), its title\n(`null` for none), the title and label styles, how the entries are arranged and their\nsymbols.",
+      "description": "The `legend` of a color or size channel: where it goes (`orient: \"none\"` puts it at\n`legendX` and `legendY` from the top left of the view), its title\n(`null` for none), the title and label styles, how the entries are arranged and their\nsymbols.",
       "type": "object",
       "properties": {
         "format": {
@@ -4156,6 +4156,24 @@
               "type": "null"
             }
           ]
+        },
+        "legendX": {
+          "description": "With `orient: \"none\"`: from the left of the view, `0` by default.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": -10000,
+          "maximum": 10000
+        },
+        "legendY": {
+          "description": "With `orient: \"none\"`: from the top of the view, `0` by default.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": -10000,
+          "maximum": 10000
         },
         "title": {
           "anyOf": [
@@ -5533,6 +5551,24 @@
               "type": "null"
             }
           ]
+        },
+        "legendX": {
+          "description": "With `orient: \"none\"`: from the left of the view, `0` by default.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": -10000,
+          "maximum": 10000
+        },
+        "legendY": {
+          "description": "With `orient: \"none\"`: from the top of the view, `0` by default.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": -10000,
+          "maximum": 10000
         },
         "title": {
           "description": "`null` removes the titles that come from field names.",

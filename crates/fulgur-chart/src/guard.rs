@@ -833,6 +833,7 @@ fn validate_vega_legends(
             style.padding,
             style.gradient_length,
             style.gradient_thickness,
+            style.clip_height,
         ];
         if lengths
             .into_iter()
@@ -840,6 +841,14 @@ fn validate_vega_legends(
             .any(|length| !(length.is_finite() && length >= 0.0))
         {
             return Err("legend lengths must be finite and nonnegative".into());
+        }
+        let (x, y) = style.position;
+        let mut position = x.into_iter().chain(y);
+        if position.any(|place| place.is_nan() || place.abs() > limits.max_dimension_px) {
+            return Err(format!(
+                "legend positions must be numbers of at most {}",
+                limits.max_dimension_px
+            ));
         }
         if let Some(gradient) = &legend.gradient {
             let mut numbers = gradient.values.iter().flatten().chain(&gradient.tick_count);

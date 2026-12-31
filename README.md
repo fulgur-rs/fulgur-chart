@@ -746,9 +746,10 @@ A chart draws a legend for each `color` or `size` field, as in Vega-Lite: right 
 its top, under the title of the field. Fields without a legend title of their own use the channel
 or field title. A chart without a `color` field has no color legend.
 
-On the `color` field channel of any mark but `image` and on `size`, `legend: null` (or `orient:
-"none"`) hides the legend, and `legend` accepts `orient` (`top`, `bottom`, `left`, `right`, or a
-corner of the plot such as `top-left`), `title` (`null` removes it), `titleColor`, `titleFontSize`,
+On the `color` field channel of any mark but `image` and on `size`, `legend: null` hides
+the legend, and `legend` accepts `orient` (`top`, `bottom`, `left`, `right`, a corner of the plot
+such as `top-left`, or `none` for a legend at `legendX` and `legendY`, each from -10,000 to 10,000,
+from the top left of the plot), `title` (`null` removes it), `titleColor`, `titleFontSize`,
 `labelColor`, and `labelFontSize`. The entries are arranged by `direction`, `columns`, `rowPadding`,
 `columnPadding`, `offset`, `padding`, `titleLimit`, `titlePadding`, `labelLimit`, and `labelOffset`,
 their symbols are set by `symbolType`, `symbolSize`, `symbolStrokeWidth`, and `symbolLimit`, and the

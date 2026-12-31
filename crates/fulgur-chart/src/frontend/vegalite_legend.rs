@@ -28,6 +28,8 @@ use serde_json::Value;
 /// Legend properties accepted on the color and size channels.
 const SUPPORTED_KEYS: &[&str] = &[
     "orient",
+    "legendX",
+    "legendY",
     "title",
     "titleColor",
     "titleFontSize",
@@ -69,14 +71,10 @@ const MAX_LENGTH: f64 = 10_000.0;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(in crate::frontend) struct LegendProperties {
-    /// `legend: null` or `orient: "none"`.
+    /// `legend: null`, or `config.legend.disable` without a legend.
     pub(super) hidden: bool,
-    /// `legend: null`, which other views sharing the legend tell apart from
-    /// `orient: "none"`.
+    /// `legend: null`.
     pub(super) is_null: bool,
-    /// The `orient: "none"` of `config.legend`, whose `hidden` is `disable`. It holds for
-    /// legends that set no side, even those of a legend object.
-    pub(super) defaults_off_chart: bool,
     pub(super) orient: Option<VegaLegendOrient>,
     /// `Some(None)` removes the title. An empty one draws none either, but yields to the
     /// titles of other views.
@@ -95,9 +93,8 @@ impl LegendProperties {
     pub(super) fn or_config(self, config: &Self) -> Self {
         Self {
             bar_labels: (self.style.label_limit, self.style.label_offset),
-            hidden: self.hidden || (config.defaults_off_chart && self.orient.is_none()),
+            hidden: self.hidden,
             is_null: self.is_null,
-            defaults_off_chart: false,
             title: self.title,
             orient: self.orient.or(config.orient),
             style: self.style.or(config.style.clone()),
@@ -180,7 +177,6 @@ pub(in crate::frontend) fn take_legend_config(
     let mut parsed = parse_legend(&Value::Object(legend), "config.legend").map_err(|error| {
         error.replace("config.legend.direction", "config.legend.gradientDirection")
     })?;
-    parsed.defaults_off_chart = parsed.is_off_chart();
     parsed.hidden = disabled;
     Ok(parsed)
 }
@@ -235,13 +231,6 @@ pub(in crate::frontend) fn check_legend_values(value: &Value) -> Result<(), Stri
         }
     }
     Ok(())
-}
-
-impl LegendProperties {
-    /// Whether `orient` is `"none"`.
-    pub(super) fn is_off_chart(&self) -> bool {
-        self.hidden && !self.is_null
-    }
 }
 
 /// The color legend of a unit spec, removed from its color channel.
@@ -305,14 +294,12 @@ pub(in crate::frontend) fn take_color_legend(value: &mut Value) -> Result<ColorL
 pub(in crate::frontend) struct ExplicitLegend {
     /// Whether `legend` is `null`; an object keeps the legend of other layers.
     pub(super) hidden: Option<bool>,
-    /// `orient: "none"`.
-    pub(super) off_chart: bool,
     pub(super) title: bool,
 }
 
 impl ExplicitLegend {
     pub(super) fn hidden(self) -> bool {
-        self.hidden == Some(true) || self.off_chart
+        self.hidden == Some(true)
     }
 }
 
@@ -329,7 +316,6 @@ impl ColorLegend {
         };
         ExplicitLegend {
             hidden: Some(properties.is_null),
-            off_chart: properties.is_off_chart(),
             title: properties.title.is_some(),
         }
     }
@@ -419,10 +405,7 @@ pub(super) fn parse_legend(raw: &Value, path: &str) -> Result<LegendProperties, 
                 "top-right" => Some(VegaLegendOrient::TopRight),
                 "bottom-left" => Some(VegaLegendOrient::BottomLeft),
                 "bottom-right" => Some(VegaLegendOrient::BottomRight),
-                "none" => {
-                    parsed.hidden = true;
-                    None
-                }
+                "none" => Some(VegaLegendOrient::Free),
                 other => {
                     return Err(format!(
                         "{path}.orient {} is not supported yet",
@@ -509,6 +492,17 @@ pub(super) fn parse_legend(raw: &Value, path: &str) -> Result<LegendProperties, 
             let length = value.as_f64().filter(|v| (0.0..=MAX_LENGTH).contains(v));
             *slot = Some(length.ok_or_else(|| {
                 format!("{path}.{key} must be a number between 0 and {MAX_LENGTH}")
+            })?);
+        }
+    }
+    for (key, slot) in [
+        ("legendX", &mut style.position.0),
+        ("legendY", &mut style.position.1),
+    ] {
+        if let Some(value) = number(key) {
+            let place = value.as_f64().filter(|v| v.abs() <= MAX_LENGTH);
+            *slot = Some(place.ok_or_else(|| {
+                format!("{path}.{key} must be a number between -{MAX_LENGTH} and {MAX_LENGTH}")
             })?);
         }
     }
@@ -663,9 +657,10 @@ pub(in crate::frontend) fn apply_color_legend(
         VegaLegendOrient::Left | VegaLegendOrient::TopLeft | VegaLegendOrient::BottomLeft => {
             LegendPos::Left
         }
-        VegaLegendOrient::Right | VegaLegendOrient::TopRight | VegaLegendOrient::BottomRight => {
-            LegendPos::Right
-        }
+        VegaLegendOrient::Right
+        | VegaLegendOrient::TopRight
+        | VegaLegendOrient::BottomRight
+        | VegaLegendOrient::Free => LegendPos::Right,
     };
     let title = properties.title.clone();
     let title = title.unwrap_or_else(|| default_title.map(str::to_owned));

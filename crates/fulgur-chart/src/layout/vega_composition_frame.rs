@@ -303,7 +303,7 @@ fn has_corner_legends(node: &VegaCompositionNode) -> bool {
     node.legends()
         .legends
         .iter()
-        .any(|legend| legend.orient.is_corner())
+        .any(|legend| legend.orient.is_inside())
         || match node {
             VegaCompositionNode::Unit(_) | VegaCompositionNode::Layer(_) => false,
             VegaCompositionNode::Concat(concat) => concat.children.iter().any(has_corner_legends),
@@ -1174,7 +1174,7 @@ fn add_legends(
             bottom: y + height,
         }
         .translated(back.0, back.1);
-        if corners != CornerLegends::Cut || !orient.is_corner() {
+        if corners != CornerLegends::Cut || !orient.is_inside() {
             cell.bounds.union(legend);
         }
         match orient {

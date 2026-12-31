@@ -377,7 +377,7 @@ pub(in crate::frontend) struct LegendContext {
     stroke_width_field: bool,
     /// The default colors of that field.
     color_range: ColorRange,
-    /// `encoding.color.legend` is `null` or `false`, or its `orient` is `"none"`.
+    /// `encoding.color.legend` is `null` or `false`.
     color_hidden: bool,
     /// The default title of the color, shape or stroke legend.
     title: Option<String>,
@@ -632,10 +632,7 @@ impl LegendContext {
         let color_hidden = encoding
             .get("color")
             .and_then(|color| color.get("legend"))
-            .is_some_and(|legend| {
-                matches!(legend, Value::Null | Value::Bool(false))
-                    || legend.get("orient").and_then(Value::as_str) == Some("none")
-            });
+            .is_some_and(|legend| matches!(legend, Value::Null | Value::Bool(false)));
         let title_channel = if color_field {
             Some("color")
         } else {
@@ -1075,7 +1072,6 @@ pub(in crate::frontend) fn take_composed_legends(
             channel: Channel::Color,
             disabled: explicit.hidden.unwrap_or(config.hidden),
             hidden: explicit.hidden,
-            off_chart: explicit.off_chart,
             orient: properties.orient,
             title,
             title_is_explicit: explicit.title || context.title_is_explicit,
@@ -1114,7 +1110,6 @@ pub(in crate::frontend) fn take_composed_legends(
                 .as_ref()
                 .map_or(config.hidden, |own| own.is_null),
             hidden: channel.legend.is_some().then_some(options.is_null),
-            off_chart: options.is_off_chart(),
             orient: options.orient,
             title: channel.title.clone(),
             title_is_explicit: channel.title_is_explicit,
