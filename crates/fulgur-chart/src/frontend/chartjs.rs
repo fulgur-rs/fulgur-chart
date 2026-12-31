@@ -4649,7 +4649,8 @@ fn canvas_dimension(value: f64, default: f64) -> f64 {
     if wrapped > 2_147_483_647.0 {
         default
     } else {
-        wrapped
+        // `rem_euclid` keeps the sign of a zero; the attribute reads back as 0.
+        wrapped + 0.0
     }
 }
 

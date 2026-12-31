@@ -387,4 +387,7 @@ fn lenient_mode_coerces_aspect_ratio_like_js() {
     // `300 / -2` set as the canvas height wraps past 2^31 - 1, so the element keeps 150.
     assert_eq!(unresponsive(json!("-2")), (300.0, 150.0));
     assert_eq!(unresponsive(json!(-2)), (300.0, 150.0));
+    let tiny = unresponsive(json!(-1000));
+    assert_eq!(tiny, (300.0, 0.0));
+    assert!(tiny.1.is_sign_positive());
 }
