@@ -523,6 +523,9 @@ fn is_horizontal_bar(top: &Map<String, Value>, encoding: &Map<String, Value>) ->
         let value = encoding.get(channel).and_then(|channel| channel.get(key));
         value.is_some_and(|value| !matches!(value, Value::Null | Value::Bool(false)))
     };
+    if let Some(across) = super::time_bars::across(top) {
+        return Some(across == "y");
+    }
     let oriented = top
         .get("mark")
         .and_then(|mark| mark.get("orient"))
@@ -555,7 +558,10 @@ pub(super) fn stacked_from_zero(top: &Map<String, Value>) -> Option<&'static str
     };
     let given = |name: &str| encoding.get(name).is_some_and(|channel| !channel.is_null());
     // Bins have an `x2` or `y2` of their own.
-    let binned = |name: &str| set(name, "bin").is_some_and(|bin| *bin != Value::Bool(false));
+    let binned = |name: &str| {
+        set(name, "bin").is_some_and(|bin| *bin != Value::Bool(false))
+            || super::time_bars::covers_units(encoding, name)
+    };
     if given("y2") && !binned("y") || mark != "area" && given("x2") && !binned("x") {
         return None;
     }

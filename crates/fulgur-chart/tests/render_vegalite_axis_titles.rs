@@ -139,9 +139,9 @@ fn discrete_x_labels_are_vertical_unless_they_are_time_units() {
             "{mark}"
         );
     }
-    // Bars draw a temporal or quantitative x as categories, but the axis is continuous.
+    // Bars draw a quantitative x as categories, but the axis is continuous.
     for (x, label) in [
-        (r#""x":{"field":"t","type":"temporal"}"#, "2024-01-03"),
+        (r#""x":{"field":"t","type":"temporal"}"#, "Jan 07"),
         (r#""x":{"field":"b","type":"quantitative"}"#, "20"),
     ] {
         assert!(

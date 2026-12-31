@@ -903,11 +903,20 @@ impl ColorRange {
             // The legend shows the listed values, with or without data.
             spec.legend_options.vega_color_domain = listed.iter().cloned().zip(colors).collect();
         }
-        if self.is_continuous()
-            && let Some(domain) = domain.or_else(|| numeric_extent(&names))
-        {
-            spec.legend_options.vega_color_ramp = self.scale(domain).map(|scale| scale.ramp());
+        if let Some(ramp) = self.ramp(&names, domain) {
+            spec.legend_options.vega_color_ramp = Some(ramp);
         }
+    }
+
+    /// The color bar of a numeric scale over `domain`, or over the `values`.
+    pub(super) fn ramp(
+        &self,
+        values: &[String],
+        domain: Option<(f64, f64)>,
+    ) -> Option<crate::ir::VegaColorRamp> {
+        let domain = domain.or_else(|| numeric_extent(values))?;
+        let scale = self.is_continuous().then(|| self.scale(domain));
+        scale.flatten().map(|scale| scale.ramp())
     }
 }
 

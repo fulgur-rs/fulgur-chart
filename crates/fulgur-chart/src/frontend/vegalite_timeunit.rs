@@ -255,24 +255,63 @@ impl TimeUnit {
         }
     }
 
+    /// Write the end of the unit that `field` holds into the `end` of each record. A
+    /// `shifted` start moves the unit back by a share of its length, with a start of its own.
+    pub(super) fn write_ends(
+        &self,
+        records: &mut [Value],
+        field: &str,
+        end: &str,
+        shifted: Option<(&str, f64)>,
+    ) -> Result<(), String> {
+        let text = |date: Option<PrimitiveDateTime>| {
+            date.map_or(Value::Null, |date| Value::String(rfc3339(date)))
+        };
+        for record in records.iter_mut().filter_map(Value::as_object_mut) {
+            let start = read_timestamp(record, field)?
+                .map(|start| PrimitiveDateTime::new(start.date(), start.time()));
+            let next = start.and_then(|start| self.end(start));
+            let Some((name, share)) = shifted else {
+                record.insert(end.to_owned(), text(next));
+                continue;
+            };
+            let back = |from: Option<PrimitiveDateTime>, to: Option<PrimitiveDateTime>| {
+                let (from, to) = (from?, to?);
+                to.checked_sub((to - from) * share)
+            };
+            let previous = start.and_then(|start| self.neighbor(start, -1));
+            record.insert(name.to_owned(), text(back(previous, start)));
+            record.insert(end.to_owned(), text(back(start, next)));
+        }
+        Ok(())
+    }
+
     /// The start of the next unit after a truncated timestamp.
     pub(super) fn end(&self, start: PrimitiveDateTime) -> Option<PrimitiveDateTime> {
+        self.neighbor(start, 1)
+    }
+
+    /// The start of the unit `count` units after a truncated timestamp.
+    fn neighbor(&self, start: PrimitiveDateTime, count: i32) -> Option<PrimitiveDateTime> {
         let months = match self.0.last()? {
             Part::Year => 12,
             Part::Quarter => 3,
             Part::Month => 1,
             Part::Date | Part::Day | Part::DayOfYear => {
-                return start.checked_add(time::Duration::DAY);
+                return start.checked_add(time::Duration::DAY * count);
             }
-            Part::Hours => return start.checked_add(time::Duration::HOUR),
-            Part::Minutes => return start.checked_add(time::Duration::MINUTE),
-            Part::Seconds => return start.checked_add(time::Duration::SECOND),
-            Part::Milliseconds => return start.checked_add(time::Duration::MILLISECOND),
+            Part::Hours => return start.checked_add(time::Duration::HOUR * count),
+            Part::Minutes => return start.checked_add(time::Duration::MINUTE * count),
+            Part::Seconds => return start.checked_add(time::Duration::SECOND * count),
+            Part::Milliseconds => {
+                return start.checked_add(time::Duration::MILLISECOND * count);
+            }
         };
         // These units start on the first of a month.
-        let month = i32::from(u8::from(start.month())) - 1 + months;
-        let next = Month::try_from((month % 12 + 1) as u8).ok()?;
-        let date = Date::from_calendar_date(start.year() + month / 12, next, start.day()).ok()?;
+        let month = i32::from(u8::from(start.month())) - 1 + months * count;
+        let next = Month::try_from((month.rem_euclid(12) + 1) as u8).ok()?;
+        let year = start.year() + month.div_euclid(12);
+        let date = Date::from_calendar_date(year, next, start.day()).ok()?;
         Some(PrimitiveDateTime::new(date, start.time()))
     }
 
@@ -476,6 +515,8 @@ pub(in crate::frontend) struct ColorTimeKeys {
     sources: HashMap<String, (String, String)>,
     /// The time unit of each derived field.
     units: HashMap<String, TimeUnit>,
+    /// The derived field that each field with shifted starts comes from.
+    shifted: HashMap<String, String>,
     /// What the categories of all position channels stand for that are no strings in the
     /// data, by label. Views that share a scale show each other's.
     pub(super) categories: super::axis::CategoryValues,
@@ -511,6 +552,25 @@ impl ColorTimeKeys {
     pub(super) fn source(&self, field: &str) -> Option<(&str, &str)> {
         let (source, name) = self.sources.get(field)?;
         Some((source, name))
+    }
+
+    /// Let `name` stand for the derived `field`, whose units it holds with other starts.
+    pub(super) fn add_shifted(&mut self, field: &str, name: &str) {
+        if let Some(source) = self.sources.get(field).cloned() {
+            self.sources.insert(name.to_owned(), source);
+        }
+        if let Some(unit) = self.units.get(field).cloned() {
+            self.units.insert(name.to_owned(), unit);
+        }
+        if self.x_fields.contains(field) {
+            self.x_fields.insert(name.to_owned());
+        }
+        self.shifted.insert(name.to_owned(), field.to_owned());
+    }
+
+    /// The field whose units `field` holds with other starts, or `field` itself.
+    pub(super) fn unshifted<'a>(&'a self, field: &'a str) -> &'a str {
+        self.shifted.get(field).map_or(field, String::as_str)
     }
 
     /// The labels that the time-unit `channel` of the view at `leaf` may show, with their

@@ -316,7 +316,7 @@ pub(in crate::frontend) fn take_mark_style(value: &mut Value) -> Result<MarkStyl
     };
     // The range of a binned channel is an `x2` too, which these marks have no use for.
     let ranged = !matches!(name, "point" | "circle" | "square" | "line" | "trail")
-        && (given("x2") || given("y2"));
+        && (given("x2") || given("y2") || super::time_bars::date_channel(top).is_some());
     // The ranged forms of the other marks read `clip` themselves.
     let reads_clip = match name {
         "area" => given("y2"),

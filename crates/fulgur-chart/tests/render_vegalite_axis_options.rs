@@ -250,7 +250,7 @@ fn inspect_reports_the_values() {
 fn tick_counts_need_a_continuous_scale() {
     let error = vegalite::parse(
         &format!(
-            r#"{{{DATA},"mark":"bar","encoding":{{"x":{{"field":"t","type":"temporal",
+            r#"{{{DATA},"mark":"bar","encoding":{{"x":{{"field":"b","type":"quantitative",
             "axis":{{"tickCount":3}}}},"y":{{"field":"b","type":"quantitative"}}}}}}"#
         ),
         true,
