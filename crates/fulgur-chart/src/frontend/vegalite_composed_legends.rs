@@ -13,17 +13,24 @@
 //! - a gradient keeps the opacity of the first view that has one, and turns into symbols
 //!   when one view fills its marks and another strokes them;
 //! - legends with different explicit `orient`s stay apart.
+//!
+//! The legends of the colors and the shapes of one field then become one by the same rules
+//! (`assembleLegends` in `compile/legend/assemble.ts`). It lists the values of the shape
+//! scale, or those of both scales where each lists its own.
 
 use super::color_range::color_at;
 use super::guides::{
     EntryOptions, SYMBOL_TICKS, SizeScale, SymbolOverrides, SymbolStyle, color_legend, gradient,
+    shape_entries,
 };
 use super::legend::LegendProperties;
+use super::shape::ShapeScale;
 use crate::ir::{
     Color, VegaColorRamp, VegaCompositionNode, VegaLegend, VegaLegendOrient, VegaLegendStyle,
     VegaResolutionMode,
 };
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
 
 /// The channel a legend describes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,12 +39,17 @@ pub(in crate::frontend) enum Channel {
     Size,
     StrokeWidth,
     Opacity,
+    Shape,
 }
 
 /// The legend one view contributes, before it is merged with those of other views.
 #[derive(Clone, Debug)]
 pub(in crate::frontend) struct ComposedLegend {
     pub(super) channel: Channel,
+    /// The field of the color or shape scale. `None` for more than one.
+    pub(super) field: Option<String>,
+    /// Whether a `domain` lists the values of the scale.
+    pub(super) is_listed: bool,
     /// The view has no legend (`legend: null`, or `config.legend.disable` without a legend of
     /// its own), so it says nothing about the shared one but what its
     /// color scale paints.
@@ -71,17 +83,31 @@ pub(super) enum Entries {
         style: SymbolStyle,
     },
     Size(Box<SizeScale>),
-    /// The colors of a view without a color scale (`scale: null`), which has none to show. Its
-    /// symbols still count, but not how the scale paints them.
+    /// The values of a shape scale.
+    Shape {
+        style: SymbolStyle,
+        scale: Rc<ShapeScale>,
+    },
+    /// The values of a color and a shape scale of one field.
+    Joined {
+        style: SymbolStyle,
+        labels: Vec<String>,
+        colors: HashMap<String, Color>,
+        scale: Rc<ShapeScale>,
+    },
+    /// The colors or shapes of a view without a scale (`scale: null`), which has none to show.
+    /// Its symbols still count, but not how a color scale paints them.
     Unscaled(SymbolStyle),
 }
 
 impl Entries {
     fn style_mut(&mut self) -> Option<&mut SymbolStyle> {
         match self {
-            Self::Color { style, .. } | Self::Gradient { style, .. } | Self::Unscaled(style) => {
-                Some(style)
-            }
+            Self::Color { style, .. }
+            | Self::Gradient { style, .. }
+            | Self::Unscaled(style)
+            | Self::Shape { style, .. }
+            | Self::Joined { style, .. } => Some(style),
             Self::Size(_) => None,
         }
     }
@@ -125,10 +151,10 @@ pub(super) fn ranked(
         .collect()
 }
 
-/// The first explicit value wins, and an explicit one over a default.
-fn merge_title(a: &mut ComposedLegend, b: &mut ComposedLegend) {
-    if a.title_is_explicit == b.title_is_explicit {
-        match (&mut a.title, b.title.take()) {
+/// Merge titles, each with whether it is explicit. An explicit one wins over a default.
+fn merge_titles(a: &mut (Option<String>, bool), b: (Option<String>, bool)) {
+    if a.1 == b.1 {
+        match (&mut a.0, b.0) {
             (Some(title), Some(other)) if title.is_empty() => *title = other,
             (Some(title), Some(other)) if !other.is_empty() && *title != other => {
                 title.push_str(", ");
@@ -138,9 +164,8 @@ fn merge_title(a: &mut ComposedLegend, b: &mut ComposedLegend) {
             // A view that removes the title removes it for all.
             (title, _) => *title = None,
         }
-    } else if b.title_is_explicit {
-        a.title = b.title.take();
-        a.title_is_explicit = true;
+    } else if b.1 {
+        *a = b;
     }
 }
 
@@ -170,11 +195,86 @@ impl ComposedLegend {
         }
     }
 
+    /// Take the options that only `other` sets.
+    fn merge_options(&mut self, other: &mut Self) {
+        let mut title = (self.title.take(), self.title_is_explicit);
+        merge_titles(&mut title, (other.title.take(), other.title_is_explicit));
+        (self.title, self.title_is_explicit) = title;
+        self.orient = self.orient.or(other.orient);
+        self.style = std::mem::take(&mut self.style).or(std::mem::take(&mut other.style));
+        self.symbols = std::mem::take(&mut self.symbols).or(std::mem::take(&mut other.symbols));
+        self.options = std::mem::take(&mut self.options).or(std::mem::take(&mut other.options));
+    }
+
+    /// The entries of one legend for the colors and the shapes of a field, if these legends
+    /// are those.
+    fn joined_entries(&self, other: &Self) -> Option<Entries> {
+        if self.field.is_none() || self.field != other.field || self.conflicts(other) {
+            return None;
+        }
+        let (style, later, values, scale) = match (&self.entries, &other.entries) {
+            (
+                Entries::Color { style, values },
+                Entries::Shape {
+                    style: later,
+                    scale,
+                },
+            )
+            | (
+                Entries::Shape { style, scale },
+                Entries::Color {
+                    style: later,
+                    values,
+                },
+            ) => (style, later, values, scale),
+            _ => return None,
+        };
+        let mut style = style.clone();
+        style.merge(later.clone());
+        let mut labels = scale.domain().to_vec();
+        if self.is_listed && other.is_listed {
+            let of_colors = values.values().map(|(label, _)| label.clone());
+            labels = if matches!(self.entries, Entries::Shape { .. }) {
+                labels.into_iter().chain(of_colors).collect()
+            } else {
+                of_colors.chain(labels).collect()
+            };
+            let mut seen = HashSet::new();
+            labels.retain(|label| seen.insert(label.clone()));
+        }
+        Some(Entries::Joined {
+            style,
+            labels,
+            colors: values.values().cloned().collect(),
+            scale: Rc::clone(scale),
+        })
+    }
+
+    /// Become one legend with `other`, whose `entries` they share.
+    fn join(&mut self, mut other: Self, entries: Entries) {
+        self.hidden = self.hidden.or(other.hidden);
+        // A view without a legend sets no options.
+        if self.disabled {
+            std::mem::swap(self, &mut other);
+            self.hidden = other.hidden;
+        }
+        if !other.disabled {
+            self.merge_options(&mut other);
+        }
+        self.entries = entries;
+    }
+
     fn merge(&mut self, mut other: Self) {
         self.hidden = self.hidden.or(other.hidden);
+        self.is_listed |= other.is_listed;
+        if self.field != other.field {
+            self.field = None;
+        }
         if self.disabled != other.disabled {
             if self.disabled {
                 other.hidden = self.hidden;
+                other.field = self.field.take();
+                other.is_listed = self.is_listed;
                 std::mem::swap(self, &mut other);
             }
             match (&mut self.entries, other.entries) {
@@ -207,11 +307,7 @@ impl ComposedLegend {
             }
             return;
         }
-        merge_title(self, &mut other);
-        self.orient = self.orient.or(other.orient);
-        self.style = std::mem::take(&mut self.style).or(other.style);
-        self.symbols = std::mem::take(&mut self.symbols).or(other.symbols);
-        self.options = std::mem::take(&mut self.options).or(other.options);
+        self.merge_options(&mut other);
         match (&mut self.entries, other.entries) {
             (own @ Entries::Unscaled(_), mut entries) => {
                 if let (Entries::Unscaled(first), Some(style)) = (&*own, entries.style_mut()) {
@@ -238,6 +334,9 @@ impl ComposedLegend {
                 }
             }
             (Entries::Size(scale), Entries::Size(other)) => scale.merge(&other),
+            (Entries::Shape { style, .. }, Entries::Shape { style: other, .. }) => {
+                style.merge(other);
+            }
             (
                 Entries::Gradient { opacity, style, .. },
                 Entries::Gradient {
@@ -309,6 +408,15 @@ impl ComposedLegend {
                 Vec::new()
             }
             Entries::Size(scale) => scale.entries(&properties),
+            Entries::Shape { style, scale } => {
+                shape_entries(&style, scale.domain(), &HashMap::new(), &scale, &properties)
+            }
+            Entries::Joined {
+                style,
+                labels,
+                colors,
+                scale,
+            } => shape_entries(&style, &labels, &colors, &scale, &properties),
             Entries::Unscaled(_) => return None,
         };
         (bar.is_some() || chosen || !entries.is_empty()).then(|| VegaLegend {
@@ -373,13 +481,40 @@ fn share(
     merged
 }
 
-fn draw_around(
-    node: &mut VegaCompositionNode,
-    legends: impl IntoIterator<Item = ComposedLegend>,
-    config: &LegendProperties,
-) {
-    node.legends_mut().legends = legends
+/// Join the legends of the colors and the shapes of one field. `legends` are those of the
+/// scales of one view.
+fn joined(legends: Vec<ComposedLegend>) -> Vec<ComposedLegend> {
+    let mut joined: Vec<ComposedLegend> = Vec::with_capacity(legends.len());
+    for legend in legends {
+        let partner = joined
+            .iter_mut()
+            .find_map(|own| own.joined_entries(&legend).map(|entries| (own, entries)));
+        match partner {
+            Some((own, entries)) => own.join(legend, entries),
+            None => joined.push(legend),
+        }
+    }
+    joined
+}
+
+/// The legends of one view as they are drawn. `config` is `config.legend`.
+pub(super) fn draw(legends: Vec<ComposedLegend>, config: &LegendProperties) -> Vec<VegaLegend> {
+    joined(legends)
         .into_iter()
+        .filter_map(|legend| legend.into_legend(config))
+        .collect()
+}
+
+impl Pending {
+    /// All legends of the subtree.
+    fn all(self) -> impl Iterator<Item = ComposedLegend> {
+        joined(self.own).into_iter().chain(self.apart)
+    }
+}
+
+fn draw_around(node: &mut VegaCompositionNode, legends: Pending, config: &LegendProperties) {
+    node.legends_mut().legends = legends
+        .all()
         .filter_map(|legend| legend.into_legend(config))
         .collect();
 }
@@ -401,14 +536,11 @@ fn resolve(node: &mut VegaCompositionNode, leaves: &mut LeafLegends<'_>) -> Pend
                 Channel::Size => layer.resolve.size_legend,
                 // `resolve.legend` does not take the opacity: its legends follow the scales.
                 Channel::Opacity => layer.resolve.opacity_scale,
-                // `resolve` does not take this channel yet, and Vega-Lite shares it.
-                Channel::StrokeWidth => VegaResolutionMode::Shared,
+                // `resolve` does not take these channels yet, and Vega-Lite shares them.
+                Channel::StrokeWidth | Channel::Shape => VegaResolutionMode::Shared,
             });
             // The layers share one view, so their own legends stand around it too.
-            let apart = children
-                .into_iter()
-                .flat_map(|child| child.own.into_iter().chain(child.apart))
-                .collect();
+            let apart = children.into_iter().flat_map(Pending::all).collect();
             Pending { own, apart }
         }
         VegaCompositionNode::Concat(concat) => {
@@ -422,15 +554,11 @@ fn resolve(node: &mut VegaCompositionNode, leaves: &mut LeafLegends<'_>) -> Pend
                 Channel::Size => concat.resolve.size_legend,
                 // `resolve.legend` does not take the opacity: its legends follow the scales.
                 Channel::Opacity => concat.resolve.opacity_scale,
-                // `resolve` does not take this channel yet, and Vega-Lite shares it.
-                Channel::StrokeWidth => VegaResolutionMode::Shared,
+                // `resolve` does not take these channels yet, and Vega-Lite shares them.
+                Channel::StrokeWidth | Channel::Shape => VegaResolutionMode::Shared,
             });
             for (node, child) in concat.children.iter_mut().zip(children) {
-                draw_around(
-                    node,
-                    child.own.into_iter().chain(child.apart),
-                    leaves.config,
-                );
+                draw_around(node, child, leaves.config);
             }
             Pending {
                 own,
@@ -486,6 +614,6 @@ fn share_domains(root: &VegaCompositionNode, leaves: &mut LeafLegends<'_>) {
 /// Put the legends of the views around the nodes of the composition that draw them.
 pub(in crate::frontend) fn apply(root: &mut VegaCompositionNode, mut leaves: LeafLegends<'_>) {
     share_domains(root, &mut leaves);
-    let Pending { own, apart } = resolve(root, &mut leaves);
-    draw_around(root, own.into_iter().chain(apart), leaves.config);
+    let legends = resolve(root, &mut leaves);
+    draw_around(root, legends, leaves.config);
 }

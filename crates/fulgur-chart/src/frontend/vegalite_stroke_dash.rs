@@ -325,26 +325,40 @@ pub(in crate::frontend) fn ascending_ranks(
     field: &str,
     channel: &str,
 ) -> Result<std::collections::HashMap<String, usize>, String> {
-    let records: Vec<Map<String, Value>> = top
+    let values: Vec<&Value> = top
         .get("data")
         .and_then(|data| data.get("values"))
         .and_then(Value::as_array)
-        .map(|rows| rows.iter().filter_map(Value::as_object).cloned().collect())
+        .map(|rows| rows.iter().filter_map(|record| record.get(field)).collect())
         .unwrap_or_default();
-    reject_label_collisions(&records, field, channel)?;
+    ascending_domain(&values, channel).map(|(_, ranks)| ranks)
+}
+
+/// [`ascending_ranks`] of `values`, with the labels in their order.
+pub(super) fn ascending_domain(
+    values: &[&Value],
+    channel: &str,
+) -> Result<(Vec<String>, std::collections::HashMap<String, usize>), String> {
+    const FIELD: &str = "value";
+    let records: Vec<Map<String, Value>> = values
+        .iter()
+        .map(|value| Map::from_iter([(FIELD.to_owned(), (*value).clone())]))
+        .collect();
+    reject_label_collisions(&records, FIELD, channel)?;
     let domain = super::sort::CategoryOrders::from_encoding(&Map::new(), None)?.channel_categories(
         "color",
         &records,
-        Some(field),
+        Some(FIELD),
     );
     let mut ranks: std::collections::HashMap<String, usize> = domain
-        .into_iter()
+        .iter()
+        .cloned()
         .enumerate()
         .map(|(index, label)| (label, index))
         .collect();
     // Temporal lines name a number series by its shortest f64 spelling, which differs from
     // the exact category label for integers beyond 2^53.
-    for value in records.iter().filter_map(|record| record.get(field)) {
+    for value in values {
         if let Value::Number(number) = value
             && let Some(rank) = ranks.get(&super::number_category(number)).copied()
         {
@@ -353,11 +367,11 @@ pub(in crate::frontend) fn ascending_ranks(
             }
         }
     }
-    Ok(ranks)
+    Ok((domain, ranks))
 }
 
 /// The labels a field value can carry as a series name or domain entry, with its JSON type.
-fn value_labels(value: &Value) -> Vec<String> {
+pub(super) fn value_labels(value: &Value) -> Vec<String> {
     match value {
         Value::String(text) => vec![text.clone()],
         Value::Number(number) => {

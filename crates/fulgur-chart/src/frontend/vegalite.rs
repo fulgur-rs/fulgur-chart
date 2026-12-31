@@ -19,6 +19,7 @@ use crate::palette::{VEGALITE_PALETTE, vegalite_theme};
 use crate::temporal::{bounded_error_fragment, vega_millis};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
 
 #[path = "vegalite_aggregate.rs"]
 pub(super) mod aggregate;
@@ -110,6 +111,7 @@ mod scale_binding;
 pub(super) mod scale_config;
 #[path = "vegalite_shape.rs"]
 pub(super) mod shape;
+pub(crate) use shape::named_symbol;
 #[path = "vegalite_sort.rs"]
 pub(in crate::frontend) mod sort;
 #[path = "vegalite_sources.rs"]
@@ -373,18 +375,7 @@ fn parse_preprocessed_unit(
     let (line_stroke, stroke_legend) = stroke_dash::take_line_stroke(&mut value, strict)?;
     // encoding.detail splits series without a color or legend (vegalite_detail.rs).
     let detail = detail::take_detail(&mut value, strict)?;
-    // shape on points likewise (vegalite_shape.rs).
-    let (shape, shape_legend) = shape::take_shape(&mut value, strict)?;
     let color_range = legends.color_range();
-    if matches!(shape, Some(shape::Shape::Field { recolor: false, .. }))
-        && (color_range.listed_values().is_some() || color_range.is_unscaled())
-    {
-        // The legend would follow the domain of the shapes instead.
-        return Err(
-            "encoding.color.scale.domain with a shape on the same field is not supported yet"
-                .into(),
-        );
-    }
     if color_range.is_unscaled()
         && line_stroke
             .as_ref()
@@ -411,19 +402,9 @@ fn parse_preprocessed_unit(
         // A stroke channel on the color field shares its legend.
         color_legend.merge_field_legend(raw, path)?;
     }
-    if matches!(shape, Some(shape::Shape::Field { recolor: true, .. })) {
-        color_legend.adopt_field_legend(shape_legend.as_ref(), "encoding.shape.legend")?;
-    } else if shape.as_ref().is_some_and(shape::Shape::is_field) && legends.has_gradient() {
-        // A gradient cannot show the shapes, so they keep a legend of their own.
-        legends.shape_legend = Some(legend::parse_field_legend(
-            shape_legend.as_ref(),
-            "encoding.shape.legend",
-            legends.config(),
-        )?);
-    } else if let Some(raw) = &shape_legend {
-        // shape on the color field shares its legend.
-        color_legend.merge_field_legend(raw, "encoding.shape.legend")?;
-    }
+    let shapes = shape::ShapeScale::shared(value.as_object())?.map(Rc::new);
+    let plain = value.as_object().map(shape::legend_symbol).transpose()?;
+    legends.set_shapes(shapes.clone(), plain.flatten());
     // Stack order and encoding.order of stacked bars / areas (vegalite_stack_order.rs).
     let listed = legends.color_range().stack_values();
     let order = stack_order::take_stack_order(
@@ -437,6 +418,7 @@ fn parse_preprocessed_unit(
         color_range: legends.color_range(),
         stack_values: listed,
         steps: Some(steps),
+        shapes,
         ..Default::default()
     };
     let (mut spec, records) = parse_unit_value_with_overrides(
@@ -460,7 +442,6 @@ fn parse_preprocessed_unit(
     let legend_properties = legend::apply_color_legend(&mut spec, color_legend, &legends)?;
     detail::apply_detail(&mut spec, detail);
     stroke_dash::apply_line_stroke(&mut spec, line_stroke.as_ref(), &series_names);
-    shape::apply_shape(&mut spec, shape, &series_names);
     stack_order::apply_stack_order(&mut spec, order);
     mark::apply_mark_style(&mut spec, mark_style, &records)?;
     // The styles of single records are in the order of the data until here.
@@ -691,6 +672,7 @@ fn parse_unit_value_without_arc_geometry(
         resolve_drawn_records(top, limits.max_total_data_points, strict, color_time_keys)?;
         // Looks that differ from record to record (vegalite_channels.rs).
         let context = channels::ScaleContext {
+            shapes: scale_overrides.shapes.clone(),
             size_domain: scale_overrides.size_numeric_domain,
             opacity_domain: scale_overrides.opacity_numeric_domain,
             steps: scale_overrides.steps.unwrap_or((20.0, 20.0)),

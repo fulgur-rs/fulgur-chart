@@ -4468,7 +4468,7 @@
           "description": "Symbol drawn for each entry instead of the mark's.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlLegendSymbol"
+              "$ref": "#/$defs/VlSymbol"
             },
             {
               "type": "null"
@@ -4593,19 +4593,30 @@
         "end"
       ]
     },
-    "VlLegendSymbol": {
-      "description": "Legend symbol: a point shape, or `stroke` for a line.",
+    "VlSymbol": {
+      "description": "A symbol: one of Vega's names (`circle`, `square`, `cross`, `diamond`, `triangle`,\n`triangle-up`, `triangle-down`, `triangle-left`, `triangle-right`, `arrow`, `wedge`,\n`stroke`) or an SVG path, which spans -1 to 1 for the size of the point.",
       "type": "string",
-      "enum": [
-        "circle",
-        "square",
-        "cross",
-        "diamond",
-        "triangle-up",
-        "triangle-down",
-        "triangle-right",
-        "triangle-left",
-        "stroke"
+      "anyOf": [
+        {
+          "enum": [
+            "circle",
+            "square",
+            "cross",
+            "diamond",
+            "triangle",
+            "triangle-up",
+            "triangle-down",
+            "triangle-left",
+            "triangle-right",
+            "arrow",
+            "wedge",
+            "stroke"
+          ]
+        },
+        {
+          "pattern": "^\\s*[Mm][\\sMmLlHhVvZzCcSsQqTtAaEe0-9.,+-]*$",
+          "maxLength": 16384
+        }
       ]
     },
     "VlLegendValue": {
@@ -6192,7 +6203,7 @@
         "symbolType": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlLegendSymbol"
+              "$ref": "#/$defs/VlSymbol"
             },
             {
               "type": "null"
@@ -13115,7 +13126,7 @@
       ]
     },
     "VlDiscreteFieldChannel": {
-      "description": "A discrete `strokeDash` / `strokeWidth` (line) or `shape` (point) field: one series per\nvalue, with a legend.",
+      "description": "A discrete `strokeDash` / `strokeWidth` field of a line: one series per value, with a\nlegend.",
       "type": "object",
       "properties": {
         "field": {
@@ -15733,20 +15744,6 @@
         "type"
       ]
     },
-    "VlSymbol": {
-      "description": "Vega symbol names fulgur draws.",
-      "type": "string",
-      "enum": [
-        "circle",
-        "square",
-        "cross",
-        "diamond",
-        "triangle-up",
-        "triangle-down",
-        "triangle-left",
-        "triangle-right"
-      ]
-    },
     "VlPointEncoding": {
       "type": "object",
       "properties": {
@@ -15886,10 +15883,10 @@
           ]
         },
         "shape": {
-          "description": "Point symbol: a field gives each series a symbol from the default range, with a\nlegend; a value sets one symbol for every point.",
+          "description": "Point symbol: a field gives each of its values a symbol, with a legend; a value sets\none symbol for every point.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue16"
+              "$ref": "#/$defs/VlShapeChannel"
             },
             {
               "type": "null"
@@ -16889,28 +16886,171 @@
       "minimum": 0,
       "maximum": 100
     },
-    "VlFieldOrValue16": {
-      "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
-      "anyOf": [
-        {
-          "$ref": "#/$defs/VlDiscreteFieldChannel"
-        },
-        {
-          "$ref": "#/$defs/VlShapeValueDef"
-        }
-      ]
-    },
-    "VlShapeValueDef": {
-      "description": "A constant `encoding.shape`.",
+    "VlShapeChannel": {
+      "description": "`encoding.shape`: a field, a constant symbol, or symbols for the records that pass a test.",
       "type": "object",
       "properties": {
+        "field": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlDiscreteChannelType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scale": {
+          "description": "The symbols and the domain. With `null` the values name the symbols.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlShapeScale"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "legend": {
+          "description": "Legend: `null` hides it (see [`VlLegend`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLegend"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "description": "Legend title, or `null` for none. The default names the field.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "value": {
-          "$ref": "#/$defs/VlSymbol"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlSymbol"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "condition": {
+          "description": "Symbols for the records that pass a test.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlConditions"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
-      "required": [
-        "value"
+      "anyOf": [
+        {
+          "required": [
+            "field"
+          ]
+        },
+        {
+          "required": [
+            "value"
+          ]
+        },
+        {
+          "required": [
+            "condition"
+          ]
+        }
+      ],
+      "not": {
+        "required": [
+          "field",
+          "value"
+        ]
+      },
+      "dependentRequired": {
+        "title": [
+          "field"
+        ],
+        "type": [
+          "field"
+        ],
+        "scale": [
+          "field"
+        ],
+        "legend": [
+          "field"
+        ]
+      }
+    },
+    "VlShapeScale": {
+      "description": "The `scale` of a shape.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlShapeScaleType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "domain": {
+          "description": "The values in the order of the symbols. Other values are circles.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlShapeDomainValue"
+          }
+        },
+        "range": {
+          "description": "The symbols, repeated for further values.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VlSymbol"
+          },
+          "minItems": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "VlShapeScaleType": {
+      "type": "string",
+      "enum": [
+        "ordinal"
+      ]
+    },
+    "VlShapeDomainValue": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        }
       ]
     },
     "VlCircleSpec": {
@@ -18213,7 +18353,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue17"
+              "$ref": "#/$defs/VlFieldOrValue16"
             },
             {
               "type": "null"
@@ -18224,7 +18364,7 @@
           "description": "The same as `color`.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue17"
+              "$ref": "#/$defs/VlFieldOrValue16"
             },
             {
               "type": "null"
@@ -18588,7 +18728,7 @@
         "field"
       ]
     },
-    "VlFieldOrValue17": {
+    "VlFieldOrValue16": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
@@ -18761,7 +18901,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue18"
+              "$ref": "#/$defs/VlFieldOrValue17"
             },
             {
               "type": "null"
@@ -18772,7 +18912,7 @@
           "description": "The same as `color`, over it.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue18"
+              "$ref": "#/$defs/VlFieldOrValue17"
             },
             {
               "type": "null"
@@ -18908,7 +19048,7 @@
         "ordinal"
       ]
     },
-    "VlFieldOrValue18": {
+    "VlFieldOrValue17": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
@@ -22469,7 +22609,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue17"
+              "$ref": "#/$defs/VlFieldOrValue16"
             },
             {
               "type": "null"

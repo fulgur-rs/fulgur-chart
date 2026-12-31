@@ -783,9 +783,8 @@ fn a_conditional_color_survives_a_shape_field() {
             "color": {"condition": {"test": "datum.a > 10", "value": "red"}, "value": "blue"}
         }),
     ));
-    // Series A holds the first and the last record.
-    let color = |series: usize, point: usize| rgb(spec.series[series].marker_stroke_at(point));
-    assert_eq!([color(0, 0), color(1, 0), color(0, 1)], [PLAIN, RED, RED]);
+    let color = |point: usize| rgb(spec.series[0].marker_stroke_at(point));
+    assert_eq!([0, 1, 2].map(color), [PLAIN, RED, RED]);
 }
 
 #[test]
