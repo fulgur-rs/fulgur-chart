@@ -107,6 +107,14 @@
         "data": {
           "$ref": "#/$defs/VlData"
         },
+        "datasets": {
+          "description": "Data that views read by `data.name`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
         "transform": {
           "description": "Applied to the data before everything else.",
           "type": [
@@ -395,18 +403,99 @@
       "additionalProperties": false
     },
     "VlData": {
-      "description": "Inline data: an array of JSON objects (data.values).",
+      "description": "Data of a view: its records in `values`, the name of one of the `datasets`, or a `sequence`.",
       "type": "object",
       "properties": {
         "values": {
-          "type": "array",
+          "description": "The records. A value that is not an object, such as a number, is a record with the\nfield `data`.",
+          "type": [
+            "array",
+            "null"
+          ],
           "items": true
+        },
+        "name": {
+          "description": "Name of the data in `datasets`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sequence": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlSequence"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "format": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlParseFormat"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "VlSequence": {
+      "description": "Records that count from `start` up to, but without, `stop`.",
+      "type": "object",
+      "properties": {
+        "start": {
+          "type": "number",
+          "format": "double"
+        },
+        "stop": {
+          "type": "number",
+          "format": "double"
+        },
+        "step": {
+          "description": "1 by default.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "as": {
+          "description": "The field to write, `data` by default.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
       "required": [
-        "values"
+        "start",
+        "stop"
       ]
+    },
+    "VlParseFormat": {
+      "description": "How to read the fields of the records.",
+      "type": "object",
+      "properties": {
+        "parse": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "additionalProperties": false
     },
     "VlTransform": {
       "description": "One step of `transform`.",
@@ -1536,7 +1625,11 @@
       "type": "object",
       "properties": {
         "values": {
-          "type": "array",
+          "description": "Either these or the `name` of one of the `datasets`.",
+          "type": [
+            "array",
+            "null"
+          ],
           "items": true
         },
         "name": {
@@ -1547,10 +1640,7 @@
         },
         "format": true
       },
-      "additionalProperties": false,
-      "required": [
-        "values"
-      ]
+      "additionalProperties": false
     },
     "VlLookupNames": {
       "anyOf": [
@@ -6838,6 +6928,14 @@
         "data": {
           "$ref": "#/$defs/VlData"
         },
+        "datasets": {
+          "description": "Data that views read by `data.name`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
         "transform": {
           "description": "Applied to the data before everything else.",
           "type": [
@@ -7148,6 +7246,14 @@
         },
         "data": {
           "$ref": "#/$defs/VlData"
+        },
+        "datasets": {
+          "description": "Data that views read by `data.name`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
         },
         "transform": {
           "description": "Applied to the data before everything else.",
@@ -7677,6 +7783,14 @@
         },
         "data": {
           "$ref": "#/$defs/VlData"
+        },
+        "datasets": {
+          "description": "Data that views read by `data.name`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
         },
         "transform": {
           "description": "Applied to the data before everything else.",
@@ -8860,6 +8974,14 @@
         "data": {
           "$ref": "#/$defs/VlData"
         },
+        "datasets": {
+          "description": "Data that views read by `data.name`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
         "transform": {
           "description": "Applied to the data before everything else.",
           "type": [
@@ -9726,6 +9848,14 @@
         },
         "data": {
           "$ref": "#/$defs/VlData"
+        },
+        "datasets": {
+          "description": "Data that views read by `data.name`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
         },
         "transform": {
           "description": "Applied to the data before everything else.",
@@ -11086,6 +11216,14 @@
         "data": {
           "$ref": "#/$defs/VlData"
         },
+        "datasets": {
+          "description": "Data that views read by `data.name`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
         "transform": {
           "description": "Applied to the data before everything else.",
           "type": [
@@ -11953,6 +12091,14 @@
         "data": {
           "$ref": "#/$defs/VlData"
         },
+        "datasets": {
+          "description": "Data that views read by `data.name`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
         "transform": {
           "description": "Applied to the data before everything else.",
           "type": [
@@ -12553,6 +12699,14 @@
         "data": {
           "$ref": "#/$defs/VlData"
         },
+        "datasets": {
+          "description": "Data that views read by `data.name`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
         "transform": {
           "description": "Applied to the data before everything else.",
           "type": [
@@ -12898,6 +13052,17 @@
             }
           ]
         },
+        "size": {
+          "description": "The width of the line, which wins over `strokeWidth`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlStrokeWidthValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "detail": {
           "description": "Splits the data into one mark per value without a color or legend.",
           "anyOf": [
@@ -13043,6 +13208,14 @@
         },
         "data": {
           "$ref": "#/$defs/VlData"
+        },
+        "datasets": {
+          "description": "Data that views read by `data.name`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
         },
         "transform": {
           "description": "Applied to the data before everything else.",
@@ -13345,6 +13518,17 @@
             }
           ]
         },
+        "size": {
+          "description": "The width of the line, which wins over `strokeWidth`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlStrokeWidthValueDef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "detail": {
           "description": "Splits the data into one mark per value without a color or legend.",
           "anyOf": [
@@ -13393,6 +13577,14 @@
         },
         "data": {
           "$ref": "#/$defs/VlData"
+        },
+        "datasets": {
+          "description": "Data that views read by `data.name`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
         },
         "transform": {
           "description": "Applied to the data before everything else.",
@@ -13909,6 +14101,14 @@
         "data": {
           "$ref": "#/$defs/VlData"
         },
+        "datasets": {
+          "description": "Data that views read by `data.name`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
         "transform": {
           "description": "Applied to the data before everything else.",
           "type": [
@@ -14311,6 +14511,14 @@
         },
         "data": {
           "$ref": "#/$defs/VlData"
+        },
+        "datasets": {
+          "description": "Data that views read by `data.name`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
         },
         "transform": {
           "description": "Applied to the data before everything else.",
@@ -15254,6 +15462,14 @@
         },
         "data": {
           "$ref": "#/$defs/VlData"
+        },
+        "datasets": {
+          "description": "Data that views read by `data.name`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
         },
         "transform": {
           "description": "Applied to the data before everything else.",
@@ -16706,6 +16922,14 @@
         "data": {
           "$ref": "#/$defs/VlData"
         },
+        "datasets": {
+          "description": "Data that views read by `data.name`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
         "transform": {
           "description": "Applied to the data before everything else.",
           "type": [
@@ -17213,6 +17437,14 @@
         "data": {
           "$ref": "#/$defs/VlData"
         },
+        "datasets": {
+          "description": "Data that views read by `data.name`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
         "transform": {
           "description": "Applied to the data before everything else.",
           "type": [
@@ -17719,6 +17951,14 @@
         },
         "data": {
           "$ref": "#/$defs/VlData"
+        },
+        "datasets": {
+          "description": "Data that views read by `data.name`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
         },
         "transform": {
           "description": "Applied to the data before everything else.",
@@ -18368,6 +18608,14 @@
         "data": {
           "$ref": "#/$defs/VlData"
         },
+        "datasets": {
+          "description": "Data that views read by `data.name`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
         "transform": {
           "description": "Applied to the data before everything else.",
           "type": [
@@ -18923,6 +19171,14 @@
         },
         "data": {
           "$ref": "#/$defs/VlData"
+        },
+        "datasets": {
+          "description": "Data that views read by `data.name`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
         },
         "transform": {
           "description": "Applied to the data before everything else.",
@@ -19994,6 +20250,14 @@
         "data": {
           "$ref": "#/$defs/VlData"
         },
+        "datasets": {
+          "description": "Data that views read by `data.name`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
         "transform": {
           "description": "Applied to the data before everything else.",
           "type": [
@@ -20880,6 +21144,14 @@
         "data": {
           "$ref": "#/$defs/VlData"
         },
+        "datasets": {
+          "description": "Data that views read by `data.name`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
         "transform": {
           "description": "Applied to the data before everything else.",
           "type": [
@@ -21094,6 +21366,14 @@
         },
         "data": {
           "$ref": "#/$defs/VlData"
+        },
+        "datasets": {
+          "description": "Data that views read by `data.name`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
         },
         "transform": {
           "description": "Applied to the data before everything else.",
@@ -21400,6 +21680,14 @@
         "data": {
           "$ref": "#/$defs/VlGeoData"
         },
+        "datasets": {
+          "description": "Data that views read by `data.name`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
         "encoding": {
           "anyOf": [
             {
@@ -21568,6 +21856,13 @@
       "description": "GeoJSON data may be an inline record array, a Feature array, or one FeatureCollection.",
       "type": "object",
       "properties": {
+        "name": {
+          "description": "Name of the data in `datasets`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "values": true,
         "url": {
           "type": [
@@ -21609,6 +21904,18 @@
             "string",
             "null"
           ]
+        },
+        "parse": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
         }
       },
       "additionalProperties": false
@@ -21936,6 +22243,14 @@
             }
           ]
         },
+        "datasets": {
+          "description": "Data that views read by `data.name`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
         "transform": {
           "description": "Applied to the data before everything else.",
           "type": [
@@ -22073,6 +22388,14 @@
             }
           ]
         },
+        "datasets": {
+          "description": "Data that views read by `data.name`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
         "transform": {
           "description": "Applied to the data before everything else.",
           "type": [
@@ -22201,6 +22524,14 @@
               "type": "null"
             }
           ]
+        },
+        "datasets": {
+          "description": "Data that views read by `data.name`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
         },
         "transform": {
           "description": "Applied to the data before everything else.",
@@ -22353,6 +22684,14 @@
               "type": "null"
             }
           ]
+        },
+        "datasets": {
+          "description": "Data that views read by `data.name`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
         },
         "transform": {
           "description": "Applied to the data before everything else.",
@@ -22518,6 +22857,14 @@
             }
           ]
         },
+        "datasets": {
+          "description": "Data that views read by `data.name`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
         "transform": {
           "description": "Applied to the data before everything else.",
           "type": [
@@ -22670,6 +23017,23 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlGeoDataFormat"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "description": "Name of the data in `datasets`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sequence": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlSequence"
             },
             {
               "type": "null"
@@ -23662,6 +24026,14 @@
             }
           ]
         },
+        "datasets": {
+          "description": "Data that views read by `data.name`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
         "transform": {
           "description": "Applied to the data before everything else.",
           "type": [
@@ -23819,6 +24191,14 @@
               "type": "null"
             }
           ]
+        },
+        "datasets": {
+          "description": "Data that views read by `data.name`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
         },
         "transform": {
           "description": "Applied to the data before everything else.",
@@ -23987,6 +24367,14 @@
               "type": "null"
             }
           ]
+        },
+        "datasets": {
+          "description": "Data that views read by `data.name`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
         },
         "transform": {
           "description": "Applied to the data before everything else.",
@@ -24201,6 +24589,14 @@
               "type": "null"
             }
           ]
+        },
+        "datasets": {
+          "description": "Data that views read by `data.name`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
         },
         "transform": {
           "description": "Applied to the data before everything else.",
@@ -24492,6 +24888,14 @@
               "type": "null"
             }
           ]
+        },
+        "datasets": {
+          "description": "Data that views read by `data.name`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
         },
         "transform": {
           "description": "Applied to the data before everything else.",
@@ -25047,6 +25451,14 @@
               "type": "null"
             }
           ]
+        },
+        "datasets": {
+          "description": "Data that views read by `data.name`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
         },
         "transform": {
           "description": "Applied to the data before everything else.",
