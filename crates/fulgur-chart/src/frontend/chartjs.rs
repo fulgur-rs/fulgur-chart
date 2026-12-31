@@ -1238,6 +1238,8 @@ fn hidden_legend_entries(
             };
             HiddenLegendEntry {
                 position,
+                point_style: series.legend_marker_style(),
+                rotation: series.legend_marker_rotation(),
                 stroke: series.legend_stroke,
                 name: series.name,
                 color,
