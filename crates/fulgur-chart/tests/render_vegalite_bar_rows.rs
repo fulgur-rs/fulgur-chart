@@ -286,3 +286,129 @@ fn layers_share_the_places_of_an_offset() {
     let (edges, _) = drawn.iter().find(|(_, fill)| fill == "#123456").unwrap();
     assert_eq!((edges[0], edges[2]), (18, 91));
 }
+
+/// Records of one category in three colors, which the scale lists the other way around.
+fn listed(mark: Value, encoding: Value) -> Value {
+    let mut spec = chart(mark, encoding);
+    spec["data"]["values"] = json!([
+        {"c": "a", "k": "p", "d": "n", "v": 1, "w": 3},
+        {"c": "a", "k": "q", "d": "m", "v": 2, "w": null},
+        {"c": "a", "k": "r", "d": "m", "v": 3, "w": 12},
+        {"c": "a", "k": "r", "d": "n", "v": 4, "w": 5}
+    ]);
+    spec["encoding"]["y"]["scale"] = json!({"domain": [0, 10]});
+    if spec["encoding"]["color"].is_null() {
+        spec["encoding"]["color"] = color();
+    }
+    spec["encoding"]["color"]["scale"] = json!({"domain": ["r", "q", "p"]});
+    spec
+}
+
+/// The top and the bottom of each bar.
+fn heights(spec: &Value) -> Vec<[i64; 2]> {
+    let edges = edges(spec);
+    edges
+        .into_iter()
+        .map(|[_, top, _, low]| [top, low])
+        .collect()
+}
+
+#[test]
+fn listed_colors_order_a_stack_unless_an_order_or_an_offset_does() {
+    // By the list from its last color, at the bottom.
+    let plain = listed(json!("bar"), json!({"detail": detail()}));
+    // An order replaces the list, and starts with its first color. Both give the same here.
+    let order = json!({"field": "k", "type": "nominal"});
+    let ordered = listed(
+        json!("bar"),
+        json!({"detail": detail(), "order": order.clone()}),
+    );
+    assert_eq!(
+        heights(&ordered),
+        [[180, 200], [140, 180], [80, 140], [0, 80]]
+    );
+    assert_eq!(heights(&plain), heights(&ordered));
+    let outlined = listed(outlined(), json!({"order": order}));
+    assert_eq!(heights(&outlined), heights(&ordered));
+
+    // An offset without a sort takes the list, and leaves the stack in the order of the colors.
+    let beside = |offset: Value| listed(json!("bar"), json!({"xOffset": offset}));
+    let taken = heights(&beside(detail()));
+    let mut sorted = detail();
+    sorted["sort"] = json!("ascending");
+    let kept = heights(&beside(sorted));
+    // p and the last r share a place, and so do q and the first r.
+    assert_eq!(taken, [[100, 120], [100, 140], [140, 200], [120, 200]]);
+    assert_eq!(kept, [[180, 200], [160, 200], [100, 160], [100, 180]]);
+}
+
+#[test]
+fn colors_out_of_the_list_stack_as_in_the_data() {
+    let mut spec = listed(outlined(), json!({}));
+    spec["encoding"]["color"]["field"] = json!("d");
+    assert_eq!(heights(&spec), [[180, 200], [140, 180], [80, 140], [0, 80]]);
+}
+
+#[test]
+fn a_share_of_the_band_moves_a_group_by_the_whole_band() {
+    let mark = json!({"type": "bar", "stroke": "#ff0000", "width": {"band": 0.5}});
+    let encoding = json!({"xOffset": detail()});
+    let sides: Vec<_> = edges(&chart(mark, encoding))
+        .into_iter()
+        .map(|[left, _, right, _]| [left, right])
+        .collect();
+    assert_eq!(
+        sides,
+        [
+            [36, 55],
+            [73, 91],
+            [73, 91],
+            [127, 145],
+            [164, 182],
+            [127, 145]
+        ]
+    );
+}
+
+#[test]
+fn hidden_places_and_too_many_details_are_errors() {
+    let error = |spec: &Value| vegalite::parse_value(spec.clone(), false).unwrap_err();
+    let faded = json!({"field": "w", "type": "quantitative", "legend": null});
+    let mut spec = listed(json!("bar"), json!({"opacity": faded}));
+    let text = "encoding.opacity with missing values in field w is not supported yet";
+    assert!(error(&spec).starts_with(text), "{}", error(&spec));
+    // At the end of a stack, nothing is missing.
+    spec["encoding"].as_object_mut().unwrap().remove("color");
+    assert_eq!(heights(&spec).len(), 3);
+
+    let details: Vec<_> = (0..3)
+        .map(|index| json!({"field": format!("z{index}")}))
+        .collect();
+    let spec = chart(json!("bar"), json!({"detail": details}));
+    let limits = fulgur_chart::guard::InputLimits {
+        max_categorical_primitives: 17,
+        ..Default::default()
+    };
+    let error = vegalite::parse_value_with_limits(spec, false, &limits).unwrap_err();
+    assert!(error.contains("encoding.detail has 18 values"), "{error}");
+}
+
+#[test]
+fn options_of_an_offset_are_named_and_internal_keys_do_nothing() {
+    let mut offset = detail();
+    offset["scale"] = json!({"paddingInner": 0.3});
+    let spec = chart(json!("bar"), json!({"xOffset": offset, "color": color()}));
+    let error = vegalite::parse_value(spec, false).unwrap_err();
+    assert!(error.contains("encoding.xOffset.scale"), "{error}");
+
+    let plain = chart(json!("bar"), json!({}));
+    let mut foreign = plain.clone();
+    foreign["encoding"]["y"]["\u{0}rows"] = json!(true);
+    assert!(vegalite::parse_value(foreign.clone(), true).is_err());
+    let draw = |spec: &Value| {
+        let spec = vegalite::parse_value(spec.clone(), false).unwrap();
+        let scene = layout::build_scene_checked(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap());
+        render_svg(&scene.unwrap(), "sans-serif")
+    };
+    assert_eq!(draw(&foreign), draw(&plain));
+}

@@ -321,6 +321,15 @@ fn drop_missing_values(top: &mut Map<String, Value>, max_records: usize) -> Resu
                     "config.scale.invalid.{channel} is not supported yet"
                 ));
             }
+            if matches!(channel.as_str(), "opacity" | "fillOpacity")
+                && super::bar_rows::keeps_hidden_places(encoding, channel)?
+            {
+                return Err(format!(
+                    "encoding.{channel} with missing values in field {} is not supported yet on \
+                     these bars, whose stacks or categories keep their places",
+                    bounded_error_fragment(field)
+                ));
+            }
             if mode == Mode::Filter {
                 required.push(field.to_owned());
             } else if (is_path && channel == "y")

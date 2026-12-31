@@ -322,6 +322,15 @@ fn is_binned(channel: &Value) -> bool {
         .is_some_and(|bin| !matches!(bin, Value::Null | Value::Bool(false)))
 }
 
+/// Whether the listed values of the color scale order the offsets, as
+/// [`ColorRange::take_scale`] found it, and not the stacks.
+pub(in crate::frontend) fn orders_offset(encoding: &Map<String, Value>) -> bool {
+    let is_marked = |channel: &Value| channel.get(super::point_stack::LISTED_KEY).is_some();
+    ["xOffset", "yOffset"]
+        .iter()
+        .any(|channel| encoding.get(*channel).is_some_and(is_marked))
+}
+
 impl ColorRange {
     /// The range of `channel`, the color channel of a `mark`. [`Self::take_scale`] reports
     /// what is wrong with it.
@@ -383,6 +392,7 @@ impl ColorRange {
         {
             if offset.get("sort").is_none_or(Value::is_null) {
                 offset.insert("sort".into(), listed.clone());
+                offset.insert(super::point_stack::LISTED_KEY.into(), true.into());
                 // The scale ignores this sort, which the offsets must share.
                 if let Some(Value::Object(color)) = encoding.get_mut("color") {
                     color.insert("sort".into(), listed);

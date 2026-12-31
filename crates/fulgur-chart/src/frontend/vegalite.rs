@@ -223,6 +223,7 @@ pub fn parse_value_with_limits(
     strict: bool,
     limits: &crate::guard::InputLimits,
 ) -> Result<ChartSpec, String> {
+    take_foreign_keys(&mut value, strict)?;
     // Named, counted and plain data becomes inline records (vegalite_sources.rs).
     sources::inline_sources(&mut value, strict, limits)?;
     // `repeat` is only a short way to write a composition (vegalite_repeat.rs).
@@ -5050,7 +5051,32 @@ fn is_internal_key(key: &str) -> bool {
         || key == time_bars::UNIT_KEY
         || key == bar_rows::ROWS_KEY
         || key == bar_rows::STACK_KEY
+        || key == point_stack::LISTED_KEY
         || mark_config::is_own_key(key)
+}
+
+/// Drop keys that look like those of [`is_internal_key`] from a spec, or name them. Records
+/// may have any keys.
+fn take_foreign_keys(node: &mut Value, strict: bool) -> Result<(), String> {
+    match node {
+        Value::Object(object) => {
+            let is_foreign = |key: &str| key.starts_with('\u{0}');
+            if let Some(key) = object.keys().find(|key| is_foreign(key)) {
+                if strict {
+                    return Err(format!("unknown key: {}", bounded_error_fragment(key)));
+                }
+                object.retain(|key, _| !is_foreign(key));
+            }
+            object
+                .iter_mut()
+                .filter(|(key, _)| !matches!(key.as_str(), "values" | "datasets"))
+                .try_for_each(|(_, value)| take_foreign_keys(value, strict))
+        }
+        Value::Array(items) => items
+            .iter_mut()
+            .try_for_each(|item| take_foreign_keys(item, strict)),
+        _ => Ok(()),
+    }
 }
 
 /// `obj` のキーを `allowed` に照らし、最初の未知キーを `Err(パス)` で返す。

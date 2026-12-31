@@ -6,8 +6,8 @@
 //! sends the bar to the parser of ranged bars: each record has a rectangle of its own there
 //! (vegalite_rule.rs).
 
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 
 use super::timeunit::ColorTimeKeys;
 use serde_json::{Map, Value};
@@ -52,6 +52,36 @@ pub(super) fn stacked_by(encoding: &Map<String, Value>) -> Vec<String> {
     })
 }
 
+/// Whether Vega keeps the places of the records that `channel`, an opacity, hides for want of a
+/// number: in their stack, unless they are at its end, and among sorted categories.
+pub(super) fn keeps_hidden_places(
+    encoding: &Map<String, Value>,
+    channel: &str,
+) -> Result<bool, String> {
+    let Some(category) = across(encoding) else {
+        return Ok(false);
+    };
+    let given = |channel: &str, key: &str| {
+        let value = encoding.get(channel).and_then(|channel| channel.get(key));
+        value.is_some_and(|value| !value.is_null())
+    };
+    if given(category, "sort") {
+        return Ok(true);
+    }
+    let measure = if category == "x" { "y" } else { "x" };
+    Ok(match super::value_stack(encoding, measure)? {
+        super::StackMode::Overlay => false,
+        // Missing values sort first, and the first is the last on y.
+        super::StackMode::Zero => {
+            category == "y"
+                || given("color", "field")
+                || given("order", "field")
+                || channel == "fillOpacity" && given("opacity", "field")
+        }
+        _ => true,
+    })
+}
+
 /// The fields of the opacities and of the `detail`.
 fn dividing_fields(encoding: &Map<String, Value>) -> Option<(bool, Vec<String>)> {
     let opacities = ["opacity", "fillOpacity"]
@@ -60,11 +90,9 @@ fn dividing_fields(encoding: &Map<String, Value>) -> Option<(bool, Vec<String>)>
     let mut fields: Vec<String> = opacities.collect();
     let is_faded = !fields.is_empty();
     let details = super::detail::fields(encoding.get("detail"), false).ok()?;
-    for field in details {
-        if !fields.iter().any(|other| other == field) {
-            fields.push(field.to_owned());
-        }
-    }
+    fields.extend(details.into_iter().map(str::to_owned));
+    let mut known = HashSet::new();
+    fields.retain(|field| known.insert(field.clone()));
     Some((is_faded, fields))
 }
 

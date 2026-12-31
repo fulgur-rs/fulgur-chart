@@ -561,6 +561,14 @@ pub(super) fn parse_rule_spec(
             stack_direction(encoding, color_field.as_deref(), color_time_key)?.unzip();
         let order_field = order_field.flatten();
         let stacked_by = super::bar_rows::stacked_by(encoding);
+        let values = stacked_by.len().saturating_mul(records.len());
+        if values > limits.max_categorical_primitives {
+            return Err(format!(
+                "encoding.detail has {values} values, which exceeds max_categorical_primitives \
+                 limit {}",
+                limits.max_categorical_primitives
+            ));
+        }
         // An order of its own takes the place of all others.
         let further: Vec<&str> = match (order_field, descending) {
             (Some(field), _) => vec![field],
@@ -578,7 +586,6 @@ pub(super) fn parse_rule_spec(
                 &color_categories,
                 color_time_key,
                 listed,
-                y_baseline,
             );
             let rank = |index: &usize| {
                 let label = color_domain.get(*index)?;
@@ -604,7 +611,11 @@ pub(super) fn parse_rule_spec(
         }
         if !overlaid {
             let whole_total = scale_overrides.stack_total;
-            let ranks = ranks(scale_overrides.stack_values.as_deref().map(Vec::as_slice));
+            // The listed colors order the stacks unless `order` does, or an offset without a
+            // sort of its own takes them.
+            let is_taken = slots.is_some() && super::color_range::orders_offset(encoding);
+            let listed = scale_overrides.stack_values.as_deref().map(Vec::as_slice);
+            let ranks = ranks(listed.filter(|_| descending.is_none() && !is_taken));
             let direction = PileOrder {
                 vertical: y_baseline,
                 descending: descending.unwrap_or(y_baseline),
@@ -1002,6 +1013,15 @@ pub(super) fn drop_unknown_keys(top: &mut Map<String, Value>) {
             &TELLING,
         );
     }
+    // One field, or a list of them.
+    let details = match encoding.get_mut("detail") {
+        Some(Value::Array(details)) => details.as_mut_slice(),
+        Some(detail) => std::slice::from_mut(detail),
+        None => &mut [],
+    };
+    for detail in details {
+        retain(Some(detail), &["field", "type"], &TELLING);
+    }
     // Continuous scales have no other order than up and down.
     let is_category = super::bar_rows::across(encoding).is_some();
     for channel in [across, along] {
@@ -1051,10 +1071,11 @@ fn check_unknown_keys(top: &Map<String, Value>) -> Result<(), String> {
     if mark_name == Some("bar") {
         channels.push("order");
         if let Some(across) = own_rows(top) {
-            let offset = if across == "x" { "xOffset" } else { "yOffset" };
-            channels.push(offset);
-            if let Some(offset) = encoding.get(offset).and_then(Value::as_object) {
-                super::check_object(offset, &["field", "type", "sort"], "encoding.offset")?;
+            let name = if across == "x" { "xOffset" } else { "yOffset" };
+            channels.push(name);
+            if let Some(offset) = encoding.get(name).and_then(Value::as_object) {
+                let path = format!("encoding.{name}");
+                super::check_object(offset, &["field", "type", "sort"], &path)?;
             }
         }
         if let Some(order) = encoding.get("order").and_then(Value::as_object) {
@@ -1487,27 +1508,17 @@ fn stack_ranks(
     categories: &[String],
     time_key: Option<&super::timeunit::ColorTimeKey>,
     listed: Option<&[String]>,
-    vertical: bool,
 ) -> HashMap<String, usize> {
+    if let Some(listed) = listed {
+        // By the domain of the color scale. The colors that it leaves out share a place.
+        let places = super::stack_order::listed_places(listed);
+        let place = |label: &String| places.get(label).map_or(0, |place| place.0 as usize + 1);
+        let ranks = categories.iter().map(|label| (label.clone(), place(label)));
+        return ranks.collect();
+    }
     let mut ascending = categories.to_vec();
     let sort = encoding.get("color").and_then(|color| color.get("sort"));
-    if let Some(listed) = listed {
-        // By the domain of the color scale, then as in the data. Those on y are piled from
-        // the last.
-        let places = super::stack_order::listed_places(listed);
-        let mut seen = HashMap::new();
-        for record in records {
-            let next = seen.len();
-            seen.entry(super::field_category(record, field))
-                .or_insert(next);
-        }
-        ascending.sort_by(|a, b| {
-            let place = |label: &String| places.get(label).map_or(-1, |place| place.0);
-            let order = seen.get(a).cmp(&seen.get(b));
-            let order = if vertical { order.reverse() } else { order };
-            place(a).cmp(&place(b)).then(order)
-        });
-    } else if let Some(key) = time_key {
+    if let Some(key) = time_key {
         // Time units stack by their dates. A missing one has none and comes first.
         ascending.sort_by_key(|label| key.date(label));
     } else if sort.is_some_and(|sort| sort != "ascending") || encoding.contains_key("order") {
@@ -1601,37 +1612,35 @@ fn stack_direction<'a>(
 /// The place of each record in the ascending order of `ranks` and then of the `fields`.
 /// Records without a difference share one.
 fn ranks_by_fields(
-    ranks: Vec<usize>,
+    mut ranks: Vec<usize>,
     records: &[Map<String, Value>],
     fields: &[&str],
 ) -> Vec<usize> {
-    if fields.is_empty() {
-        return ranks;
-    }
-    let keys: Vec<Vec<(String, bool)>> = records
-        .iter()
-        .map(|record| {
-            let key = |field: &&str| {
+    // Each field divides the places of those before it.
+    for field in fields {
+        let keys: Vec<(String, bool)> = records
+            .iter()
+            .map(|record| {
                 let is_number = record.get(*field).is_some_and(Value::is_number);
                 (super::field_category(record, Some(field)), is_number)
-            };
-            fields.iter().map(key).collect()
-        })
-        .collect();
-    let compare = |a: usize, b: usize| {
-        let pairs = keys[a].iter().zip(&keys[b]);
-        pairs.fold(ranks[a].cmp(&ranks[b]), |order, (a, b)| {
-            order.then_with(|| super::stack_order::compare_values(&a.0, a.1, &b.0, b.1))
-        })
-    };
-    let mut order: Vec<usize> = (0..ranks.len()).collect();
-    order.sort_by(|a, b| compare(*a, *b));
-    let mut placed = vec![0; order.len()];
-    for pair in order.windows(2) {
-        let differs = compare(pair[0], pair[1]).is_ne();
-        placed[pair[1]] = placed[pair[0]] + usize::from(differs);
+            })
+            .collect();
+        let compare = |a: usize, b: usize| {
+            let ((a_key, a_number), (b_key, b_number)) = (&keys[a], &keys[b]);
+            ranks[a].cmp(&ranks[b]).then_with(|| {
+                super::stack_order::compare_values(a_key, *a_number, b_key, *b_number)
+            })
+        };
+        let mut order: Vec<usize> = (0..ranks.len()).collect();
+        order.sort_by(|a, b| compare(*a, *b));
+        let mut placed = vec![0; order.len()];
+        for pair in order.windows(2) {
+            let differs = compare(pair[0], pair[1]).is_ne();
+            placed[pair[1]] = placed[pair[0]] + usize::from(differs);
+        }
+        ranks = placed;
     }
-    placed
+    ranks
 }
 
 /// Vega-Lite stacks a colored bar by default (`stack: "zero"`): bars that share a

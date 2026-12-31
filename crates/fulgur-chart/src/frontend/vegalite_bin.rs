@@ -393,6 +393,7 @@ pub(in crate::frontend) fn forget_ranges(top: &mut Map<String, Value>) {
             definition.remove(RANGE_KEY);
             definition.remove(super::bar_rows::ROWS_KEY);
             definition.remove(super::bar_rows::STACK_KEY);
+            definition.remove(super::point_stack::LISTED_KEY);
         }
     }
 }

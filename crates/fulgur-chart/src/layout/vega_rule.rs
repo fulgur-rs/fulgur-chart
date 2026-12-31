@@ -302,11 +302,19 @@ impl RectAxis<'_> {
             let (low, high) = start_extent;
             let side = |share: f64| low + share * (high - low);
             let (first, second) = (side(first), side(second));
-            let size = match self.look.thickness {
-                Some(size) => super::vega_bar::thickness(size, Some(second - first)),
-                None => second - first,
-            };
-            return Ok(centered((first + second) / 2.0, size));
+            let band = second - first;
+            return Ok(match self.look.thickness {
+                // Vega-Lite moves the bars of a group by a share of the whole band.
+                Some(VegaBarSize::Band(share)) => {
+                    let first = first + (1.0 - share) / 2.0 * (high - low);
+                    centered(first + share * band / 2.0, share * band)
+                }
+                Some(size) => {
+                    let size = super::vega_bar::thickness(size, Some(band));
+                    centered((first + second) / 2.0, size)
+                }
+                None => centered((first + second) / 2.0, band),
+            });
         }
         if let Some(spacing) = self.spacing {
             let (low, high) = (start_extent.0, end_extent.0);
