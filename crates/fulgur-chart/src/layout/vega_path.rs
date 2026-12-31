@@ -49,12 +49,13 @@ pub(super) fn paths(
                 .filter_map(|piece| vega_trail::outline(&piece))
                 .collect();
             if !outlines.is_empty() {
-                items.push(Prim::Path {
+                let trail = Prim::Path {
                     d: outlines.join(" "),
                     fill: Some(series.fill_at(0)),
                     stroke: None,
                     stroke_width: 0.0,
-                });
+                };
+                items.push(super::common::with_gradient(trail, series));
             }
             continue;
         }

@@ -344,3 +344,13 @@ fn widths_out_of_range_and_unknown_members_are_errors() {
         assert!(error.contains(message), "{error}");
     }
 }
+
+#[test]
+fn a_gradient_fills_trails_on_every_kind_of_y() {
+    let gradient = r#"{"type":"trail","color":{"gradient":"linear","stops":[
+        {"offset":0,"color":"red"},{"offset":1,"color":"blue"}]}}"#;
+    for y in [TEAM, NUMBER] {
+        let json = trail_of(ROWS, DAY, y, "").replace(r#""trail""#, gradient);
+        assert!(drawn(&json)[0].0.starts_with("url(#"));
+    }
+}
