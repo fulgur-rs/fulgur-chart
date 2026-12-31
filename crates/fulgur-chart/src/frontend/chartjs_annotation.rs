@@ -1089,6 +1089,14 @@ fn resolve(
             )
             .map(|mut label| {
                 label.background_color = None;
+                // Its shadow options fall back to the box's or ellipse's (`_fallback`); a
+                // `null` of its own stops the lookup.
+                let own = options.get("label");
+                label.shadow = shadow(|key| {
+                    own.and_then(|own| own.get(key))
+                        .or_else(|| options.get(key))
+                        .filter(|value| !value.is_null())
+                });
                 label
             });
             let rotation = shape_number(options, "rotation", 0.0);

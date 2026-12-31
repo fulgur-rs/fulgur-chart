@@ -841,6 +841,7 @@ fn line_prims(
             let state = line_stroke(annotation);
             if let Some(head) = start {
                 let angle = tangent(0.0);
+                heads.push((prims.len(), head_shadow(head)));
                 arrow_prims(
                     annotation,
                     head,
@@ -854,6 +855,7 @@ fn line_prims(
             }
             if let Some(head) = end {
                 let angle = tangent(1.0) - std::f64::consts::PI;
+                heads.push((prims.len(), head_shadow(head)));
                 arrow_prims(
                     annotation,
                     head,

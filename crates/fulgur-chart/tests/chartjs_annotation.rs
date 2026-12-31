@@ -1794,3 +1794,46 @@ fn png_output_draws_the_shadows() {
     let shadowed = red_pixels(r#","backgroundShadowColor":"red","shadowOffsetX":10"#);
     assert!(shadowed > 100, "{shadowed}");
 }
+
+#[test]
+fn curved_line_heads_and_box_labels_take_the_plugins_shadow_options() {
+    // A curve's heads cast their own shadows, as on a straight line: a filled head its
+    // fill's and no border shadow, after the curve's stroke.
+    let json = bar_with(
+        r#"{"annotations":[{"type":"line","scaleID":"y","value":2,"curve":true,"borderShadowColor":"blue","shadowOffsetY":5,
+"arrowHeads":{"end":{"display":true,"fill":true,"backgroundShadowColor":"red"}}}]}"#,
+        "",
+    );
+    assert!(chartjs::parse(&json, true).is_ok());
+    let scene = render(&json);
+    let blue = fulgur_chart::color::parse_color("blue").unwrap();
+    let red = fulgur_chart::color::parse_color("red").unwrap();
+    let found: Vec<_> = shadows(&layers(&scene)[0])
+        .into_iter()
+        .map(|(color, ..)| color)
+        .collect();
+    assert_eq!(found, vec![blue, red]);
+
+    // A box's label border casts the box's border shadow unless the label sets its own.
+    for (label, expected) in [
+        (r#""borderWidth":2"#, Some(blue)),
+        (r#""borderWidth":2,"borderShadowColor":"red""#, Some(red)),
+        (r#""borderWidth":2,"shadowOffsetY":0"#, None),
+    ] {
+        let json = bar_with(
+            &format!(
+                r#"{{"annotations":[{{"type":"box","xMin":0,"xMax":1,"yMin":1,"yMax":2,"borderWidth":0,"borderShadowColor":"blue","shadowOffsetY":5,
+"label":{{"display":true,"content":"x",{label}}}}}]}}"#
+            ),
+            "",
+        );
+        assert!(chartjs::parse(&json, true).is_ok(), "{label}");
+        let scene = render(&json);
+        let colors: Vec<_> = layers(&scene)
+            .iter()
+            .flat_map(shadows)
+            .map(|(color, ..)| color)
+            .collect();
+        assert_eq!(colors.last().copied(), expected, "{label}");
+    }
+}
