@@ -56,6 +56,23 @@ pub(super) fn apply_transforms(spec: &mut Value, strict: bool) -> Result<(), Str
     apply_within(spec, strict, Meter::new())
 }
 
+fn facet_fields(view: &Value, depth: usize, fields: &mut Vec<String>) {
+    let Some(view) = view.as_object().filter(|_| depth <= MAX_DEPTH) else {
+        return;
+    };
+    let channels = view.get("facet").and_then(|facet| facet.get("channels"));
+    let channels = channels.and_then(Value::as_object);
+    for definition in channels.into_iter().flat_map(Map::values) {
+        for source in [Some(definition), definition.get("sort")] {
+            let field = source.and_then(|source| source.get("field")?.as_str());
+            fields.extend(field.map(str::to_owned));
+        }
+    }
+    for child in child_views(view) {
+        facet_fields(child, depth + 1, fields);
+    }
+}
+
 fn apply_within(spec: &mut Value, strict: bool, meter: Meter) -> Result<(), String> {
     // Charts without transforms have no budget.
     if !has_transform(spec, 0, &Meter::with(u64::MAX, u64::MAX))? {
@@ -63,7 +80,10 @@ fn apply_within(spec: &mut Value, strict: bool, meter: Meter) -> Result<(), Stri
         return Ok(());
     }
     check_self_lookups(spec, &meter)?;
+    let mut parts = Vec::new();
+    facet_fields(spec, 0, &mut parts);
     let context = Context {
+        parts,
         strict,
         meter: Rc::new(meter),
     };
@@ -210,6 +230,8 @@ impl Table {
 }
 
 struct Context {
+    /// The fields that divide facets or sort their parts, which compare texts as texts.
+    parts: Vec<String>,
     strict: bool,
     meter: Rc<Meter>,
 }
@@ -225,6 +247,7 @@ impl Tests {
     pub(super) fn new(strict: bool, meter: &Rc<Meter>) -> Self {
         Self {
             context: Context {
+                parts: Vec::new(),
                 strict,
                 meter: Rc::clone(meter),
             },
@@ -373,6 +396,10 @@ impl Context {
             depth,
             &self.meter,
         )?;
+        for field in &self.parts {
+            let field = uses.flat_name(field);
+            uses.compared.insert(field);
+        }
         let Some(object) = node.as_object_mut() else {
             return Ok(());
         };
@@ -1523,11 +1550,20 @@ impl Uses {
 
     /// Whether the test of a condition may read the field.
     fn is_tested(&self, field: &str) -> bool {
+        // An escape or a computed name may stand for any field.
+        if self.tests.contains('\\') || self.tests.contains("datum[") {
+            return true;
+        }
         let key = field.rsplit('.').next().unwrap_or(field);
-        // The last two may stand for any name.
-        [key, "\\", "datum["]
-            .iter()
-            .any(|text| self.tests.contains(text))
+        let key: String = key.split_whitespace().collect();
+        let is_part = |next: Option<char>| {
+            next.is_some_and(|next| next.is_alphanumeric() || matches!(next, '_' | '$'))
+        };
+        let mut found = self.tests.match_indices(&key);
+        found.any(|(start, _)| {
+            !is_part(self.tests[..start].chars().next_back())
+                && !is_part(self.tests[start + key.len()..].chars().next())
+        })
     }
 
     fn collect_tests(&mut self, definition: &Value, meter: &Meter) -> Result<(), String> {
@@ -1536,7 +1572,7 @@ impl Uses {
             let bytes = json_bytes(test);
             meter.charge(bytes)?;
             meter.allocate(bytes)?;
-            self.tests.push_str(&test.to_string());
+            self.tests.extend(test.to_string().split_whitespace());
         }
         Ok(())
     }
@@ -1588,6 +1624,12 @@ impl Uses {
             read_mark_name(object),
             Some("boxplot" | "errorbar" | "errorband")
         );
+        // Stacks sort their categories by sums, other marks by the smallest value.
+        let sums = matches!(read_mark_name(object), Some("bar" | "area"))
+            && !["x", "y"].iter().any(|axis| {
+                let stack = effective.get(axis).and_then(|axis| axis.get("stack"));
+                matches!(stack, Some(Value::Null | Value::Bool(false)))
+            });
         for (channel, definition) in &effective {
             if matches!(*channel, "tooltip" | "href" | "url" | "description" | "key") {
                 continue;
@@ -1595,6 +1637,9 @@ impl Uses {
             for definition in definitions(definition) {
                 self.collect_aggregates(definition);
                 self.collect_tests(definition, meter)?;
+                if !sums {
+                    self.collect_smallest(definition, &effective);
+                }
                 let Some(field) = definition.get("field").and_then(Value::as_str) else {
                     continue;
                 };
@@ -1620,6 +1665,9 @@ impl Uses {
                 if !counts && (kind == Some("quantitative") || has("bin")) {
                     self.quantitative.insert(field.into());
                 }
+                if *channel == "order" {
+                    self.compared.insert(field.into());
+                }
                 if summarizes {
                     self.bounded.insert(field.into());
                     self.compared.insert(field.into());
@@ -1633,6 +1681,28 @@ impl Uses {
             }
         }
         Ok(())
+    }
+
+    /// The field whose smallest value sorts the categories of a channel.
+    fn collect_smallest(&mut self, definition: &Value, encoding: &Channels<'_>) {
+        let Some(sort) = definition.get("sort") else {
+            return;
+        };
+        if sort.get("op").is_some_and(|operation| !operation.is_null()) {
+            return;
+        }
+        let channel = sort.as_str().or_else(|| sort.get("encoding")?.as_str());
+        let channel = channel.map(|channel| channel.strip_prefix('-').unwrap_or(channel));
+        let sorted = channel.and_then(|channel| encoding.get(channel));
+        let field = sorted
+            .copied()
+            .unwrap_or(sort)
+            .get("field")
+            .and_then(Value::as_str);
+        if let Some(field) = field {
+            let field = self.flat_name(field);
+            self.compared.insert(field);
+        }
     }
 
     /// The fields that aggregates of a channel and of its sort read.

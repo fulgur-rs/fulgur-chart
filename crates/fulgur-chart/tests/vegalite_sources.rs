@@ -174,6 +174,40 @@ fn numbers_read_as_texts_or_booleans_are_drawn_as_numbers() {
     let texts = sum(values.clone(), json!({"v": "string"}));
     assert_eq!(render(&texts), render(&sum(values, json!({"v": "number"}))));
 
+    // The order of a line and of the categories is that of the texts.
+    let ordered = |parse: &str| {
+        json!({
+            "data": {
+                "values": [{"w": 1, "t": 10}, {"w": 2, "t": 9}, {"w": 3, "t": 100}],
+                "format": {"parse": {"t": parse}},
+            },
+            "mark": "line",
+            "encoding": {
+                "x": {"field": "w", "type": "quantitative"},
+                "y": {"field": "w", "type": "quantitative"},
+                "order": {"field": "t", "type": "quantitative"},
+            },
+        })
+    };
+    assert_ne!(render(&ordered("string")), render(&ordered("number")));
+    for sort in [json!("x"), json!({"encoding": "-x"}), json!({"field": "t"})] {
+        let spec = json!({
+            "data": {"values": [{"v": 10, "g": "a"}, {"v": 9, "g": "b"}]},
+            "transform": [{"calculate": "toString(datum.v)", "as": "t"}],
+            "mark": "point",
+            "encoding": {
+                "x": {"field": "t", "type": "quantitative"},
+                "y": {"field": "g", "type": "nominal", "sort": sort},
+            },
+        });
+        assert!(vegalite::parse(&spec.to_string(), false).is_err());
+        let mut rows = spec.clone();
+        rows["encoding"]["row"] = rows["encoding"]["y"].take();
+        rows["encoding"]["row"]["sort"] = json!({"field": "t"});
+        rows["encoding"].as_object_mut().unwrap().remove("y");
+        assert!(vegalite::parse(&rows.to_string(), false).is_err());
+    }
+
     // A test tells the text from the number.
     for test in [
         json!("datum.t === '9'"),
