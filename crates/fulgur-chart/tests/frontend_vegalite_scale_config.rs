@@ -363,6 +363,23 @@ fn config_sets_the_ranges_of_sizes_opacities_and_widths() {
             &spec(r#"{"range":[1,3]}"#),
         );
     }
+    // The lines of a category take widths from the first to the last one, evenly spaced.
+    let widths = |config: &str| {
+        let lines = view("line", Q, B, &format!(r#","strokeWidth":{{{A}}}"#));
+        let chart = vegalite::parse(&with_config(&lines, config), true).unwrap();
+        let widths: Vec<_> = chart.series.iter().map(|line| line.stroke_width).collect();
+        let legend = chart.legend_options.legend_strokes.unwrap();
+        assert_eq!(
+            widths,
+            legend.iter().map(|line| line.width).collect::<Vec<_>>()
+        );
+        (widths[0], *widths.last().unwrap())
+    };
+    assert_eq!(
+        widths(r#"{"minStrokeWidth":2,"maxStrokeWidth":9}"#),
+        (2.0, 9.0)
+    );
+    assert_eq!(widths(r#"{"minStrokeWidth":2}"#), (2.0, 4.0));
     let spec = view("tick", A, B, &format!(r#","opacity":{{{B}}}"#));
     for strict in [false, true] {
         let error = vegalite::parse(&with_config(&spec, r#"{"minOpacity":0.1}"#), strict);

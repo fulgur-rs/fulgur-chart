@@ -447,6 +447,9 @@ fn padding_must_leave_a_part_of_the_range() {
     assert!(build(json!({"range": [0, 300], "rangeMin": 1e9})).is_ok());
     // More than half of the view, but not of the range.
     assert!(build(json!({"range": [0, 1000], "padding": 200})).is_ok());
+    // Bars at dates have some padding of their own, and may all be at one place.
+    let x = json!({"field": "t", "type": "temporal", "scale": {"rangeMax": 0}});
+    draw(&spec("bar", x, numbers("v", json!({}))));
 }
 
 #[test]
@@ -535,6 +538,14 @@ fn grids_take_the_range_of_the_view_that_shares_their_axis() {
         assert_near(&[grid(&layer(x.clone(), json!({})))], &[180.0]);
         // The rules have an axis of their own, and no x.
         assert_near(&[grid(&nested)], &[300.0]);
+        // It still merges with one that the layer around them shares.
+        let rules = json!({"layer": [
+            {"mark": "rule", "encoding": {"y": numbers("v", json!({}))}}], "resolve": independent});
+        let circles = json!({"mark": "circle", "encoding": {
+            "x": x, "y": numbers("v", json!({}))}});
+        let merged = json!({"data": data(), "width": 300, "height": 200,
+            "layer": [rules, circles]});
+        assert_near(&[grid(&merged)], &[180.0]);
         // The range stays without an axis.
         x["axis"] = Value::Null;
         assert_near(&[grid(&layer(x, json!({})))], &[180.0]);

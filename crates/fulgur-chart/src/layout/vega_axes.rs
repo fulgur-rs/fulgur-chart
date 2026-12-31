@@ -458,14 +458,13 @@ pub(super) fn with_layer_axes(
             (index, spec)
         })
         .collect();
-    // The range of the grid lines. A view may have no scale across its axis: then an axis that
-    // its layer shares takes that of another view there, even of one without an axis.
+    // The range of the grid lines. A view may have no scale across its axis: then the axis takes
+    // that of another view it merges with, even of one without an axis.
     let range_across = |owner, spec: &ChartSpec, horizontal: bool| {
         if has_channel(spec, !horizontal) {
             return across(spec, horizontal);
         }
-        let (_, first) = view_across(layer, owner, horizontal)?;
-        let first = first?;
+        let first = view_across(layer, owner, horizontal)?;
         match specs
             .iter()
             .find(|(index, _)| std::ptr::eq(leaves[*index], first))
@@ -597,28 +596,47 @@ fn axis_owners(layer: &VegaLayerNode, horizontal: bool) -> Vec<&crate::ir::VegaC
     }
 }
 
-/// The first view with a scale across the `horizontal` axis of `owner`, in the outermost
-/// layer that this axis belongs to. The flag tells whether that is `layer` itself. `None`
-/// if the layer does not hold the owner.
+/// The `horizontal` axes of a layer, each with all views that Vega-Lite merges into it: the
+/// axis of a scale of its own still merges with one that the layers around it share.
+fn merged_axes(
+    layer: &VegaLayerNode,
+    horizontal: bool,
+) -> Vec<Vec<&crate::ir::VegaCompositionLeaf>> {
+    let axes: Vec<Vec<Vec<_>>> = layer
+        .children
+        .iter()
+        .map(|child| match child {
+            VegaCompositionNode::Unit(leaf) if has_channel(&leaf.spec, horizontal) => {
+                vec![vec![&**leaf]]
+            }
+            VegaCompositionNode::Layer(nested) => merged_axes(nested, horizontal),
+            VegaCompositionNode::Unit(_) | VegaCompositionNode::Concat(_) => Vec::new(),
+        })
+        .collect();
+    if axis_groups(layer, horizontal).1 && axes.iter().all(|axes| axes.len() <= 1) {
+        let views: Vec<_> = axes.into_iter().flatten().flatten().collect();
+        if views.is_empty() {
+            Vec::new()
+        } else {
+            vec![views]
+        }
+    } else {
+        axes.into_iter().flatten().collect()
+    }
+}
+
+/// The first view with a scale across the `horizontal` axis of `owner`, among those with the
+/// same axis.
 fn view_across<'a>(
     layer: &'a VegaLayerNode,
     owner: &crate::ir::VegaCompositionLeaf,
     horizontal: bool,
-) -> Option<(bool, Option<&'a crate::ir::VegaCompositionLeaf>)> {
-    let (moves_up, first) = layer.children.iter().find_map(|child| match child {
-        VegaCompositionNode::Unit(leaf) => std::ptr::eq(&**leaf, owner).then_some((true, None)),
-        VegaCompositionNode::Layer(nested) => view_across(nested, owner, horizontal),
-        VegaCompositionNode::Concat(_) => None,
-    })?;
-    if !moves_up || !axis_groups(layer, horizontal).1 {
-        return Some((false, first));
-    }
-    let mut leaves = Vec::new();
-    collect_leaves(layer, &mut leaves);
-    let first = leaves
+) -> Option<&'a crate::ir::VegaCompositionLeaf> {
+    merged_axes(layer, horizontal)
         .into_iter()
-        .find(|leaf| has_channel(&leaf.spec, !horizontal));
-    Some((true, first))
+        .find(|views| views.iter().any(|view| std::ptr::eq(*view, owner)))?
+        .into_iter()
+        .find(|view| has_channel(&view.spec, !horizontal))
 }
 
 /// Which of the axes of a layer move to their other side, as Vega-Lite does while there are

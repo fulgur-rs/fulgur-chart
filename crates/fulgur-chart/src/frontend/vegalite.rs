@@ -415,7 +415,8 @@ fn parse_preprocessed_unit(
     // strokeDash / strokeWidth fields on lines split series like a color field
     // (vegalite_stroke_dash.rs). Taken before detail, whose synthesized color it would
     // mistake for a color field.
-    let (line_stroke, stroke_legend) = stroke_dash::take_line_stroke(&mut value, strict)?;
+    let (line_stroke, stroke_legend) =
+        stroke_dash::take_line_stroke(&mut value, strict, color_time_keys.scales.numbers().width)?;
     // encoding.detail splits series without a color or legend (vegalite_detail.rs).
     let detail = detail::take_detail(&mut value, strict)?;
     let color_range = legends.color_range();
