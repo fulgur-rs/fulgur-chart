@@ -1080,7 +1080,6 @@ fn temporal_line_nullable_typed_fields_treat_null_as_omission() {
         &["encoding", "color", "type"],
         &["config", "view"],
         &["config", "axis"],
-        &["config", "view", "stroke"],
         &["config", "axis", "grid"],
         &["config", "axis", "gridOpacity"],
     ];
@@ -1484,24 +1483,20 @@ fn temporal_line_rejects_invalid_view_config_in_both_modes() {
             "config.view must be an object",
         ),
         (
-            DOGFOOD_SHAPE.replace(r#""stroke":null"#, r##""stroke":"#ddd""##),
-            "config.view.stroke must be null or \"transparent\"",
-        ),
-        (
             DOGFOOD_SHAPE.replace(r#""stroke":null"#, r#""stroke":42"#),
-            "config.view.stroke must be null or \"transparent\"",
+            "config.view.stroke must be a valid color",
         ),
         (
             DOGFOOD_SHAPE.replace(r#""stroke":null"#, r#""stroke":false"#),
-            "config.view.stroke must be null or \"transparent\"",
+            "config.view.stroke must be a valid color",
         ),
         (
             DOGFOOD_SHAPE.replace(r#""stroke":null"#, r#""stroke":{}"#),
-            "config.view.stroke must be null or \"transparent\"",
+            "config.view.stroke must be a valid color",
         ),
         (
             DOGFOOD_SHAPE.replace(r#""stroke":null"#, r#""stroke":[]"#),
-            "config.view.stroke must be null or \"transparent\"",
+            "config.view.stroke must be a valid color",
         ),
     ] {
         for strict in [false, true] {
@@ -1717,18 +1712,13 @@ fn categorical_line_takes_a_color_title() {
 }
 
 #[test]
-fn strict_temporal_line_rejects_non_null_view_stroke() {
-    let json = DOGFOOD_SHAPE.replace(r#""stroke":null"#, r##""stroke":"#ddd""##);
-    let err = vegalite::parse(&json, true).unwrap_err();
-    assert!(
-        err.contains("config.view.stroke"),
-        "unexpected error: {err}"
-    );
-
-    assert!(
-        serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&json).is_err(),
-        "typed schema must reject non-null config.view.stroke"
-    );
+fn temporal_line_takes_a_view_stroke_in_both_modes() {
+    let json = DOGFOOD_SHAPE.replace(r#""stroke":null"#, r##""stroke":"#0a0""##);
+    for strict in [false, true] {
+        let spec = vegalite::parse(&json, strict).unwrap();
+        assert_eq!(spec.view_box.unwrap().stroke.unwrap().g, 0xaa);
+    }
+    serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(&json).unwrap();
 }
 
 #[test]
@@ -2537,6 +2527,7 @@ fn square_mark_schema_and_size_encoding_use_square_area() {
 fn square_mark_object_form_renders_filled_squares_with_default_area() {
     let json = r#"{
         "mark": {"type":"square"},
+        "config": {"view": {"stroke": null}},
         "data": {"values": [{"x":1,"y":2},{"x":3,"y":4}]},
         "encoding": {
             "x": {"field":"x","type":"quantitative"},

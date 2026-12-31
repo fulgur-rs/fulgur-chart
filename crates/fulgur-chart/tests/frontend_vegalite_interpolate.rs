@@ -10,7 +10,7 @@ const ROWS: &str =
 
 fn line(mark: &str) -> String {
     format!(
-        r#"{{"data":{{"values":{ROWS}}},"mark":{mark},"encoding":{{
+        r#"{{"data":{{"values":{ROWS}}},"config":{{"view":{{"stroke":null}}}},"mark":{mark},"encoding":{{
             "x":{{"field":"x","type":"ordinal"}},"y":{{"field":"y","type":"quantitative"}}}}}}"#
     )
 }

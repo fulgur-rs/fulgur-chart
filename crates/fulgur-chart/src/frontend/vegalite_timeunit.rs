@@ -466,6 +466,8 @@ pub(in crate::frontend) struct ColorTimeKeys {
     pub(in crate::frontend) axes: super::axis_config::AxisConfig,
     /// The defaults of the position scales, likewise.
     pub(in crate::frontend) scales: super::scale_config::ScaleConfig,
+    /// The look of the views, likewise.
+    pub(in crate::frontend) view_config: super::view_box::ViewConfig,
     /// How the default titles name the fields, likewise.
     pub(in crate::frontend) titles: super::field_titles::FieldTitles,
     /// The field each derived one comes from, and what Vega-Lite calls the derived one.

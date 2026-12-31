@@ -105,7 +105,7 @@ pub(super) fn parse_rule_spec(
         ));
     }
     validate_schema(top)?;
-    validate_temporal_view(top)?;
+    super::temporal_config(top)?;
 
     let mark = top.get("mark").and_then(Value::as_object);
     let encoding = top
@@ -680,6 +680,7 @@ pub(super) fn parse_rule_spec(
         height,
         size_mode: SizeMode::Canvas,
         view_frame: None,
+        view_box: None,
         clip_marks: false,
         data_labels: false,
         theme,

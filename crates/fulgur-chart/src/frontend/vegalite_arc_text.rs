@@ -20,7 +20,7 @@ use crate::ir::{
 use serde_json::{Map, Value};
 
 /// Top-level keys a polar layer takes.
-const TOP_KEYS: [&str; 12] = [
+const TOP_KEYS: [&str; 13] = [
     "data",
     "encoding",
     "layer",
@@ -29,6 +29,7 @@ const TOP_KEYS: [&str; 12] = [
     "height",
     "title",
     "background",
+    "view",
     "description",
     "padding",
     "autosize",

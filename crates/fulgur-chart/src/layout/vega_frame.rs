@@ -14,7 +14,7 @@ use super::vega_composition::PlotRect;
 use crate::guard::InputLimits;
 use crate::ir::{
     ChartJsTitle, ChartJsTitleAlign, ChartJsTitlePosition, ChartKind, ChartSpec, LineJoin,
-    SizeMode, TextBaseline, VegaLegendOrient, VegaRuleShape, ViewFrame, ViewSide,
+    SizeMode, TextBaseline, VegaLegendOrient, VegaRuleShape, VegaViewBox, ViewFrame, ViewSide,
 };
 use crate::scene::{Anchor, Prim, Scene, StyledText};
 use crate::text::TextMeasurer;
@@ -341,6 +341,13 @@ fn frame_view(
         );
         (left, right, top, bottom)
     };
+    let clip = spec.view_box.as_ref().is_some_and(|view_box| view_box.clip);
+    if clip {
+        // Vega draws and measures nothing outside a clipped view.
+        bounds = Bounds::from(view);
+        fitted = bounds;
+        title_sticks_out = false;
+    }
     let (left, right, top, bottom) = sides(bounds);
     let view_width = view.right - view.left;
     let view_height = view.bottom - view.top;
@@ -373,8 +380,18 @@ fn frame_view(
     let needed = size(sides(fitted));
 
     let origin = (padding.left + left, padding.top + top);
-    let mut children = base.items;
-    children.extend(title_items);
+    let mut children: Vec<Prim> = spec
+        .view_box
+        .as_ref()
+        .and_then(|view_box| view_rectangle(view_box, view))
+        .into_iter()
+        .collect();
+    let mut content = base.items;
+    content.extend(title_items);
+    if clip {
+        content = vec![clipped(content, view)];
+    }
+    children.extend(content);
     Ok(FramedView {
         scene: Scene {
             width,
@@ -396,6 +413,71 @@ fn frame_view(
         needed,
         title_sticks_out,
     })
+}
+
+/// The background and the outline of a view.
+pub(super) fn view_rectangle(view_box: &VegaViewBox, view: PlotRect) -> Option<Prim> {
+    let (w, h) = (view.right - view.left, view.bottom - view.top);
+    let radius = view_box.corner_radius.min(w / 2.0).min(h / 2.0).max(0.0);
+    let bounds = super::bar::BarBounds {
+        x: view.left + view_box.offset,
+        y: view.top + view_box.offset,
+        w,
+        h,
+    };
+    let d = super::bar::rounded_rect_path(bounds, [radius; 4], false);
+    let is_dashed = view_box.stroke.is_some() && view_box.dash.iter().any(|dash| *dash > 0.0);
+    let mut prims = Vec::new();
+    let stroke = view_box.stroke.filter(|_| !is_dashed);
+    if view_box.fill.is_some() || stroke.is_some() {
+        prims.push(Prim::Path {
+            d: d.clone(),
+            fill: view_box.fill,
+            stroke,
+            stroke_width: stroke.map_or(0.0, |_| view_box.stroke_width),
+        });
+    }
+    if let Some(stroke) = view_box.stroke.filter(|_| is_dashed) {
+        prims.push(Prim::StyledPath {
+            d,
+            stroke,
+            stroke_width: view_box.stroke_width,
+            dash: view_box.dash.clone(),
+            dash_offset: view_box.dash_offset,
+        });
+    }
+    let is_styled = (view_box.cap, view_box.join) != Default::default();
+    if view_box.stroke.is_some() && is_styled {
+        return Some(Prim::StrokeStyle {
+            cap: view_box.cap,
+            join: view_box.join,
+            children: prims,
+        });
+    }
+    match prims.len() {
+        0 | 1 => prims.pop(),
+        _ => Some(Prim::Group {
+            translate_x: 0.0,
+            translate_y: 0.0,
+            clip: None,
+            children: prims,
+        }),
+    }
+}
+
+/// Everything drawn for a view, cut off at its edges.
+pub(super) fn clipped(children: Vec<Prim>, view: PlotRect) -> Prim {
+    Prim::Group {
+        translate_x: 0.0,
+        translate_y: 0.0,
+        clip: Some(Box::new(crate::scene::ClipRect {
+            x: view.left,
+            y: view.top,
+            w: view.right - view.left,
+            h: view.bottom - view.top,
+        })),
+        children,
+    }
 }
 
 /// The whole pixels a side takes beyond the view.
