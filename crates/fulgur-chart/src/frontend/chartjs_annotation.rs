@@ -814,7 +814,13 @@ fn callout(options: &Value) -> Option<AnnotationCallout> {
         return None;
     }
     let maximum = crate::guard::DEFAULT_MAX_DIMENSION_PX;
-    let border_width = number(callout, "borderWidth").unwrap_or(1.0);
+    // The resolver keeps an explicit `null`: a `null` width draws nothing, and a `null`
+    // margin or side counts as 0.
+    let explicit = |key: &str, default: f64| match callout.get(key) {
+        Some(Value::Null) => 0.0,
+        _ => number(callout, key).unwrap_or(default),
+    };
+    let border_width = explicit("borderWidth", 1.0);
     if border_width <= 0.0 {
         return None;
     }
@@ -838,7 +844,7 @@ fn callout(options: &Value) -> Option<AnnotationCallout> {
             Some("bevel") => LineJoin::Bevel,
             _ => LineJoin::Miter,
         },
-        margin: clamp(number(callout, "margin").unwrap_or(5.0)),
+        margin: clamp(explicit("margin", 5.0)),
         position: match callout.get("position").and_then(Value::as_str) {
             Some("left") => Some(CalloutSide::Left),
             Some("bottom") => Some(CalloutSide::Bottom),
@@ -846,7 +852,7 @@ fn callout(options: &Value) -> Option<AnnotationCallout> {
             Some("right") => Some(CalloutSide::Right),
             _ => None,
         },
-        side: clamp(number(callout, "side").unwrap_or(5.0)),
+        side: clamp(explicit("side", 5.0)),
         // `getSize(size, start)` with positive percents; a percentage that does not start
         // with a number puts the side line nowhere, which fulgur leaves out whole.
         start: match callout.get("start") {
@@ -1422,6 +1428,10 @@ fn check_callout(callout: &Value, path: &str) -> Result<(), String> {
         return Err(format!("{path}: expected an object"));
     };
     check_object(map, CALLOUT_KEYS, path)?;
+    // `setLineDash(null)` throws.
+    if map.get("borderDash").is_some_and(Value::is_null) {
+        return Err(format!("{path}.borderDash: expected a list of numbers"));
+    }
     let finite = |value: &Value| value.as_f64().is_some_and(f64::is_finite);
     let mut rest = map.clone();
     for key in ["display", "margin", "position", "side", "start"] {

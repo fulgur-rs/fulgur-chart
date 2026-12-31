@@ -1507,6 +1507,27 @@ fn a_label_callout_follows_the_plugin() {
     assert!(styled_paths(&layers(&render(&json))[0]).is_empty());
     let (_, _, paths) = callout_case(r#"{"display":true,"borderWidth":0}"#, "");
     assert!(paths.is_empty());
+    let (_, _, paths) = callout_case(r#"{"display":true,"borderWidth":null}"#, "");
+    assert!(paths.is_empty());
+
+    // `bottom` at a quarter of the width; a `null` margin and side count as 0, so a
+    // borderless label still gets its separator, right on the box's edge.
+    let (_, (x, y, x2, y2), paths) = callout_case(
+        r#"{"display":true,"position":"bottom","start":"25%","margin":null,"side":null}"#,
+        "",
+    );
+    let point = ((x + x2) / 2.0 + 80.0, (y + y2) / 2.0 + 60.0);
+    let qx = x + (x2 - x) / 4.0;
+    assert_path(
+        &paths[0],
+        &[
+            ("M", x, y2),
+            ("L", x2, y2),
+            ("M", qx, y2),
+            ("L", qx, y2),
+            ("L", point.0, point.1),
+        ],
+    );
 }
 
 /// The callout's stroke color, dash and whether caps or joins wrap it.
@@ -1566,6 +1587,7 @@ fn strict_mode_checks_callouts() {
         r#""callout":{"side":"5"}"#,
         r#""callout":{"borderWidth":-1}"#,
         r#""callout":{"display":true,"offset":2}"#,
+        r#""callout":{"display":true,"borderDash":null}"#,
     ] {
         let spec = bar_with(
             &format!(
