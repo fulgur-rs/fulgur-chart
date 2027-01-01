@@ -1002,7 +1002,7 @@ impl LegendContext {
         .into_iter()
         .filter(|(channel, ..)| match channel {
             Channel::Size => true,
-            Channel::Opacity => symbols || matches!(name, "bar" | "rect"),
+            Channel::Opacity => symbols || matches!(name, "bar" | "rect" | "tick"),
             _ => symbols,
         })
         .filter_map(|(channel, name, path)| {

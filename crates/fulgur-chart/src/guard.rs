@@ -1693,6 +1693,13 @@ pub(crate) fn validate_vega_tick(spec: &ChartSpec, limits: &InputLimits) -> Resu
                 crate::ir::VegaTickPosition::Temporal(value) => {
                     (-8_640_000_000_000_000..=8_640_000_000_000_000).contains(&value)
                 }
+                crate::ir::VegaTickPosition::Bin(start, end) => {
+                    start.is_finite() && end.is_finite()
+                }
+                crate::ir::VegaTickPosition::Unit(start, end) => {
+                    let dates = -8_640_000_000_000_000..=8_640_000_000_000_000;
+                    dates.contains(&start) && dates.contains(&end)
+                }
             };
             if !valid {
                 return Err(format!(

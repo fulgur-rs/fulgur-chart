@@ -70,7 +70,7 @@ impl Bins {
         })
     }
 
-    fn of<'a>(
+    pub(super) fn of<'a>(
         records: impl Iterator<Item = &'a Map<String, Value>>,
         start: &str,
         end: &str,
@@ -99,7 +99,10 @@ impl Bins {
 }
 
 /// The ends of a channel with `bin: "binned"`: its field and that of the second channel.
-fn bin_ends<'a>(encoding: &'a Map<String, Value>, channel: &str) -> Option<(&'a str, &'a str)> {
+pub(super) fn bin_ends<'a>(
+    encoding: &'a Map<String, Value>,
+    channel: &str,
+) -> Option<(&'a str, &'a str)> {
     let start = encoding.get(channel)?.as_object()?;
     let end = encoding.get(&format!("{channel}2"))?.as_object()?;
     (start.get("bin")?.as_str()? == "binned")

@@ -2,10 +2,10 @@
 
 use crate::guard::{InputLimits, validate_vega_tick};
 use crate::ir::{
-    ChartKind, ChartSpec, ErrorPosition, VegaTickData, VegaTickMark, VegaTickOrient,
-    VegaTickPosition, VegaTickSize,
+    ChartKind, ChartSpec, ErrorPosition, VegaRulePosition, VegaTickData, VegaTickMark,
+    VegaTickOrient, VegaTickPosition, VegaTickSize,
 };
-use crate::layout::error_mark::{self, ErrorAxis, ErrorMarkFrame};
+use crate::layout::error_mark::{self, ErrorAxis, ErrorAxisKind, ErrorMarkFrame};
 use crate::scene::{Prim, Scene};
 use crate::text::TextMeasurer;
 
@@ -14,6 +14,7 @@ const DEFAULT_DISCRETE_STEP: f64 = 20.0;
 const MIN_BAND_LENGTH: f64 = 0.25;
 /// The share of a view that a tick without a position takes.
 pub(super) const VIEW_SHARE: f64 = 0.75;
+const FILLED_SHIFT: f64 = 0.5;
 /// `config.tick.continuousBandSize`.
 pub(super) const CONTINUOUS_LENGTH: f64 = 5.0;
 const MIN_SIZE_SCALE: f64 = 2.0;
@@ -26,19 +27,10 @@ fn tick_data(spec: &ChartSpec) -> &VegaTickData {
     data
 }
 
-fn error_position(position: VegaTickPosition) -> ErrorPosition {
-    match position {
-        VegaTickPosition::Center | VegaTickPosition::Fixed(_) => ErrorPosition::FullAxis,
-        VegaTickPosition::Category(index) => ErrorPosition::Category(index),
-        VegaTickPosition::Quantitative(value) => ErrorPosition::Quantitative(value),
-        VegaTickPosition::Temporal(value) => ErrorPosition::Temporal(value),
-    }
-}
-
 fn frame_positions(data: &VegaTickData, x_axis: bool) -> Vec<ErrorPosition> {
     data.marks
         .iter()
-        .map(|mark| error_position(if x_axis { mark.x } else { mark.y }))
+        .flat_map(|mark| if x_axis { mark.x } else { mark.y }.on_scale())
         .collect()
 }
 
@@ -65,7 +57,7 @@ pub(crate) fn plot_rect(spec: &ChartSpec, measurer: &TextMeasurer<'_>) -> (f64, 
 }
 
 /// Length of a tick without a size: 3/4 of the band step on a discrete axis, 3/4 of the
-/// view without a channel on that axis, 5px on a continuous axis, and 2px less than a step
+/// view without a channel on that axis, a whole bin or time unit, 5px on a continuous axis, and 2px less than a step
 /// of 20px at a constant place without a scale.
 fn default_length(
     spec: &ChartSpec,
@@ -94,6 +86,18 @@ fn default_length(
         VegaTickPosition::Quantitative(_) if axis_spec.holds_pixels() => {
             DEFAULT_DISCRETE_STEP - 2.0
         }
+        VegaTickPosition::Unit(..) | VegaTickPosition::Bin(..) => {
+            let mut ends = position
+                .on_scale()
+                .filter_map(|end| frame.map_position(axis, end).ok());
+            let length = ends.next().zip(ends.next());
+            let length = length.map_or(0.0, |(start, end)| (end - start).abs());
+            if data.keeps_short_bins {
+                length
+            } else {
+                length.max(MIN_BAND_LENGTH)
+            }
+        }
         VegaTickPosition::Quantitative(_) | VegaTickPosition::Temporal(_) => CONTINUOUS_LENGTH,
     }
 }
@@ -110,6 +114,23 @@ pub(super) fn band_tick_length(spec: &ChartSpec, axis: ErrorAxis, frame: &ErrorM
         .or_else(|| frame.band_width(axis))
         .unwrap_or_default()
         .max(MIN_BAND_LENGTH)
+}
+
+/// Where ticks without a length of their own end: at zero, or where the scale of y starts.
+/// Vega does not look for zero in a domain that is listed downwards.
+fn scale_base(spec: &ChartSpec, frame: &ErrorMarkFrame) -> Result<f64, String> {
+    let ticks = &frame.y.nice_ticks;
+    let scale = spec.y_axis.ticks.vega_scale.as_deref();
+    let is_numeric =
+        frame.y.kind == ErrorAxisKind::Linear && !scale.is_some_and(|scale| scale.descending);
+    frame.map_rule_position(
+        ErrorAxis::Y,
+        if is_numeric && ticks.min <= 0.0 && ticks.max >= 0.0 {
+            VegaRulePosition::Quantitative(0.0)
+        } else {
+            VegaRulePosition::DomainStart
+        },
+    )
 }
 
 fn tick_length(size: VegaTickSize, default: f64) -> f64 {
@@ -131,28 +152,66 @@ fn build_with_frame(
     let mut scene = error_mark::build_frame_scene(spec, measurer, frame);
     let mut marks = Vec::with_capacity(data.marks.len());
     for (index, mark) in data.marks.iter().enumerate() {
-        let place = |axis, position| match position {
-            VegaTickPosition::Fixed(place) => {
-                let (start, end) = match axis {
-                    ErrorAxis::X => (frame.plot_left, frame.plot_right),
-                    ErrorAxis::Y => (frame.plot_top, frame.plot_bottom),
-                };
-                Ok(place.between(start, end))
-            }
-            position => frame.map_position(axis, error_position(position)),
+        // Vega-Lite moves the marks that fill a bin or unit, like the bars.
+        let fills = |position| {
+            mark.size == VegaTickSize::Default
+                && matches!(
+                    position,
+                    VegaTickPosition::Unit(..) | VegaTickPosition::Bin(..)
+                )
         };
-        let x =
+        let along = match data.orient {
+            VegaTickOrient::Horizontal => ErrorAxis::X,
+            VegaTickOrient::Vertical => ErrorAxis::Y,
+        };
+        let place = |axis, position| -> Result<f64, String> {
+            match position {
+                VegaTickPosition::Fixed(place) => {
+                    let (start, end) = match axis {
+                        ErrorAxis::X => (frame.plot_left, frame.plot_right),
+                        ErrorAxis::Y => (frame.plot_top, frame.plot_bottom),
+                    };
+                    Ok(place.between(start, end))
+                }
+                // A bin that no tick fills has one place, its middle.
+                VegaTickPosition::Bin(start, end) if axis != along || !fills(position) => {
+                    let middle = ErrorPosition::Quantitative(start / 2.0 + end / 2.0);
+                    frame.map_position(axis, middle)
+                }
+                position => {
+                    let mut sum = 0.0;
+                    let mut count = 0.0;
+                    for end in position.on_scale() {
+                        sum += frame.map_position(axis, end)?;
+                        count += 1.0;
+                    }
+                    Ok(sum / count)
+                }
+            }
+        };
+        let mut x =
             place(ErrorAxis::X, mark.x).map_err(|error| format!("tick mark {index} x: {error}"))?;
         let mut y =
             place(ErrorAxis::Y, mark.y).map_err(|error| format!("tick mark {index} y: {error}"))?;
+        match data.orient {
+            VegaTickOrient::Horizontal if fills(mark.x) => x += FILLED_SHIFT,
+            VegaTickOrient::Vertical if fills(mark.y) => y += FILLED_SHIFT,
+            _ => {}
+        }
         let length = if data.spans_view {
-            // From a constant place to the bottom, else over the whole height.
+            // From the tick to where its scale starts, else over the whole height.
             let top = match mark.y {
-                VegaTickPosition::Fixed(_) => y,
-                _ => frame.plot_top,
+                VegaTickPosition::Center | VegaTickPosition::Category(_) => frame.plot_top,
+                _ => y,
             };
-            y = top / 2.0 + frame.plot_bottom / 2.0;
-            (frame.plot_bottom - top).abs()
+            let base = match mark.y {
+                VegaTickPosition::Center
+                | VegaTickPosition::Category(_)
+                | VegaTickPosition::Fixed(_) => frame.plot_bottom,
+                _ => scale_base(spec, frame)?,
+            };
+            y = top / 2.0 + base / 2.0;
+            (base - top).abs()
         } else {
             tick_length(mark.size, default_length(spec, data, mark, frame))
         };

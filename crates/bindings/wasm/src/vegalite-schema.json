@@ -10309,6 +10309,17 @@
     "VlTickEncoding": {
       "type": "object",
       "properties": {
+        "detail": {
+          "description": "Fields that divide the records of aggregates without looks of their own.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlDetails"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "x": {
           "anyOf": [
             {
@@ -10323,6 +10334,28 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlTickPosition2"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "x2": {
+          "description": "The ends of the bins of `x` with `bin: \"binned\"`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlErrorAxisChannel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "y2": {
+          "description": "The ends of the bins of `y` with `bin: \"binned\"`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlErrorAxisChannel"
             },
             {
               "type": "null"
@@ -10362,6 +10395,52 @@
       },
       "additionalProperties": false
     },
+    "VlDetails": {
+      "description": "One `detail` field or several.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlDetailChannel"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VlDetailChannel"
+          }
+        }
+      ]
+    },
+    "VlDetailChannel": {
+      "description": "`encoding.detail` of line, area and trail marks: groups the data like a color field,\nwithout changing the color.",
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "type": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlDetailType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "field"
+      ]
+    },
+    "VlDetailType": {
+      "type": "string",
+      "enum": [
+        "nominal",
+        "ordinal",
+        "quantitative",
+        "temporal"
+      ]
+    },
     "VlTickPosition": {
       "description": "Where a tick stands: a field, a constant on the scale or a place in the view.",
       "anyOf": [
@@ -10380,7 +10459,32 @@
       "type": "object",
       "properties": {
         "field": {
-          "type": "string"
+          "description": "The name of the field. Only a `count` goes without.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bin": {
+          "description": "Draws the records in the middle of their bin.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBin"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "aggregate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAggregate"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "timeUnit": {
           "description": "Time unit that truncates a temporal field (see [`VlTimeUnit`]).",
@@ -10444,8 +10548,56 @@
         }
       },
       "additionalProperties": false,
-      "required": [
-        "field"
+      "anyOf": [
+        {
+          "required": [
+            "field"
+          ]
+        },
+        {
+          "required": [
+            "aggregate"
+          ]
+        }
+      ]
+    },
+    "VlAggregate": {
+      "description": "`encoding.<channel>.aggregate`: an operator name, or `{\"argmin\": field}` /\n`{\"argmax\": field}` for the channel field of the record with the smallest /\nlargest `field`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlAggregateOp"
+        },
+        {
+          "$ref": "#/$defs/VlArgAggregate"
+        }
+      ]
+    },
+    "VlArgAggregate": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "argmin": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "argmin"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "argmax": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "argmax"
+          ],
+          "additionalProperties": false
+        }
       ]
     },
     "VlTickChannelType": {
@@ -10590,6 +10742,50 @@
         "height"
       ]
     },
+    "VlErrorAxisChannel": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "timeUnit": {
+          "description": "Time unit that truncates a temporal field (see [`VlTimeUnit`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlTimeUnit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlErrorAxisType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "description": "Axis title: a string, or `null` for none. The default names the field.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "field"
+      ]
+    },
     "VlFieldOrValue2": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
@@ -10616,6 +10812,16 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlBin"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "aggregate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAggregate"
             },
             {
               "type": "null"
@@ -11436,6 +11642,16 @@
             "null"
           ]
         },
+        "aggregate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAggregate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "timeUnit": {
           "description": "Time unit that truncates a temporal field (see [`VlTimeUnit`]).",
           "anyOf": [
@@ -11961,45 +12177,6 @@
         "aggregate"
       ]
     },
-    "VlAggregate": {
-      "description": "`encoding.<channel>.aggregate`: an operator name, or `{\"argmin\": field}` /\n`{\"argmax\": field}` for the channel field of the record with the smallest /\nlargest `field`.",
-      "anyOf": [
-        {
-          "$ref": "#/$defs/VlAggregateOp"
-        },
-        {
-          "$ref": "#/$defs/VlArgAggregate"
-        }
-      ]
-    },
-    "VlArgAggregate": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "argmin": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "argmin"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "argmax": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "argmax"
-          ],
-          "additionalProperties": false
-        }
-      ]
-    },
     "VlScaleSort": {
       "description": "`encoding.<x|y>.sort` for a continuous scale.",
       "type": "string",
@@ -12067,50 +12244,6 @@
         {
           "$ref": "#/$defs/VlDatumEnd"
         }
-      ]
-    },
-    "VlErrorAxisChannel": {
-      "type": "object",
-      "properties": {
-        "field": {
-          "type": "string"
-        },
-        "timeUnit": {
-          "description": "Time unit that truncates a temporal field (see [`VlTimeUnit`]).",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlTimeUnit"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "type": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlErrorAxisType"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "title": {
-          "description": "Axis title: a string, or `null` for none. The default names the field.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlAxisTitleText"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "field"
       ]
     },
     "VlRuleEndMeasure": {
@@ -17599,52 +17732,6 @@
       "additionalProperties": false,
       "required": [
         "value"
-      ]
-    },
-    "VlDetails": {
-      "description": "One `detail` field or several.",
-      "anyOf": [
-        {
-          "$ref": "#/$defs/VlDetailChannel"
-        },
-        {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/VlDetailChannel"
-          }
-        }
-      ]
-    },
-    "VlDetailChannel": {
-      "description": "`encoding.detail` of line, area and trail marks: groups the data like a color field,\nwithout changing the color.",
-      "type": "object",
-      "properties": {
-        "field": {
-          "type": "string"
-        },
-        "type": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlDetailType"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "field"
-      ]
-    },
-    "VlDetailType": {
-      "type": "string",
-      "enum": [
-        "nominal",
-        "ordinal",
-        "quantitative",
-        "temporal"
       ]
     },
     "VlOrderChannel": {

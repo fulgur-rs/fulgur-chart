@@ -148,6 +148,7 @@ fn aggregate_channels(
             "angle",
         ]),
         "text" => Some(&["x", "y", "text", "color", "size", "opacity", "detail"]),
+        "tick" => Some(&["x", "y", "color", "size", "opacity"]),
         "arc" => Some(&["theta"]),
         "rect" => Some(&["color"]),
         "rule" => Some(&["x", "y", "x2", "y2", "color", "detail"]),
@@ -340,9 +341,11 @@ fn check_aggregates(
         && if aggregates_length {
             is_horizontal_aggregate(encoding)
         } else {
-            // With aggregates in the looks alone, the values tell.
+            // With aggregates in the looks alone, the values tell. Without any, the offset does.
             let records = rows.iter().filter_map(|row| row.as_object());
+            let given = |name: &str| encoding.get(name).is_some_and(|value| !value.is_null());
             super::bar_is_horizontal(top.get("mark"), encoding, records)?
+                || rows.is_empty() && given("yOffset") && !given("xOffset")
         };
     let group_channels = renderer_group_channels(mark, encoding, horizontal);
     // Only the bins on x have an end that a path reads.
@@ -822,8 +825,8 @@ fn key_role(mark: &str, path_scale: Option<super::path::PathScale>, channel: &st
         ("line" | "trail", "y") => KeyRole::Category,
         ("point" | "circle" | "square", "x" | "y") => KeyRole::Number,
         ("point" | "circle" | "square", "color" | "shape") => KeyRole::Category,
-        ("text", "x" | "y") => KeyRole::Number,
-        ("arc" | "text", "color") | ("arc", "x") => KeyRole::Category,
+        ("text" | "tick", "x" | "y") => KeyRole::Number,
+        ("arc" | "text" | "tick", "color") | ("arc", "x") => KeyRole::Category,
         ("rect", "x" | "y" | "x2" | "y2") => KeyRole::Category,
         _ => KeyRole::Raw,
     }
@@ -843,6 +846,7 @@ fn renderer_group_channels(
         "bar" if horizontal => &["x", "x2", "y", "y2", "color", "yOffset", "detail"],
         "bar" => &["x", "x2", "y", "y2", "color", "xOffset", "detail"],
         // The end of the bins on x.
+        "tick" => &["x", "y", "x2", "y2", "color", "size", "opacity", "detail"],
         "line" if super::free_path::is_free(encoding) => &["x", "x2", "y", "color", "detail"],
         "line" => &["x", "x2", "color", "detail"],
         "trail" => &["x", "x2", "y", "color", "size", "detail"],
@@ -914,7 +918,7 @@ fn group_by_keys(
             _ => encoding.contains_key("y2"),
         };
         let has_dates = match mark {
-            "point" | "circle" | "square" | "rect" | "text" => true,
+            "point" | "circle" | "square" | "rect" | "text" | "tick" => true,
             "bar" => is_ranged || super::time_bars::has_date(encoding),
             _ => false,
         };

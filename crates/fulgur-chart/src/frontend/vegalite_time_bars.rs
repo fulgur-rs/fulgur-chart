@@ -83,6 +83,9 @@ fn lone_date(encoding: &Map<String, Value>) -> Option<&'static str> {
 
 /// The channel across which a bar stands because it holds times.
 pub(super) fn across(top: &Map<String, Value>) -> Option<&'static str> {
+    if super::read_mark_name(top) != Some("bar") {
+        return None;
+    }
     date_channel(top).or_else(|| {
         let encoding = top.get("encoding")?.as_object()?;
         match ["x", "y"].map(|channel| covers_units(encoding, channel)) {
@@ -106,7 +109,7 @@ fn shift(channel: &Value) -> Result<Option<f64>, String> {
     Ok((position != 0.5).then_some(0.5 - position))
 }
 
-/// Give the bars over time units the end of the unit.
+/// Give the bars and ticks over time units the end of the unit.
 pub(super) fn write_ends(
     spec: &mut Value,
     keys: &mut ColorTimeKeys,
@@ -205,7 +208,8 @@ fn collect(
         };
         encoding.insert(channel.to_owned(), merged);
     }
-    if super::read_mark_name(object) == Some("bar") {
+    let mark = super::read_mark_name(object);
+    if matches!(mark, Some("bar" | "tick")) {
         for (channel, end) in [("x", "x2"), ("y", "y2")] {
             let is_unit = is_time(&encoding, channel)
                 && encoding[channel]["field"]

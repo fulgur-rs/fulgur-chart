@@ -4064,6 +4064,31 @@ pub enum VegaTickPosition {
     Category(usize),
     Quantitative(f64),
     Temporal(i64),
+    /// The middle of a time unit, from its start to its end.
+    Unit(i64, i64),
+    /// The middle of a bin, from its start to its end.
+    Bin(f64, f64),
+}
+
+impl VegaTickPosition {
+    /// The places on the scale that the tick takes up.
+    pub(crate) fn on_scale(self) -> impl Iterator<Item = ErrorPosition> {
+        let (start, end) = match self {
+            Self::Center | Self::Fixed(_) => (ErrorPosition::FullAxis, None),
+            Self::Category(index) => (ErrorPosition::Category(index), None),
+            Self::Quantitative(value) => (ErrorPosition::Quantitative(value), None),
+            Self::Temporal(value) => (ErrorPosition::Temporal(value), None),
+            Self::Unit(start, end) => (
+                ErrorPosition::Temporal(start),
+                Some(ErrorPosition::Temporal(end)),
+            ),
+            Self::Bin(start, end) => (
+                ErrorPosition::Quantitative(start),
+                Some(ErrorPosition::Quantitative(end)),
+            ),
+        };
+        std::iter::once(start).chain(end)
+    }
 }
 
 /// Length of one tick. A scaled fraction is mapped to the plot's tick-size range at layout time.
@@ -4093,6 +4118,8 @@ pub struct VegaTickData {
     /// Vega-Lite finds no orientation for a single discrete channel: the ticks then run
     /// across the whole view.
     pub spans_view: bool,
+    /// Whether ticks along bins that the data lists can be shorter than the shortest band.
+    pub keeps_short_bins: bool,
     /// The share of the view that ticks without a channel along them take.
     pub view_share: f64,
     pub thickness: f64,
