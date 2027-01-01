@@ -20,6 +20,26 @@ const MAX_DEPTH: usize = 64;
 /// The columns of a GeoJSON feature are in here, and scales look for them.
 const PROPERTIES: &str = "properties";
 
+/// Names mentioned outside an inline table, when the spec cannot read columns dynamically.
+pub(super) fn reference_text(spec: &Value) -> Option<String> {
+    let mut text = Text::default();
+    text.read(spec, 0).then_some(text.names)
+}
+
+/// Keep the same derived-name collision and nested-field rules as [`drop_unread_columns`].
+pub(super) fn name_is_read(text: &str, name: &str) -> bool {
+    let source = name
+        .strip_suffix(')')
+        .and_then(|name| name.rsplit_once(" ("))
+        .map_or(name, |(source, _)| source);
+    name == PROPERTIES
+        || if source.contains('\\') {
+            text.contains(&source.replace('\\', ""))
+        } else {
+            text.contains(source)
+        }
+}
+
 /// Takes the columns out that no text of `spec` names. Transforms have to be applied before.
 pub(super) fn drop_unread_columns(spec: &mut Value) {
     let mut text = Text::default();
@@ -184,17 +204,7 @@ fn find_reads<'a>(views: &[&'a [Value]], text: &str) -> Option<HashMap<&'a str, 
                 }
                 // `a (binned)` or `a (year)` in the data collides with what `bin` and `timeUnit`
                 // derive from `a`, which is an error.
-                let source = name
-                    .strip_suffix(')')
-                    .and_then(|name| name.rsplit_once(" ("))
-                    .map_or(name.as_str(), |(source, _)| source);
-                let is_read = name == PROPERTIES || {
-                    if source.contains('\\') {
-                        text.contains(&source.replace('\\', ""))
-                    } else {
-                        text.contains(source)
-                    }
-                };
+                let is_read = name_is_read(text, name);
                 reads.insert(name, is_read);
             }
         }

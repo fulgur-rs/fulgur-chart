@@ -15,7 +15,7 @@ autotests = false
 
 [dependencies]
 serde = { workspace = true }
-serde_json = { workspace = true, features = ["preserve_order"] }
+serde_json = { workspace = true, features = ["preserve_order", "raw_value"] }
 d3_geo_rs = { version = "=3.0.0", default-features = false, optional = true }
 geo = { version = "~0.28", default-features = false, optional = true }
 geo-types = "=0.7.19"

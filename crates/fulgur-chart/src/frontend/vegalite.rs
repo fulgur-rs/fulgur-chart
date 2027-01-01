@@ -141,6 +141,8 @@ pub(super) mod scale;
 mod scale_binding;
 #[path = "vegalite_scale_config.rs"]
 pub(super) mod scale_config;
+#[path = "vegalite_selected_json.rs"]
+mod selected_json;
 #[path = "vegalite_shape.rs"]
 pub(super) mod shape;
 pub(crate) use shape::named_symbol;
@@ -220,7 +222,10 @@ pub fn parse_with_limits(
     strict: bool,
     limits: &crate::guard::InputLimits,
 ) -> Result<ChartSpec, String> {
-    let value: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    let value = match selected_json::try_parse(json) {
+        Some(value) => value,
+        None => serde_json::from_str(json).map_err(|e| e.to_string())?,
+    };
     parse_value_with_limits(value, strict, limits)
 }
 
