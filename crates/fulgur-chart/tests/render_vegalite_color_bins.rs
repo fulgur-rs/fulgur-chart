@@ -451,6 +451,11 @@ fn what_categories_of_bins_do_not_take_is_an_error() {
             assert!(error.contains(name), "{error}");
         }
     }
+    let mut short = circles(json!({"step": 0.25}), json!({"type": "ordinal"}));
+    short["config"] = json!({"numberFormat": ".0f"});
+    assert!(error(&short).contains("config.numberFormat"));
+    short["encoding"]["color"]["bin"] = json!({"step": 10});
+    assert_eq!(texts(&short)[0], "0 – 10");
     for mark in ["area", "boxplot", "errorbar", "errorband"] {
         let error = error(&chart(json!(mark), json!(true), json!({"type": "ordinal"})));
         let named = format!("discrete type is not supported on {mark} marks");

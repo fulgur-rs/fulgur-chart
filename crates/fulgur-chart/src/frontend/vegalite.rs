@@ -295,9 +295,10 @@ fn parse_prepared_value(
     // The colors of dates are a scale of numbers (vegalite_color_dates.rs).
     color_dates::write_color_dates(&mut value)?;
     // Those of bins are one of classes (vegalite_color_bins.rs).
-    color_bins::write_color_bins(&mut value)?;
+    let number_format = facets.formats().number_format();
+    color_bins::write_color_bins(&mut value, number_format.as_ref())?;
     let mut legend_config = legend::take_legend_config(&mut value, strict)?;
-    legend_config.entries.default_format = facets.formats().number_format();
+    legend_config.entries.default_format = number_format;
     legend_config.entries.default_time_format = facets.formats().time_format();
     facets.formats().write_texts(&mut value);
     legend::check_legend_values(&value)?;

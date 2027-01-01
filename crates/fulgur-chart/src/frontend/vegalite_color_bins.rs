@@ -111,14 +111,17 @@ pub(super) fn name_fields(error: String) -> String {
     named
 }
 
-/// Turn the bins that color marks into columns of numbers.
-pub(super) fn write_color_bins(spec: &mut Value) -> Result<(), String> {
+/// Turn the bins that color marks into columns of numbers. `format` is `config.numberFormat`.
+pub(super) fn write_color_bins(
+    spec: &mut Value,
+    format: Option<&NumberFormat>,
+) -> Result<(), String> {
     let mut paths = Vec::new();
     collect(spec, &mut Vec::new(), &mut paths);
     let meter = Meter::new();
     let mut written = HashMap::new();
     for path in paths {
-        write_view(spec, &path, &mut written, &meter)?;
+        write_view(spec, &path, format, &mut written, &meter)?;
     }
     unmark(spec, 0);
     Ok(())
@@ -180,6 +183,7 @@ fn read_params(bin: &Value, path: &str) -> Result<Option<BinParams>, String> {
 fn write_view(
     spec: &mut Value,
     path: &[String],
+    format: Option<&NumberFormat>,
     written: &mut HashMap<(Vec<String>, String), Bins>,
     meter: &Meter,
 ) -> Result<(), String> {
@@ -252,6 +256,17 @@ fn write_view(
     );
     if is_discrete {
         check_categories(spec, path, &color)?;
+        // Vega-Lite makes one category of the bins with one name.
+        if let Some(format) = format {
+            let name = |start: &f64| category_label(*start, bins.step, Some(format));
+            let names: Vec<_> = edges[..edges.len() - 1].iter().map(name).collect();
+            if names.windows(2).any(|pair| pair[0] == pair[1]) {
+                return Err(format!(
+                    "{PATH}.bin of a discrete type needs a config.numberFormat that tells its \
+                     bins apart"
+                ));
+            }
+        }
         // Vega-Lite orders the bins also without a sort.
         if color.get("sort").is_some_and(Value::is_null) {
             color.remove("sort");
