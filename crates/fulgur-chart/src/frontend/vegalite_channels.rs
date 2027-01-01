@@ -212,7 +212,7 @@ pub(super) fn takes_condition(mark: &str, channel: &str) -> bool {
 }
 
 /// Stands for a bar or a rect between ends of its own.
-const RANGED: &str = "ranged";
+pub(super) const RANGED: &str = "ranged";
 
 /// The mark of a view as [`takes_field`] and [`takes_condition`] know it.
 pub(in crate::frontend) fn drawn_mark(top: &Map<String, Value>) -> Option<&str> {
@@ -1145,7 +1145,13 @@ fn number_scale(
         "exponent",
         "round",
     ];
-    let is_known = |key: &str| KEYS.contains(&key) || key == super::classes::QUANTILES_KEY;
+    let edges = options.get(super::color_bins::EDGES_KEY);
+    let is_known = |key: &str| {
+        KEYS.contains(&key)
+            || key == super::classes::QUANTILES_KEY
+            || key == super::color_bins::EDGES_KEY
+            || key == super::number_bins::ENDS_KEY
+    };
     if let Some(key) = options.keys().find(|key| !is_known(key)) {
         return Err(format!(
             "{path}.{} is not supported yet",
@@ -1185,7 +1191,9 @@ fn number_scale(
             return Err(format!("{path}.{key} is not supported yet"));
         }
     }
-    if let Some(scale) = class_scale(top, channel, options, values, context)? {
+    if edges.is_none()
+        && let Some(scale) = class_scale(top, channel, options, values, context)?
+    {
         return Ok(Some(scale));
     }
     let exponent = number("exponent")?;
@@ -1253,6 +1261,8 @@ fn number_scale(
     if flag("reverse")? == Some(true) {
         range.reverse();
     }
+    let ends = (domain[0], domain[domain.len() - 1]);
+    let bins = edges.map(|edges| super::classes::bins_within(edges, ends));
     // d3 ignores the values without a partner.
     let pieces = domain.len().min(range.len());
     domain.truncate(pieces);
@@ -1263,6 +1273,7 @@ fn number_scale(
         kind,
         clamp: flag("clamp")?.unwrap_or(context.clamp),
         classes: None,
+        bins,
     }))
 }
 
@@ -1329,6 +1340,7 @@ fn class_scale(
         kind: VegaNumberScaleKind::Linear,
         clamp: false,
         classes: Some(classes),
+        bins: None,
     }))
 }
 
@@ -1576,6 +1588,20 @@ pub(in crate::frontend) fn share_scale_options(
             crate::temporal::bounded_error_fragment(option)
         )
     };
+    let other_bins = || {
+        format!(
+            "encoding.{channel}.bin makes other numbers than those of a view that shares the \
+             scale: give them the same bins"
+        )
+    };
+    super::number_bins::share_ends(
+        views
+            .iter_mut()
+            .filter_map(|encoding| encoding.get_mut(channel))
+            .filter(|channel| channel.get("field").is_some_and(Value::is_string))
+            .filter_map(|channel| channel.get_mut("scale")?.as_object_mut())
+            .collect(),
+    );
     let mut merged = Map::new();
     let mut sharing = Vec::with_capacity(views.len());
     for (index, encoding) in views.iter().enumerate() {
@@ -1599,6 +1625,11 @@ pub(in crate::frontend) fn share_scale_options(
                     merged.insert(key.clone(), value.clone());
                 }
                 Some(known) if known != value => {
+                    let is_binned =
+                        options.is_some_and(|own| own.contains_key(super::color_bins::EDGES_KEY));
+                    if is_binned && (key == "domain" || key == super::color_bins::EDGES_KEY) {
+                        return Err(other_bins());
+                    }
                     return Err(differs(key));
                 }
                 Some(_) => {}
@@ -1607,6 +1638,13 @@ pub(in crate::frontend) fn share_scale_options(
     }
     if merged.is_empty() || sharing.len() < 2 {
         return Ok(());
+    }
+    let has_bins = |index: &usize| {
+        let scale = views[*index].get(channel).and_then(|own| own.get("scale"));
+        scale.is_some_and(|scale| scale.get(super::color_bins::EDGES_KEY).is_some())
+    };
+    if merged.contains_key(super::color_bins::EDGES_KEY) && !sharing.iter().all(has_bins) {
+        return Err(other_bins());
     }
     // One view's bound does not move the whole range or domain of another.
     for (whole, bounds) in [

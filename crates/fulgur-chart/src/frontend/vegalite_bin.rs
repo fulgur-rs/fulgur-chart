@@ -556,7 +556,7 @@ fn collect_bins(
             };
             if !matches!(name.as_str(), "x" | "y") {
                 return Err(format!(
-                    "{channel_path}.bin is only supported on the x, y and color channels"
+                    "{channel_path}.bin is not supported on this channel yet"
                 ));
             }
             match channel.get("type").and_then(Value::as_str) {

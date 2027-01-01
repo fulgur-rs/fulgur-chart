@@ -19,7 +19,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 /// Starts the name of a column of bins. What tells them apart follows, up to a colon.
-const PREFIX: &str = "\u{1}bin:";
+pub(super) const PREFIX: &str = "\u{1}bin:";
 
 /// Follows [`PREFIX`] in the name of a column whose bins are categories.
 const NAMES: &str = "names/";
@@ -117,7 +117,7 @@ pub(super) fn write_color_bins(
     format: Option<&NumberFormat>,
 ) -> Result<(), String> {
     let mut paths = Vec::new();
-    collect(spec, &mut Vec::new(), &mut paths);
+    collect(spec, ["color", "bin"], &mut Vec::new(), &mut paths);
     let meter = Meter::new();
     let mut written = HashMap::new();
     let mut names = Names {
@@ -131,28 +131,33 @@ pub(super) fn write_color_bins(
     Ok(())
 }
 
-/// The paths of the views, or layers of them, with a `color.bin`.
-fn collect(view: &Value, path: &mut Vec<String>, found: &mut Vec<Vec<String>>) {
+/// The paths of the views, or layers of them, whose `channel` has a `key`.
+pub(super) fn collect(
+    view: &Value,
+    [channel, key]: [&str; 2],
+    path: &mut Vec<String>,
+    found: &mut Vec<Vec<String>>,
+) {
     let depth = path.len();
     if depth > 2 * MAX_DEPTH {
         return;
     }
-    let color = view.get("encoding").and_then(|all| all.get("color"));
-    if color.is_some_and(|color| color.get("bin").is_some()) {
+    let definition = view.get("encoding").and_then(|all| all.get(channel));
+    if definition.is_some_and(|definition| definition.get(key).is_some()) {
         found.push(path.clone());
     }
-    for key in ["layer", "hconcat", "vconcat", "concat", "spec"] {
-        match view.get(key) {
+    for views in ["layer", "hconcat", "vconcat", "concat", "spec"] {
+        match view.get(views) {
             Some(Value::Array(children)) => {
                 for (index, child) in children.iter().enumerate() {
-                    path.extend([key.to_owned(), index.to_string()]);
-                    collect(child, path, found);
+                    path.extend([views.to_owned(), index.to_string()]);
+                    collect(child, [channel, key], path, found);
                     path.truncate(depth);
                 }
             }
             Some(child) => {
-                path.push(key.to_owned());
-                collect(child, path, found);
+                path.push(views.to_owned());
+                collect(child, [channel, key], path, found);
                 path.truncate(depth);
             }
             None => {}
@@ -162,7 +167,11 @@ fn collect(view: &Value, path: &mut Vec<String>, found: &mut Vec<Vec<String>>) {
 
 /// The parameters of `bin`. Without any, the channel has no bins to make: Vega-Lite takes a
 /// color for data that comes in bins like any other number.
-fn read_params(bin: &Value, path: &str) -> Result<Option<BinParams>, String> {
+pub(super) fn read_params(
+    bin: &Value,
+    path: &str,
+    maxbins: f64,
+) -> Result<Option<BinParams>, String> {
     match bin {
         Value::Null | Value::Bool(false) => Ok(None),
         Value::String(binned) if binned == "binned" => Ok(None),
@@ -175,8 +184,8 @@ fn read_params(bin: &Value, path: &str) -> Result<Option<BinParams>, String> {
                 )),
             }
         }
-        Value::Bool(true) => BinParams::parse(&Map::new(), path, DEFAULT_MAXBINS).map(Some),
-        Value::Object(params) => BinParams::parse(params, path, DEFAULT_MAXBINS).map(Some),
+        Value::Bool(true) => BinParams::parse(&Map::new(), path, maxbins).map(Some),
+        Value::Object(params) => BinParams::parse(params, path, maxbins).map(Some),
         _ => Err(format!(
             "{path}.bin must be a boolean, \"binned\", or an object"
         )),
@@ -201,7 +210,7 @@ fn write_view(
         return Ok(());
     };
     let bin = color.remove("bin").unwrap_or_default();
-    let params = read_params(&bin, PATH)?;
+    let params = read_params(&bin, PATH, DEFAULT_MAXBINS)?;
     if matches!(bin, Value::Null | Value::Bool(false)) {
         return Ok(());
     }
@@ -239,7 +248,7 @@ fn write_view(
     let tables = super::bin::view_tables(spec, path, "color");
     let mut sources = Vec::with_capacity(tables.len());
     for owner in tables {
-        let (bins, column) = source_of(spec, &owner, &params, &field)?;
+        let (bins, column) = source_of(spec, &owner, &params, &field, PATH)?;
         sources.push((owner, bins, column));
     }
     // Layers with other data have bins of their own, but take the colors of the first ones.
@@ -493,27 +502,28 @@ fn write_color(spec: &mut Value, path: &[String], color: Map<String, Value>) {
 
 /// The numbers that the bins of `field` in the table at `owner` cover, and the column of these
 /// numbers. A layer with steps has kept both from before the steps.
-fn source_of(
+pub(super) fn source_of(
     spec: &mut Value,
     owner: &[String],
     params: &BinParams,
     field: &str,
+    path: &str,
 ) -> Result<(Bins, String), String> {
     let kept = super::bin::value_at_path(spec, owner)
         .and_then(|view| view.get(SOURCES_KEY)?.as_object())
         .map(|sources| sources.get(&numbers_column(field)).cloned());
     match kept {
         None => {
-            let bins = params.over(spec, &[owner.to_vec()], field, PATH)?;
+            let bins = params.over(spec, &[owner.to_vec()], field, path)?;
             Ok((bins, field.to_owned()))
         }
         Some(Some(extent)) => {
             let end = |index: usize| extent.get(index).and_then(Value::as_f64);
-            let bins = params.over_extent(end(0).zip(end(1)), field, PATH)?;
+            let bins = params.over_extent(end(0).zip(end(1)), field, path)?;
             Ok((bins, numbers_column(field)))
         }
         Some(None) => Err(format!(
-            "{PATH}.bin of field {} is not supported in a layer with transforms yet",
+            "{path}.bin of field {} is not supported in a layer with transforms yet",
             bounded_error_fragment(field)
         )),
     }
@@ -537,11 +547,12 @@ fn mark_views(view: &mut Value, shared: &Map<String, Value>, in_layer: bool, dep
     };
     let makes_bins = |color: &Value| {
         let bin = color.get("bin").unwrap_or(&Value::Null);
-        !matches!(read_params(bin, PATH), Ok(None))
+        !matches!(read_params(bin, PATH, DEFAULT_MAXBINS), Ok(None))
     };
     let mut own = view.get_mut("encoding").and_then(Value::as_object_mut);
     let mut colors = shared.clone();
-    for channel in ["color", "fill", "stroke"] {
+    let channels = ["color", "fill", "stroke"];
+    for channel in channels.into_iter().chain(super::channels::NUMBER_CHANNELS) {
         if let Some(definition) = own.as_mut().and_then(|own| own.get_mut(channel)) {
             // The texts that spell numbers are read for numbers only.
             if makes_bins(definition)
@@ -650,7 +661,7 @@ fn unmark(view: &mut Value, depth: usize) {
 }
 
 /// Where the bins begin, and the end of the last one.
-fn edges(bins: Bins) -> Option<Vec<f64>> {
+pub(super) fn edges(bins: Bins) -> Option<Vec<f64>> {
     let count = ((bins.stop - bins.start) / bins.step).round().max(1.0);
     (count <= MAX_BINS as f64).then(|| {
         (0..=count as usize)

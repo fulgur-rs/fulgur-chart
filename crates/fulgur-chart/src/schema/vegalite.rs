@@ -7143,8 +7143,10 @@ pub struct VlBarEncoding {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fill: Option<VlMarkColor>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("not" = number_bins()))]
     pub opacity: Option<VlNumberChannel<VlUnitNumber>>,
     #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("not" = number_bins()))]
     pub fill_opacity: Option<VlNumberChannel<VlUnitNumber>>,
     /// Thickness of the bars in pixels.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -7620,6 +7622,22 @@ pub enum VlColorScaleType {
 /// What a color channel with a `bin` takes: a field of numbers without another transform, and
 /// for bins to make a scale without a domain. Bins are numbers, or categories with names.
 fn color_bin_rules() -> serde_json::Value {
+    let mut rules = color_field_rules();
+    if let Some(rules) = rules.as_array_mut() {
+        rules.push(color_condition_rule());
+    }
+    rules
+}
+
+/// The field of a condition of a color follows the rules of any color.
+fn color_condition_rule() -> serde_json::Value {
+    let one = || serde_json::json!({"allOf": color_field_rules()});
+    serde_json::json!({"properties": {"condition": {
+        "if": {"type": "array"}, "then": {"items": one()}, "else": one()
+    }}})
+}
+
+fn color_field_rules() -> serde_json::Value {
     let nothing = || serde_json::json!({"type": "null"});
     serde_json::json!([
         {
@@ -7708,11 +7726,67 @@ fn is_binning() -> serde_json::Value {
     ]})
 }
 
+/// The rules of a channel of numbers with a condition or with bins.
+fn number_channel_rules() -> serde_json::Value {
+    let mut rules = number_condition_rules();
+    if let (Some(rules), Some(bins)) = (rules.as_array_mut(), number_bin_rules().as_array()) {
+        rules.extend(bins.iter().cloned());
+    }
+    rules
+}
+
+/// What a field of numbers with a `bin` takes.
+fn number_bin_rules() -> serde_json::Value {
+    let nothing = || serde_json::json!({"type": "null"});
+    serde_json::json!([
+        {
+            "if": {"required": ["bin"], "properties": {"bin": is_binning()}},
+            "then": {
+                "required": ["field"],
+                "properties": {
+                    "aggregate": nothing(),
+                    "timeUnit": nothing(),
+                    "type": {"enum": ["quantitative", null]},
+                    "scale": {
+                        "type": "object",
+                        "properties": {"type": {"enum": ["linear", "sqrt", "pow", null]}}
+                    }
+                }
+            }
+        },
+        {"properties": {"bin": {
+            "if": {
+                "type": "object",
+                "required": ["binned"],
+                "properties": {"binned": {"const": true}}
+            },
+            "then": {"maxProperties": 1}
+        }}}
+    ])
+}
+
+/// What bars do not take: bins of numbers.
+fn number_bins() -> serde_json::Value {
+    let binned = || {
+        serde_json::json!({
+            "type": "object", "required": ["bin"], "properties": {"bin": is_binning()}
+        })
+    };
+    serde_json::json!({"anyOf": [
+        binned(),
+        {"type": "object", "required": ["condition"], "properties": {"condition": {"anyOf": [
+            binned(),
+            {"type": "array", "contains": binned()}
+        ]}}}
+    ]})
+}
+
 /// A color channel without a `bin` has no scale of bins.
 fn no_bin_scale() -> serde_json::Value {
-    serde_json::json!([{
+    let scale = serde_json::json!({
         "properties": {"scale": {"properties": {"type": {"not": {"const": "bin-ordinal"}}}}}
-    }])
+    });
+    serde_json::json!([scale, color_condition_rule()])
 }
 
 /// A color channel with no bins to make. Data may come in bins.
@@ -7741,11 +7815,12 @@ fn made_bin_rules() -> serde_json::Value {
     ])
 }
 
-/// A condition of a channel of numbers takes numbers, and no field in bins.
+/// A condition of a channel of numbers takes numbers.
 fn number_condition_rules() -> serde_json::Value {
     let one = serde_json::json!({
-        "properties": {"value": {"type": "number"}, "bin": {"enum": [null, false]}},
-        "not": {"required": ["value", "bin"]}
+        "properties": {"value": {"type": "number"}},
+        "not": {"required": ["value", "bin"]},
+        "allOf": number_bin_rules()
     });
     serde_json::json!([{"properties": {
         "value": {"type": "number"},
@@ -9723,6 +9798,7 @@ pub struct VlTextColorChannel {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("allOf" = [color_condition_rule()]))]
 pub struct VlTextValueChannel {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
@@ -10112,7 +10188,6 @@ pub enum VlConditions {
 #[schemars(extend("oneOf" = [
     {"required": ["value"]}, {"required": ["field"]}, {"required": ["aggregate"]}
 ]))]
-#[schemars(extend("allOf" = color_bin_rules()))]
 pub struct VlCondition {
     pub test: VlPredicate,
     #[serde(
@@ -10164,10 +10239,11 @@ pub struct VlCondition {
     // A constant stands alone or with a condition.
     "not" = {"required": ["value"], "anyOf": [
         {"required": ["field"]}, {"required": ["aggregate"]}, {"required": ["timeUnit"]},
+        {"required": ["bin"]}, {"required": ["sort"]},
         {"required": ["type"]}, {"required": ["scale"]}, {"required": ["legend"]},
         {"required": ["title"]}
     ]},
-    "allOf" = number_condition_rules(),
+    "allOf" = number_channel_rules(),
     "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
     "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
 ))]
@@ -10176,6 +10252,19 @@ pub struct VlNumberChannel<V> {
     pub field: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub aggregate: Option<VlAggregate>,
+    /// Scales the middle of each bin of the numbers (see [`VlBin`]; `maxbins` is 6 by default,
+    /// and 10 for `angle`), on `point`, `circle` and `square` marks
+    /// and on bars and rects between two ends.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bin: Option<Box<VlBin>>,
+    /// `"descending"` turns the scale around, on the same marks and for the opacity of bars.
+    /// No other order means anything to a scale of numbers.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_sort",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sort: Option<VlSort>,
     /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
     #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
     pub time_unit: Option<VlTimeUnit>,

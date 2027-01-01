@@ -4,7 +4,7 @@
 //! length, `quantile` into classes with as many numbers each, and `threshold` where the spec
 //! says. The legend shows the classes: a bar of blocks for a color alone, or symbols.
 
-use crate::ir::VegaClasses;
+use crate::ir::{VegaClasses, VegaNumberBins};
 use serde_json::{Map, Value};
 use std::rc::Rc;
 
@@ -263,6 +263,35 @@ pub(super) fn number_classes(
     };
     let classes = rule.classes(range.len(), domain);
     Ok(Some((classes, range)))
+}
+
+/// The bins between `edges` that a legend names: those within the domain of their scale, like
+/// `configureBins` of vega-encode. A domain that runs down holds none.
+pub(super) fn bins_within(edges: &Value, ends: (f64, f64)) -> VegaNumberBins {
+    let mut edges = numbers_of(edges).unwrap_or_default();
+    if let [first, second, ..] = edges[..]
+        && let Some(last) = edges.last().copied()
+        && (first < ends.0 || last > ends.1)
+    {
+        let step = second - first;
+        let start = if first < ends.0 {
+            step * (ends.0 / step).ceil()
+        } else {
+            first
+        };
+        let stop = if last > ends.1 {
+            step * (ends.1 / step).floor()
+        } else {
+            last
+        };
+        // The bins are no more than those that were there.
+        let count = ((stop + step / 2.0 - start) / step).ceil().max(0.0);
+        let count = (count as usize).min(edges.len());
+        edges = (0..count)
+            .map(|index| start + index as f64 * step)
+            .collect();
+    }
+    VegaNumberBins { edges, ends }
 }
 
 /// How many sizes the classes of `rule` have by default.

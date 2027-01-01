@@ -136,6 +136,7 @@ mod render_vegalite_linear_paths;
 mod render_vegalite_maps;
 mod render_vegalite_mark_defaults;
 mod render_vegalite_mark_looks;
+mod render_vegalite_number_bins;
 mod render_vegalite_official_examples;
 mod render_vegalite_path_rows;
 mod render_vegalite_places;
