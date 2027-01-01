@@ -604,6 +604,13 @@ fn a_title_can_have_several_lines() {
     // A line break in a string starts no line.
     let json = chart("point", &color(r#","title":"One\nTwo""#), "{}");
     assert!(place(&json, "One Two").0 > 0.0);
+    // Nor does one in a default title.
+    let count = r#""size":{"aggregate":"count"}"#;
+    let json = chart("point", count, r#"{"countTitle":"One\nTwo"}"#);
+    assert!(place(&json, "One Two").0 > 0.0);
+    let json = r#"{"data":{"values":[{"One\nTwo":"p","b":1}]},"mark":"point","encoding":{"x":{"field":"b","type":"quantitative"},"row":{"field":"One\nTwo"},"color":{"field":"One\nTwo","type":"nominal"}}}"#;
+    let svg = render_chart(&parse(json));
+    assert_eq!(svg.matches(">One Two</text>").count(), 2, "{svg}");
 }
 
 #[test]
