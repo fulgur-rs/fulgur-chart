@@ -926,3 +926,30 @@ fn element_options_resolve_through_the_chart_option_scopes() {
     )));
     assert_eq!(marks[0].stroke_width, 2.0);
 }
+
+#[test]
+fn the_data_slot_cap_follows_the_callers_limits() {
+    // Two datasets over five days each: 2 × 6 slots (the second starts a day later).
+    let json = format!(
+        r#"{{"type":"candlestick","data":{{"datasets":[{{"data":{}}},{{"data":[
+            {{"x":{},"o":1,"h":2,"l":0,"c":1}},{{"x":{},"o":1,"h":2,"l":0,"c":1}}]}}]}}}}"#,
+        data(),
+        MAR_1 + 4 * DAY,
+        MAR_1 + 5 * DAY
+    );
+    let tight = fulgur_chart::guard::InputLimits {
+        max_total_data_points: 11,
+        ..Default::default()
+    };
+    let error = chartjs::parse_with_limits(&json, false, &tight)
+        .err()
+        .unwrap();
+    assert!(error.contains("exceed 11 data slots"), "{error}");
+    let enough = fulgur_chart::guard::InputLimits {
+        max_total_data_points: 12,
+        ..Default::default()
+    };
+    assert!(chartjs::parse_with_limits(&json, false, &enough).is_ok());
+    let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert!(chartjs::parse_value_with_limits(value, false, &tight).is_err());
+}

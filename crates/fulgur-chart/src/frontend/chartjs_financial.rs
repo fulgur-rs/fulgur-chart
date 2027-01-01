@@ -73,10 +73,6 @@ const FINANCIAL_KEYS: &[&str] = &[
     "armLengthRatio",
 ];
 
-/// The most dataset × timestamp slots a chart may build (every dataset gets a slot per
-/// timestamp of the chart). The guard's own limits apply to the result afterwards.
-const MAX_GRID_CELLS: usize = crate::guard::DEFAULT_MAX_TOTAL_DATA_POINTS;
-
 /// The element option keys read from `options.elements.candlestick` / `.ohlc`.
 const ELEMENT_KEYS: &[&str] = &["borderColors", "backgroundColors", "borderWidth"];
 
@@ -113,6 +109,10 @@ pub(super) fn rewrite(
     value: &mut Value,
     kind: FinancialKind,
     strict: bool,
+    // The most dataset × timestamp slots the chart may build (every dataset gets a slot
+    // per timestamp of the chart): the caller's `max_total_data_points`. The guard's own
+    // limits apply to the result afterwards.
+    max_grid_cells: usize,
 ) -> Result<FinancialTable, String> {
     let type_name = match kind {
         FinancialKind::Candlestick => "candlestick",
@@ -373,9 +373,9 @@ pub(super) fn rewrite(
         }
     }
     // Every dataset gets a slot per timestamp, so bound the grid before building it.
-    if datasets.len().saturating_mul(xs.len()) > MAX_GRID_CELLS {
+    if datasets.len().saturating_mul(xs.len()) > max_grid_cells {
         return Err(format!(
-            "{type_name}: {} datasets × {} timestamps exceed {MAX_GRID_CELLS} data slots",
+            "{type_name}: {} datasets × {} timestamps exceed {max_grid_cells} data slots",
             datasets.len(),
             xs.len()
         ));
