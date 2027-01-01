@@ -76,7 +76,6 @@ const FINANCIAL_KEYS: &[&str] = &[
 /// The element option keys read from `options.elements.candlestick` / `.ohlc`.
 const ELEMENT_KEYS: &[&str] = &["borderColors", "backgroundColors", "borderWidth"];
 
-/// The open / close values of each financial dataset, by dataset index.
 /// Each dataset's financial data, data label texts by time slot and the data index of the
 /// datum at each slot (the datalabels plugin orders labels by it).
 pub(super) struct FinancialTable(Vec<Option<FinancialEntry>>);
@@ -677,8 +676,8 @@ fn apply_scale_overrides(
             ));
         }
     }
-    // An explicit `x.stacked: false` still gives every dataset its own slot in
-    // `_getStacks`, shared stack ids or not.
+    // An explicit `x.stacked: false` still counts a slot per dataset in `_getStacks`
+    // (datasets naming one stack id then share the first one's slot).
     if let Some(x) = x_stacked_false
         .then(|| scales.get_mut("x"))
         .flatten()
