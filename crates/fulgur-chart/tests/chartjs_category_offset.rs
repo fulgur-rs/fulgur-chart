@@ -167,3 +167,65 @@ fn a_lone_category_at_the_scale_edge_keeps_room_for_its_label() {
     let x = attr(&format!(" {label}"), "x").expect("label x");
     assert!((745.0..760.0).contains(&x), "{x}");
 }
+
+/// The x of every full-height vertical grid line, and of every x tick label, in order.
+fn x_grid_and_labels(svg: &str) -> (Vec<f64>, Vec<f64>) {
+    let grid = svg
+        .split("<line ")
+        .skip(1)
+        .filter_map(|tag| {
+            let tag = format!(" {tag}");
+            let x = attr(&tag, "x1")?;
+            (x == attr(&tag, "x2")? && attr(&tag, "y1")? < 20.0 && attr(&tag, "y2")? > 300.0)
+                .then_some(x)
+        })
+        .collect();
+    let labels = svg
+        .split("<text ")
+        .skip(1)
+        .filter(|tag| tag.contains("text-anchor=\"middle\""))
+        .filter_map(|tag| attr(&format!(" {tag}"), "x"))
+        .collect();
+    (grid, labels)
+}
+
+fn time_chart(chart_type: &str) -> String {
+    format!(
+        r#"{{"type":"{chart_type}","width":800,"height":400,
+            "data":{{"datasets":[{{"label":"A","data":[
+              {{"x":"2024-01-01","y":3}},{{"x":"2024-01-03","y":5}},{{"x":"2024-01-04","y":2}}]}}]}},
+            "options":{{"plugins":{{"legend":{{"display":false}}}},
+              "scales":{{"x":{{"type":"time","time":{{"unit":"day"}}}},"y":{{"grid":{{"display":false}}}}}}}}}}"#
+    )
+}
+
+#[test]
+fn a_bar_charts_time_axis_draws_its_grid_between_the_ticks() {
+    // Chart.js turns `grid.offset` on for a bar chart's index scale whatever its type. In
+    // Chromium the day ticks sit at 128.06, 320.04, 512.03 and 704.01 and the grid lines at
+    // 32.07, 224.05, 416.04, 608.02 and 800: half way between the ticks, the outer ones
+    // mirroring the first and last gaps. The y axis line at the left edge comes last.
+    let svg = render(&time_chart("bar"));
+    let (grid, labels) = x_grid_and_labels(&svg);
+    assert_eq!(labels.len(), 4, "{svg}");
+    let gap = labels[1] - labels[0];
+    let expected: Vec<f64> = std::iter::once(labels[0] - gap / 2.0)
+        .chain(labels.windows(2).map(|pair| (pair[0] + pair[1]) / 2.0))
+        .chain(std::iter::once(labels[3] + gap / 2.0))
+        .collect();
+    assert_eq!(grid.len(), expected.len() + 1, "{grid:?}");
+    for (line, x) in grid.iter().zip(&expected) {
+        assert!(close(*line, *x), "{grid:?} vs {expected:?}");
+    }
+    assert!(close(expected[4], 800.0), "{expected:?}");
+
+    // A line chart keeps its grid on the ticks.
+    let svg = render(&time_chart("line"));
+    let (grid, labels) = x_grid_and_labels(&svg);
+    assert!(
+        labels
+            .iter()
+            .all(|x| grid.iter().any(|line| close(*line, *x))),
+        "{svg}"
+    );
+}
