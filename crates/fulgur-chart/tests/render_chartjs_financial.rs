@@ -1097,3 +1097,83 @@ fn data_labels_paint_in_the_order_of_each_datasets_own_data() {
     walk(&scene(&json).items, &mut painted);
     assert_eq!(painted, ["12", "21", "11", "20", "10"]);
 }
+
+#[test]
+fn a_null_option_stops_at_its_scope_and_the_element_draws_its_defaults() {
+    // Checked in Chromium (Chart.js 4.6.2 + chartjs-chart-financial 0.2.1): the resolver
+    // passes over `undefined` only. A dataset `null` hides `options.elements.candlestick`,
+    // and the element draws its global defaults; `lineWidth = null` is ignored (1 px); the
+    // legend reads `null` as no outline.
+    let json = financial(
+        "candlestick",
+        r#","borderColors":null,"borderWidth":null,"backgroundColors":null"#,
+        r##","elements":{"candlestick":{"borderColors":"#00ff00","borderWidth":5,
+            "backgroundColors":{"up":"#0000ff","down":"#0000ff"}}}"##,
+    );
+    let spec = chartjs::parse(&json, true).unwrap();
+    let marks = paths(&build_scene(&spec, &measurer()));
+    let single = paths(&scene(&financial("candlestick", "", "")));
+    assert_eq!(marks.len(), single.len());
+    for (mark, default) in marks.iter().zip(&single) {
+        assert_eq!(mark.stroke, default.stroke);
+        assert_eq!(mark.fill, default.fill);
+        assert_eq!(mark.stroke_width, 1.0);
+    }
+    let legend_width = |spec: &fulgur_chart::ir::ChartSpec| {
+        spec.series[0]
+            .legend_stroke
+            .as_ref()
+            .map_or(0.0, |stroke| stroke.width)
+    };
+    assert_eq!(legend_width(&spec), 0.0);
+
+    // The same `null` in a farther scope hides the root options.
+    let spec = chartjs::parse(
+        &financial(
+            "candlestick",
+            "",
+            r#","elements":{"candlestick":{"borderWidth":null}},"borderWidth":5"#,
+        ),
+        true,
+    )
+    .unwrap();
+    let marks = paths(&build_scene(&spec, &measurer()));
+    assert!(marks.iter().all(|mark| mark.stroke_width == 1.0));
+    assert_eq!(legend_width(&spec), 0.0);
+}
+
+#[test]
+fn lenient_text_border_widths_convert_as_javascript_numbers() {
+    // Chromium: `"3"` draws 3 px lines with a 3 px legend outline; `"abc"` and `"0"` draw
+    // 1 px lines (the canvas ignores them) and no legend outline, even over a wider scope.
+    let cases = [
+        (r#","borderWidth":"3""#, "", 3.0, 3.0),
+        (
+            "",
+            r#","elements":{"candlestick":{"borderWidth":"abc"}}"#,
+            1.0,
+            0.0,
+        ),
+        (
+            r#","borderWidth":"0""#,
+            r#","elements":{"candlestick":{"borderWidth":4}}"#,
+            1.0,
+            0.0,
+        ),
+    ];
+    for (dataset, options, lines, legend) in cases {
+        let json = financial("candlestick", dataset, options);
+        assert!(chartjs::parse(&json, true).is_err(), "{dataset}{options}");
+        let spec = chartjs::parse(&json, false).unwrap();
+        let marks = paths(&build_scene(&spec, &measurer()));
+        assert!(
+            marks.iter().all(|mark| mark.stroke_width == lines),
+            "{dataset}{options}"
+        );
+        let width = spec.series[0]
+            .legend_stroke
+            .as_ref()
+            .map_or(0.0, |stroke| stroke.width);
+        assert_eq!(width, legend, "{dataset}{options}");
+    }
+}
