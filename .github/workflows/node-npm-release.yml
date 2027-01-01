@@ -239,18 +239,7 @@ jobs:
       - name: Move artifacts into npm sub-packages
         run: npx napi artifacts --output-dir artifacts/ --npm-dir npm/
 
-      - name: Build binding.js loader (regenerates loader covering all 6 platforms)
-        run: npx napi build --platform --release --js binding.js --dts binding.d.ts
-
-      - name: Verify binding.js covers all 6 platforms
-        run: |
-          count=$(grep -c "chart-node\." binding.js)
-          echo "binding.js references $count platform entries"
-          if [ "$count" -lt 6 ]; then
-            echo "ERROR: expected >= 6 platform entries in binding.js, got $count" >&2
-            exit 1
-          fi
-
+      # napi embeds this version in the generated loader.
       - name: Set package version from tag
         env:
           VERSION: ${{ needs.validate-release-tag.outputs.version }}
@@ -273,13 +262,42 @@ jobs:
             }
           '
 
+      - name: Build binding.js loader (regenerates loader covering all 6 platforms)
+        run: npx napi build --platform --release --js binding.js --dts binding.d.ts
+
+      - name: Verify binding.js covers all 6 platforms
+        run: |
+          count=$(grep -c "chart-node\." binding.js)
+          echo "binding.js references $count platform entries"
+          if [ "$count" -lt 6 ]; then
+            echo "ERROR: expected >= 6 platform entries in binding.js, got $count" >&2
+            exit 1
+          fi
+
       - name: Pack npm tarballs without lifecycle scripts
         run: |
           mkdir -p packed
           for platform in linux-x64-gnu linux-x64-musl linux-arm64-gnu darwin-arm64 darwin-x64 win32-x64-msvc; do
-            npm pack --ignore-scripts --pack-destination packed/ ./npm/$platform/
+            test -s "npm/$platform/chart-node.$platform.node"
+            npm pack --ignore-scripts --pack-destination packed/ "./npm/$platform/"
           done
           npm pack --ignore-scripts --pack-destination packed/ .
+
+      - name: Render with the packed loader and Linux addon
+        env:
+          NAPI_RS_ENFORCE_VERSION_CHECK: "1"
+        run: |
+          scope="$RUNNER_TEMP/smoke/node_modules/@fulgur-rs"
+          for pkg in chart-node chart-node-linux-x64-gnu; do
+            mkdir -p "$scope/$pkg"
+            tar xzf ./packed/fulgur-rs-$pkg-[0-9]*.tgz --strip-components=1 -C "$scope/$pkg"
+          done
+          cd "$RUNNER_TEMP/smoke"
+          node -e '
+            const spec = require("fs").readFileSync(process.env.GITHUB_WORKSPACE + "/examples/specs/bar.json", "utf8")
+            const svg = require("@fulgur-rs/chart-node").build(spec).render("svg")
+            if (!svg.includes("Monthly Revenue")) throw new Error("missing bar chart")
+          '
 
       - name: Upload npm tarballs
         uses: actions/upload-artifact@v7.0.1
