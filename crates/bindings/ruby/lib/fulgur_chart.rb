@@ -22,7 +22,7 @@ module FulgurChart
   #   FulgurChart.build(spec_json).width(800).dsl(:chartjs).render(:svg)  # => String
   #   FulgurChart.build(spec_json).format(:png).render                    # => binary String
   #
-  # `spec_json` is a chart.js v4 / Vega-Lite DSL JSON string. The behavior (DSL auto-detect,
+  # `spec_json` is a chart.js v4 (or, with the `vegalite` feature, Vega-Lite) JSON string. The behavior (DSL auto-detect,
   # options, error classes, determinism) follows docs/binding-api-contract.md.
   def self.build(spec_json)
     Builder.new(spec_json)

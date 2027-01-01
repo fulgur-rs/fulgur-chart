@@ -71,11 +71,11 @@ cargo run -q -p fulgur-chart-cli -- render examples/specs/bar.jsonnet -o example
 cargo run -q -p fulgur-chart-cli -- render examples/specs/line-generated.jsonnet -o examples/out/line-generated.svg
 ```
 
-Vega-Lite input needs `--dsl vegalite`:
+Vega-Lite input needs the `vegalite` Cargo feature (off by default) and `--dsl vegalite`:
 
 ```sh
-cargo run -q -p fulgur-chart-cli -- render examples/specs/vegalite.json -o examples/out/vegalite.svg --dsl vegalite
-cargo run -q -p fulgur-chart-cli -- render examples/specs/vegalite-area-stacked.json -o examples/out/vegalite-area-stacked.svg --dsl vegalite
+cargo run -q -p fulgur-chart-cli --features vegalite -- render examples/specs/vegalite.json -o examples/out/vegalite.svg --dsl vegalite
+cargo run -q -p fulgur-chart-cli --features vegalite -- render examples/specs/vegalite-area-stacked.json -o examples/out/vegalite-area-stacked.svg --dsl vegalite
 ```
 
 For PNG, add `--format png` (optionally `--scale 2` for a resolution multiplier):
