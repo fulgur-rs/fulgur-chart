@@ -31,10 +31,15 @@ fn aux_spec(spec: &ChartSpec) -> ChartSpec {
             data_max = data_max.max(bp.max);
         }
     }
-    if spec.y_axis.scale_kind == crate::ir::ScaleKind::Logarithmic {
-        (data_min, data_max) = chartjs_log_range(data_min, data_max);
-    }
     let mut aux = spec.clone();
+    if spec.y_axis.scale_kind == crate::ir::ScaleKind::Logarithmic {
+        if data_min.is_finite() && data_max.is_finite() {
+            let (min, max) = chartjs_log_range(&spec.y_axis, data_min, data_max);
+            aux.y_axis.suggested_min = Some(min);
+            aux.y_axis.suggested_max = Some(max);
+        }
+        return aux;
+    }
     if data_min.is_finite() {
         let prev = aux
             .y_axis
@@ -55,25 +60,67 @@ fn aux_spec(spec: &ChartSpec) -> ChartSpec {
 }
 
 /// Chart.js `LogarithmicScale.determineDataLimits` / `handleTickRangeOptions` on the
-/// boxes' range: a bound at or below 0 becomes 0, then a decade from the other bound; a
-/// single value spans the decades either side of it.
-fn chartjs_log_range(min: f64, max: f64) -> (f64, f64) {
-    if !min.is_finite() || !max.is_finite() {
-        return (min, max);
+/// boxes' range, after `Scale.getMinMax` has merged in the user and suggested bounds.
+fn chartjs_log_range(axis: &crate::ir::AxisSpec, data_min: f64, data_max: f64) -> (f64, f64) {
+    // `LogarithmicScale.parse`: 0 sets `_zero` and reads as unset, other non-positive
+    // values read as unset.
+    let parse = |v: Option<f64>| v.filter(|v| v.is_finite() && *v > 0.0);
+    let zero = axis.begin_at_zero
+        || [axis.min, axis.max, axis.suggested_min, axis.suggested_max].contains(&Some(0.0));
+    let (user_min, user_max) = (parse(axis.min), parse(axis.max));
+    let suggested_min = parse(axis.suggested_min);
+    // `getUserBounds` / `getMinMax`.
+    let mut min = user_min.or(suggested_min).unwrap_or(f64::INFINITY);
+    let mut max = user_max
+        .or(parse(axis.suggested_max))
+        .unwrap_or(f64::NEG_INFINITY);
+    if user_min.is_none() {
+        min = min.min(data_min);
     }
-    let change_exponent = |value: f64, by: f64| 10_f64.powf(value.log10().floor() + by);
+    if user_max.is_none() {
+        max = max.max(data_max);
+    }
+    if user_max.is_some() && min > max {
+        min = max;
+    }
+    if user_min.is_some() && min > max {
+        max = min;
+    }
+    // `determineDataLimits`.
     let (mut min, mut max) = (min.max(0.0), max.max(0.0));
+    if zero && Some(min) != suggested_min && user_min.is_none() {
+        let floor = crate::scale::chartjs_change_exponent(min, 0.0);
+        min = if min == floor {
+            crate::scale::chartjs_change_exponent(min, -1.0)
+        } else {
+            floor
+        };
+    }
+    // `handleTickRangeOptions`: a user bound is never moved.
+    let (min_defined, max_defined) = (user_min.is_some(), user_max.is_some());
+    let change_exponent = crate::scale::chartjs_change_exponent;
     if min == max {
         if min <= 0.0 {
-            (min, max) = (1.0, 10.0);
+            if !min_defined {
+                min = 1.0;
+            }
+            if !max_defined {
+                max = 10.0;
+            }
         } else {
-            (min, max) = (change_exponent(min, -1.0), change_exponent(max, 1.0));
+            let (lo, hi) = (change_exponent(min, -1.0), change_exponent(max, 1.0));
+            if !min_defined {
+                min = lo;
+            }
+            if !max_defined {
+                max = hi;
+            }
         }
     }
-    if min <= 0.0 {
+    if min <= 0.0 && !min_defined {
         min = change_exponent(max, -1.0);
     }
-    if max <= 0.0 {
+    if max <= 0.0 && !max_defined {
         max = change_exponent(min, 1.0);
     }
     (min, max)

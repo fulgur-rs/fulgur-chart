@@ -824,6 +824,11 @@ pub(crate) fn js_pow10(exp: f64) -> f64 {
     }
 }
 
+/// Chart.js `changeExponent`: `10^(floor(log10(value)) + by)`.
+pub(crate) fn chartjs_change_exponent(value: f64, by: f64) -> f64 {
+    js_pow10(chartjs_log10_floor(value) + by)
+}
+
 fn chartjs_log10_floor(v: f64) -> f64 {
     v.log10().floor()
 }

@@ -100,3 +100,35 @@ fn boxes_of_one_value_span_the_decades_around_it() {
     assert_eq!(labels.first(), Some(&"0.1"));
     assert_eq!(labels.last(), Some(&"10.0"));
 }
+
+fn y_label_ends(y: &str, data: &str) -> (String, String) {
+    let svg = render(&format!(
+        r#"{{"type":"boxplot","data":{{"labels":["a"],"datasets":[{{"data":{data}}}]}},
+            "options":{{"scales":{{"y":{{"type":"logarithmic","beginAtZero":false,{y}}}}}}}}}"#
+    ));
+    let labels: Vec<String> = svg
+        .split("<text ")
+        .skip(1)
+        .filter(|tag| tag.contains("text-anchor=\"end\""))
+        .filter_map(|tag| Some(tag.split('>').nth(1)?.split('<').next()?.to_string()))
+        .collect();
+    (labels[0].clone(), labels[labels.len() - 1].clone())
+}
+
+#[test]
+fn user_and_suggested_bounds_join_the_box_range_before_it_is_widened() {
+    let ends = y_label_ends;
+    let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+    // Chromium: a lone value 5 with min 1 spans 1..5, not 1..10.
+    assert_eq!(ends(r#""min":1"#, "[[5,5,5]]"), pair("1.00", "5.00"));
+    assert_eq!(
+        ends(r#""suggestedMin":1"#, "[[5,5,5]]"),
+        pair("1.00", "5.00")
+    );
+    assert_eq!(ends(r#""suggestedMax":100"#, "[[5,5,5]]"), pair("5", "100"));
+    assert_eq!(ends(r#""max":3"#, "[[5,5,5]]"), pair("0.1", "3.0"));
+    assert_eq!(ends(r#""min":10"#, "[[5,5,5]]"), pair("10", "100"));
+    // A zero bound floors the range to its decade.
+    assert_eq!(ends(r#""min":0"#, "[[2,5,40]]"), pair("1", "40"));
+    assert_eq!(ends(r#""max":3"#, "[[2,5,40]]"), pair("2.0", "3.0"));
+}
