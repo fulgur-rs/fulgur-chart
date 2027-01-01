@@ -98,6 +98,7 @@ fn line(points: Vec<(f64, f64)>, series: &Series, style: &DatasetLineStyle) -> P
     let d = match series.interpolation {
         LineInterpolation::Vega(curve) => super::d3_curve::line_path(&points, curve),
         LineInterpolation::Monotone => super::monotone::monotone_path(&points),
+        LineInterpolation::ChartjsMonotone => super::chartjs_spline::monotone_path(&points, None),
         // Vega-Lite's own curves are above.
         LineInterpolation::Linear | LineInterpolation::CatmullRom { .. } if dash.is_empty() => {
             return Prim::Polyline {

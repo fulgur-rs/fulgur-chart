@@ -123,6 +123,108 @@ pub(crate) fn spline_path(pts: &[(f64, f64)], tension: f64, area: Option<CapArea
     d
 }
 
+/// Chart.js `splineCurveMonotone` (index axis x) on one unbroken line, then
+/// `capBezierPoints`: the two control points of each segment `pts[i] → pts[i + 1]`.
+pub(crate) fn monotone_controls(
+    pts: &[(f64, f64)],
+    area: Option<CapArea>,
+) -> Vec<((f64, f64), (f64, f64))> {
+    let n = pts.len();
+    if n < 2 {
+        return Vec::new();
+    }
+    // Slopes of the segments, 0 where two points share an x.
+    let delta: Vec<f64> = pts
+        .windows(2)
+        .map(|w| {
+            let dx = w[1].0 - w[0].0;
+            if dx != 0.0 {
+                (w[1].1 - w[0].1) / dx
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    let sign = |v: f64| {
+        if v > 0.0 {
+            1
+        } else if v < 0.0 {
+            -1
+        } else {
+            0
+        }
+    };
+    let mut m: Vec<f64> = (0..n)
+        .map(|i| {
+            if i == 0 {
+                delta[0]
+            } else if i == n - 1 {
+                delta[n - 2]
+            } else if sign(delta[i - 1]) != sign(delta[i]) {
+                0.0
+            } else {
+                (delta[i - 1] + delta[i]) / 2.0
+            }
+        })
+        .collect();
+    // `monotoneAdjust`.
+    for i in 0..n - 1 {
+        if delta[i].abs() < f64::EPSILON {
+            m[i] = 0.0;
+            m[i + 1] = 0.0;
+            continue;
+        }
+        let (alpha, beta) = (m[i] / delta[i], m[i + 1] / delta[i]);
+        let squared = alpha * alpha + beta * beta;
+        if squared <= 9.0 {
+            continue;
+        }
+        let tau = 3.0 / squared.sqrt();
+        m[i] = alpha * tau * delta[i];
+        m[i + 1] = beta * tau * delta[i];
+    }
+    // `monotoneCompute`, then `capBezierPoints`.
+    (0..n - 1)
+        .map(|i| {
+            let (a, b) = (pts[i], pts[i + 1]);
+            let third = (b.0 - a.0) / 3.0;
+            let mut out = (a.0 + third, a.1 + third * m[i]);
+            let mut into = (b.0 - third, b.1 - third * m[i + 1]);
+            if let Some(area) = area
+                && area.contains(a)
+                && area.contains(b)
+            {
+                out = area.cap(out);
+                into = area.cap(into);
+            }
+            (out, into)
+        })
+        .collect()
+}
+
+/// SVG path data of a Chart.js monotone curve through `pts`.
+pub(crate) fn monotone_path(pts: &[(f64, f64)], area: Option<CapArea>) -> String {
+    let mut d = String::new();
+    let Some(first) = pts.first() else {
+        return d;
+    };
+    write!(d, "M {} {} ", fmt_num(first.0), fmt_num(first.1)).unwrap();
+    for ((cp1, cp2), end) in monotone_controls(pts, area).iter().zip(&pts[1..]) {
+        write!(
+            d,
+            "C {} {} {} {} {} {} ",
+            fmt_num(cp1.0),
+            fmt_num(cp1.1),
+            fmt_num(cp2.0),
+            fmt_num(cp2.1),
+            fmt_num(end.0),
+            fmt_num(end.1)
+        )
+        .unwrap();
+    }
+    d
+}
+
 /// SVG path data of a closed Chart.js `tension` curve through `pts` (a radar dataset's
 /// `_fullLoop` line): each point's neighbors wrap around, and the last segment curves back
 /// to the first point. `capBezierPoints` does not wrap: the first point's incoming and the

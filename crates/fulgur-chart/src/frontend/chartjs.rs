@@ -6713,7 +6713,7 @@ fn parse_chart(
                     area: area_fill.is_some(),
                     area_fill,
                     interpolation: match cubic_interpolation_modes[i] {
-                        Some(CubicMode::Monotone) => LineInterpolation::Monotone,
+                        Some(CubicMode::Monotone) => LineInterpolation::ChartjsMonotone,
                         Some(CubicMode::Default) | None => {
                             line_interpolation(normalize_tension(ds.tension))
                         }
@@ -11855,7 +11855,10 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(spec.series[0].interpolation, LineInterpolation::Monotone);
+        assert_eq!(
+            spec.series[0].interpolation,
+            LineInterpolation::ChartjsMonotone
+        );
         assert_eq!(
             spec.series[1].interpolation,
             LineInterpolation::CatmullRom { tension: 0.4 }
@@ -11891,7 +11894,10 @@ mod tests {
         .unwrap();
 
         assert!(matches!(spec.kind, ChartKind::Mixed { .. }));
-        assert_eq!(spec.series[0].interpolation, LineInterpolation::Monotone);
+        assert_eq!(
+            spec.series[0].interpolation,
+            LineInterpolation::ChartjsMonotone
+        );
     }
 
     #[test]
