@@ -859,7 +859,8 @@ pub(crate) fn chartjs_x_labels(
         } else if n > 1 {
             index as f64 / (n - 1) as f64
         } else {
-            0.5
+            // A lone category without offset sits at the start of the scale.
+            0.0
         };
         // Chart.js `reverse` mirrors `getPixelForDecimal`: the first tick sits on the
         // right, so `_calculatePadding` measures it against the right edge.

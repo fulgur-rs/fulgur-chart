@@ -148,3 +148,22 @@ fn a_lone_category_without_offset_sits_at_the_start_of_the_scale() {
     let point = svg.split("<circle").nth(1).expect("point");
     assert!(attr(point, "cx").is_some_and(|x| x > 790.0), "{svg}");
 }
+
+#[test]
+fn a_lone_category_at_the_scale_edge_keeps_room_for_its_label() {
+    // Chart.js measures the padding for the first tick against where it sits. Reversed, a
+    // lone category of a line chart sits at the right edge, so the plot gives up half the
+    // label's width there: in Chromium the tick is at 752.57 of 800.
+    let svg = render(
+        r#"{"type":"line","width":800,"height":400,
+            "data":{"labels":["Single category"],"datasets":[{"label":"A","data":[3]}]},
+            "options":{"plugins":{"legend":{"display":false}},"scales":{"x":{"reverse":true}}}}"#,
+    );
+    let label = svg
+        .split("<text ")
+        .skip(1)
+        .find(|tag| tag.contains(">Single category"))
+        .expect("the category label");
+    let x = attr(&format!(" {label}"), "x").expect("label x");
+    assert!((745.0..760.0).contains(&x), "{x}");
+}
