@@ -2351,9 +2351,19 @@ pub(crate) fn horizontal_index_pixel(
     match &spec.y_positions {
         XPositions::Category | XPositions::Linear { .. } => {
             let count = spec.categories.len().max(1);
-            let first = horizontal_category_position(spec, 0, count, plot_top, plot_bottom).0;
-            let second = horizontal_category_position(spec, 1, count, plot_top, plot_bottom).0;
-            Box::new(move |value: f64| first + value * (second - first))
+            let (first, spacing) =
+                horizontal_category_position(spec, 0, count, plot_top, plot_bottom);
+            let step = if count <= 1 && !horizontal_index_offset(spec) {
+                // Chart.js spans a lone category's scale over one value.
+                if spec.y_axis.band_padding.reverse {
+                    -spacing
+                } else {
+                    spacing
+                }
+            } else {
+                horizontal_category_position(spec, 1, count, plot_top, plot_bottom).0 - first
+            };
+            Box::new(move |value: f64| first + value * step)
         }
         XPositions::Temporal { unix_millis } => {
             let (min, max) = crate::layout::common::temporal_index_domain(

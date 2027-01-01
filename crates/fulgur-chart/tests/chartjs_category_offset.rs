@@ -78,7 +78,12 @@ fn a_horizontal_bar_index_scale_without_offset_puts_the_categories_on_its_edges(
             "{bar:?} vs {centre}"
         );
     }
-    assert!(svg.contains("<clipPath"), "{svg}");
+    let clipped: Vec<bool> = svg
+        .split('<')
+        .filter(|tag| tag.contains("fill=\"#36a2eb\""))
+        .map(|tag| tag.contains("clip-path="))
+        .collect();
+    assert_eq!(clipped, [true, false, false, true], "{svg}");
 
     // The bar default stays offset: 90.35 px bands, bars 65.05 tall.
     let svg = render(&horizontal(&["a", "b", "c", "d"], "{}"));
@@ -96,6 +101,25 @@ fn a_lone_category_without_offset_sits_at_the_start_of_the_scale() {
     let svg = render(&horizontal(&["a"], r#"{"offset":false,"reverse":true}"#));
     let (centre, height) = centre_and_height(bars(&svg)[0]);
     assert!(close(centre, 371.6) && close(height, 260.21), "{svg}");
+
+    // Chart.js spans the lone category's scale over one value: an annotation at 0.5 sits
+    // half way down (Chromium: y 190.9).
+    let svg = render(
+        r#"{"type":"bar","width":800,"height":400,
+            "data":{"labels":["a"],"datasets":[{"label":"A","data":[3]}]},
+            "options":{"indexAxis":"y","plugins":{"legend":{"display":false},
+              "annotation":{"annotations":{"l":{"type":"line","yMin":0.5,"yMax":0.5,
+                "borderColor":"red","borderWidth":2}}}},
+              "scales":{"y":{"offset":false}}}}"#,
+    );
+    let line = svg
+        .split("<line ")
+        .find(|tag| tag.contains("#ff0000"))
+        .expect("annotation line");
+    assert!(
+        attr(&format!(" {line}"), "y1").is_some_and(|y| close(y, 190.9)),
+        "{svg}"
+    );
 
     // A vertical bar sits on the left edge of the plot, under its label, 0.72 of the plot
     // wide.

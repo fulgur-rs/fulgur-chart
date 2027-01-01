@@ -7103,14 +7103,14 @@ fn parse_chart(
             horizontal: true,
             ..
         }
-    ) || matches!(
+    ) || (matches!(
         &kind,
         ChartKind::Mixed {
             horizontal: true,
             ..
         }
     ) && (!horizontal_lines
-        || line_only_bar_defaults(y_opts.is_some()));
+        || line_only_bar_defaults(y_opts.is_some())));
     let y_offset = y_opts.and_then(|a| a.offset).unwrap_or(default_y_offset);
     // Chart.js `grid.offset` comes with the same bar defaults as `offset`, but the user's
     // `offset` does not move it.
