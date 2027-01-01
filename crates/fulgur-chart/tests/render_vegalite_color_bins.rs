@@ -456,11 +456,37 @@ fn what_categories_of_bins_do_not_take_is_an_error() {
     assert!(error(&short).contains("config.numberFormat"));
     short["encoding"]["color"]["bin"] = json!({"step": 10});
     assert_eq!(texts(&short)[0], "0 – 10");
+
+    // The bins of a layer with other data, too.
+    let mut layers = circles(json!({"step": 1}), json!({"type": "ordinal"}));
+    let mut other = layers.clone();
+    for (index, record) in (0..).zip(other["data"]["values"].as_array_mut().unwrap()) {
+        record["n"] = json!(1000 + index);
+    }
+    layers = json!({"layer": [layers, other], "config": {"numberFormat": ".3s"}});
+    assert!(error(&layers).contains("config.numberFormat"));
     for mark in ["area", "boxplot", "errorbar", "errorband"] {
         let error = error(&chart(json!(mark), json!(true), json!({"type": "ordinal"})));
         let named = format!("discrete type is not supported on {mark} marks");
         assert!(error.contains(&named), "{error}");
     }
+}
+
+/// A number format can show more digits than the plain names.
+#[test]
+fn a_number_format_tells_bins_of_large_numbers_apart() {
+    let mut spec = circles(json!({"step": 1}), json!({"type": "ordinal"}));
+    let mut large = |start: f64, format: Option<&str>| {
+        for (index, record) in (0..).zip(spec["data"]["values"].as_array_mut().unwrap()) {
+            record["n"] = json!(start + f64::from(index));
+        }
+        spec["config"] = json!({"numberFormat": format});
+        spec.clone()
+    };
+    let spec = large(1e12 + 0.25, Some(".0f"));
+    assert_eq!(marks_by_place(&spec), BLUES);
+    assert_eq!(texts(&spec)[1], "1000000000001 – 1000000000002");
+    assert!(error(&large(1e15 + 0.25, Some(".0f"))).contains("too short"));
 }
 
 /// Vega orders the bins by name where the views do not agree on what orders them.

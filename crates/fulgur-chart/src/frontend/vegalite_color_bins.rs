@@ -258,13 +258,25 @@ fn write_view(
         check_categories(spec, path, &color)?;
         // Vega-Lite makes one category of the bins with one name.
         if let Some(format) = format {
-            let name = |start: &f64| category_label(*start, bins.step, Some(format));
-            let names: Vec<_> = edges[..edges.len() - 1].iter().map(name).collect();
-            if names.windows(2).any(|pair| pair[0] == pair[1]) {
-                return Err(format!(
-                    "{PATH}.bin of a discrete type needs a config.numberFormat that tells its \
-                     bins apart"
-                ));
+            let tables = sources.iter().filter_map(|(_, own, _)| self::edges(*own));
+            for edges in tables {
+                let name = |start: &f64| category_label(*start, bins.step, Some(format));
+                let names: Vec<_> = edges[..edges.len() - 1].iter().map(name).collect();
+                if names.windows(2).any(|pair| pair[0] == pair[1]) {
+                    return Err(format!(
+                        "{PATH}.bin of a discrete type needs a config.numberFormat that tells \
+                         its bins apart"
+                    ));
+                }
+                let starts = edges[..edges.len() - 1].windows(2);
+                if starts.into_iter().any(|pair| {
+                    round_start(pair[0], Some(format)) == round_start(pair[1], Some(format))
+                }) {
+                    return Err(format!(
+                        "{PATH}.bin of a discrete type makes bins too short for the size of \
+                         their numbers"
+                    ));
+                }
             }
         }
         // Vega-Lite orders the bins also without a sort.
@@ -321,7 +333,7 @@ fn write_view(
                     let value = super::bin::bin_value(record, &numbers)?;
                     let start = match value {
                         _ if is_discrete => {
-                            let start = value.map(|value| category(own, value));
+                            let start = value.map(|value| category(own, value, format));
                             record.insert(name.clone(), start.transpose()?.into());
                             continue;
                         }
@@ -395,12 +407,19 @@ fn check_categories(
     }
 }
 
-/// The bin of `value` as a category. Bins are as precise as their names.
-fn category(bins: Bins, value: f64) -> Result<f64, String> {
+/// The start of a bin as a category: as precise as the plain names of bins, which have 12
+/// digits. A `config.numberFormat` can show more; the rest is noise from the arithmetic.
+fn round_start(start: f64, format: Option<&NumberFormat>) -> f64 {
+    let decimals = if format.is_some() { 14 } else { 11 };
+    format!("{start:.decimals$e}").parse().unwrap_or(start)
+}
+
+/// The bin of `value` as a category.
+fn category(bins: Bins, value: f64, format: Option<&NumberFormat>) -> Result<f64, String> {
     let start = bins.bin_start(value).ok_or_else(|| {
         format!("{PATH}.bin of a discrete type needs an extent that holds every number")
     })?;
-    Ok(format!("{start:.11e}").parse().unwrap_or(start))
+    Ok(round_start(start, format))
 }
 
 fn write_color(spec: &mut Value, path: &[String], color: Map<String, Value>) {
