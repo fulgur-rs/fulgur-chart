@@ -1261,18 +1261,12 @@ fn number_scale(
     if flag("reverse")? == Some(true) {
         range.reverse();
     }
+    let ends = (domain[0], domain[domain.len() - 1]);
+    let bins = edges.map(|edges| super::classes::bins_within(edges, ends));
     // d3 ignores the values without a partner.
     let pieces = domain.len().min(range.len());
     domain.truncate(pieces);
     range.truncate(pieces);
-    let bins = match edges {
-        None => None,
-        Some(edges) => {
-            let ends = (domain[0], domain[domain.len() - 1]);
-            let bins = super::classes::bins_within(edges, ends);
-            Some(bins.ok_or_else(|| format!("{path}.domain holds no whole bin"))?)
-        }
-    };
     Ok(Some(VegaNumberScale {
         domain,
         range,

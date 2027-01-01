@@ -2922,6 +2922,15 @@ pub enum VegaNumberScaleKind {
     Pow(f64),
 }
 
+/// The bins whose middles a scale takes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VegaNumberBins {
+    /// Where the bins within the domain begin, and the end of the last one.
+    pub edges: Vec<f64>,
+    /// The first and the last number of the domain, which the labels are as precise as.
+    pub ends: (f64, f64),
+}
+
 /// A Vega scale from numbers to numbers: the sizes, opacities, widths and angles of marks.
 /// The ends of `domain` and `range` belong together, and so do the points between them.
 #[derive(Clone, Debug, PartialEq)]
@@ -2933,7 +2942,7 @@ pub struct VegaNumberScale {
     /// The classes that have one value of `range` each. `domain` is not in use then.
     pub classes: Option<VegaClasses>,
     /// The bins that a legend lists, when the numbers are the middles of them.
-    pub bins: Option<VegaClasses>,
+    pub bins: Option<VegaNumberBins>,
 }
 
 impl VegaNumberScale {

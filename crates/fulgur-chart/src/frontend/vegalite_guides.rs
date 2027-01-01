@@ -22,7 +22,7 @@ use crate::ir::VegaRampDates;
 use crate::ir::{
     ChartKind, ChartSpec, Color, DatasetPointStyle, LegendPos, VegaClasses, VegaColorRamp,
     VegaLegend, VegaLegendEntry, VegaLegendGradient, VegaLegendOrient, VegaLegendShape,
-    VegaLegendSymbol, VegaNumberScale,
+    VegaLegendSymbol, VegaNumberBins, VegaNumberScale,
 };
 use crate::layout::vega_legend::single_value_label;
 use serde_json::{Map, Value};
@@ -355,10 +355,42 @@ impl EntryOptions {
         classes: &VegaClasses,
         shown: impl Fn(usize) -> usize,
     ) -> Vec<(f64, String)> {
-        let values = self.numbers().unwrap_or_else(|| {
-            let first = std::iter::once(classes.start());
-            first.chain(classes.bounds.iter().copied()).collect()
-        });
+        let starts = std::iter::once(classes.start()).chain(classes.bounds.iter().copied());
+        let end = classes.is_binned.then_some(classes.span.1);
+        let labels = classes.labels(self.scale_format(), self.tick_count);
+        self.range_labels(starts.collect(), end, labels, shown)
+    }
+
+    /// The bins whose middles a scale of numbers takes. Vega writes their ends as precisely as
+    /// the ticks between the ends of the domain.
+    fn bin_labels(
+        &self,
+        bins: &VegaNumberBins,
+        is_open: bool,
+        shown: impl Fn(usize) -> usize,
+    ) -> Vec<(f64, String)> {
+        let count = self.tick_count.unwrap_or(SYMBOL_TICKS);
+        let count = count.max(bins.edges.len() as f64);
+        let (first, last) = bins.ends;
+        let ticks = crate::scale::D3Ticks::new(first.min(last), first.max(last), count)
+            .with_format(self.scale_format());
+        let (end, starts) = match bins.edges.split_last() {
+            Some((end, starts)) => ((!is_open).then_some(*end), starts.to_vec()),
+            None => (None, Vec::new()),
+        };
+        self.range_labels(starts, end, |value| ticks.label(value), shown)
+    }
+
+    /// The ranges that begin with each of `starts`, or with the `values`. The last one ends at
+    /// `end`, if it is the last of all.
+    fn range_labels(
+        &self,
+        starts: Vec<f64>,
+        end: Option<f64>,
+        labels: impl Fn(f64) -> String,
+        shown: impl Fn(usize) -> usize,
+    ) -> Vec<(f64, String)> {
+        let values = self.numbers().unwrap_or(starts);
         let fits = shown(values.len());
         // Vega takes the last one before the rest for the end of the scale.
         let named = if fits < values.len() {
@@ -366,15 +398,10 @@ impl EntryOptions {
         } else {
             values.len()
         };
-        let format = self.scale_format();
-        let labels = classes.labels(format, self.tick_count);
         let text = |value: f64| value.is_finite().then(|| labels(value));
         // Only the whole list tells where the last bin ends.
         let is_whole = self.values.is_none() && named == values.len();
-        let end = classes.span.1;
-        let end = (classes.is_binned && is_whole)
-            .then_some(end)
-            .and_then(text);
+        let end = end.filter(|_| is_whole).and_then(text);
         (0..values.len())
             .map(|index| {
                 let next = values[..named].get(index + 1);
@@ -526,9 +553,8 @@ pub(in crate::frontend) struct LegendContext {
 #[derive(Clone, Debug, PartialEq)]
 struct FieldChannel {
     channel: Channel,
-    /// The field with what is done to it and the domain of its scale. Channels that agree
-    /// on it share a legend.
-    source: Value,
+    /// The field. Channels that agree on it share a legend.
+    field: Option<String>,
     title: Option<String>,
     /// Whether the channel sets that title itself.
     title_is_explicit: bool,
@@ -559,13 +585,7 @@ impl FieldChannel {
         let title = legend.as_ref().and_then(|legend| legend.title.clone());
         Some(Self {
             channel,
-            source: serde_json::json!([
-                definition.get("field"),
-                definition.get("aggregate"),
-                definition
-                    .get("scale")
-                    .and_then(|scale| scale.get("domain")),
-            ]),
+            field: field_of(definition).map(|field| super::number_bins::source(field).to_owned()),
             title_is_explicit: definition.get("title").is_some() || title.is_some(),
             title: title.unwrap_or_else(|| channel_title(definition, titles, keys)),
             legend,
@@ -573,7 +593,7 @@ impl FieldChannel {
     }
 
     fn field(&self) -> Option<&str> {
-        self.source.get(0)?.as_str()
+        self.field.as_deref()
     }
 }
 
@@ -715,15 +735,28 @@ impl SizeScale {
             Some(color) if *channel != Channel::Size => {
                 ramp_labels(&color.ramp, &properties.entries, shown)
             }
-            _ => match first.classes.as_ref().or(first.bins.as_ref()) {
-                Some(classes) => properties.entries.class_labels(classes, shown),
-                None => {
+            _ => match (&first.classes, &first.bins) {
+                (Some(classes), _) => properties.entries.class_labels(classes, shown),
+                (None, Some(bins)) => {
+                    // Without its first value, the list no longer tells where it ends.
+                    let start = bins.edges.first();
+                    let is_open = start.is_some_and(|start| first.map(*start) == 0.0);
+                    properties.entries.bin_labels(bins, is_open, shown)
+                }
+                (None, None) => {
                     let (min, max) = first.extent();
                     properties.entries.labeled(min, max, SYMBOL_TICKS)
                 }
             },
         };
-        let mut entries = labeled
+        // Vega leaves out a first value that the scale makes zero.
+        let names_by_color = self.color.is_some() && *channel != Channel::Size;
+        let drops_first = !names_by_color
+            && properties.entries.values.is_none()
+            && labeled
+                .first()
+                .is_some_and(|(value, _)| first.map(*value) == 0.0);
+        let mut entries: Vec<VegaLegendEntry> = labeled
             .into_iter()
             .map(|(value, label)| {
                 let scaled = |channel| {
@@ -761,7 +794,20 @@ impl SizeScale {
                 }
             })
             .collect();
-        properties.symbols.cut(&mut entries);
+        let count = entries.len();
+        if !drops_first || properties.symbols.shown(count) == count {
+            properties.symbols.cut(&mut entries);
+            entries.drain(..usize::from(drops_first));
+        } else {
+            // The rest then begins with the last entry that Vega lists before it.
+            let kept = properties.symbols.shown(count).saturating_sub(2);
+            entries.truncate(kept + 1);
+            let mut rest = entries[kept].clone();
+            rest.label = more_entries(count - kept);
+            rest.is_rest = true;
+            entries.push(rest);
+            entries.remove(0);
+        }
         entries
     }
 }
@@ -1069,6 +1115,14 @@ impl LegendContext {
                 .any(|channel| channel.field() == self.color_source.as_deref())
     }
 
+    /// Whether two channels of numbers have the same field.
+    fn shares_number_legend(&self) -> bool {
+        let fields = || self.numbers.iter().filter_map(FieldChannel::field);
+        fields()
+            .enumerate()
+            .any(|(index, field)| fields().take(index).any(|other| other == field))
+    }
+
     /// Whether the symbols take the shape of the mark, which they do not from `config`.
     pub(in crate::frontend) fn shows_mark_shape(&self) -> bool {
         !self.defaults.hides_shape
@@ -1205,6 +1259,7 @@ pub(super) fn apply_legends(
 ) {
     if context.shape_channel.is_some()
         || context.shares_color_legend()
+        || context.shares_number_legend()
         || context.color_range.has_dates()
         // Vega draws no bar for a scale that fills and strokes.
         || context.paint == SymbolPaint::Both && context.color_range.is_continuous()
@@ -1291,7 +1346,7 @@ pub(super) fn apply_legends(
         });
     }
     // Vega-Lite puts the legend of a shape or a line style after the size legend.
-    for (index, (channel, scales)) in number_scales(spec, context).into_iter().enumerate() {
+    for (index, (channel, scale)) in number_scales(spec, context).into_iter().enumerate() {
         let properties = channel.legend.clone().unwrap_or_default();
         let properties = properties.or_config(&context.config);
         let hidden = channel.legend.as_ref().unwrap_or(&context.config).hidden;
@@ -1305,7 +1360,10 @@ pub(super) fn apply_legends(
                 .title
                 .clone()
                 .filter(|title| kept && !title.is_empty()),
-            entries: size_scale(spec, context, &properties.symbols, scales).entries(&properties),
+            entries: {
+                let scale = (channel.channel, scale);
+                size_scale(spec, context, &properties.symbols, scale).entries(&properties)
+            },
             style: properties.style,
             gradient: None,
         };
@@ -1465,9 +1523,10 @@ pub(in crate::frontend) fn take_composed_legends(
             },
         });
     }
-    for (channel, scales) in number_scales(spec, context) {
+    for (channel, scale) in number_scales(spec, context) {
         let options = channel.legend.clone().unwrap_or_default();
-        let scale = size_scale(spec, context, &symbols_of(&options), scales);
+        let scale = (channel.channel, scale);
+        let scale = size_scale(spec, context, &symbols_of(&options), scale);
         legends.push(ComposedLegend {
             channel: channel.channel,
             field: channel.field().map(str::to_owned),
@@ -1527,28 +1586,17 @@ pub(in crate::frontend) fn take_composed_legends(
 fn number_scales<'a>(
     spec: &ChartSpec,
     context: &'a LegendContext,
-) -> Vec<(&'a FieldChannel, Vec<(Channel, VegaNumberScale)>)> {
-    let mut legends: Vec<(&FieldChannel, Vec<_>)> = Vec::new();
-    for channel in &context.numbers {
-        let options = &spec.legend_options;
-        let scale = match channel.channel {
-            Channel::StrokeWidth => &options.vega_stroke_width_scale,
-            Channel::Opacity => &options.vega_opacity_scale,
-            Channel::Size | Channel::Color | Channel::Shape => &options.vega_size_scale,
-        };
-        let Some(scale) = scale.clone() else {
-            continue;
-        };
-        let scale = (channel.channel, scale);
-        match legends
-            .iter_mut()
-            .find(|(known, _)| known.source == channel.source)
-        {
-            Some((_, scales)) => scales.push(scale),
-            None => legends.push((channel, vec![scale])),
-        }
-    }
-    legends
+) -> Vec<(&'a FieldChannel, VegaNumberScale)> {
+    let options = &spec.legend_options;
+    let scale_of = |channel: &FieldChannel| match channel.channel {
+        Channel::StrokeWidth => options.vega_stroke_width_scale.clone(),
+        Channel::Opacity => options.vega_opacity_scale.clone(),
+        Channel::Size | Channel::Color | Channel::Shape => options.vega_size_scale.clone(),
+    };
+    let numbers = context.numbers.iter();
+    numbers
+        .filter_map(|channel| Some((channel, scale_of(channel)?)))
+        .collect()
 }
 
 /// The look of a legend of numbers, with the symbol options of the view.
@@ -1556,13 +1604,13 @@ fn size_scale(
     spec: &ChartSpec,
     context: &LegendContext,
     overrides: &SymbolOverrides,
-    scales: Vec<(Channel, VegaNumberScale)>,
+    scale: (Channel, VegaNumberScale),
 ) -> SizeScale {
     SizeScale {
         context: context.clone(),
         shape: context.shape.clone(),
         encoding: context.encoding(LegendKind::Other, mark_color(spec, context), overrides),
-        scales,
+        scales: vec![scale],
         color: None,
         looks_like_a_bar: false,
     }

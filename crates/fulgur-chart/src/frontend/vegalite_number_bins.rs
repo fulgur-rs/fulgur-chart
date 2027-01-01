@@ -10,13 +10,23 @@ use super::color_bins::{EDGES_KEY, PREFIX, read_params, source_of};
 use super::expr::{JSON_FIELD_BYTES, Meter};
 use crate::temporal::bounded_error_fragment;
 use serde_json::{Map, Value};
-use std::collections::HashSet;
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
 /// Vega-Lite's default `maxbins` for these channels, and for angles.
 const MAXBINS: (f64, f64) = (6.0, 10.0);
 
 /// Follows [`PREFIX`] in the name of a column of middles.
 const MIDDLES: &str = "middle/";
+
+/// The field behind a column of middles, or `field` itself.
+pub(super) fn source(field: &str) -> &str {
+    field
+        .strip_prefix(PREFIX)
+        .and_then(|name| name.strip_prefix(MIDDLES))
+        .and_then(|name| Some(name.split_once(':')?.1))
+        .unwrap_or(field)
+}
 
 /// The key of a scale whose domain is that of its bins, and not a given one.
 pub(super) const ENDS_KEY: &str = "\u{0}bin ends";
@@ -27,7 +37,8 @@ const RECORD_WORK: usize = 4;
 /// Turn the bins of the channels of numbers into columns of their middles.
 pub(super) fn write_number_bins(spec: &mut Value) -> Result<(), String> {
     let meter = Meter::new();
-    let mut written = HashSet::new();
+    // The columns, with whether they hold any number.
+    let mut written = HashMap::new();
     for channel in NUMBER_CHANNELS {
         let collect = |spec: &Value, key: &str| {
             let mut paths = Vec::new();
@@ -47,7 +58,7 @@ pub(super) fn write_number_bins(spec: &mut Value) -> Result<(), String> {
 /// `sort: "descending"` turns the scale of numbers around, unless `scale.reverse` decides.
 fn reverse_sorted(spec: &mut Value, view: &[String], channel: &str) -> Result<(), String> {
     // The other marks report it.
-    if check_marks(spec, view, channel).is_err() {
+    if check_marks(spec, view, channel, true).is_err() {
         return Ok(());
     }
     let definition = super::bin::object_at_path_mut(spec, view)
@@ -57,13 +68,8 @@ fn reverse_sorted(spec: &mut Value, view: &[String], channel: &str) -> Result<()
     };
     let is_reversed = match definition.shift_remove("sort") {
         None | Some(Value::Null) => false,
-        Some(Value::String(sort)) if sort == "ascending" => false,
-        Some(Value::String(sort)) if sort == "descending" => true,
-        Some(_) => {
-            return Err(format!(
-                "encoding.{channel}.sort must be \"ascending\" or \"descending\" for numbers"
-            ));
-        }
+        // No other order means anything to a scale of numbers.
+        Some(sort) => sort == "descending",
     };
     if is_reversed {
         let scale = definition
@@ -82,7 +88,7 @@ fn write_view(
     spec: &mut Value,
     view: &[String],
     channel: &str,
-    written: &mut HashSet<(Vec<String>, String)>,
+    written: &mut HashMap<(Vec<String>, String), bool>,
     meter: &Meter,
 ) -> Result<(), String> {
     let path = format!("encoding.{channel}");
@@ -102,6 +108,7 @@ fn write_view(
         return Ok(());
     };
     let mut definition = definition.clone();
+    let mut has_numbers = params.has_extent();
     for key in ["aggregate", "timeUnit"] {
         if definition.get(key).is_some_and(|value| !value.is_null()) {
             return Err(format!("{path}.bin with {key} is not supported yet"));
@@ -121,7 +128,7 @@ fn write_view(
         .and_then(Value::as_str)
         .ok_or_else(|| format!("{path}.bin requires a field"))?
         .to_owned();
-    check_marks(spec, view, channel)?;
+    check_marks(spec, view, channel, false)?;
     let tables = super::bin::view_tables(spec, view, channel);
     let mut sources = Vec::with_capacity(tables.len());
     for owner in tables {
@@ -146,9 +153,14 @@ fn write_view(
     definition.insert("type".to_owned(), "quantitative".into());
     definition.insert("field".to_owned(), name.clone().into());
     for (owner, _, numbers) in sources {
-        if !written.insert((owner.clone(), name.clone())) {
-            continue;
-        }
+        let has_middles = written.entry((owner.clone(), name.clone()));
+        let has_middles = match has_middles {
+            Entry::Occupied(known) => {
+                has_numbers |= *known.get();
+                continue;
+            }
+            Entry::Vacant(place) => place.insert(false),
+        };
         let Some(records) = super::bin::table_at(spec, &owner) else {
             continue;
         };
@@ -162,8 +174,13 @@ fn write_view(
             // Vega leaves out the records whose number is missing or beyond the bins.
             let number = super::bin::bin_value(record, &numbers)?;
             let middle = number.and_then(|number| middle(bins, number));
+            *has_middles |= middle.is_some();
             record.insert(name.clone(), middle.into());
         }
+        has_numbers |= *has_middles;
+    }
+    if !has_numbers && let Some(scale) = definition.get_mut("scale") {
+        scale[EDGES_KEY] = Value::Array(Vec::new());
     }
     let encoding = super::bin::object_at_path_mut(spec, view)
         .and_then(|view| view.get_mut("encoding")?.as_object_mut());
@@ -192,6 +209,8 @@ pub(super) fn share_ends(mut scales: Vec<&mut Map<String, Value>>) {
         Some(scale) => scale.get("domain").cloned(),
         None => scales
             .iter()
+            // A view without numbers has no bins.
+            .filter(|scale| scale.get(EDGES_KEY) != Some(&Value::Array(Vec::new())))
             .filter_map(|scale| ends(scale))
             .reduce(|(min, max), (first, last)| (min.min(first), max.max(last)))
             .map(|(first, last)| vec![first, last].into()),
@@ -212,7 +231,12 @@ fn middle(bins: Bins, number: f64) -> Option<f64> {
 }
 
 /// Only marks that scale the numbers of a field like points do know the bins.
-fn check_marks(spec: &Value, view: &[String], channel: &str) -> Result<(), String> {
+fn check_marks(
+    spec: &Value,
+    view: &[String],
+    channel: &str,
+    takes_bars: bool,
+) -> Result<(), String> {
     let mut leaves = Vec::new();
     if let Some(node) = super::bin::value_at_path(spec, view) {
         super::bin::inheriting_leaves(node, channel, &mut view.to_vec(), &mut leaves);
@@ -228,6 +252,7 @@ fn check_marks(spec: &Value, view: &[String], channel: &str) -> Result<(), Strin
                 })
         };
         if let Some(mark) = unit.and_then(drawn_mark)
+            && !(takes_bars && mark == "bar" && channel.ends_with("pacity"))
             && !takes_field(if has_bins(mark) { RANGED } else { mark }, channel)
         {
             return Err(format!(

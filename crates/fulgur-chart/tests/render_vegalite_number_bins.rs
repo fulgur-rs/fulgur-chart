@@ -102,15 +102,114 @@ fn opacities_start_at_the_first_bin() {
 
 #[test]
 fn a_descending_sort_turns_the_scale_around() {
-    for bin in [json!(null), json!(true)] {
-        let sorted = json!({"field": "s", "bin": bin, "sort": "descending"});
-        let reversed = json!({"field": "s", "bin": bin, "scale": {"reverse": true}});
-        let plain = json!({"field": "s", "bin": bin});
-        let [sorted, reversed, plain] =
-            [sorted, reversed, plain].map(|size| svg(&with_data(view("size", &size))));
-        assert_eq!(sorted, reversed);
-        assert_ne!(sorted, plain);
+    for (bin, expected) in [
+        (
+            json!(true),
+            [
+                8.893, 8.893, 8.893, 7.535, 5.871, 5.871, 3.487, 9.5, 8.242, 6.755, 4.828,
+            ],
+        ),
+        (
+            json!(null),
+            [
+                9.302, 8.885, 8.525, 7.911, 6.318, 4.594, 1.0, 9.5, 8.069, 6.318, 3.849,
+            ],
+        ),
+    ] {
+        let definition = json!({"field": "s", "bin": bin, "sort": "descending"});
+        let svg = svg(&with_data(view("size", &definition)));
+        assert_near(&circles(&svg, "r"), &expected);
     }
+}
+
+/// Vega knows no other order of a scale of numbers.
+#[test]
+fn other_sorts_mean_nothing_to_numbers() {
+    let plain = svg(&with_data(view("size", &json!({"field": "s"}))));
+    for sort in [
+        json!([40, 3]),
+        json!({"field": "y", "order": "descending"}),
+        json!(null),
+    ] {
+        let sorted = view("size", &json!({"field": "s", "sort": sort}));
+        assert_eq!(svg(&with_data(sorted)), plain);
+    }
+}
+
+/// Vega writes the ends of the bins as precisely as ticks between the ends of the domain,
+/// which begins at zero.
+#[test]
+fn labels_are_as_precise_as_the_domain() {
+    let mut spec = view("size", &json!({"field": "s", "bin": true}));
+    let values = [35.1, 35.3, 35.9].map(|s| json!({"x": s, "y": 1, "s": s}));
+    spec["data"] = json!({"values": values});
+    let svg = svg(&spec);
+    for (label, count) in [
+        ("35 \u{2013} 35", 2),
+        ("35 \u{2013} 36", 1),
+        ("36 \u{2013} 36", 2),
+    ] {
+        let found = svg.matches(&format!(">{label}<")).count();
+        assert_eq!(found, count, "{label}: {svg}");
+    }
+}
+
+#[test]
+fn channels_of_one_field_share_the_legend() {
+    let mut spec = view("size", &json!({"field": "s", "bin": true}));
+    spec["encoding"]["opacity"] = json!({"field": "s", "type": "quantitative"});
+    let both = svg(&with_data(spec.clone()));
+    assert_near(&circles(&both, "r")[7..], &[1.0, 4.828, 6.755, 8.242]);
+    assert_near(
+        &circles(&both, "fill-opacity")[7..],
+        &[0.278, 0.425, 0.572, 0.719],
+    );
+    assert_labels(&both, &LABELS[..4]);
+    assert_labels(&both, &["s (binned), s"]);
+    spec["encoding"]["opacity"]["legend"] = json!(null);
+    let hidden = svg(&with_data(spec));
+    assert_eq!(circles(&hidden, "r").len(), 7);
+}
+
+/// Vega drops a first symbol that the scale makes zero, and with it the end of the last bin.
+#[test]
+fn a_legend_leaves_out_a_first_zero() {
+    let definition = json!({
+        "field": "s", "bin": true, "type": "quantitative", "scale": {"range": [0, 1]},
+    });
+    let svg = svg(&with_data(view("opacity", &definition)));
+    assert_near(&circles(&svg, "fill-opacity")[7..], &[0.25, 0.5, 0.75]);
+    assert_labels(&svg, &[LABELS[1], LABELS[2], "\u{2265} 60"]);
+    assert!(!svg.contains(LABELS[0]));
+}
+
+#[test]
+fn the_legend_goes_by_the_whole_domain() {
+    let on = |domain: Value| {
+        let scale = json!({"domain": domain});
+        svg(&with_data(view(
+            "size",
+            &json!({"field": "s", "bin": true, "scale": scale}),
+        )))
+    };
+    // The range has no partner for the third number.
+    assert_labels(&on(json!([0, 20, 80])), &LABELS);
+    // A domain that runs down holds no bins, but still scales.
+    let down = on(json!([80, 0]));
+    assert_near(
+        &circles(&down, "r"),
+        &[8.893, 8.893, 8.893, 7.535, 5.871, 5.871, 3.487],
+    );
+    assert_labels(&down, &["s (binned)"]);
+}
+
+#[test]
+fn a_field_without_numbers_has_no_bins() {
+    let mut spec = view("size", &json!({"field": "s", "bin": true}));
+    spec["data"] = json!({"values": [{"x": 1, "y": 2, "s": null}]});
+    let svg = svg(&spec);
+    assert_labels(&svg, &["s (binned)"]);
+    assert!(!svg.contains('\u{2013}'), "{svg}");
 }
 
 #[test]
