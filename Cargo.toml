@@ -22,9 +22,9 @@ png = "0.17"
 # Text shaping and measurement. Bundled fonts only: system font discovery,
 # web fonts and complex-script dictionaries are not needed (keeps output
 # host-independent and the binary small).
-shodo = { version = "=0.0.52", default-features = false }
+shodo = { version = "=0.0.69", default-features = false }
 # Glyph outlines and metrics for raster output; same version as shodo's.
-skrifa = "0.48"
+skrifa = "0.50"
 peniko = "0.6"
 insta = { version = "1", features = ["yaml"] }
 schemars = { version = "1.2", features = ["preserve_order"] }
