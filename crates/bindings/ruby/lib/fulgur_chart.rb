@@ -7,7 +7,14 @@
 #   - errors:  FulgurChart::ParseError / StrictError / RenderError
 # Module name is `FulgurChart` (NOT `Fulgur`) to avoid a top-level collision with the
 # Fulgur (PDF) library when both gems are loaded in the same process.
-require_relative "fulgur_chart/fulgur_chart"
+# rake-compiler packages one extension per Ruby major.minor. Source builds
+# place the extension directly under fulgur_chart/.
+ruby_abi = RUBY_VERSION[/\A\d+\.\d+/]
+if File.directory?(File.join(__dir__, "fulgur_chart", ruby_abi))
+  require_relative "fulgur_chart/#{ruby_abi}/fulgur_chart"
+else
+  require_relative "fulgur_chart/fulgur_chart"
+end
 
 module FulgurChart
   # Entry point for the builder API:

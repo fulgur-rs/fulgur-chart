@@ -6,6 +6,11 @@
   "main": "index.js",
   "module": "index.js",
   "types": "index.d.ts",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fulgur-rs/fulgur-chart.git",
+    "directory": "crates/bindings/wasm"
+  },
   "license": "MIT OR Apache-2.0",
   "engines": {
     "node": ">=18.17"

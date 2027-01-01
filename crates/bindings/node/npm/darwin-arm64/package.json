@@ -9,6 +9,11 @@
     "chart-node.darwin-arm64.node"
   ],
   "description": "Deterministic chart.js v4 / Vega-Lite JSON to SVG/PNG renderer (Node.js native binding)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fulgur-rs/fulgur-chart.git",
+    "directory": "crates/bindings/node/npm/darwin-arm64"
+  },
   "license": "MIT OR Apache-2.0",
   "engines": {
     "node": ">=18.17"

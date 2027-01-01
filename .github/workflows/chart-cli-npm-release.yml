@@ -7,6 +7,9 @@ name: Chart CLI NPM Release
 #   - The publish job's `id-token: write` permission (set below).
 
 on:
+  # Exercise the actual build matrix without publishing when this workflow changes.
+  pull_request:
+    paths: ['.github/workflows/chart-cli-npm-release.yml']
   release:
     types: [published]
   workflow_dispatch:
@@ -26,7 +29,7 @@ jobs:
     # workflow. Non-matching releases (e.g. core/Ruby fulgur-chart-v*) skip
     # here, which cascades to build/publish via `needs`. The real security
     # gate is this job's body (strict semver / branch-shadow / SHA resolve).
-    if: startsWith(github.event.inputs.tag || github.ref_name, 'fulgur-chart-cli-v')
+    if: github.event_name == 'pull_request' || startsWith(github.event.inputs.tag || github.ref_name, 'fulgur-chart-cli-v')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -44,6 +47,12 @@ jobs:
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}.git
         run: |
           set -euo pipefail
+
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            echo "version=0.0.0-pr.$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
 
           tag="$REQUESTED_TAG"
 
@@ -110,7 +119,7 @@ jobs:
         include:
           - platform: linux-x64
             target: x86_64-unknown-linux-gnu
-            os: ubuntu-latest
+            os: ubuntu-22.04
           - platform: linux-x64-musl
             target: x86_64-unknown-linux-musl
             os: ubuntu-latest
@@ -159,6 +168,12 @@ jobs:
         if: matrix.platform == 'linux-arm64'
         run: cross build --release -p fulgur-chart-cli --target ${{ matrix.target }}
 
+      - name: Render with the Linux binary on the build baseline
+        if: matrix.platform == 'linux-x64'
+        run: |
+          target/x86_64-unknown-linux-gnu/release/fulgur-chart render examples/specs/bar.json -o smoke.svg
+          grep -q 'Monthly Revenue' smoke.svg
+
       - name: Set binary name
         id: binary
         shell: bash
@@ -176,6 +191,7 @@ jobs:
           path: target/${{ matrix.target }}/release/${{ steps.binary.outputs.name }}
 
   publish-packages:
+    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
     name: Publish npm packages
     needs: [validate-release-tag, build-binary]
     runs-on: ubuntu-latest

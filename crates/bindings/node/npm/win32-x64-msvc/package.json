@@ -9,6 +9,11 @@
     "chart-node.win32-x64-msvc.node"
   ],
   "description": "Deterministic chart.js v4 / Vega-Lite JSON to SVG/PNG renderer (Node.js native binding)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fulgur-rs/fulgur-chart.git",
+    "directory": "crates/bindings/node/npm/win32-x64-msvc"
+  },
   "license": "MIT OR Apache-2.0",
   "engines": {
     "node": ">=18.17"
