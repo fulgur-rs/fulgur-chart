@@ -66,6 +66,22 @@ pub struct ScatterLayout {
 /// scatter/bubble/square チャートのフレームを計算して返す。
 /// `build` のインライン計算と同一の式（単一の真実源）。
 pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayout {
+    let (layout, chartjs_y_time) = scatter_layout(spec, m, None);
+    if !chartjs_y_time {
+        return layout;
+    }
+    // A Chart.js time y axis picks its unit and ticks by the plot's height, which the
+    // first pass only estimates; the second lays the axis out over that height.
+    scatter_layout(spec, m, Some(layout.plot_bottom - layout.plot_top)).0
+}
+
+/// The layout, and whether its y axis is a Chart.js time axis (laid out over
+/// `y_time_height`, or the canvas height).
+fn scatter_layout(
+    spec: &ChartSpec,
+    m: &TextMeasurer,
+    y_time_height: Option<f64>,
+) -> (ScatterLayout, bool) {
     let label_font = spec.theme.font_size;
     let (xmin, xmax) = axis_domain(spec, &spec.x_axis, |p| p.x);
     let (ymin, ymax) = axis_domain(spec, &spec.y_axis, |p| p.y);
@@ -75,6 +91,37 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
         axis_ticks(&spec.x_axis, xmin, xmax, spec.width);
     let (y_ticks, y_minor_ticks, y_temporal_ticks) =
         axis_ticks(&spec.y_axis, ymin, ymax, spec.height);
+    let is_matrix = matches!(spec.kind, ChartKind::MatrixCells(_));
+    // A Chart.js time y axis: the TimeScale ticks and labels replace the generic ones.
+    let chartjs_y_time = (!is_matrix)
+        .then(|| {
+            let height = y_time_height.unwrap_or(spec.height);
+            super::common::chartjs_value_y_time(spec, m, height, &y_values)
+        })
+        .flatten();
+    let (y_ticks, y_temporal_ticks) = match &chartjs_y_time {
+        Some(time) => {
+            let (min, max) = time.axis.map.limits();
+            let ticks = NiceTicks {
+                min: min as f64,
+                max: max as f64,
+                step: 0.0,
+                ticks: time
+                    .axis
+                    .ticks
+                    .iter()
+                    .map(|tick| tick.value as f64)
+                    .collect(),
+                overflow: Default::default(),
+            };
+            let temporal = time.axis.ticks.iter().map(|tick| TemporalTick {
+                unix_millis: tick.value,
+                label: tick.label.clone(),
+            });
+            (ticks, temporal.collect())
+        }
+        None => (y_ticks, y_temporal_ticks),
+    };
     let x_ticks = super::common::span_ungraced_range(x_ticks, &spec.x_axis, |plain| {
         axis_domain(spec, plain, |p| p.x)
     });
@@ -82,7 +129,6 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
         axis_domain(spec, plain, |p| p.y)
     });
     // The scales of a Chart.js matrix chart may leave room beside the ticks (`offset`).
-    let is_matrix = matches!(spec.kind, ChartKind::MatrixCells(_));
     let x_range = offset_range(is_matrix, &spec.x_axis, &x_ticks);
     let y_range = offset_range(is_matrix, &spec.y_axis, &y_ticks);
     let y_font = super::common::tick_label_font(spec, &spec.y_axis) as f32;
@@ -219,7 +265,33 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
         .min(base_right - super::bar::MIN_HORIZONTAL_PLOT_WIDTH)
         .max(0.0);
     let mut x_kept: Option<(Vec<usize>, Vec<String>)> = None;
-    let chartjs_x_labels = if is_matrix && !spec.x_axis.ticks.point_labels.is_empty() {
+    // A Chart.js time x axis: the TimeScale ticks, labels and projection replace the
+    // generic temporal ones.
+    let chartjs_time = (!is_matrix)
+        .then(|| super::common::chartjs_value_x_time(spec, m, base_right - base_left, &x_values))
+        .flatten();
+    let mut x_ticks = x_ticks;
+    let chartjs_x_labels = if let Some(time) = &chartjs_time {
+        let (min, max) = time.axis.map.limits();
+        x_ticks = NiceTicks {
+            min: min as f64,
+            max: max as f64,
+            step: 0.0,
+            ticks: time
+                .axis
+                .ticks
+                .iter()
+                .map(|tick| tick.value as f64)
+                .collect(),
+            overflow: Default::default(),
+        };
+        let texts = time
+            .kept
+            .iter()
+            .map(|&index| time.axis.ticks[index].label.clone());
+        x_kept = Some((time.kept.clone(), texts.collect()));
+        Some(time.labels)
+    } else if is_matrix && !spec.x_axis.ticks.point_labels.is_empty() {
         super::common::chartjs_x_labels(spec, m, base_right - base_left)
     } else if uses_chartjs_linear_x_labels(spec, &x_temporal_ticks) {
         // Chart.js `calculateLabelRotation` and `autoSkip` run over a linear x scale's
@@ -328,7 +400,16 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
         },
         None => keep(x_ticks, chartjs_x_labels.map_or(1, |labels| labels.step)),
     };
-    let y_ticks = if is_matrix && !spec.y_axis.ticks.point_labels.is_empty() {
+    let y_ticks = if let Some(time) = &chartjs_y_time {
+        NiceTicks {
+            ticks: time
+                .kept
+                .iter()
+                .map(|&index| y_ticks.ticks[index])
+                .collect(),
+            ..y_ticks
+        }
+    } else if is_matrix && !spec.y_axis.ticks.point_labels.is_empty() {
         let step = y_label_step(spec, plot_bottom - plot_top);
         keep(y_ticks, step)
     } else {
@@ -353,11 +434,42 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
         let pixel = axis.ticks.vega_fixed?.between(start, end);
         Some(ValueScale::Linear(LinearScale::new(0.0, 1.0, pixel, pixel)))
     };
-    ScatterLayout {
-        xs: fixed(&spec.x_axis, plot_left, plot_right)
+    let xs = match &chartjs_time {
+        Some(time) => {
+            let (start, end) = super::common::oriented(&spec.x_axis, plot_left, plot_right);
+            ValueScale::Temporal(TemporalScale::chartjs(
+                spec.x_axis.scale_kind,
+                time.axis.map.clone(),
+                start,
+                end,
+            ))
+        }
+        None => fixed(&spec.x_axis, plot_left, plot_right)
             .unwrap_or_else(|| axis_scale(&spec.x_axis, x_range, &x_values, plot_left, plot_right)),
-        ys: fixed(&spec.y_axis, plot_top, plot_bottom)
+    };
+    let x_temporal_ticks = chartjs_time
+        .as_ref()
+        .map_or(x_temporal_ticks, |time| time.kept_ticks());
+    let ys = match &chartjs_y_time {
+        Some(time) => {
+            // A vertical scale runs up from the bottom.
+            let (start, end) = super::common::oriented(&spec.y_axis, plot_bottom, plot_top);
+            ValueScale::Temporal(TemporalScale::chartjs(
+                spec.y_axis.scale_kind,
+                time.axis.map.clone(),
+                start,
+                end,
+            ))
+        }
+        None => fixed(&spec.y_axis, plot_top, plot_bottom)
             .unwrap_or_else(|| axis_scale(&spec.y_axis, y_range, &y_values, plot_bottom, plot_top)),
+    };
+    let y_temporal_ticks = chartjs_y_time
+        .as_ref()
+        .map_or(y_temporal_ticks, |time| time.kept_ticks());
+    let layout = ScatterLayout {
+        xs,
+        ys,
         x_ticks,
         y_ticks,
         x_minor_ticks,
@@ -372,7 +484,8 @@ pub fn compute_scatter_layout(spec: &ChartSpec, m: &TextMeasurer) -> ScatterLayo
         y_axis_width: y_axis_w,
         chartjs_x_labels,
         x_tick_texts,
-    }
+    };
+    (layout, chartjs_y_time.is_some())
 }
 
 /// The range a scale maps onto the plot: its ticks' range, plus the room a Chart.js scale

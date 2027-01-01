@@ -465,6 +465,17 @@ fn week_labels(time: &str) -> Vec<String> {
     )))
 }
 
+/// A scatter chart whose x values are dates.
+fn scatter_time(x: &str) -> Vec<String> {
+    x_labels(&scene(&format!(
+        r#"{{"type":"scatter","width":800,"height":400,
+            "data":{{"datasets":[{{"label":"a","data":[
+                {{"x":"2024-01-03","y":1}},{{"x":"2024-02-20","y":3}},
+                {{"x":"2024-03-11","y":2}},{{"x":"2024-05-29","y":5}}]}}]}},
+            "options":{{"plugins":{{"legend":{{"display":false}}}},"scales":{{"x":{x}}}}}}}"#
+    )))
+}
+
 #[test]
 fn iso_weekday_sets_the_day_weekly_ticks_start_on() {
     // Chart.js 4.6.2 with chartjs-adapter-date-fns: Sundays by default, Mondays for
@@ -537,4 +548,52 @@ fn iso_weekday_must_be_a_day_of_the_week() {
     assert_eq!(half, week_labels(r#"{"unit":"week","isoWeekday":1}"#));
     let text = week_labels(r#"{"unit":"week","isoWeekday":"1"}"#);
     assert_eq!(text, week_labels(r#"{"unit":"week"}"#));
+}
+
+#[test]
+fn scatter_time_axes_tick_like_the_time_scale() {
+    // Chart.js 4.6.2 picks days every 5 from Jan 3, turned to fit, as on a line chart.
+    let labels = scatter_time(r#"{"type":"time"}"#);
+    assert_eq!(labels.len(), 30, "{labels:?}");
+    assert_eq!(labels[..4], ["Jan 3", "Jan 8", "Jan 13", "Jan 18"]);
+    assert_eq!(labels.last().map(String::as_str), Some("May 27"));
+    // A timeseries scale ticks on the data; reversed, the latest comes first.
+    let labels = scatter_time(r#"{"type":"timeseries","reverse":true,"min":"2024-01-10"}"#);
+    assert_eq!(labels, ["May 29", "Mar 11", "Feb 20", "Jan 10"]);
+}
+
+#[test]
+fn scatter_time_y_axes_tick_like_the_time_scale() {
+    // Chart.js 4.6.2: a day tick on each date from Sep 18 to Sep 25, bottom to top.
+    let scene = scene(
+        r#"{"type":"scatter","width":800,"height":400,
+            "data":{"datasets":[{"label":"Observations","data":[
+                {"x":"2026-09-17","y":"2026-09-18T00:00:00Z"},
+                {"x":1790208000000,"y":1790294400000},{"x":"2026-09-21","y":"2026-09-24"}]}]},
+            "options":{"scales":{"x":{"type":"time","time":{"unit":"day"}},
+                "y":{"type":"time","time":{"unit":"day"}}}}}"#,
+    );
+    let mut left: Vec<(f64, String)> = scene
+        .items
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::Text { x, y, content, .. } if *x < 60.0 => Some((*y, content.clone())),
+            _ => None,
+        })
+        .collect();
+    left.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let labels: Vec<&str> = left.iter().map(|(_, text)| text.as_str()).collect();
+    assert_eq!(
+        labels,
+        [
+            "Sep 17", "Sep 18", "Sep 19", "Sep 20", "Sep 21", "Sep 22", "Sep 23", "Sep 24",
+            "Sep 25"
+        ]
+    );
+    assert_eq!(
+        x_labels(&scene),
+        [
+            "Sep 17", "Sep 18", "Sep 19", "Sep 20", "Sep 21", "Sep 22", "Sep 23", "Sep 24"
+        ]
+    );
 }

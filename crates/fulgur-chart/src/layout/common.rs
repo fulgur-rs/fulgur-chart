@@ -1011,6 +1011,29 @@ pub(crate) fn chartjs_x_time(
     let XPositions::Temporal { unix_millis } = &spec.x_positions else {
         return None;
     };
+    let data_count = data_timestamp_count(spec, unix_millis);
+    chartjs_time_x_axis(spec, m, max_width, unix_millis, &unix_millis[..data_count])
+}
+
+/// The Chart.js time x axis of a chart whose x values are data, not labels (a scatter
+/// chart), laid out over `max_width`; `None` when the x axis is not a Chart.js time axis.
+pub(crate) fn chartjs_value_x_time(
+    spec: &ChartSpec,
+    m: &TextMeasurer,
+    max_width: f64,
+    data: &[i64],
+) -> Option<ChartjsXTime> {
+    chartjs_time_x_axis(spec, m, max_width, &[], data)
+}
+
+/// [`chartjs_x_time`] over the label timestamps (`labels`) and the data timestamps.
+fn chartjs_time_x_axis(
+    spec: &ChartSpec,
+    m: &TextMeasurer,
+    max_width: f64,
+    labels: &[i64],
+    data: &[i64],
+) -> Option<ChartjsXTime> {
     let axis = &spec.x_axis;
     if !is_temporal_scale(axis)
         || axis.ticks.vega.is_some()
@@ -1020,15 +1043,8 @@ pub(crate) fn chartjs_x_time(
         return None;
     }
     let font = tick_label_font(spec, axis);
-    let data_count = data_timestamp_count(spec, unix_millis);
-    let time_axis = super::chartjs_time::build(
-        axis,
-        unix_millis,
-        &unix_millis[..data_count],
-        max_width.max(0.0),
-        m,
-        font as f32,
-    );
+    let time_axis =
+        super::chartjs_time::build(axis, labels, data, max_width.max(0.0), m, font as f32);
     let labels: Vec<String> = time_axis
         .ticks
         .iter()
@@ -1107,13 +1123,6 @@ pub(crate) fn chartjs_y_time(
     let XPositions::Temporal { unix_millis } = &spec.y_positions else {
         return None;
     };
-    if !is_temporal_scale(&spec.y_axis)
-        || spec.y_axis.ticks.vega.is_some()
-        || spec.y_axis.ticks.label_layout.is_none()
-        || spec.y_axis.ticks.label_padding.is_none()
-    {
-        return None;
-    }
     // A horizontal bar chart's index scale is offset whatever the IR's `offset` says.
     let offset_axis;
     let axis = if super::bar::horizontal_index_offset(spec) == spec.y_axis.offset {
@@ -1125,12 +1134,50 @@ pub(crate) fn chartjs_y_time(
         };
         &offset_axis
     };
-    let font = tick_label_font(spec, axis);
     let data_count = data_timestamp_count(spec, unix_millis);
-    let time_axis = super::chartjs_time::build_oriented(
+    chartjs_time_y_axis(
+        spec,
         axis,
+        m,
+        height,
         unix_millis,
         &unix_millis[..data_count],
+    )
+}
+
+/// The Chart.js time y axis of a chart whose y values are data (a scatter chart), laid
+/// out over `height`; `None` when the y axis is not a Chart.js time axis.
+pub(crate) fn chartjs_value_y_time(
+    spec: &ChartSpec,
+    m: &TextMeasurer,
+    height: f64,
+    data: &[i64],
+) -> Option<ChartjsYTime> {
+    chartjs_time_y_axis(spec, &spec.y_axis, m, height, &[], data)
+}
+
+/// [`chartjs_y_time`] on `axis` over the label timestamps (`labels`) and the data
+/// timestamps.
+fn chartjs_time_y_axis(
+    spec: &ChartSpec,
+    axis: &AxisSpec,
+    m: &TextMeasurer,
+    height: f64,
+    labels: &[i64],
+    data: &[i64],
+) -> Option<ChartjsYTime> {
+    if !is_temporal_scale(axis)
+        || axis.ticks.vega.is_some()
+        || axis.ticks.label_layout.is_none()
+        || axis.ticks.label_padding.is_none()
+    {
+        return None;
+    }
+    let font = tick_label_font(spec, axis);
+    let time_axis = super::chartjs_time::build_oriented(
+        axis,
+        labels,
+        data,
         height.max(0.0),
         m,
         font as f32,

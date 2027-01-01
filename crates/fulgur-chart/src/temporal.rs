@@ -105,6 +105,11 @@ pub(crate) struct ChartjsTimeMap {
 }
 
 impl ChartjsTimeMap {
+    /// The scale limits (`min`, `max`).
+    pub(crate) fn limits(&self) -> (i64, i64) {
+        (self.min, self.max)
+    }
+
     /// `min` / `max` are the scale limits. `table_timestamps` (sorted, unique) are the
     /// data and label timestamps of a `timeseries` scale, `None` on a `time` scale.
     pub(crate) fn new(min: i64, max: i64, table_timestamps: Option<&[i64]>) -> Self {
