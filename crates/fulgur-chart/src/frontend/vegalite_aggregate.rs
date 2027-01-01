@@ -281,7 +281,7 @@ pub(super) fn apply_encoding_aggregate(
     let aggregated = match values {
         Some(values) => aggregate_rows(top, &values.iter().collect::<Vec<_>>(), max_records),
         // data.values の形式違反(配列でない)は既存パーサのエラーメッセージに任せる。
-        None => check_aggregates(top).map(|_| None),
+        None => check_aggregates(top, &[]).map(|_| None),
     };
     if let (Ok(Some(_)), Some(Value::Object(data))) = (&aggregated, &mut data) {
         data.insert("values".into(), Value::Null);
@@ -300,13 +300,20 @@ pub(super) fn apply_encoding_aggregate(
 /// What the aggregates of an encoding compute, and by what they group.
 struct Aggregates {
     mark: String,
-    allowed: &'static [&'static str],
+    /// Whether the bars lie. The aggregated axis fixes that (`check_bar_orientation` rejects a
+    /// renderer that disagrees), for the raw values may still hold nulls that hide it.
+    horizontal: bool,
+    /// Whether the bars aggregate a position, not only their looks.
+    aggregates_length: bool,
     measures: Vec<Measure>,
     group_keys: Vec<GroupKey>,
 }
 
 /// Read the aggregates in the encoding of `top`. `None` if the mark's parser has to report it.
-fn check_aggregates(top: &Map<String, Value>) -> Result<Option<Aggregates>, String> {
+fn check_aggregates(
+    top: &Map<String, Value>,
+    rows: &[&Value],
+) -> Result<Option<Aggregates>, String> {
     let Some(encoding) = top.get("encoding").and_then(Value::as_object) else {
         return Ok(None);
     };
@@ -326,7 +333,18 @@ fn check_aggregates(top: &Map<String, Value>) -> Result<Option<Aggregates>, Stri
         .flatten();
     // 後段の描画が区別しないチャネルで group-by すると、集計済みの値がそこで再び
     // 合算されて誤った値になる。そうしたチャネルの field は黙って描かずに拒否する。
-    let group_channels = renderer_group_channels(mark, encoding);
+    let aggregates_length = ["x", "y", "x2", "y2"]
+        .iter()
+        .any(|channel| measures.iter().any(|measure| measure.channel == *channel));
+    let horizontal = mark == "bar"
+        && if aggregates_length {
+            is_horizontal_aggregate(encoding)
+        } else {
+            // With aggregates in the looks alone, the values tell.
+            let records = rows.iter().filter_map(|row| row.as_object());
+            super::bar_is_horizontal(top.get("mark"), encoding, records)?
+        };
+    let group_channels = renderer_group_channels(mark, encoding, horizontal);
     // Only the bins on x have an end that a path reads.
     let is_path = matches!(mark, "line" | "area" | "trail");
     let x_is_binned = encoding
@@ -375,7 +393,8 @@ fn check_aggregates(top: &Map<String, Value>) -> Result<Option<Aggregates>, Stri
     }
     Ok(Some(Aggregates {
         mark: mark.to_owned(),
-        allowed,
+        horizontal,
+        aggregates_length,
         measures,
         group_keys,
     }))
@@ -388,12 +407,13 @@ pub(super) fn aggregate_rows(
     rows: &[&Value],
     max_records: usize,
 ) -> Result<Option<Vec<Value>>, String> {
-    let Some(aggregates) = check_aggregates(top)? else {
+    let Some(aggregates) = check_aggregates(top, rows)? else {
         return Ok(None);
     };
     let Aggregates {
         mark,
-        allowed,
+        horizontal,
+        aggregates_length,
         measures,
         group_keys,
     } = aggregates;
@@ -416,18 +436,6 @@ pub(super) fn aggregate_rows(
         ));
     }
 
-    // The aggregated axis fixes a bar's orientation (`check_bar_orientation` rejects a
-    // renderer that disagrees); the raw values may still hold nulls that hide it.
-    let aggregates_length = ["x", "y", "x2", "y2"]
-        .iter()
-        .any(|channel| measures.iter().any(|measure| measure.channel == *channel));
-    let horizontal = mark == "bar"
-        && if aggregates_length {
-            allowed[0] == "x"
-        } else {
-            // With aggregates in the looks alone, the values tell.
-            super::bar_is_horizontal(top.get("mark"), encoding, records.iter().copied())?
-        };
     reject_unknown_fields(&records, &measures)?;
     let aggregated = aggregate_records(&records, &group_keys, &measures)?;
     let field_sorts = resolve_field_sorts(encoding, mark, horizontal, &records, &aggregated)?;
@@ -617,13 +625,15 @@ fn rank_by_whole_categories(
             .get("aggregate")
             .is_some_and(|value| !value.is_null())
     };
-    let groups: Vec<&Value> = ["x", "y", "x2", "y2", "color", "size", "detail"]
-        .into_iter()
-        .filter_map(|channel| encoding.get(channel))
-        .flat_map(definitions)
-        .filter(|definition| !is_measure(definition))
-        .filter_map(|definition| definition.get("field"))
-        .collect();
+    let groups: Vec<&Value> = [
+        "x", "y", "x2", "y2", "color", "size", "detail", "xOffset", "yOffset",
+    ]
+    .into_iter()
+    .filter_map(|channel| encoding.get(channel))
+    .flat_map(definitions)
+    .filter(|definition| !is_measure(definition))
+    .filter_map(|definition| definition.get("field"))
+    .collect();
     let mut ranked = None;
     for name in ["x", "y", "color"] {
         let own = encoding.get(name).and_then(|channel| channel.get("field"));
@@ -822,13 +832,15 @@ fn key_role(mark: &str, path_scale: Option<super::path::PathScale>, channel: &st
 /// 後段の描画がグループを区別するチャネル。aggregate の group-by はこれらに限る。
 /// bar / line / area / trail は x・color ごとに値を合算し、arc は color(無ければ x)の
 /// カテゴリごとに合算する。point 系は各レコードを別の点として描くので x / y / color / size。
-fn renderer_group_channels(mark: &str, encoding: &Map<String, Value>) -> &'static [&'static str] {
+fn renderer_group_channels(
+    mark: &str,
+    encoding: &Map<String, Value>,
+    horizontal: bool,
+) -> &'static [&'static str] {
     match mark {
         // A ranged (binned) bar keeps both endpoints of each bar, and an end without an aggregate
         // tells the bars apart.
-        "bar" if is_horizontal_aggregate(encoding) => {
-            &["x", "x2", "y", "y2", "color", "yOffset", "detail"]
-        }
+        "bar" if horizontal => &["x", "x2", "y", "y2", "color", "yOffset", "detail"],
         "bar" => &["x", "x2", "y", "y2", "color", "xOffset", "detail"],
         // The end of the bins on x.
         "line" if super::free_path::is_free(encoding) => &["x", "x2", "y", "color", "detail"],

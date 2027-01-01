@@ -322,3 +322,53 @@ fn the_values_tell_where_bars_without_types_lie() {
     assert_eq!(colors, ["#cfe1f2", "#9cc8e2", "#5ba3cf", "#0a4a90"]);
     assert!((widths[0].0 * 2.5 - widths[2].0).abs() < 0.03, "{widths:?}");
 }
+
+#[test]
+fn grouped_bars_without_types_may_lie() {
+    for (category, number, offset) in [("x", "y", "xOffset"), ("y", "x", "yOffset")] {
+        let drawn = |category_type: Option<&str>, number_type: Option<&str>| {
+            let mut encoding = json!({"color": self::number("mean", "v")});
+            encoding[category] = json!({"field": "c"});
+            encoding[number] = json!({"field": "a"});
+            encoding[offset] = json!({"field": "g"});
+            for (channel, kind) in [(category, category_type), (number, number_type)] {
+                if let Some(kind) = kind {
+                    encoding[channel]["type"] = json!(kind);
+                }
+            }
+            lengths(
+                &svg(&bars(encoding)),
+                if number == "x" { "width" } else { "height" },
+            )
+        };
+        let typed = drawn(Some("nominal"), Some("quantitative"));
+        assert_eq!(typed.len(), 4, "{typed:?}");
+        assert_eq!(typed, drawn(None, Some("quantitative")));
+        assert_eq!(typed, drawn(Some("nominal"), None));
+        assert_eq!(typed, drawn(None, None));
+    }
+}
+
+#[test]
+fn whole_categories_rank_grouped_bars() {
+    for (category, number, offset) in [("x", "y", "xOffset"), ("y", "x", "yOffset")] {
+        let mut encoding = json!({});
+        encoding[category] = json!({"field": "c", "type": "nominal", "sort": format!("-{number}")});
+        encoding[number] = self::number("mean", "a");
+        encoding[offset] = json!({"field": "g", "type": "nominal"});
+        let spec = json!({
+            "data": {"values": [
+                {"c": "First", "g": "x", "a": 14}, {"c": "First", "g": "y", "a": 11},
+                {"c": "Second", "g": "x", "a": 20}
+            ]},
+            "mark": "bar",
+            "encoding": encoding,
+        });
+        let drawn = svg(&spec);
+        // 20 against (14 + 11) / 2, not against their sum.
+        assert!(
+            drawn.find(">Second<").unwrap() < drawn.find(">First<").unwrap(),
+            "{drawn}"
+        );
+    }
+}
