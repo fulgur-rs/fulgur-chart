@@ -161,6 +161,29 @@ pub(super) fn rewrite(
         Some(_) if strict => return Err("options.elements must be an object".to_string()),
         Some(_) => Map::new(),
     };
+    // The rest of the chart's option scopes the elements resolve through
+    // (`datasetElementScopeKeys`): `datasets.<type>.elements.<type>`, `datasets.<type>`,
+    // `elements.<type>` (above) and the options themselves.
+    let (type_elements_scope, type_scope) = take_dataset_type_scope(options, type_name, strict)?;
+    let mut root_scope = Map::new();
+    for key in ELEMENT_KEYS {
+        if let Some(value) = options.get(*key).filter(|value| !value.is_null()) {
+            root_scope.insert((*key).to_string(), value.clone());
+        }
+    }
+    // Only the financial elements read these here.
+    for key in ELEMENT_KEYS.iter().chain(FINANCIAL_KEYS) {
+        options.remove(*key);
+    }
+    let option_scopes: Vec<(&Scope, String)> = vec![
+        (
+            &type_elements_scope,
+            format!("options.datasets.{type_name}.elements.{type_name}"),
+        ),
+        (&type_scope, format!("options.datasets.{type_name}")),
+        (&element_scope, format!("options.elements.{type_name}")),
+        (&root_scope, "options".to_string()),
+    ];
     // The plugin turns parsing off and the data are read here, so the bar parser must not
     // see the flag.
     take_parsing_flag(options, "options.parsing", type_name, strict)?;
@@ -250,13 +273,7 @@ pub(super) fn rewrite(
             ));
         }
         series_data.push(read_data(dataset.get("data"), &path, strict)?);
-        styles.push(read_style(
-            dataset,
-            &element_scope,
-            kind,
-            (&path, &format!("options.elements.{type_name}")),
-            strict,
-        )?);
+        styles.push(read_style(dataset, &path, &option_scopes, kind, strict)?);
         hidden.push(dataset.get("hidden").is_some_and(super::json_truthy));
         if !strict
             && dataset
@@ -277,7 +294,10 @@ pub(super) fn rewrite(
         if kind == FinancialKind::Candlestick
             && let Some(&(_, _, width)) = styles.last()
         {
-            let width = match element_scope.get("borderWidth").and_then(Value::as_f64) {
+            let scoped_width = option_scopes
+                .iter()
+                .find_map(|(scope, _)| scope.get("borderWidth").filter(|value| !value.is_null()));
+            let width = match scoped_width.and_then(Value::as_f64) {
                 Some(0.0) => 0.0,
                 _ => width,
             };
@@ -418,6 +438,70 @@ fn data_labels(root: &mut Map<String, Value>, xs: &[f64]) {
             Value::Array(xs.iter().map(|&x| Value::from(x)).collect()),
         );
     }
+}
+
+/// One option scope: an options object.
+type Scope = Map<String, Value>;
+
+/// Takes the element options out of `options.datasets.<type>` and its
+/// `elements.<type>`: `(datasets.<type>.elements.<type>, datasets.<type>)`. Other keys stay
+/// where they are, for the bar chart's own handling of `options.datasets`.
+fn take_dataset_type_scope(
+    options: &mut Map<String, Value>,
+    type_name: &str,
+    strict: bool,
+) -> Result<(Scope, Scope), String> {
+    let path = format!("options.datasets.{type_name}");
+    let Some(datasets) = options.get_mut("datasets").and_then(Value::as_object_mut) else {
+        return Ok((Map::new(), Map::new()));
+    };
+    let Some(scope) = datasets.get_mut(type_name) else {
+        return Ok((Map::new(), Map::new()));
+    };
+    let Some(scope) = scope.as_object_mut() else {
+        if strict && !scope.is_null() {
+            return Err(format!("{path} must be an object"));
+        }
+        return Ok((Map::new(), Map::new()));
+    };
+    let mut elements_scope = Map::new();
+    if let Some(elements) = scope.get_mut("elements").and_then(Value::as_object_mut) {
+        match elements.remove(type_name) {
+            None | Some(Value::Null) => {}
+            Some(Value::Object(inner)) => {
+                if strict
+                    && let Some(key) = inner
+                        .keys()
+                        .find(|key| !ELEMENT_KEYS.contains(&key.as_str()))
+                {
+                    return Err(format!(
+                        "{path}.elements.{type_name}.{key} is not supported"
+                    ));
+                }
+                elements_scope = inner;
+            }
+            Some(_) if strict => {
+                return Err(format!("{path}.elements.{type_name} must be an object"));
+            }
+            Some(_) => {}
+        }
+        if elements.is_empty() {
+            scope.remove("elements");
+        }
+    }
+    let mut type_scope = Map::new();
+    for key in ELEMENT_KEYS.iter().chain(FINANCIAL_KEYS) {
+        if let Some(value) = scope.remove(*key) {
+            type_scope.insert((*key).to_string(), value);
+        }
+    }
+    if scope.is_empty() {
+        datasets.remove(type_name);
+    }
+    if datasets.is_empty() {
+        options.remove("datasets");
+    }
+    Ok((elements_scope, type_scope))
 }
 
 /// Removes a `parsing` option. `false` is what the plugin sets itself; other values would
@@ -609,41 +693,47 @@ fn read_data(data: Option<&Value>, path: &str, strict: bool) -> Result<Vec<Optio
 /// A dataset's financial colors and candlestick border width.
 fn read_style(
     dataset: &Map<String, Value>,
-    elements: &Map<String, Value>,
+    path: &str,
+    option_scopes: &[(&Scope, String)],
     kind: FinancialKind,
-    (path, element_path): (&str, &str),
     strict: bool,
 ) -> Result<(FinancialColors, FinancialColors, f64), String> {
-    // The dataset, then `options.elements.<type>`, with the path of the scope it came from.
+    // The dataset, then the chart's option scopes, nearest first, each with its path.
+    let scopes: Vec<(&Map<String, Value>, &str)> = std::iter::once((dataset, path))
+        .chain(
+            option_scopes
+                .iter()
+                .map(|(scope, path)| (*scope, path.as_str())),
+        )
+        .collect();
+    // The nearest scope that sets `key`, with the path of the value.
     let option = |key: &str| -> (Option<&Value>, String) {
-        match dataset.get(key).filter(|value| !value.is_null()) {
-            Some(value) => (Some(value), format!("{path}.{key}")),
-            None => (elements.get(key), format!("{element_path}.{key}")),
-        }
+        scopes
+            .iter()
+            .find_map(|(scope, path)| {
+                scope
+                    .get(key)
+                    .filter(|value| !value.is_null())
+                    .map(|value| (Some(value), format!("{path}.{key}")))
+            })
+            .unwrap_or((None, String::new()))
     };
-    // Chart.js resolves the members of an object option scope by scope, so a dataset
-    // object sits over the element object, which sits over the defaults.
-    let element_colors = |key: &str, defaults: FinancialColors| match elements.get(key) {
-        Some(value) if value.is_object() => directional(
-            Some(value),
-            defaults,
-            &format!("{element_path}.{key}"),
-            strict,
-        ),
-        _ => Ok(defaults),
-    };
+    // Chart.js resolves the members of an object option scope by scope: the objects set
+    // from the nearest scope down sit over one another, then over the defaults. (A scope
+    // that sets something else is passed over.)
     let layered = |key: &str, defaults: FinancialColors| -> Result<FinancialColors, String> {
-        match dataset.get(key).filter(|value| !value.is_null()) {
-            Some(value) if value.is_object() => directional(
-                Some(value),
-                element_colors(key, defaults)?,
-                &format!("{path}.{key}"),
-                strict,
-            ),
-            _ => match option(key) {
-                (Some(value), _) if value.is_object() => element_colors(key, defaults),
-                (value, source) => directional(value, defaults, &source, strict),
-            },
+        match option(key) {
+            (Some(value), _) if value.is_object() => {
+                let mut colors = defaults;
+                for (scope, path) in scopes.iter().rev() {
+                    if let Some(value) = scope.get(key).filter(|value| value.is_object()) {
+                        colors =
+                            directional(Some(value), colors, &format!("{path}.{key}"), strict)?;
+                    }
+                }
+                Ok(colors)
+            }
+            (value, source) => directional(value, defaults, &source, strict),
         }
     };
     let (border_colors, border_source) = option("borderColors");

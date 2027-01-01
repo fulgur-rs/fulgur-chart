@@ -887,3 +887,42 @@ fn a_short_dataset_on_log_y_and_under_a_suggested_x_bound() {
     let low_only = suggested.replace(r#""suggestedMax":4"#, r#""suggestedMin":5"#);
     assert!(paths(&scene(&low_only)).is_empty());
 }
+
+#[test]
+fn element_options_resolve_through_the_chart_option_scopes() {
+    // Checked in Chromium: `datasets.<type>`, then `elements.<type>`, then the options
+    // themselves; object members layer scope by scope.
+    let options = r##","datasets":{"candlestick":{"borderColors":{"up":"#0000ff"},"borderWidth":4}},
+        "elements":{"candlestick":{"borderColors":{"down":"#ff00ff"}}},
+        "borderColors":{"up":"#00ff00","down":"#00ff00"},"borderWidth":7"##;
+    let marks = paths(&scene(&financial("candlestick", "", options)));
+    // The first candle falls, the second rises.
+    assert_eq!(marks[0].stroke.as_deref(), Some("#ff00ff/1"));
+    assert_eq!(marks[2].stroke.as_deref(), Some("#0000ff/1"));
+    assert_eq!(marks[0].stroke_width, 4.0);
+
+    // `datasets.<type>.elements.<type>` comes first of all.
+    let nearest = options.replace(
+        r##""borderWidth":4}"##,
+        r##""borderWidth":4,"elements":{"candlestick":{"borderColors":{"down":"#00aa00"}}}}"##,
+    );
+    let marks = paths(&scene(&financial("candlestick", "", &nearest)));
+    assert_eq!(marks[0].stroke.as_deref(), Some("#00aa00/1"));
+    assert_eq!(marks[2].stroke.as_deref(), Some("#0000ff/1"));
+
+    // The options themselves, below everything else.
+    let marks = paths(&scene(&financial(
+        "candlestick",
+        "",
+        r##","borderColors":{"up":"#00ff00"},"borderWidth":7"##,
+    )));
+    assert_eq!(marks[2].stroke.as_deref(), Some("#00ff00/1"));
+    assert_eq!(marks[2].stroke_width, 7.0);
+    // The dataset still wins.
+    let marks = paths(&scene(&financial(
+        "candlestick",
+        r#","borderWidth":2"#,
+        r#","datasets":{"candlestick":{"borderWidth":4}}"#,
+    )));
+    assert_eq!(marks[0].stroke_width, 2.0);
+}
