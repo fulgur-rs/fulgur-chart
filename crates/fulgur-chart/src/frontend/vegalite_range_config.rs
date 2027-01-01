@@ -1,8 +1,8 @@
 //! `config.range`: the colors and symbols of scales that name none of their own.
 //!
-//! The colors travel with the color channels, under [`COLORS_KEY`], to the scales that
+//! The colors travel with the color channels, under [`DEFAULTS_KEY`], to the scales that
 //! `vegalite_color_range.rs` makes of them: which of them counts follows from the type of the
-//! field and the mark. The symbols become the `scale.range` of `shape` channels.
+//! field and the mark. The symbols travel likewise with `shape` (`vegalite_shape.rs`).
 
 use serde_json::{Map, Value};
 
@@ -10,8 +10,8 @@ use super::color_range::DEFAULT_RANGES;
 
 const MAX_DEPTH: usize = 64;
 
-/// The colors of `config.range` in a color channel.
-pub(super) const COLORS_KEY: &str = "\u{0}range";
+/// The colors of `config.range` in a color channel, or its symbols in `shape`.
+pub(super) const DEFAULTS_KEY: &str = "\u{0}range";
 
 /// Take `config.range` out of the spec and give it to the channels.
 pub(super) fn write_defaults(
@@ -43,12 +43,6 @@ pub(super) fn write_defaults(
     for (name, colors) in &mut range {
         super::color_range::tidy_default(name, colors)?;
     }
-    // How many there are, and more for long ones.
-    let size = |values: &Value| {
-        let listed = values.get("scheme").unwrap_or(values).as_array();
-        let size = |value: &Value| 1 + value.as_str().map_or(0, str::len) / 64;
-        listed.map_or(1, |listed| listed.iter().map(size).sum())
-    };
     let mut writer = Writer {
         colors_size: range.values().map(size).sum(),
         symbols_size: symbols.as_ref().map_or(0, size),
@@ -70,58 +64,26 @@ struct Writer {
     most: usize,
 }
 
-/// The units of a view.
-struct Units {
-    count: usize,
-    draw_maps: bool,
-}
-
-impl Units {
-    fn add(&mut self, other: Self) {
-        self.count += other.count;
-        self.draw_maps |= other.draw_maps;
-    }
-}
-
 impl Writer {
-    fn charge(&mut self, size: usize) -> Result<(), String> {
-        self.written = self.written.saturating_add(size);
-        if self.written > self.most {
-            return Err(format!(
-                "the views take more than max_total_data_points ({}) colors and symbols from \
-                 config.range",
-                self.most
-            ));
-        }
-        Ok(())
-    }
-
-    fn write(&mut self, node: &mut Value, depth: usize) -> Result<Units, String> {
+    /// Returns how many units there are in `node`.
+    fn write(&mut self, node: &mut Value, depth: usize) -> Result<usize, String> {
         let Some(node) = node.as_object_mut().filter(|_| depth <= MAX_DEPTH) else {
-            return Ok(Units {
-                count: 1,
-                draw_maps: false,
-            });
+            return Ok(1);
         };
-        let mark = node.get("mark");
-        let mark = mark.map(|mark| mark.get("type").unwrap_or(mark));
-        let mut units = Units {
-            count: 0,
-            draw_maps: mark.and_then(Value::as_str) == Some("geoshape"),
-        };
+        let mut units = 0;
         for operator in ["layer", "hconcat", "vconcat", "concat"] {
             let views = node.get_mut(operator).and_then(Value::as_array_mut);
             for view in views.into_iter().flatten() {
-                units.add(self.write(view, depth + 1)?);
+                units += self.write(view, depth + 1)?;
             }
         }
         if let Some(view) = node.get_mut("spec") {
-            units.add(self.write(view, depth + 1)?);
+            units += self.write(view, depth + 1)?;
         }
-        units.count = units.count.max(1);
+        let units = units.max(1);
         // Each unit below gets a copy of what it inherits.
         if let Some(Value::Object(encoding)) = node.get_mut("encoding") {
-            self.write_channels(encoding, &units)?;
+            self.write_channels(encoding, units)?;
         }
         Ok(units)
     }
@@ -129,43 +91,74 @@ impl Writer {
     fn write_channels(
         &mut self,
         encoding: &mut Map<String, Value>,
-        units: &Units,
+        units: usize,
     ) -> Result<(), String> {
-        for channel in ["color", "fill", "stroke"] {
-            // A constant color has no scale.
-            let has_scale = encoding
-                .get(channel)
-                .is_some_and(super::channels::reads_field);
-            if has_scale
-                && let Some(Value::Object(channel)) = encoding.get_mut(channel)
-                && let Some(colors) = self.colors.clone()
-            {
-                self.charge(self.colors_size.saturating_mul(units.count))?;
-                channel.insert(COLORS_KEY.to_owned(), colors);
+        for (channels, defaults, size) in [
+            (
+                &["color", "fill", "stroke"][..],
+                &self.colors,
+                self.colors_size,
+            ),
+            (&["shape"], &self.symbols, self.symbols_size),
+        ] {
+            let Some(defaults) = defaults else {
+                continue;
+            };
+            for channel in channels {
+                // A constant has no scale.
+                let channel = encoding.get_mut(*channel);
+                if let Some(channel) =
+                    channel.filter(|channel| super::channels::reads_field(channel))
+                    && let Some(channel) = channel.as_object_mut()
+                {
+                    self.written = self.written.saturating_add(size.saturating_mul(units));
+                    check(self.written, self.most)?;
+                    channel.insert(DEFAULTS_KEY.to_owned(), defaults.clone());
+                }
             }
-        }
-        let Some(Value::Object(shape)) = encoding.get_mut("shape") else {
-            return Ok(());
-        };
-        let reads_field = shape.get("field").is_some_and(|field| !field.is_null());
-        // The `shape` of maps is the column with their outlines.
-        let is_outline = match shape.get("type").and_then(Value::as_str) {
-            Some(kind) => kind == "geojson",
-            None => units.draw_maps,
-        };
-        let Some(symbols) = self.symbols.clone().filter(|_| reads_field && !is_outline) else {
-            return Ok(());
-        };
-        // Without a scale the values name the symbols.
-        let scale = shape
-            .entry("scale")
-            .or_insert_with(|| Value::Object(Map::new()));
-        if let Value::Object(scale) = scale
-            && scale.get("range").is_none_or(Value::is_null)
-        {
-            self.charge(self.symbols_size.saturating_mul(units.count))?;
-            scale.insert("range".to_owned(), symbols);
         }
         Ok(())
     }
+}
+
+/// How many colors and symbols of `config.range` the channels in `node` hold.
+pub(super) fn count_defaults(node: &Value, depth: usize) -> usize {
+    let Some(node) = node.as_object().filter(|_| depth <= MAX_DEPTH) else {
+        return 0;
+    };
+    let channels = node.get("encoding").and_then(Value::as_object);
+    let channels = channels.into_iter().flat_map(Map::values);
+    let held = channels.filter_map(|channel| channel.get(DEFAULTS_KEY));
+    let held: usize = held
+        .map(|defaults| match defaults {
+            Value::Object(range) => range.values().map(size).sum(),
+            symbols => size(symbols),
+        })
+        .sum();
+    let views = ["layer", "hconcat", "vconcat", "concat"]
+        .iter()
+        .filter_map(|operator| node.get(*operator)?.as_array())
+        .flatten();
+    let views = views.chain(node.get("spec"));
+    held + views
+        .map(|view| count_defaults(view, depth + 1))
+        .sum::<usize>()
+}
+
+/// Check how many colors and symbols the channels hold.
+pub(super) fn check(count: usize, most: usize) -> Result<(), String> {
+    if count <= most {
+        return Ok(());
+    }
+    Err(format!(
+        "the views take more than max_total_data_points ({most}) colors and symbols from \
+         config.range"
+    ))
+}
+
+/// How many colors or symbols there are in a member of `config.range`, and more for long ones.
+fn size(values: &Value) -> usize {
+    let listed = values.get("scheme").unwrap_or(values).as_array();
+    let size = |value: &Value| 1 + value.as_str().map_or(0, str::len) / 64;
+    listed.map_or(1, |listed| listed.iter().map(size).sum())
 }

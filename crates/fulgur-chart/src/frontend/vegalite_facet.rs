@@ -696,6 +696,7 @@ pub(super) fn split(
             limits,
             meter: Meter::new(),
             copied: 0,
+            defaults: 0,
             wholes: 0,
             cells: 0,
             facets: &mut facets,
@@ -710,6 +711,8 @@ struct Division<'a> {
     limits: &'a InputLimits,
     meter: Meter,
     copied: usize,
+    /// The colors and symbols of `config.range` in the views.
+    defaults: usize,
     /// The values of the views with the whole data so far.
     wholes: usize,
     /// The views of all facets so far, with the empty ones.
@@ -971,6 +974,13 @@ impl Division<'_> {
         let mut views = Vec::new();
         let mut index_of = vec![None; cells];
         let size = count_values(&view);
+        let drawn_cells = drawn.iter().filter(|drawn| **drawn).count();
+        let defaults = super::range_config::count_defaults(&view, 0);
+        self.defaults = self
+            .defaults
+            .saturating_add(defaults.saturating_mul(drawn_cells));
+        super::range_config::check(self.defaults, self.limits.max_total_data_points)
+            .map_err(|error| format!("{} {error}", place_or_root(place)))?;
         for cell in (0..cells).filter(|cell| drawn[*cell]) {
             self.copied = self.copied.saturating_add(size);
             if self.copied > MAX_COPIED_VALUES {

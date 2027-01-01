@@ -281,6 +281,15 @@ fn many_views_cannot_multiply_the_colors_without_limit() {
     let spec = with_data(layer, Some(json!({"ramp": colors})));
     let error = vegalite::parse_with_limits(&spec.to_string(), false, &limits).unwrap_err();
     assert!(error.contains("config.range"), "{error}");
+
+    // So do the cells of a facet.
+    let values: Vec<Value> = (0..11).map(|v| json!({"g": v, "v": v})).collect();
+    let mut cells = view("bar", "color", &numbers);
+    cells["encoding"]["row"] = json!({"field": "g", "type": "ordinal"});
+    let mut spec = with_data(cells, Some(json!({"ramp": colors})));
+    spec["data"] = json!({"values": values});
+    let error = vegalite::parse_with_limits(&spec.to_string(), false, &limits).unwrap_err();
+    assert!(error.contains("config.range"), "{error}");
 }
 
 #[test]
@@ -365,5 +374,28 @@ fn outlines_of_maps_are_no_symbols() {
             spec["config"] = json!({"range": {"symbol": ["square"]}});
             assert_eq!(plain, svg(&spec));
         }
+    }
+    // Points beside a map take them, also where both inherit a `shape`.
+    for shape in [
+        json!({"field": "g"}),
+        json!({"field": "g", "type": "nominal"}),
+    ] {
+        let mut spec = json!({
+            "data": {"values": [{"f": outline, "g": "A"}]},
+            "encoding": {"shape": shape},
+            "layer": [
+                {"mark": "geoshape", "encoding": {"shape": {"field": "f", "type": "geojson"}}},
+                {"mark": "point"},
+            ],
+        });
+        let plain = svg(&spec);
+        spec["config"] = json!({"range": {"symbol": ["square"]}});
+        let squares = svg(&spec);
+        assert_ne!(plain, squares);
+        spec.as_object_mut().unwrap().remove("config");
+        spec["layer"][1]["encoding"] = json!({"shape": {
+            "field": "g", "type": "nominal", "scale": {"range": ["square"]},
+        }});
+        assert_eq!(svg(&spec), squares);
     }
 }

@@ -5238,7 +5238,7 @@ fn is_internal_key(key: &str) -> bool {
         || key == time_bars::UNIT_KEY
         || key == timeunit::SOURCE_KEY
         || key == sort::DATES_KEY
-        || key == range_config::COLORS_KEY
+        || key == range_config::DEFAULTS_KEY
         || key == bar_rows::ROWS_KEY
         || key == bar_rows::STACK_KEY
         || key == point_stack::LISTED_KEY

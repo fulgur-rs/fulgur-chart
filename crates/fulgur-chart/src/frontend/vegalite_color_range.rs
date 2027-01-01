@@ -502,7 +502,7 @@ impl ColorRange {
         let empty = Map::new();
         let scale = match channel.get("scale").and_then(Value::as_object) {
             Some(scale) => scale,
-            None if channel.get(super::range_config::COLORS_KEY).is_some() => &empty,
+            None if channel.get(super::range_config::DEFAULTS_KEY).is_some() => &empty,
             None => return Ok(range),
         };
         const PATH: &str = "encoding.color.scale";
@@ -1384,7 +1384,7 @@ fn read_defaults(
     space: Space,
 ) -> Result<[Option<Rc<Named>>; DEFAULT_RANGES.len()], String> {
     let mut defaults = <[Option<Rc<Named>>; DEFAULT_RANGES.len()]>::default();
-    let Some(given) = channel.get(super::range_config::COLORS_KEY) else {
+    let Some(given) = channel.get(super::range_config::DEFAULTS_KEY) else {
         return Ok(defaults);
     };
     for (name, slot) in DEFAULT_RANGES.iter().zip(&mut defaults) {
