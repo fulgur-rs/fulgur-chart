@@ -317,6 +317,42 @@ mod tests {
     }
 
     #[test]
+    fn binned_aggregate_units_ignore_unencoded_columns() {
+        let charts = [
+            (
+                "bar",
+                json!({"x": {"field": "x", "bin": true}, "y": {"aggregate": "count"}}),
+            ),
+            (
+                "circle",
+                json!({"x": {"field": "x", "bin": true}, "y": {"field": "y", "bin": true}, "size": {"aggregate": "count"}}),
+            ),
+            (
+                "rect",
+                json!({"x": {"field": "x", "bin": true}, "y": {"field": "y", "bin": true}, "color": {"aggregate": "count", "type": "quantitative"}}),
+            ),
+        ];
+        for (mark, encoding) in charts {
+            let lean = json!({
+                "mark": mark,
+                "data": {"values": [{"x": 1, "y": 2}, {"x": 2, "y": 3}, {"x": 4, "y": 5}]},
+                "encoding": encoding,
+            });
+            let mut wide = lean.clone();
+            wide["data"]["values"] = json!([
+                {"x": 1, "y": 2, "unused": "a", "extra": 10},
+                {"x": 2, "y": 3, "unused": "b", "extra": 20},
+                {"x": 4, "y": 5, "unused": "c", "extra": 30}
+            ]);
+            for strict in [false, true] {
+                let expected = super::super::parse(&lean.to_string(), strict).unwrap();
+                let actual = super::super::parse(&wide.to_string(), strict).unwrap();
+                assert_eq!(actual, expected, "{mark} strict={strict}");
+            }
+        }
+    }
+
+    #[test]
     fn records_read_in_other_ways_stay_whole() {
         for test in [
             "keys(datum)",
