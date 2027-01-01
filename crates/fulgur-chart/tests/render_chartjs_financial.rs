@@ -953,3 +953,49 @@ fn the_data_slot_cap_follows_the_callers_limits() {
     let value: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert!(chartjs::parse_value_with_limits(value, false, &tight).is_err());
 }
+
+#[test]
+fn the_schema_and_the_strict_parser_take_the_same_financial_options() {
+    use fulgur_chart::schema::chartjs::ChartJsSpec;
+    let both = |options: &str| {
+        let json = financial("candlestick", "", options);
+        (
+            serde_json::from_str::<ChartJsSpec>(&json).is_ok(),
+            chartjs::parse(&json, true).is_ok(),
+        )
+    };
+    for options in [
+        r##","elements":{"candlestick":{"borderColors":{"up":"#0000ff"},"borderWidth":2}}"##,
+        // The other type's scopes are read by no element here.
+        r##","elements":{"ohlc":{"borderColors":"#0000ff"}}"##,
+        r##","datasets":{"candlestick":{"borderWidth":2,"armLength":3,
+            "elements":{"candlestick":{"backgroundColors":{"down":"#00ff00"}},"ohlc":{}}},
+            "ohlc":{"lineWidth":1,"elements":{"ohlc":{"borderWidth":1}}}}"##,
+        r##","borderColors":{"up":"#00ff00"},"backgroundColors":"#123456","borderWidth":3,
+            "lineWidth":1,"armLength":2,"armLengthRatio":0.5"##,
+        r#","parsing":false,"indexAxis":"x""#,
+        r#","scales":{"x":{"type":"time"},"y":{"beginAtZero":true}}"#,
+    ] {
+        assert_eq!(both(options), (true, true), "{options}");
+    }
+    for options in [
+        r##","elements":{"bar":{"backgroundColor":"#0000ff"}}"##,
+        r##","elements":{"candlestick":{"backgroundColor":"#0000ff"}}"##,
+        r##","elements":{"ohlc":{"color":"#0000ff"}}"##,
+        r#","datasets":{"bar":{"barPercentage":0.5}}"#,
+        r#","datasets":{"ohlc":{"hidden":true}}"#,
+        r#","datasets":{"candlestick":{"elements":{"bar":{}}}}"#,
+        r#","parsing":true"#,
+        r#","indexAxis":"y""#,
+        r#","scales":{"y2":{}}"#,
+    ] {
+        assert_eq!(both(options), (false, false), "{options}");
+    }
+    let labels = r#"{"type":"ohlc","data":{"datasets":[{"data":[]}]},
+        "options":{"plugins":{"datalabels":false}}}"#;
+    assert!(serde_json::from_str::<ChartJsSpec>(labels).is_ok());
+    assert!(chartjs::parse(labels, true).is_ok());
+    let labels = labels.replace("false", "{}");
+    assert!(serde_json::from_str::<ChartJsSpec>(&labels).is_err());
+    assert!(chartjs::parse(&labels, true).is_err());
+}
