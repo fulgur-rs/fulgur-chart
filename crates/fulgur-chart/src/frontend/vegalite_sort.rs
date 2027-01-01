@@ -638,33 +638,68 @@ fn parse_sort(
     }
 }
 
-/// `encoding` with the sorts by a channel of bins as those by the field of the numbers, which
-/// Vega-Lite means. Aggregated records have only the bins. `None` without such a sort.
-pub(super) fn sorts_by_binned_field(encoding: &Map<String, Value>) -> Option<Map<String, Value>> {
-    let mut changed: Option<Map<String, Value>> = None;
-    for (name, channel) in encoding {
-        let (by, order) = match channel.get("sort") {
-            Some(Value::String(sort)) => match sort.strip_prefix('-') {
+/// The field of the data behind a column of bins or time units. Vega-Lite sorts by that field
+/// and not by what a channel makes of it.
+fn source_field(name: &str) -> Option<&str> {
+    super::color_bins::source(name)
+        .or_else(|| Some(super::color_dates::source(name)?.0))
+        .or_else(|| super::timeunit::derived_source(name))
+}
+
+/// `encoding` with the sorts by a channel of bins or time units as those by their source.
+/// Aggregated records have only the former. `None` without such a sort.
+pub(super) fn sorts_by_source_field(encoding: &Map<String, Value>) -> Option<Map<String, Value>> {
+    let sorts = sorts_by_channel(encoding, |by| {
+        let field = encoding.get(by)?.get("field")?.as_str()?;
+        source_field(field)
+    });
+    if sorts.is_empty() {
+        return None;
+    }
+    let mut encoding = encoding.clone();
+    set_sorts(&mut encoding, sorts);
+    Some(encoding)
+}
+
+/// Turn the sorts by `channel`, which holds `field` until now, into those by this field.
+pub(super) fn keep_sorts_by(encoding: &mut Map<String, Value>, channel: &str, field: &str) {
+    let field = source_field(field).unwrap_or(field);
+    let sorts = sorts_by_channel(encoding, |by| (by == channel).then_some(field));
+    set_sorts(encoding, sorts);
+}
+
+/// The sorts by the encoding of another channel as sorts by the field that `field_of` names
+/// for it, each with the channel that it sorts.
+fn sorts_by_channel<'a>(
+    encoding: &Map<String, Value>,
+    field_of: impl Fn(&str) -> Option<&'a str>,
+) -> Vec<(String, Value)> {
+    let sort_of = |channel: &Value| {
+        let (by, order) = match channel.get("sort")? {
+            Value::String(sort) => match sort.strip_prefix('-') {
                 Some(by) => (by, Value::from("descending")),
                 None => (sort.as_str(), Value::from("ascending")),
             },
-            Some(Value::Object(sort)) => match sort.get("encoding").and_then(Value::as_str) {
-                Some(by) => (by, sort.get("order").cloned().unwrap_or_default()),
-                None => continue,
-            },
-            _ => continue,
+            Value::Object(sort) => {
+                let by = sort.get("encoding")?.as_str()?;
+                (by, sort.get("order").cloned().unwrap_or_default())
+            }
+            _ => return None,
         };
-        let binned = encoding.get(by).and_then(|by| by.get("field")?.as_str());
-        let Some(field) = binned.and_then(super::color_bins::source) else {
-            continue;
-        };
-        let sort = serde_json::json!({"field": field, "order": order});
-        let changed = changed.get_or_insert_with(|| encoding.clone());
-        if let Some(channel) = changed.get_mut(name).and_then(Value::as_object_mut) {
+        Some(serde_json::json!({"field": field_of(by)?, "order": order}))
+    };
+    encoding
+        .iter()
+        .filter_map(|(name, channel)| Some((name.clone(), sort_of(channel)?)))
+        .collect()
+}
+
+fn set_sorts(encoding: &mut Map<String, Value>, sorts: Vec<(String, Value)>) {
+    for (name, sort) in sorts {
+        if let Some(channel) = encoding.get_mut(&name).and_then(Value::as_object_mut) {
             channel.insert("sort".to_owned(), sort);
         }
     }
-    changed
 }
 
 fn sort_by_encoding(
@@ -696,13 +731,25 @@ fn sort_by_encoding(
         .and_then(|binding| binding.get("field"))
         .and_then(Value::as_str)
         .ok_or_else(|| format!("{at} sorts by encoding.{by}, which has no field"))?;
-    // Vega-Lite sorts by the numbers and not by their bins.
-    let field = super::color_bins::source(field).unwrap_or(field);
+    let field = source_field(field).unwrap_or(field);
     Ok(CategorySort::Measure {
         field: Some(field.to_owned()),
         op: default_op(Some(field), encoding, channel, stacked),
         descending,
     })
+}
+
+/// The name of [`default_op`].
+pub(super) fn default_op_name(
+    field: &str,
+    encoding: &Map<String, Value>,
+    sorted: &str,
+    stacked: Option<&str>,
+) -> &'static str {
+    match default_op(Some(field), encoding, sorted, stacked) {
+        SortOp::Sum => "sum",
+        _ => "min",
+    }
 }
 
 /// Vega-Lite's default sort op: `sum` on a stacked mark, unless `field` is one that the
@@ -718,11 +765,7 @@ fn default_op(
     let (Some(field), Some(stacked)) = (field, stacked.filter(|channel| *channel != sorted)) else {
         return SortOp::Min;
     };
-    let source = |name| {
-        let bins = super::color_bins::source(name);
-        bins.or_else(|| Some(super::color_dates::source(name)?.0))
-            .unwrap_or(name)
-    };
+    let source = |name| source_field(name).unwrap_or(name);
     let splits_stacks = encoding.iter().any(|(channel, binding)| {
         channel != stacked
             && channel != "tooltip"

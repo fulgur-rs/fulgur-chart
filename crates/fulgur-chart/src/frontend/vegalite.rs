@@ -2954,6 +2954,8 @@ pub(crate) fn bar_is_horizontal<'a>(
     };
     let continuous = |channel: &str| match channel_type(encoding, channel) {
         Some(kind) => kind == "quantitative",
+        // Vega-Lite's default type of an aggregate, which the records do not hold yet.
+        None if aggregates_to_numbers(encoding, channel) => true,
         None => all_values(channel, Value::is_number),
     };
     let discrete = |channel: &str| match channel_type(encoding, channel) {
@@ -2961,6 +2963,14 @@ pub(crate) fn bar_is_horizontal<'a>(
         None => all_values(channel, Value::is_string),
     };
     Ok(continuous("x") && discrete("y"))
+}
+
+/// Whether `channel` aggregates to numbers, and does not pick a record (`argmax`).
+fn aggregates_to_numbers(encoding: &Map<String, Value>, channel: &str) -> bool {
+    let aggregate = encoding
+        .get(channel)
+        .and_then(|channel| channel.get("aggregate"));
+    aggregate.is_some_and(Value::is_string)
 }
 
 /// Vega's stack transform for `"normalize"` and `"center"`: the values pile up by their
@@ -3269,6 +3279,7 @@ pub(super) fn stacked_measure(
     let stacked = match mark {
         "bar" => value_stack(encoding, value_channel).is_ok_and(|mode| mode != StackMode::Overlay),
         "area" => channel_field(encoding, "y2").is_none() && !y_stack_disabled(encoding),
+        "arc" => return arc::stacked_channel(encoding),
         _ => false,
     };
     (stacked && !draws_one_row_per_group(encoding, value_channel)).then_some(value_channel)

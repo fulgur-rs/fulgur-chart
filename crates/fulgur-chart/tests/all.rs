@@ -141,6 +141,7 @@ mod render_vegalite_path_rows;
 mod render_vegalite_places;
 mod render_vegalite_ranged;
 mod render_vegalite_rule;
+mod render_vegalite_sort_sources;
 mod render_vegalite_stack_modes;
 mod render_vegalite_temporal_line;
 mod render_vegalite_text;

@@ -486,6 +486,13 @@ impl Derivation {
     }
 }
 
+/// The field that the column `name` holds the time units of, by its [`Derivation::name`].
+pub(super) fn derived_source(name: &str) -> Option<&str> {
+    let (field, title) = name.strip_suffix(')')?.rsplit_once(" (")?;
+    let is_part = |title: &str| Part::NAMES.iter().any(|(name, _)| *name == title);
+    title.split('-').all(is_part).then_some(field)
+}
+
 /// A `timeUnit` channel found in the spec, rewritten once its tables are known.
 struct PendingTimeUnit {
     /// Path of object keys from the spec root down to the view that owns the channel.
