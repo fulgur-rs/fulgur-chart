@@ -1551,6 +1551,10 @@ pub enum TimeTickSource {
 /// Chart.js `options.scales.{x,y}.ticks` の数値軸設定。
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AxisTickOptions {
+    /// The label timestamps a Chart.js time scale reads on a chart without an index
+    /// scale (scatter, bubble), sorted and unique: they widen the scale and are its ticks
+    /// with `ticks.source: "labels"` (`getLabelTimestamps`).
+    pub time_labels: Vec<i64>,
     /// Chart.js `scales.<id>.display: false`: the whole scale is hidden (it then draws
     /// nothing and is not one of the layout's visible boxes), as opposed to a scale whose
     /// labels, grid, border and title were each turned off.

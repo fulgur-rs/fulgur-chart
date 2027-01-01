@@ -3402,6 +3402,7 @@ fn axis_ticks_from(opts: Option<&ScaleTicksOptions>) -> AxisTickOptions {
     let format = ticks.format.as_ref().map(number_format);
     AxisTickOptions {
         scale_hidden: false,
+        time_labels: Vec::new(),
         step_size,
         max_ticks_limit,
         auto_skip_limit,
@@ -5998,6 +5999,40 @@ fn parse_chart(
     } else {
         XPositions::Category
     };
+    // Chart.js `TimeScale.getLabelTimestamps` on a chart without an index scale (scatter,
+    // bubble): the scale's `labels`, else `data.xLabels` / `data.yLabels`, else
+    // `data.labels`, parsed as times; labels that do not parse are dropped.
+    let value_time_labels = |axis: &str, time: Option<&TimeOptions>| -> Vec<i64> {
+        let Some(time) = time.filter(|_| index_axis_name.is_none()) else {
+            return Vec::new();
+        };
+        let scale_labels = index_scale_options(raw.options.scales.as_ref(), axis)
+            .and_then(|options| options.labels.clone())
+            .map(|labels| labels.into_iter().map(RawChartValue::String).collect());
+        let data_labels = if axis == "x" {
+            raw.data.x_labels.clone()
+        } else {
+            raw.data.y_labels.clone()
+        };
+        let labels: Vec<RawChartValue> = scale_labels
+            .or(data_labels)
+            .unwrap_or_else(|| raw.data.labels.clone());
+        let field = format!("options.scales.{axis}");
+        let mut times: Vec<i64> = labels
+            .iter()
+            .filter_map(|label| match label {
+                RawChartValue::Number(value) => {
+                    parse_epoch_millis(|| field.clone(), *value, time).ok()
+                }
+                RawChartValue::String(value) => parse_temporal_string(&field, value, time).ok(),
+            })
+            .collect();
+        times.sort_unstable();
+        times.dedup();
+        times
+    };
+    let x_time_labels = value_time_labels("x", x_time.as_ref().filter(|_| x_is_temporal));
+    let y_time_labels = value_time_labels("y", y_time.as_ref().filter(|_| y_is_temporal));
     let temporal_index = match index_axis_name {
         Some("x") => x_is_temporal,
         Some("y") => y_is_temporal,
@@ -7308,6 +7343,8 @@ fn parse_chart(
     };
     // Chart.js routes `scale.border.color` to the global `borderColor` (the theme grid
     // color here), never to the scale's own `grid.color`.
+    spec.x_axis.ticks.time_labels = x_time_labels;
+    spec.y_axis.ticks.time_labels = y_time_labels;
     let grid_color = spec.theme.grid_color;
     let axes = [&mut spec.x_axis, &mut spec.y_axis]
         .into_iter()
