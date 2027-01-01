@@ -411,3 +411,49 @@ fn error_messages_shorten_long_urls_and_escape_control_characters() {
     assert!(error.len() < 1_000, "{}", error.len());
     assert!(!error.contains('\u{1b}'));
 }
+
+#[test]
+fn a_url_cannot_have_the_name_of_a_dataset() {
+    let dir = Dir::new();
+    let svg = dir.path("chart.svg");
+    dir.write("rows.json", ROWS);
+    let spec = bar(r#"{"url":"rows.json","name":"d"}"#);
+    let named = spec.replacen('{', r#"{"datasets":{"d":[{"a":"z","b":9}]},"#, 1);
+    let path = dir.write("named.json", &named);
+    let output = run([
+        "render".as_ref(),
+        path.as_os_str(),
+        "-o".as_ref(),
+        svg.as_os_str(),
+    ])
+    .code(1);
+    let stderr = String::from_utf8_lossy(&output.get_output().stderr).into_owned();
+    assert!(
+        stderr.contains("data.url") && stderr.contains("cannot have the name of datasets.d"),
+        "{stderr}"
+    );
+    // A name that no dataset has is only a label.
+    let path = dir.write("label.json", &spec);
+    run([
+        "render".as_ref(),
+        path.as_os_str(),
+        "-o".as_ref(),
+        svg.as_os_str(),
+    ])
+    .success();
+}
+
+#[test]
+fn an_escaped_url_key_still_loads_the_file() {
+    let dir = Dir::new();
+    let svg = dir.path("chart.svg");
+    dir.write("rows.json", ROWS);
+    let path = dir.write("spec.json", &bar(r#"{"\u0075rl":"rows.json"}"#));
+    run([
+        "render".as_ref(),
+        path.as_os_str(),
+        "-o".as_ref(),
+        svg.as_os_str(),
+    ])
+    .success();
+}

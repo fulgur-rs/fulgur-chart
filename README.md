@@ -233,7 +233,7 @@ bars; its field must match `color.field` when both are set, and without `color` 
 single Feature/FeatureCollection values directly; ordinary records put a GeoJSON Geometry,
 Feature, or FeatureCollection in `encoding.shape.field`. It supports all 16 Vega-Lite v6
 projections with automatic fitting, and other marks can stand on the same map (see [Maps](#maps)).
-URL data and TopoJSON are not supported for geoshape.
+TopoJSON is not supported for geoshape.
 Maps need the optional `geo` Cargo feature (`cargo install fulgur-chart-cli --features geo`,
 or `features = ["geo"]` on the `fulgur-chart` dependency); without it, specs with maps return an error. The Tableau10 color
 palette is applied automatically to categorical Vega-Lite encodings without a [color scale](#color-scales). Input is converted to a
@@ -459,7 +459,7 @@ says, as in Vega-Lite. Along a `timeUnit` or `bin` a tick is as long as the unit
 in the middle of them. Sizes from a field on bins, and sizes along bins that the data lists
 (`bin: "binned"`), are errors. `thickness` defaults to 1 px. Each position, `color`, `size` and `opacity` may
 `aggregate`; the other fields and `detail` then tell the ticks apart, and the ticks are opaque by default.
-Inline values are required; URL data and unsupported channels are rejected. Tick marks use the shared Scene in native and WASM
+Unsupported channels are rejected. Tick marks use the shared Scene in native and WASM
 rendering. See the [tick mark example](examples/specs/vegalite-tick.json).
 
 ### Color scales
@@ -1090,7 +1090,7 @@ Examples: [raw errorbar](examples/specs/vegalite-errorbar-raw.json),
 [pre-aggregated errorbar](examples/specs/vegalite-errorbar-preaggregated.json),
 [raw errorband](examples/specs/vegalite-errorband-raw.json), and
 [pre-aggregated errorband](examples/specs/vegalite-errorband-preaggregated.json).
-URL data and interactive tooltips or selections are not supported.
+Interactive tooltips or selections are not supported.
 
 For example, a quantitative choropleth can provide GeoJSON features directly in `data.values`:
 

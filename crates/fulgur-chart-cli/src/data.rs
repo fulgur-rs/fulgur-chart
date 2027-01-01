@@ -15,18 +15,19 @@ use url::Url;
 /// Longest part of a URL shown in an error.
 const MAX_SHOWN_URL_CHARS: usize = 200;
 
-/// Replace every `data.url` in a Vega-Lite spec with the rows of the file it names.
+/// Replace every `data.url` in a Vega-Lite spec with the rows of the file it names. `None`
+/// when the spec has no `data.url`.
 ///
 /// `spec_path` is the input argument (`-` for stdin). Errors name the place in the spec.
 pub fn load_url_data(
     spec: Value,
     spec_path: &str,
     data_root: Option<&str>,
-) -> Result<Value, String> {
+) -> Result<Option<Value>, String> {
     let limits = DataLimits::default();
     let requests = data_requests(&spec, &limits).map_err(|error| error.to_string())?;
     let Some(first) = requests.first() else {
-        return Ok(spec);
+        return Ok(None);
     };
     let directory = match data_root {
         Some(root) => DataDirectory::open(Path::new(root))
@@ -41,7 +42,9 @@ pub fn load_url_data(
             .map_err(|error| format!("failed to open the directory of '{spec_path}': {error}"))?,
     };
     let loaded = directory.load(&requests, &limits)?;
-    resolve_data(spec, loaded, &limits).map_err(|error| error.to_string())
+    resolve_data(spec, loaded, &limits)
+        .map(Some)
+        .map_err(|error| error.to_string())
 }
 
 fn parent_directory(path: &Path) -> &Path {

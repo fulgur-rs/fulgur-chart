@@ -644,6 +644,8 @@ fn install_staged_file(
 #[derive(Clone)]
 enum LoadedSpec<'a> {
     ChartJs(&'a str),
+    /// A spec without `data.url`, left as text: the library reads large text faster.
+    VegaLiteText(&'a str),
     VegaLite(serde_json::Value),
 }
 
@@ -658,15 +660,20 @@ impl<'a> LoadedSpec<'a> {
         if dsl != "vegalite" {
             return Ok(Self::ChartJs(json));
         }
+        // A `url` key is written out or has `\u` escapes.
+        if !json.contains("\"url\"") && !json.contains("\\u") {
+            return Ok(Self::VegaLiteText(json));
+        }
         let value = serde_json::from_str(json).map_err(|e| format!("error: parse failed: {e}"))?;
         data::load_url_data(value, spec_path, data_root)
-            .map(Self::VegaLite)
+            .map(|loaded| loaded.map_or(Self::VegaLiteText(json), Self::VegaLite))
             .map_err(|e| format!("error: {e}"))
     }
 
     fn parse(self, strict: bool) -> Result<fulgur_chart::ir::ChartSpec, String> {
         match self {
             Self::ChartJs(json) => fulgur_chart::frontend::chartjs::parse(json, strict),
+            Self::VegaLiteText(json) => fulgur_chart::frontend::vegalite::parse(json, strict),
             Self::VegaLite(value) => fulgur_chart::frontend::vegalite::parse_value(value, strict),
         }
     }
