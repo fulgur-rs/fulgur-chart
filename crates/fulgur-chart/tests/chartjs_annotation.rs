@@ -1780,7 +1780,7 @@ fn png_output_draws_the_shadows() {
         let bytes = fulgur_chart::raster_direct::render_chart_to_png_default(&spec, 1.0).unwrap();
         let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
         let mut reader = decoder.read_info().unwrap();
-        let mut buf = vec![0; reader.output_buffer_size()];
+        let mut buf = vec![0; reader.output_buffer_size().unwrap()];
         let info = reader.next_frame(&mut buf).unwrap();
         assert_eq!(info.color_type, png::ColorType::Rgba);
         buf[..info.buffer_size()]

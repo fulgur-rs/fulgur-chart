@@ -629,7 +629,7 @@ mod tests {
             crate::raster_direct::render_chart_to_png(&spec, 1.0, crate::font::TEST_FONT).unwrap();
         let decoder = png::Decoder::new(std::io::Cursor::new(png));
         let mut reader = decoder.read_info().unwrap();
-        let mut bytes = vec![0; reader.output_buffer_size()];
+        let mut bytes = vec![0; reader.output_buffer_size().unwrap()];
         let info = reader.next_frame(&mut bytes).unwrap();
         let alpha_at = |x: usize, y: usize| bytes[(y * info.width as usize + x) * 4 + 3];
         assert_eq!(alpha_at(159, 100), 0);
