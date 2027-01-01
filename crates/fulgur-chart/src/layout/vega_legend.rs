@@ -163,7 +163,16 @@ fn clip_height(legend: &VegaLegend) -> Option<f64> {
 
 /// Whether the entries of a legend, or its color bar, run horizontally.
 fn is_horizontal(legend: &VegaLegend) -> bool {
-    legend.style.horizontal.unwrap_or(match legend.orient {
+    runs_horizontally(legend, legend.orient, legend.style.horizontal)
+}
+
+/// The same for the legend on another side.
+fn runs_horizontally(
+    legend: &VegaLegend,
+    orient: VegaLegendOrient,
+    horizontal: Option<bool>,
+) -> bool {
+    horizontal.unwrap_or(match orient {
         VegaLegendOrient::Top | VegaLegendOrient::Bottom => true,
         orient => {
             let bar = legend.gradient.as_ref();
@@ -178,15 +187,14 @@ fn gradient_length(legend: &VegaLegend, view: (f64, f64)) -> f64 {
         .gradient
         .as_ref()
         .is_some_and(|bar| bar.ramp.classes.is_some());
+    let drawn = (legend.orient, legend.style.horizontal);
+    let (orient, horizontal) = legend.own_side.unwrap_or(drawn);
     let fitted = if is_classed {
         // `config.legend.gradientLength` of Vega.
         GRADIENT_MAX_LENGTH
-    } else if !is_horizontal(legend) {
+    } else if !runs_horizontally(legend, orient, horizontal) {
         view.1.clamp(GRADIENT_MIN_HEIGHT, GRADIENT_MAX_LENGTH)
-    } else if matches!(
-        legend.orient,
-        VegaLegendOrient::Top | VegaLegendOrient::Bottom
-    ) {
+    } else if matches!(orient, VegaLegendOrient::Top | VegaLegendOrient::Bottom) {
         view.0.clamp(GRADIENT_MIN_WIDTH, GRADIENT_MAX_LENGTH)
     } else {
         GRADIENT_MIN_WIDTH
@@ -1033,13 +1041,17 @@ impl<'a> Side<'a> {
     fn new(
         legends: &'a [VegaLegend],
         orient: VegaLegendOrient,
-        view: (f64, f64),
+        views: &[(f64, f64)],
         m: &TextMeasurer,
     ) -> Self {
+        let view_of = |legend: &VegaLegend| {
+            let view = views.get(legend.view).or(views.first());
+            view.copied().unwrap_or_default()
+        };
         let boxes: Vec<_> = legends
             .iter()
             .filter(|legend| legend.orient == orient)
-            .map(|legend| measure(legend, view, m))
+            .map(|legend| measure(legend, view_of(legend), m))
             .collect();
         let gaps = MARGIN * boxes.len().saturating_sub(1) as f64;
         let (widths, heights) = (
@@ -1125,15 +1137,12 @@ pub(crate) fn fit_view(
 pub(crate) fn arrange<'a>(
     legends: &'a [VegaLegend],
     plot: Option<PlotRect>,
-    view: Option<PlotRect>,
+    views: &[(f64, f64)],
     corners: Option<(f64, f64)>,
     inner_size: ChartSize,
     m: &TextMeasurer,
 ) -> Placement<'a> {
-    let view = view.map_or((inner_size.width, inner_size.height), |view| {
-        (view.right - view.left, view.bottom - view.top)
-    });
-    let side = |orient| Side::new(legends, orient, view, m);
+    let side = |orient| Side::new(legends, orient, views, m);
     let (left, right) = (side(VegaLegendOrient::Left), side(VegaLegendOrient::Right));
     let (top, bottom) = (side(VegaLegendOrient::Top), side(VegaLegendOrient::Bottom));
     let pad = common::OUTER_PAD;
@@ -1245,7 +1254,8 @@ fn around<'a>(
         width: size.width + left + reach.right.ceil(),
         height: size.height + top + reach.bottom.ceil(),
     };
-    let mut placement = arrange(legends, plot, view, corners, size, m);
+    let view = corners.unwrap_or((size.width, size.height));
+    let mut placement = arrange(legends, plot, &[view], corners, size, m);
     placement.dx += left;
     placement.dy += top;
     placement

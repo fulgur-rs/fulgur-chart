@@ -3055,6 +3055,12 @@ pub struct VegaLegend {
     pub entries: Vec<VegaLegendEntry>,
     /// The bar of a continuous color scale, drawn in place of entries.
     pub gradient: Option<VegaLegendGradient>,
+    /// The view that the bar is as long as: its place among the concatenated views around
+    /// which the legend stands.
+    pub view: usize,
+    /// The side and the `direction` that the legend of that view has by itself, if the other
+    /// views can change them. The length of the bar goes by these.
+    pub own_side: Option<(VegaLegendOrient, Option<bool>)>,
 }
 
 /// Where a Vega-Lite legend goes: on a side of the chart, in a corner of its plot area, or at

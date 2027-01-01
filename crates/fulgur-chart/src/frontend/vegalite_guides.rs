@@ -1310,6 +1310,8 @@ pub(super) fn apply_legends(
             style: bar_style,
             entries: Vec::new(),
             gradient: Some(gradient).filter(|bar| !bar.is_empty()),
+            view: 0,
+            own_side: None,
         };
         legends.extend((spec.legend != LegendPos::None).then_some(bar));
     } else if spec.legend != LegendPos::None && entries.iter().any(named) {
@@ -1351,6 +1353,8 @@ pub(super) fn apply_legends(
             style,
             entries,
             gradient: None,
+            view: 0,
+            own_side: None,
         });
     }
     // Vega-Lite puts the legend of a shape or a line style after the size legend.
@@ -1374,6 +1378,8 @@ pub(super) fn apply_legends(
             },
             style: properties.style,
             gradient: None,
+            view: 0,
+            own_side: None,
         };
         if index == 0 && channel.channel == Channel::Size && !context.color_field {
             legends.insert(0, legend);
@@ -1491,6 +1497,9 @@ pub(in crate::frontend) fn take_composed_legends(
             channel: Channel::Color,
             field: context.color_source.clone(),
             is_listed: context.color_is_listed,
+            view: 0,
+            own_side: None,
+            takes_config_side: false,
             disabled: explicit.hidden.unwrap_or(config.hidden),
             hidden: explicit.hidden,
             orient: properties.orient,
@@ -1539,6 +1548,9 @@ pub(in crate::frontend) fn take_composed_legends(
             channel: channel.channel,
             field: channel.field().map(str::to_owned),
             is_listed: false,
+            view: 0,
+            own_side: None,
+            takes_config_side: false,
             disabled: channel
                 .legend
                 .as_ref()
@@ -1565,6 +1577,9 @@ pub(in crate::frontend) fn take_composed_legends(
                 .scale
                 .as_ref()
                 .is_some_and(|shapes| shapes.is_listed()),
+            view: 0,
+            own_side: None,
+            takes_config_side: false,
             disabled: channel
                 .legend
                 .as_ref()

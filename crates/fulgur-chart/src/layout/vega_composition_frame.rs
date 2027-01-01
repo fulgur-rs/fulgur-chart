@@ -51,8 +51,8 @@ struct Cell {
     axes: vega_axes::AxisReach,
     /// How many pieces dash patterns cut the lines of all axes in the cell into.
     axis_dashes: f64,
-    /// The size of the first view, which gradient legends are as long as.
-    first_view: (f64, f64),
+    /// The sizes of the concatenated views, which gradient legends are as long as.
+    views: Vec<(f64, f64)>,
     /// The size of the view with the corners that legends stand in: that of `view`, or the
     /// common length of concatenated views across their row or column.
     corner_view: (f64, f64),
@@ -76,7 +76,7 @@ impl Cell {
             view,
             axes: Default::default(),
             axis_dashes: 0.0,
-            first_view: view,
+            views: vec![view],
             corner_view: view,
             bounds,
             untitled: bounds,
@@ -1123,6 +1123,8 @@ fn concat_cell(
             let items = fill.into_iter().chain(rectangle).collect();
             let reach = view_box.map_or(0.0, |view_box| view_box.reach);
             cells[index] = Cell::new(items, view, bounds.expanded(reach));
+            // Legends count only the views with data.
+            cells[index].views.clear();
         }
     }
     let boxes: Vec<Bounds> = cells
@@ -1142,12 +1144,12 @@ fn concat_cell(
     let mut inner_titles_stick_out = (false, false);
     let mut items = Vec::with_capacity(cells.len());
     let mut axis_dashes = 0.0;
-    let first = cells
-        .first()
-        .map(|cell| (cell.first_view, cell.corner_view));
+    let corner_view = cells.first().map(|cell| cell.corner_view);
+    let mut views = Vec::with_capacity(cells.len());
     let mut slots = Vec::with_capacity(cells.len());
     let origins = vega_grid::origins(&boxes, layout);
     for ((cell, bounding), origin) in cells.into_iter().zip(boxes).zip(origins) {
+        views.extend_from_slice(&cell.views);
         inner_titles_stick_out.0 |= cell.inner_titles_stick_out.0;
         inner_titles_stick_out.1 |= cell.inner_titles_stick_out.1;
         // A legend longer than its view is cut off across a single row or column, like the
@@ -1182,8 +1184,8 @@ fn concat_cell(
     crate::guard::validate_axis_dashes(axis_dashes)?;
     let mut cell = Cell::new(items, (0.0, 0.0), bounds);
     cell.axis_dashes = axis_dashes;
-    if let Some((first_view, corner_view)) = first {
-        cell.first_view = first_view;
+    cell.views = views;
+    if let Some(corner_view) = corner_view {
         if concat.has_common_side && layout.is_row() {
             cell.corner_view = (0.0, corner_view.1);
         } else if concat.has_common_side {
@@ -1231,16 +1233,10 @@ fn add_legends(
         width: shift.0 + cell.bounds.right + OUTER_PAD,
         height: shift.1 + cell.bounds.bottom.ceil() + OUTER_PAD,
     };
-    let first_view = PlotRect {
-        left: 0.0,
-        top: 0.0,
-        right: cell.first_view.0,
-        bottom: cell.first_view.1,
-    };
     let placement = vega_legend::arrange(
         legends,
         Some(plot),
-        Some(first_view),
+        &cell.views,
         Some(cell.corner_view),
         size,
         m,
