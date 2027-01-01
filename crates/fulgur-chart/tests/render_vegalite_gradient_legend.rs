@@ -510,3 +510,56 @@ fn views_without_a_color_field_keep_their_color() {
     )));
     assert_eq!(svg.matches("#4c78a8").count(), 6);
 }
+
+#[test]
+fn a_shared_bar_is_as_long_as_the_first_view_with_its_colors() {
+    // The sizes of all bars in an SVG.
+    let bars = |spec: &str| -> Vec<(f64, f64)> {
+        let svg = render_chart(&parse(spec));
+        let number = |rect: &str, name: &str| -> f64 {
+            let value = rect.split(&format!(" {name}=\"")).nth(1).unwrap();
+            value.split('"').next().unwrap().parse().unwrap()
+        };
+        svg.split("<rect")
+            .skip(1)
+            .map(|rect| rect.split('>').next().unwrap())
+            .filter(|rect| rect.contains("fill=\"url("))
+            .map(|rect| (number(rect, "width"), number(rect, "height")))
+            .collect()
+    };
+    let view = |width: u32, height: u32, color: &str| {
+        format!(
+            r#"{{"width":{width},"height":{height},"mark":"point","encoding":{{
+                "x":{{"field":"q","type":"quantitative"}}{color}}}}}"#
+        )
+    };
+    let color = r#","color":{"field":"q","type":"quantitative"}"#;
+    let below = r#","color":{"field":"q","type":"quantitative","legend":{"orient":"bottom"}}"#;
+    let hidden = r#","color":{"field":"q","type":"quantitative","legend":null}"#;
+    let concat = |views: &[String]| {
+        let views = views.join(",");
+        bars(&format!(
+            r#"{{"data":{{"values":[{CELLS}]}},"hconcat":[{views}]}}"#
+        ))
+    };
+    let plain = view(90, 150, "");
+    let tall = view(90, 120, color);
+    let low = view(90, 80, color);
+    assert_eq!(concat(&[plain.clone(), low.clone()]), [(16.0, 80.0)]);
+    // `legend: null` hides the bar for all, as in Vega.
+    assert_eq!(concat(&[view(90, 150, hidden), low.clone()]), []);
+    // Also if the view is part of a column.
+    let column = format!(r#"{{"vconcat":[{plain},{low}]}}"#);
+    assert_eq!(concat(&[column, tall.clone()]), [(16.0, 80.0)]);
+    let column = format!(r#"{{"vconcat":[{plain},{plain}]}}"#);
+    assert_eq!(concat(&[column, tall.clone()]), [(16.0, 120.0)]);
+    // Independent legends are as long as their own views.
+    let apart = r#""resolve":{"legend":{"color":"independent"}}"#;
+    let column = format!(r#"{{"vconcat":[{plain},{low},{tall}],{apart}}}"#);
+    assert_eq!(
+        concat(&[plain.clone(), column]),
+        [(16.0, 80.0), (16.0, 120.0)]
+    );
+    // A later view can lay the bar down, and the length stays the height of the first.
+    assert_eq!(concat(&[low, view(180, 120, below)]), [(80.0, 16.0)]);
+}

@@ -65,7 +65,14 @@ pub(in crate::frontend) struct ComposedLegend {
     pub(super) symbols: SymbolOverrides,
     pub(super) options: EntryOptions,
     pub(super) entries: Entries,
+    /// The place of the first view with this legend among those of the subtree.
+    pub(super) view: usize,
+    /// The side and the direction of that legend before others joined it.
+    pub(super) own_side: Option<OwnSide>,
 }
+
+/// An explicit side, and whether the legend runs horizontally.
+type OwnSide = (Option<VegaLegendOrient>, Option<bool>);
 
 #[derive(Clone, Debug)]
 pub(super) enum Entries {
@@ -298,6 +305,10 @@ impl ComposedLegend {
     }
 
     fn merge(&mut self, mut other: Self) {
+        for legend in [&mut *self, &mut other] {
+            let side = (legend.orient, legend.style.horizontal);
+            legend.own_side.get_or_insert(side);
+        }
         self.hidden = self.hidden.or(other.hidden);
         self.is_listed |= other.is_listed;
         if self.field != other.field {
@@ -335,6 +346,7 @@ impl ComposedLegend {
                         style.merge_paint(&other);
                     }
                     *own = entries;
+                    (self.view, self.own_side) = (other.view, other.own_side);
                 }
                 _ => {}
             }
@@ -348,6 +360,7 @@ impl ComposedLegend {
                     style.merge(other);
                 }
                 *own = entries;
+                (self.view, self.own_side) = (other.view, other.own_side);
             }
             (entries, Entries::Unscaled(other)) => {
                 if let Some(style) = entries.style_mut() {
@@ -473,6 +486,11 @@ impl ComposedLegend {
             style,
             entries,
             gradient: bar,
+            view: self.view,
+            own_side: self.own_side.map(|(orient, horizontal)| {
+                let orient = orient.or(config.orient).unwrap_or_default();
+                (orient, horizontal.or(config.style.horizontal))
+            }),
         })
     }
 }
@@ -485,6 +503,8 @@ struct Pending {
     own: Vec<ComposedLegend>,
     /// Legends that stay with the views they describe.
     apart: Vec<ComposedLegend>,
+    /// The number of concatenated views.
+    views: usize,
 }
 
 /// Merge the legends of the children wherever the channel's legends are shared. The rest
@@ -572,6 +592,7 @@ fn resolve(node: &mut VegaCompositionNode, leaves: &mut LeafLegends<'_>) -> Pend
         VegaCompositionNode::Unit(leaf) => Pending {
             own: leaves.views.remove(&leaf.path).unwrap_or_default(),
             apart: Vec::new(),
+            views: 1,
         },
         VegaCompositionNode::Layer(layer) => {
             let mut children: Vec<Pending> = layer
@@ -589,7 +610,11 @@ fn resolve(node: &mut VegaCompositionNode, leaves: &mut LeafLegends<'_>) -> Pend
             });
             // The layers share one view, so their own legends stand around it too.
             let apart = children.into_iter().flat_map(Pending::all).collect();
-            Pending { own, apart }
+            Pending {
+                own,
+                apart,
+                views: 1,
+            }
         }
         VegaCompositionNode::Concat(concat) => {
             let mut children: Vec<Pending> = concat
@@ -597,6 +622,15 @@ fn resolve(node: &mut VegaCompositionNode, leaves: &mut LeafLegends<'_>) -> Pend
                 .iter_mut()
                 .map(|child| resolve(child, leaves))
                 .collect();
+            // Count the views of the whole row, column or grid in what it shares.
+            let counts: Vec<usize> = children.iter().map(|child| child.views).collect();
+            let mut views = 0;
+            for child in &mut children {
+                for legend in &mut child.own {
+                    legend.view += views;
+                }
+                views += child.views;
+            }
             let own = share(&mut children, |channel| match channel {
                 Channel::Color => concat.resolve.color_legend,
                 Channel::Size => concat.resolve.size_legend,
@@ -605,12 +639,19 @@ fn resolve(node: &mut VegaCompositionNode, leaves: &mut LeafLegends<'_>) -> Pend
                 // `resolve` does not take these channels yet, and Vega-Lite shares them.
                 Channel::StrokeWidth | Channel::Shape => VegaResolutionMode::Shared,
             });
-            for (node, child) in concat.children.iter_mut().zip(children) {
+            let mut before = 0;
+            let around = concat.children.iter_mut().zip(children).zip(counts);
+            for ((node, mut child), count) in around {
+                for legend in &mut child.own {
+                    legend.view -= before;
+                }
+                before += count;
                 draw_around(node, child, leaves.config);
             }
             Pending {
                 own,
                 apart: Vec::new(),
+                views,
             }
         }
     }
