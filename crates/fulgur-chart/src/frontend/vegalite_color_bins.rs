@@ -260,21 +260,15 @@ fn write_view(
         if let Some(format) = format {
             let tables = sources.iter().filter_map(|(_, own, _)| self::edges(*own));
             for edges in tables {
-                let name = |start: &f64| category_label(*start, bins.step, Some(format));
+                let name = |start: &f64| {
+                    let start = round_start(*start, bins.step, Some(format));
+                    category_label(start, bins.step, Some(format))
+                };
                 let names: Vec<_> = edges[..edges.len() - 1].iter().map(name).collect();
                 if names.windows(2).any(|pair| pair[0] == pair[1]) {
                     return Err(format!(
                         "{PATH}.bin of a discrete type needs a config.numberFormat that tells \
                          its bins apart"
-                    ));
-                }
-                let starts = edges[..edges.len() - 1].windows(2);
-                if starts.into_iter().any(|pair| {
-                    round_start(pair[0], Some(format)) == round_start(pair[1], Some(format))
-                }) {
-                    return Err(format!(
-                        "{PATH}.bin of a discrete type makes bins too short for the size of \
-                         their numbers"
                     ));
                 }
             }
@@ -407,11 +401,16 @@ fn check_categories(
     }
 }
 
-/// The start of a bin as a category: as precise as the plain names of bins, which have 12
-/// digits. A `config.numberFormat` can show more; the rest is noise from the arithmetic.
-fn round_start(start: f64, format: Option<&NumberFormat>) -> f64 {
-    let decimals = if format.is_some() { 14 } else { 11 };
-    format!("{start:.decimals$e}").parse().unwrap_or(start)
+/// The start of a bin as a category, without the noise from the arithmetic, which differs
+/// between tables. It is as precise as the name of the bin: a plain name has 12 digits, and
+/// a `config.numberFormat` can show any number of them.
+fn round_start(start: f64, step: f64, format: Option<&NumberFormat>) -> f64 {
+    const PARTS: f64 = 1e9;
+    if format.is_none() {
+        return format!("{start:.11e}").parse().unwrap_or(start);
+    }
+    let rounded = (start / step * PARTS).round() / PARTS * step;
+    if rounded.is_finite() { rounded } else { start }
 }
 
 /// The bin of `value` as a category.
@@ -419,7 +418,7 @@ fn category(bins: Bins, value: f64, format: Option<&NumberFormat>) -> Result<f64
     let start = bins.bin_start(value).ok_or_else(|| {
         format!("{PATH}.bin of a discrete type needs an extent that holds every number")
     })?;
-    Ok(round_start(start, format))
+    Ok(round_start(start, bins.step, format))
 }
 
 fn write_color(spec: &mut Value, path: &[String], color: Map<String, Value>) {

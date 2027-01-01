@@ -486,7 +486,22 @@ fn a_number_format_tells_bins_of_large_numbers_apart() {
     let spec = large(1e12 + 0.25, Some(".0f"));
     assert_eq!(marks_by_place(&spec), BLUES);
     assert_eq!(texts(&spec)[1], "1000000000001 – 1000000000002");
-    assert!(error(&large(1e15 + 0.25, Some(".0f"))).contains("too short"));
+    assert_eq!(marks_by_place(&large(1e15 + 0.25, Some(".0f"))), BLUES);
+    assert!(error(&large(1e16, Some(".0f"))).contains("config.numberFormat"));
+
+    // Bins counted from a far start are those counted from a near one.
+    let mut near = circles(json!({"step": 0.1}), json!({"type": "ordinal"}));
+    for (index, record) in (1..).zip(near["data"]["values"].as_array_mut().unwrap()) {
+        record["n"] = json!(f64::from(index) / 10.0 + 0.05);
+    }
+    let mut far = near.clone();
+    far["data"]["values"][0]["n"] = json!(-9.95);
+    let views = json!({"hconcat": [near, far], "config": {"numberFormat": ".1f"}});
+    let names: Vec<_> = texts(&views)
+        .into_iter()
+        .filter(|text| text.contains(" – "))
+        .collect();
+    assert_eq!(names.len(), 6, "{names:?}");
 }
 
 /// Vega orders the bins by name where the views do not agree on what orders them.
