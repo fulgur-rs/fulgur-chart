@@ -70,6 +70,19 @@ struct Writer {
     most: usize,
 }
 
+/// The units of a view.
+struct Units {
+    count: usize,
+    draw_maps: bool,
+}
+
+impl Units {
+    fn add(&mut self, other: Self) {
+        self.count += other.count;
+        self.draw_maps |= other.draw_maps;
+    }
+}
+
 impl Writer {
     fn charge(&mut self, size: usize) -> Result<(), String> {
         self.written = self.written.saturating_add(size);
@@ -83,25 +96,32 @@ impl Writer {
         Ok(())
     }
 
-    /// Returns how many units there are in `node`.
-    fn write(&mut self, node: &mut Value, depth: usize) -> Result<usize, String> {
+    fn write(&mut self, node: &mut Value, depth: usize) -> Result<Units, String> {
         let Some(node) = node.as_object_mut().filter(|_| depth <= MAX_DEPTH) else {
-            return Ok(1);
+            return Ok(Units {
+                count: 1,
+                draw_maps: false,
+            });
         };
-        let mut units = 0;
+        let mark = node.get("mark");
+        let mark = mark.map(|mark| mark.get("type").unwrap_or(mark));
+        let mut units = Units {
+            count: 0,
+            draw_maps: mark.and_then(Value::as_str) == Some("geoshape"),
+        };
         for operator in ["layer", "hconcat", "vconcat", "concat"] {
             let views = node.get_mut(operator).and_then(Value::as_array_mut);
             for view in views.into_iter().flatten() {
-                units += self.write(view, depth + 1)?;
+                units.add(self.write(view, depth + 1)?);
             }
         }
         if let Some(view) = node.get_mut("spec") {
-            units += self.write(view, depth + 1)?;
+            units.add(self.write(view, depth + 1)?);
         }
-        let units = units.max(1);
+        units.count = units.count.max(1);
         // Each unit below gets a copy of what it inherits.
         if let Some(Value::Object(encoding)) = node.get_mut("encoding") {
-            self.write_channels(encoding, units)?;
+            self.write_channels(encoding, &units)?;
         }
         Ok(units)
     }
@@ -109,7 +129,7 @@ impl Writer {
     fn write_channels(
         &mut self,
         encoding: &mut Map<String, Value>,
-        units: usize,
+        units: &Units,
     ) -> Result<(), String> {
         for channel in ["color", "fill", "stroke"] {
             // A constant color has no scale.
@@ -120,7 +140,7 @@ impl Writer {
                 && let Some(Value::Object(channel)) = encoding.get_mut(channel)
                 && let Some(colors) = self.colors.clone()
             {
-                self.charge(self.colors_size.saturating_mul(units))?;
+                self.charge(self.colors_size.saturating_mul(units.count))?;
                 channel.insert(COLORS_KEY.to_owned(), colors);
             }
         }
@@ -128,7 +148,12 @@ impl Writer {
             return Ok(());
         };
         let reads_field = shape.get("field").is_some_and(|field| !field.is_null());
-        let Some(symbols) = self.symbols.clone().filter(|_| reads_field) else {
+        // The `shape` of maps is the column with their outlines.
+        let is_outline = match shape.get("type").and_then(Value::as_str) {
+            Some(kind) => kind == "geojson",
+            None => units.draw_maps,
+        };
+        let Some(symbols) = self.symbols.clone().filter(|_| reads_field && !is_outline) else {
             return Ok(());
         };
         // Without a scale the values name the symbols.
@@ -138,7 +163,7 @@ impl Writer {
         if let Value::Object(scale) = scale
             && scale.get("range").is_none_or(Value::is_null)
         {
-            self.charge(self.symbols_size.saturating_mul(units))?;
+            self.charge(self.symbols_size.saturating_mul(units.count))?;
             scale.insert("range".to_owned(), symbols);
         }
         Ok(())

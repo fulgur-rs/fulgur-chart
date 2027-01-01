@@ -8848,7 +8848,7 @@ pub struct VlRangeConfig {
     /// For `shape` fields: names of symbols, or SVG paths.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1))]
-    pub symbol: Option<Vec<String>>,
+    pub symbol: Option<Vec<VlSymbol>>,
 }
 
 /// CSS colors, at least `LEAST`, or a scheme.

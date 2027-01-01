@@ -291,21 +291,28 @@ fn constant_colors_have_no_default_range() {
         "value": "#00ff00",
     });
     let range = json!({"category": ["#111111"], "ramp": ["#111111", "#222222"]});
-    for mark in [
-        "bar", "line", "area", "point", "circle", "square", "tick", "rule", "trail", "text",
+    let all = ["color", "fill", "stroke"];
+    // The channels that take a constant, and those that take a condition.
+    for (mark, constant, condition) in [
+        ("bar", &all[..], &["color", "fill"][..]),
+        ("line", &all, &[]),
+        ("area", &["color", "fill"], &[]),
+        ("point", &all, &all),
+        ("circle", &all, &all),
+        ("square", &all, &all),
+        ("tick", &["color"], &[]),
+        ("rule", &["color", "stroke"], &["color", "stroke"]),
+        ("trail", &["color", "fill"], &[]),
+        ("text", &["color"], &["color"]),
     ] {
-        for channel in ["color", "fill", "stroke"] {
-            for definition in [&red, &conditional] {
-                let spec = view(mark, channel, definition);
-                let [plain, themed] = [None, Some(range.clone())].map(|range| {
-                    let spec = with_data(spec.clone(), range).to_string();
-                    let chart = vegalite::parse(&spec, true)?;
-                    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
-                    Ok::<_, String>(render_svg(
-                        &layout::build_scene(&chart, &measurer),
-                        "Noto Sans",
-                    ))
-                });
+        for (channels, definition) in [(constant, &red), (condition, &conditional)] {
+            for channel in channels {
+                let mut spec = view(mark, channel, definition);
+                if mark == "text" {
+                    spec["encoding"]["text"] = json!({"field": "g", "type": "nominal"});
+                }
+                let plain = svg(&with_data(spec.clone(), None));
+                let themed = svg(&with_data(spec.clone(), Some(range.clone())));
                 assert_eq!(plain, themed, "{spec}");
             }
         }
@@ -330,6 +337,33 @@ fn palettes_on_numbers_ignore_their_extent() {
         let svg = svg(&spec);
         for color in ["#e41a1c", "#e73f81", "#999999"] {
             assert!(svg.contains(color), "{color}: {spec}");
+        }
+    }
+}
+
+#[cfg(feature = "geo")]
+#[test]
+fn outlines_of_maps_are_no_symbols() {
+    let outline = json!({
+        "type": "Feature",
+        "properties": {},
+        "geometry": {
+            "type": "Polygon",
+            "coordinates": [[[0, 0], [0, 10], [10, 10], [10, 0], [0, 0]]],
+        },
+    });
+    for shape in [
+        json!({"field": "f", "type": "geojson"}),
+        json!({"field": "f"}),
+    ] {
+        for mut spec in [
+            json!({"mark": "geoshape", "encoding": {"shape": shape}}),
+            json!({"layer": [{"mark": "geoshape"}], "encoding": {"shape": shape}}),
+        ] {
+            spec["data"] = json!({"values": [{"f": outline}]});
+            let plain = svg(&spec);
+            spec["config"] = json!({"range": {"symbol": ["square"]}});
+            assert_eq!(plain, svg(&spec));
         }
     }
 }
