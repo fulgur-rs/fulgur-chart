@@ -14,7 +14,7 @@ use super::transform_table::to_number;
 use crate::d3format::NumberFormat;
 use crate::temporal::bounded_error_fragment;
 use serde_json::{Map, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
@@ -183,12 +183,13 @@ fn read_params(bin: &Value, path: &str) -> Result<Option<BinParams>, String> {
     }
 }
 
-/// `written` holds the columns that the tables have already, and their bins.
+/// `written` holds the columns that the tables have already, and their bins and whether some
+/// of these have one name.
 fn write_view(
     spec: &mut Value,
     path: &[String],
     names: &mut Names<'_>,
-    written: &mut HashMap<(Vec<String>, String), Bins>,
+    written: &mut HashMap<(Vec<String>, String), (Bins, bool)>,
     meter: &Meter,
 ) -> Result<(), String> {
     let is_map = super::bin::value_at_path(spec, path)
@@ -247,17 +248,15 @@ fn write_view(
         None => params.over_extent(None, &field, PATH)?,
     };
     let edges = edges(bins).ok_or_else(|| format!("{PATH}.bin makes more than {MAX_BINS} bins"))?;
-    let kind = if is_discrete {
+    let name = if is_discrete {
+        // Views whose bins have other ends can still share their categories.
         let mut hasher = DefaultHasher::new();
         format!("{params:?}").hash(&mut hasher);
-        format!("{NAMES}{:x}/", hasher.finish())
+        sorted_by(spec, path, &color).hash(&mut hasher);
+        format!("{PREFIX}{NAMES}{:x}/{}:{field}", hasher.finish(), bins.step)
     } else {
-        String::new()
+        format!("{PREFIX}{}/{}/{}:{field}", bins.start, bins.stop, bins.step)
     };
-    let name = format!(
-        "{PREFIX}{kind}{}/{}/{}:{field}",
-        bins.start, bins.stop, bins.step
-    );
     if is_discrete {
         check_categories(spec, path, &color)?;
         // Vega-Lite orders the bins also without a sort.
@@ -288,15 +287,19 @@ fn write_view(
             return Err(format!("{PATH}.bin is too close to the smallest number"));
         }
         let column = (owner, name.clone());
-        if let Some(known) = written.get(&column) {
+        if let Some((known, is_joined)) = written.get(&column) {
             if *known != own {
                 return Err(format!(
                     "{PATH}.bin makes different bins in layers that share their data: give it \
                      a step and an extent"
                 ));
             }
+            if *is_joined {
+                check_joined(spec, path)?;
+            }
             continue;
         }
+        let mut known = HashMap::new();
         if let Some(records) = super::bin::table_at(spec, &column.0) {
             meter.charge(records.len().saturating_mul(RECORD_WORK + name.len() / 16))?;
             meter.allocate(records.len().saturating_mul(JSON_FIELD_BYTES + name.len()))?;
@@ -309,7 +312,6 @@ fn write_view(
                     bounded_error_fragment(&field)
                 ));
             }
-            let mut known = HashMap::new();
             for record in records.iter_mut().filter_map(Value::as_object_mut) {
                 if has_field {
                     let value = super::bin::bin_value(record, &numbers)?;
@@ -335,7 +337,14 @@ fn write_view(
                 }
             }
         }
-        written.insert(column, own);
+        let mut categories = HashSet::with_capacity(known.len());
+        let is_joined = !known
+            .into_values()
+            .all(|category: f64| categories.insert(category.to_bits()));
+        if is_joined {
+            check_joined(spec, path)?;
+        }
+        written.insert(column, (own, is_joined));
     }
     write_color(spec, path, color);
     Ok(())
@@ -388,6 +397,47 @@ fn check_categories(
         )),
         None => Ok(()),
     }
+}
+
+/// The field of the channel that a color of the view at `path` sorts by, and its aggregate.
+fn sorted_by(spec: &Value, path: &[String], color: &Map<String, Value>) -> [Option<String>; 2] {
+    let by = match color.get("sort") {
+        Some(Value::String(sort)) => Some(sort.strip_prefix('-').unwrap_or(sort)),
+        sort => sort.and_then(|sort| sort.get("encoding")?.as_str()),
+    };
+    let encoding = super::bin::value_at_path(spec, path).and_then(|view| view.get("encoding"));
+    let channel = by.and_then(|by| encoding?.get(by));
+    ["field", "aggregate"].map(|key| Some(channel?.get(key)?.to_string()))
+}
+
+/// Vega-Lite colors by the names of bins, but aggregates the records of each bin.
+fn check_joined(spec: &Value, path: &[String]) -> Result<(), String> {
+    if aggregates(spec, path) {
+        return Err(format!(
+            "{PATH}.bin of a discrete type with an aggregate needs a config.numberFormat that \
+             tells its bins apart"
+        ));
+    }
+    Ok(())
+}
+
+/// Whether a view at `path` or in it, or one around it, aggregates.
+fn aggregates(spec: &Value, path: &[String]) -> bool {
+    fn has_aggregate(view: &Value) -> bool {
+        let channels = view.get("encoding").and_then(Value::as_object);
+        channels.is_some_and(|channels| channels.values().any(super::is_aggregate))
+    }
+    fn holds_aggregate(view: &Value, depth: usize) -> bool {
+        let layers = view.get("layer").and_then(Value::as_array);
+        depth > MAX_DEPTH
+            || has_aggregate(view)
+            || layers
+                .is_some_and(|layers| layers.iter().any(|layer| holds_aggregate(layer, depth + 1)))
+    }
+    (0..path.len())
+        .filter_map(|end| super::bin::value_at_path(spec, &path[..end]))
+        .any(has_aggregate)
+        || super::bin::value_at_path(spec, path).is_some_and(|view| holds_aggregate(view, 0))
 }
 
 /// The names of bins that are categories. Vega-Lite makes one category of the bins with one

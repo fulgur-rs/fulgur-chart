@@ -458,6 +458,38 @@ fn what_categories_of_bins_do_not_take_is_an_error() {
     }
 }
 
+/// The bins of views with other data can end elsewhere.
+#[test]
+fn views_with_other_numbers_share_the_order_of_their_bins() {
+    let view = |numbers: [f64; 5], sort: &str| {
+        let mut view = circles(
+            json!({"step": 10}),
+            json!({"type": "ordinal", "sort": sort}),
+        );
+        let records = view["data"]["values"].as_array_mut().unwrap();
+        for (record, number) in records.iter_mut().zip(numbers) {
+            record["n"] = json!(number);
+        }
+        view
+    };
+    let names = |sort: &str| -> Vec<String> {
+        let near = view([3.0, 14.0, 25.0, 25.0, 25.0], sort);
+        let far = view([14.0, 35.0, 35.0, 35.0, 35.0], sort);
+        let texts = texts(&json!({"hconcat": [near, far]})).into_iter();
+        texts.filter(|text| text.contains(" – ")).collect()
+    };
+    let mut expected = ["0 – 10", "10 – 20", "20 – 30", "30 – 40"];
+    assert_eq!(names("ascending"), expected);
+    expected.reverse();
+    assert_eq!(names("descending"), expected);
+
+    // One sort by two fields is not one order.
+    let one = view([3.0, 14.0, 25.0, 25.0, 25.0], "x");
+    let mut other = one.clone();
+    other["encoding"]["x"]["field"] = "y".into();
+    assert!(error(&json!({"hconcat": [one, other]})).contains("cannot share"));
+}
+
 /// Vega makes one category of the bins with one name, in all views.
 #[test]
 fn bins_with_one_name_are_one_category() {
@@ -481,7 +513,14 @@ fn bins_with_one_name_are_one_category() {
     spec["config"] = json!({"numberFormat": ".0f"});
     assert_eq!(names(&spec), ["0 – 0", "0 – 1", "1 – 1"]);
     let colors = marks_by_place(&spec);
-    assert_eq!(colors[3], colors[4]);
+    assert_ne!(colors[1], colors[2]);
+    assert_eq!(colors[2], colors[3]);
+
+    // Vega still aggregates each bin.
+    spec["encoding"]["y"] = json!({"aggregate": "mean", "field": "y", "type": "quantitative"});
+    assert!(error(&spec).contains("config.numberFormat"));
+    spec["config"] = json!({"numberFormat": ".2f"});
+    assert_eq!(names(&spec).len(), 4);
 
     let bin = json!({"nice": false, "step": 10});
     let views = json!({
