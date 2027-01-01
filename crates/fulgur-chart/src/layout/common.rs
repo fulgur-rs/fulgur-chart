@@ -2310,6 +2310,16 @@ pub(crate) fn value_domain_on(spec: &ChartSpec, axis: &AxisSpec, value_axis: usi
             }
         }
     }
+    // chartjs-chart-financial: a dataset with fewer than two data adds `0..1`.
+    if spec
+        .series
+        .iter()
+        .filter(on_axis)
+        .any(crate::ir::Series::financial_placeholder_range)
+    {
+        data_min = data_min.min(0.0);
+        data_max = data_max.max(1.0);
+    }
     // Scatter / bubble datasets mixed into a category chart keep their y values in points.
     for series in spec.series.iter().filter(on_axis).filter(|series| {
         !points_stacked
@@ -3424,6 +3434,15 @@ fn log_value_domain(spec: &ChartSpec, axis: &AxisSpec, value_axis: usize) -> (f6
                 _ => {}
             }
         }
+    }
+    // chartjs-chart-financial: a dataset with fewer than two data adds `0..1`.
+    if spec
+        .series
+        .iter()
+        .any(|s| s.value_axis == value_axis && s.financial_placeholder_range())
+    {
+        has_zero = true;
+        max_positive = max_positive.max(1.0);
     }
     if is_stacked {
         for sums in positive_stack_sums {

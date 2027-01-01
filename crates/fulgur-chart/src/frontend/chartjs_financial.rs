@@ -284,6 +284,38 @@ pub(super) fn rewrite(
         .collect();
     xs.sort_by(f64::total_cmp);
     xs.dedup();
+    // `FinancialController.getMinMax` gives a visible dataset with fewer than two data the
+    // range `0..1` on the time scale too. The timeseries table then runs from the lowest
+    // to the highest end (`buildLookupTable` adds both ends and drops the timestamps past
+    // them); a user bound replaces the end on its side.
+    // A hidden dataset takes no part (`getMatchingVisibleMetas`).
+    let short: Vec<bool> = series_data
+        .iter()
+        .zip(&hidden)
+        .map(|(data, hidden)| data.len() < 2 && !hidden)
+        .collect();
+    if short.contains(&true) {
+        let long = series_data
+            .iter()
+            .zip(&short)
+            .zip(&hidden)
+            .filter(|((_, short), hidden)| !**short && !**hidden)
+            .flat_map(|((data, _), _)| data.iter().flatten())
+            .map(|datum| datum.x)
+            .filter(|x| x.is_finite());
+        let (low, high) = long.fold((0.0_f64, 1.0_f64), |(low, high), x| {
+            (low.min(x), high.max(x))
+        });
+        if x_bounds.0.is_none() {
+            xs.retain(|&x| x >= low);
+            xs.insert(0, low);
+        }
+        if x_bounds.1.is_none() {
+            xs.retain(|&x| x <= high);
+            xs.push(high);
+        }
+        xs.dedup();
+    }
     // Every dataset gets a slot per timestamp, so bound the grid before building it.
     if datasets.len().saturating_mul(xs.len()) > MAX_GRID_CELLS {
         return Err(format!(
@@ -295,8 +327,8 @@ pub(super) fn rewrite(
     let position = |x: f64| xs.binary_search_by(|probe| probe.total_cmp(&x)).ok();
 
     let mut table = Vec::with_capacity(series_data.len());
-    for ((dataset, data), (border, fill, border_width)) in
-        datasets.iter_mut().zip(series_data).zip(styles)
+    for (((dataset, data), (border, fill, border_width)), placeholder_range) in
+        datasets.iter_mut().zip(series_data).zip(styles).zip(short)
     {
         let mut bars = vec![Value::Null; xs.len()];
         let mut open = vec![f64::NAN; xs.len()];
@@ -322,6 +354,7 @@ pub(super) fn rewrite(
             open,
             close,
             outside_x_bounds,
+            placeholder_range,
             border,
             fill,
             border_width,
