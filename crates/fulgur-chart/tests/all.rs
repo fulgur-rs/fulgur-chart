@@ -29,6 +29,7 @@ mod chartjs_log_x_rotation;
 mod chartjs_log_zero;
 mod chartjs_miter_limit;
 mod chartjs_mixed_log_scale;
+mod chartjs_monotone;
 mod chartjs_null_options;
 mod chartjs_object_data;
 mod chartjs_point_arrays;

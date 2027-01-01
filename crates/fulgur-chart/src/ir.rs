@@ -259,7 +259,11 @@ pub enum LineInterpolation {
     CatmullRom {
         tension: f64,
     },
+    /// d3-shape `curveMonotoneX`.
     Monotone,
+    /// Chart.js `cubicInterpolationMode: 'monotone'` (`splineCurveMonotone`, then
+    /// `capBezierPoints`).
+    ChartjsMonotone,
     /// A Vega `interpolate` curve, drawn with d3-shape's algorithm.
     Vega(VegaCurve),
 }
