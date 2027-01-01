@@ -487,7 +487,21 @@ fn views_with_other_numbers_share_the_order_of_their_bins() {
     let one = view([3.0, 14.0, 25.0, 25.0, 25.0], "x");
     let mut other = one.clone();
     other["encoding"]["x"]["field"] = "y".into();
-    assert!(error(&json!({"hconcat": [one, other]})).contains("cannot share"));
+    assert!(error(&json!({"hconcat": [&one, other]})).contains("cannot share"));
+
+    // A layer inherits the field.
+    let inherited = |field: &str| {
+        let mut view = one.clone();
+        let encoding = view["encoding"].as_object_mut().unwrap();
+        let color = encoding.remove("color").unwrap();
+        encoding["x"]["field"] = field.into();
+        let layer = json!({"mark": view["mark"], "encoding": {"color": color}});
+        view.as_object_mut().unwrap().remove("mark");
+        view["layer"] = json!([layer]);
+        view
+    };
+    assert!(error(&json!({"hconcat": [inherited("x"), inherited("y")]})).contains("cannot share"));
+    assert_eq!(texts(&json!({"hconcat": [inherited("x"), one]})).len(), 4);
 }
 
 /// Vega makes one category of the bins with one name, in all views.
@@ -516,7 +530,12 @@ fn bins_with_one_name_are_one_category() {
     assert_ne!(colors[1], colors[2]);
     assert_eq!(colors[2], colors[3]);
 
-    // Vega still aggregates each bin.
+    // Vega still draws a line for each bin, and aggregates each.
+    for mark in ["line", "trail"] {
+        let mut lines = spec.clone();
+        lines["mark"] = mark.into();
+        assert!(error(&lines).contains("config.numberFormat"));
+    }
     spec["encoding"]["y"] = json!({"aggregate": "mean", "field": "y", "type": "quantitative"});
     assert!(error(&spec).contains("config.numberFormat"));
     spec["config"] = json!({"numberFormat": ".2f"});

@@ -383,15 +383,7 @@ fn check_categories(
             ));
         }
     }
-    let mut leaves = Vec::new();
-    if let Some(view) = super::bin::value_at_path(spec, path) {
-        super::bin::inheriting_leaves(view, "color", &mut path.to_vec(), &mut leaves);
-    }
-    let mut marks = leaves.iter().filter_map(|leaf| {
-        let view = super::bin::value_at_path(spec, leaf)?.as_object()?;
-        super::read_mark_name(view)
-    });
-    match marks.find(|mark| ["area", "boxplot", "errorbar", "errorband"].contains(mark)) {
+    match has_mark(spec, path, &["area", "boxplot", "errorbar", "errorband"]) {
         Some(mark) => Err(format!(
             "{PATH}.bin of a discrete type is not supported on {mark} marks yet"
         )),
@@ -405,17 +397,34 @@ fn sorted_by(spec: &Value, path: &[String], color: &Map<String, Value>) -> [Opti
         Some(Value::String(sort)) => Some(sort.strip_prefix('-').unwrap_or(sort)),
         sort => sort.and_then(|sort| sort.get("encoding")?.as_str()),
     };
-    let encoding = super::bin::value_at_path(spec, path).and_then(|view| view.get("encoding"));
-    let channel = by.and_then(|by| encoding?.get(by));
+    // A layer inherits the channels that it does not have.
+    let channel = by.and_then(|by| {
+        (0..=path.len()).rev().find_map(|end| {
+            let view = super::bin::value_at_path(spec, &path[..end])?;
+            view.get("encoding")?.get(by)
+        })
+    });
     ["field", "aggregate"].map(|key| Some(channel?.get(key)?.to_string()))
 }
 
-/// Vega-Lite colors by the names of bins, but aggregates the records of each bin.
+/// The first of `marks` that takes its color from the view at `path`.
+fn has_mark<'a>(spec: &'a Value, path: &[String], marks: &[&str]) -> Option<&'a str> {
+    let mut leaves = Vec::new();
+    let view = super::bin::value_at_path(spec, path)?;
+    super::bin::inheriting_leaves(view, "color", &mut path.to_vec(), &mut leaves);
+    leaves.iter().find_map(|leaf| {
+        let view = super::bin::value_at_path(spec, leaf)?.as_object()?;
+        super::read_mark_name(view).filter(|mark| marks.contains(mark))
+    })
+}
+
+/// Vega-Lite colors by the names of bins, but aggregates the records of each bin, and draws a
+/// line through them.
 fn check_joined(spec: &Value, path: &[String]) -> Result<(), String> {
-    if aggregates(spec, path) {
+    if aggregates(spec, path) || has_mark(spec, path, &["line", "trail"]).is_some() {
         return Err(format!(
-            "{PATH}.bin of a discrete type with an aggregate needs a config.numberFormat that \
-             tells its bins apart"
+            "{PATH}.bin of a discrete type needs a config.numberFormat that tells its bins \
+             apart on lines, trails and aggregates"
         ));
     }
     Ok(())
