@@ -46,7 +46,7 @@ const MAX_DEPTH: usize = 64;
 const RECORD_WORK: usize = 4;
 
 /// Longer than what tells bins apart.
-const MAX_BINS_NAME: usize = 128;
+const MAX_BINS_NAME: usize = 1_200;
 
 /// The field of the data behind a column of bins.
 pub(super) fn source(name: &str) -> Option<&str> {

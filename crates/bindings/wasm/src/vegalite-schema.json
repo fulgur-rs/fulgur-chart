@@ -4505,6 +4505,36 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "not": {
+                  "enum": [
+                    null,
+                    false
+                  ]
+                }
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "ordinal",
+                  "nominal"
+                ]
+              }
+            },
+            "required": [
+              "type"
+            ]
+          }
         }
       ]
     },
@@ -12972,6 +13002,36 @@
                 }
               }
             }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "not": {
+                  "enum": [
+                    null,
+                    false
+                  ]
+                }
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "ordinal",
+                  "nominal"
+                ]
+              }
+            },
+            "required": [
+              "type"
+            ]
           }
         }
       ]

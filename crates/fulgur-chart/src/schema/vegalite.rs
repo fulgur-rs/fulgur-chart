@@ -7715,18 +7715,28 @@ fn no_bin_scale() -> serde_json::Value {
 
 /// A color channel with no bins to make. Data may come in bins.
 fn made_bin_rules() -> serde_json::Value {
-    serde_json::json!([{"properties": {
-        "bin": {"anyOf": [
-            {"enum": [null, false, "binned"]},
-            {
-                "type": "object",
-                "required": ["binned"],
-                "properties": {"binned": {"const": true}},
-                "maxProperties": 1
+    serde_json::json!([
+        {"properties": {
+            "bin": {"anyOf": [
+                {"enum": [null, false, "binned"]},
+                {
+                    "type": "object",
+                    "required": ["binned"],
+                    "properties": {"binned": {"const": true}},
+                    "maxProperties": 1
+                }
+            ]},
+            "scale": {"properties": {"type": {"not": {"const": "bin-ordinal"}}}}
+        }},
+        {
+            // Without a type, these are numbers.
+            "if": {"required": ["bin"], "properties": {"bin": has_bins()}},
+            "then": {
+                "required": ["type"],
+                "properties": {"type": {"enum": ["ordinal", "nominal"]}}
             }
-        ]},
-        "scale": {"properties": {"type": {"not": {"const": "bin-ordinal"}}}}
-    }}])
+        }
+    ])
 }
 
 /// A condition of a channel of numbers takes numbers, and no field in bins.

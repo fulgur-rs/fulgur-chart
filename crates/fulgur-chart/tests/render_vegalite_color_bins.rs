@@ -486,3 +486,55 @@ fn views_share_only_the_same_categories_of_bins() {
         assert!(texts(&spec).len() > 6);
     }
 }
+
+/// A sort by the field of the color takes the smallest number of each category, and not the sum,
+/// also where the color shows only the bins.
+#[test]
+fn sorts_by_the_field_of_the_bins_read_its_numbers() {
+    let bars = |records: &[(&str, f64)], kind: &str| {
+        let mut spec = chart(json!("bar"), json!({"step": 10}), json!({"type": kind}));
+        let records = records.iter();
+        let values = records.map(|(k, n)| json!({"k": k, "n": n, "y": 1}));
+        spec["data"]["values"] = values.collect::<Vec<_>>().into();
+        spec["encoding"]["x"] = json!({"field": "k", "type": "nominal"});
+        spec["encoding"]["y"] = json!({"field": "y", "aggregate": "sum", "axis": null});
+        spec
+    };
+    // Four numbers in the first bin add up to more than the one in the second.
+    let many = [
+        ("A", 5.0),
+        ("B", 6.0),
+        ("C", 7.0),
+        ("D", 8.0),
+        ("A", 12.0),
+        ("B", 41.0),
+    ];
+    for (kind, order) in [("ordinal", "ascending"), ("nominal", "descending")] {
+        let mut spec = bars(&many, kind);
+        spec["encoding"]["color"]["sort"] = json!({"field": "n", "order": order});
+        let mut names = ["0 – 10", "10 – 20", "40 – 50"];
+        if order == "descending" {
+            names.reverse();
+        }
+        let texts = texts(&spec);
+        let shown: Vec<_> = texts.iter().filter(|text| text.contains('–')).collect();
+        assert_eq!(shown, names);
+    }
+
+    // B has more in total than A, and C the smallest number.
+    let places = [("A", 9.0), ("B", 5.0), ("C", 1.0), ("B", 6.0)];
+    for kind in ["ordinal", "nominal", "quantitative"] {
+        for (sort, order) in [
+            (json!("color"), ["C", "B", "A"]),
+            (json!("-color"), ["A", "B", "C"]),
+            (json!({"encoding": "color"}), ["C", "B", "A"]),
+            (json!({"field": "n"}), ["C", "B", "A"]),
+        ] {
+            let mut spec = bars(&places, kind);
+            spec["encoding"]["x"]["sort"] = sort.clone();
+            let texts = texts(&spec);
+            let shown: Vec<_> = texts.iter().filter(|text| "ABC".contains(*text)).collect();
+            assert_eq!(shown, order, "{kind} {sort}");
+        }
+    }
+}
