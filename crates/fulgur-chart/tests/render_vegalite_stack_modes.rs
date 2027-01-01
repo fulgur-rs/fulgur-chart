@@ -418,9 +418,9 @@ fn ticks_take_a_hidden_outline_too() {
 fn colors_that_only_heatmaps_take_are_rejected_by_both_schemas() {
     both_reject(json!({
         "data": {"values": [{"m": 1, "v": 2}]},
-        "mark": "bar",
+        "mark": "area",
         "encoding": {
-            "x": {"field": "m", "type": "quantitative", "bin": true},
+            "x": {"field": "m", "type": "quantitative"},
             "y": {"aggregate": "count"},
             "color": {"aggregate": "count"}
         }

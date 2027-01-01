@@ -264,9 +264,10 @@ records are grouped by every non-aggregated field channel (first-seen order), an
 value is drawn in place of the field.
 
 - **Channels:** `y` on `bar` / `line` / `area` / `trail` (`x` on a horizontal bar, whose `y` is the
-  category, and on lines and trails whose `y` is no measure), `size` on `trail`, `x`, `y`, `color` and the [channels of numbers](#looks-from-the-data) on `point` / `circle` / `square`, `color` on `rect`, and `theta` on `arc`. `aggregate` on any
+  category, and on lines and trails whose `y` is no measure), `y2` / `x2`, `color`, `fill`, `opacity` and `fillOpacity` on `bar`, `x`, `y`, `x2`, `y2` and `color` on `rule`, `size` on `trail`, `x`, `y`, `color` and the [channels of numbers](#looks-from-the-data) on `point` / `circle` / `square`, `color` on `rect`, and `theta` on `arc`. `aggregate` on any
   other channel of these marks is an error. Records are grouped only by channels the mark draws
-  separately (`x` / `color` / `xOffset` for bar, or `y` / `color` / `yOffset` for a horizontal bar;
+  separately (`x` / `color` / `xOffset` / `detail` for bar, or `y` / `color` / `yOffset` / `detail` for a horizontal bar, and a value or an
+  end without an `aggregate`;
   `x` / `color` for line and area, and `size` as well for trail;
   `x` / `y` / `color` and the channels of numbers for point marks; the slice category for arc). Any other field channel,
   such as an arc's unused `x`, is rejected instead of being summed.
@@ -760,7 +761,12 @@ and `threshold` sort the numbers into classes with one value of `range` each, as
 the channels other than `size` and `opacity` need a `scale.domain`. `bin` scales the middle of each bin
 of the numbers, with the options of `x.bin` and `maxbins` 6 by default (10 for `angle`), and the legend
 lists the bins; the scale is `linear`, `sqrt` or `pow` then. `sort: "descending"` turns a scale around. Bars and rects with an end of their own
-(`x2` or `y2`) take `opacity` and `fillOpacity` in the same way, without `aggregate`.
+(`x2` or `y2`) take `opacity` and `fillOpacity` in the same way.
+
+The looks of bars can be aggregates of their records: `"color": {"aggregate": "mean", "field": "v"}` beside
+`"y": {"aggregate": "sum", "field": "v"}` colors each bar by a mean. Such a look divides no bars and orders no
+stack. Where the value of the bars is not an aggregate, each of its values has a bar, and bars that no other
+channel divides stand over each other. A look without a number inside a stack is an error.
 
 A `fill` field on filled marks and a `stroke` field on lines, rules and hollow points work like `color`, and
 a `fill` field on a hollow point keeps the default outline. Views that share none of `color`, `fill` and
@@ -1005,7 +1011,7 @@ Positions can be categorical, quantitative, or temporal, a `{"datum": ...}`, or 
 `"y": {"aggregate": "mean", "field": "price"}` draws a line at the mean, one for each group of the
 other fields (`detail` included, whose own aggregate only asks for the grouping). Rules are black and 1 px wide by default.
 `mark.color`, `mark.stroke`, `mark.opacity`, `mark.strokeOpacity`, `mark.strokeWidth`, `mark.size`,
-`mark.strokeDash`, `mark.clip` and the offsets, plus a categorical `encoding.color`, are supported. Rule
+`mark.strokeDash`, `mark.clip` and the offsets, plus an `encoding.color` of a field or an aggregate, are supported. Rule
 marks reject category values of different JSON types that stringify to the same label (for example,
 numeric `1` and string `"1"`), including shared composition scales where a rule participates. They
 can appear in Cartesian layers and share the layer's scales. See the

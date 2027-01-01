@@ -5245,6 +5245,8 @@ fn is_internal_key(key: &str) -> bool {
         || key == range_config::DEFAULTS_KEY
         || key == bar_rows::ROWS_KEY
         || key == bar_rows::STACK_KEY
+        || key == bar_rows::MEASURE_KEY
+        || key == bar_rows::UNSTACKED_KEY
         || key == point_stack::LISTED_KEY
         || mark_config::is_own_key(key)
 }

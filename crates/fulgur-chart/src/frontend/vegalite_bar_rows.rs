@@ -31,6 +31,16 @@ pub(super) const ROWS_KEY: &str = "\u{0}rows";
 /// The parser has taken the opacity out before it stacks.
 pub(super) const STACK_KEY: &str = "\u{0}stacked by";
 
+/// Marks a look of a bar that is an aggregate, which takes no part in the stack.
+pub(super) const MEASURE_KEY: &str = "\u{0}measure";
+
+/// Marks the values of bars that stand over each other whatever their `stack` says. The mode is
+/// still read for the labels of the axis.
+pub(super) const UNSTACKED_KEY: &str = "\u{0}unstacked";
+
+/// The channels of the looks of a bar that may be aggregates.
+const LOOKS: [&str; 5] = ["color", "fill", "stroke", "opacity", "fillOpacity"];
+
 /// The channel of the categories across which a bar with rows of its own stands.
 pub(super) fn across(encoding: &Map<String, Value>) -> Option<&'static str> {
     ["x", "y"].into_iter().find(|channel| {
@@ -62,7 +72,7 @@ pub(super) fn stacked_by(encoding: &Map<String, Value>) -> Vec<String> {
     })
 }
 
-/// Whether Vega keeps the places of the records that `channel`, an opacity, hides for want of a
+/// Whether Vega keeps the places of the records that `channel`, a look, hides for want of a
 /// number: in their stack, unless they are at its end, and among sorted categories.
 pub(super) fn keeps_hidden_places(
     view: &Map<String, Value>,
@@ -84,12 +94,17 @@ pub(super) fn keeps_hidden_places(
     if across(encoding).is_some_and(|category| given(category, "sort")) {
         return Ok(true);
     }
+    let names = |channel: &str| given(channel, "field") && !given(channel, MEASURE_KEY);
     Ok(match super::value_stack(encoding, measure)? {
         super::StackMode::Overlay => false,
+        // An aggregate orders no stack, so what it hides can be anywhere.
+        super::StackMode::Zero if given(channel, MEASURE_KEY) => {
+            !stacked_by(encoding).is_empty() || names("color") || names("order")
+        }
         // Missing values sort first, and the first is the last on y.
         super::StackMode::Zero => {
             measure == "x"
-                || given("color", "field")
+                || names("color")
                 || given("order", "field")
                 || channel == "fillOpacity" && given("opacity", "field")
         }
@@ -97,13 +112,19 @@ pub(super) fn keeps_hidden_places(
     })
 }
 
+/// Whether `channel` is an aggregate, which tells no records apart.
+fn is_measure(encoding: &Map<String, Value>, channel: &str) -> bool {
+    is_set(encoding.get(channel).and_then(|own| own.get("aggregate")))
+}
+
 /// The fields of the opacities and of the `detail`.
 fn dividing_fields(encoding: &Map<String, Value>) -> Option<(bool, Vec<String>)> {
-    let opacities = ["opacity", "fillOpacity"]
-        .into_iter()
-        .filter_map(|channel| super::channel_field(encoding, channel));
-    let mut fields: Vec<String> = opacities.collect();
-    let is_faded = !fields.is_empty();
+    let opacities = || ["opacity", "fillOpacity"].into_iter();
+    let mut fields: Vec<String> = opacities()
+        .filter(|channel| !is_measure(encoding, channel))
+        .filter_map(|channel| super::channel_field(encoding, channel))
+        .collect();
+    let is_faded = !fields.is_empty() || opacities().any(|channel| is_measure(encoding, channel));
     let details = super::detail::fields(encoding.get("detail"), false).ok()?;
     fields.extend(details.into_iter().map(str::to_owned));
     let mut known = HashSet::new();
@@ -124,6 +145,7 @@ fn faded(encoding: &Map<String, Value>) -> Option<Found> {
         channel,
         definition,
         stacked_by,
+        unstacked: None,
         has_rows: false,
         is_empty: false,
     })
@@ -136,6 +158,8 @@ struct Found {
     /// That channel with what it inherits.
     definition: Map<String, Value>,
     stacked_by: Vec<String>,
+    /// The channel of the values, where Vega draws the bars of a category over each other.
+    unstacked: Option<&'static str>,
     has_rows: bool,
     /// Whether no record has a value.
     is_empty: bool,
@@ -150,6 +174,7 @@ pub(super) fn write_rows(spec: &mut Value, keys: &ColorTimeKeys) {
         channel,
         mut definition,
         stacked_by,
+        unstacked,
         has_rows,
         is_empty,
     } in found
@@ -172,6 +197,14 @@ pub(super) fn write_rows(spec: &mut Value, keys: &ColorTimeKeys) {
                 continue;
             }
             encoding.insert(channel.to_owned(), Value::Object(definition));
+            if let Some(measure) = unstacked
+                && let Some(measure) = encoding
+                    .entry(measure)
+                    .or_insert_with(|| Value::Object(Map::new()))
+                    .as_object_mut()
+            {
+                measure.insert(UNSTACKED_KEY.to_owned(), Value::from(true));
+            }
         }
         if !has_rows {
             continue;
@@ -292,9 +325,9 @@ fn shown_rows(
     if !matches!(kind(category), Some("nominal" | "ordinal"))
         || !matches!(kind(measure), None | Some("quantitative"))
         || is_set(given(measure)?.get("bin"))
-        || encoding
-            .iter()
-            .any(|(name, channel)| name != measure && is_set(channel.get("aggregate")))
+        || encoding.iter().any(|(name, _)| {
+            name != measure && is_measure(encoding, name) && !LOOKS.contains(&name.as_str())
+        })
     {
         return None;
     }
@@ -304,7 +337,10 @@ fn shown_rows(
     if beside.is_none() && given(offset).is_some() {
         return None;
     }
-    let color = field_of("color").or_else(|| field_of("fill"));
+    let colors = ["color", "fill"].into_iter();
+    let color = colors
+        .filter(|channel| !is_measure(encoding, channel))
+        .find_map(field_of);
     let (is_faded, mut stacked_by) = dividing_fields(encoding)?;
     stacked_by.retain(|name| *name != field && Some(name) != beside.as_ref());
     // The order may name a time unit of the color by the field that it reads.
@@ -316,10 +352,19 @@ fn shown_rows(
         Some(&order) != color.as_ref() && time_unit.is_none_or(|key| key.source != order)
     });
     // A bar of its own for each color beside each other needs no rows.
+    let has_measure = ["color", "fill"]
+        .iter()
+        .any(|channel| is_measure(encoding, channel));
     let is_split = beside
         .as_ref()
-        .is_some_and(|beside| color.as_ref().is_some_and(|color| color != beside));
-    let shows = is_faded || ordered || is_split || given("detail").is_some();
+        .is_some_and(|beside| has_measure || color.as_ref().is_some_and(|color| color != beside));
+    // Each value has a bar with the looks of its records.
+    let is_overlaid = !aggregates && LOOKS.iter().any(|look| is_measure(encoding, look));
+    // The color of the category or of the place beside it divides no stack.
+    let is_colored = color
+        .as_ref()
+        .is_some_and(|color| *color != field && Some(color) != beside.as_ref());
+    let shows = is_faded || ordered || is_split || is_overlaid || given("detail").is_some();
     let value = field_of(measure);
     let has_value = |record: &Map<String, Value>| {
         let value = value.as_ref().and_then(|value| record.get(value.as_str()));
@@ -332,6 +377,7 @@ fn shown_rows(
         path: Vec::new(),
         channel: category,
         definition: given(category)?.as_object()?.clone(),
+        unstacked: (is_overlaid && !is_colored && stacked_by.is_empty()).then_some(measure),
         stacked_by,
         has_rows: !is_empty,
         is_empty,

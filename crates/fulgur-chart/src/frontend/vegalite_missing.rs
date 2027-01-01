@@ -343,7 +343,8 @@ fn drop_missing_values(top: &mut Map<String, Value>, max_records: usize) -> Resu
                     "config.scale.invalid.{channel} is not supported yet"
                 ));
             }
-            if matches!(channel.as_str(), "opacity" | "fillOpacity")
+            if (matches!(channel.as_str(), "opacity" | "fillOpacity")
+                || definition.contains_key(super::bar_rows::MEASURE_KEY))
                 && super::bar_rows::keeps_hidden_places(top, channel)?
             {
                 return Err(format!(

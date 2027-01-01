@@ -127,12 +127,15 @@ fn aggregate_channels(
     encoding: &Map<String, Value>,
 ) -> Option<&'static [&'static str]> {
     match mark {
-        "bar" if is_horizontal_aggregate(encoding) => Some(&["x"]),
+        "bar" if is_horizontal_aggregate(encoding) => {
+            Some(&["x", "x2", "color", "opacity", "fillOpacity"])
+        }
         "line" if super::free_path::is_free(encoding) => Some(&["x"]),
         "trail" if super::free_path::is_free(encoding) => Some(&["x", "size"]),
         "trail" => Some(&["y", "size"]),
         "area" => Some(&["y", "y2"]),
-        "bar" | "line" => Some(&["y"]),
+        "bar" => Some(&["y", "y2", "color", "opacity", "fillOpacity"]),
+        "line" => Some(&["y"]),
         "point" | "circle" | "square" => Some(&[
             "x",
             "y",
@@ -147,12 +150,13 @@ fn aggregate_channels(
         "text" => Some(&["x", "y", "text", "color", "size", "opacity", "detail"]),
         "arc" => Some(&["theta"]),
         "rect" => Some(&["color"]),
-        "rule" => Some(&["x", "y", "x2", "y2", "detail"]),
+        "rule" => Some(&["x", "y", "x2", "y2", "color", "detail"]),
         _ => None,
     }
 }
 
-/// A bar aggregating `x` (and not `y`) is horizontal: its categories are on `y`.
+/// A bar aggregating `x` (and not `y`) is horizontal: its categories are on `y`. With aggregates
+/// in its looks alone, the numbers are on `x`.
 fn is_horizontal_aggregate(encoding: &Map<String, Value>) -> bool {
     let aggregated = |channel: &str| {
         encoding
@@ -160,7 +164,11 @@ fn is_horizontal_aggregate(encoding: &Map<String, Value>) -> bool {
             .and_then(Value::as_object)
             .is_some_and(|channel| channel.contains_key("aggregate"))
     };
-    aggregated("x") && !aggregated("y")
+    if aggregated("y") || aggregated("y2") {
+        return false;
+    }
+    let measures = |channel: &str| super::channel_type(encoding, channel) == Some("quantitative");
+    aggregated("x") || aggregated("x2") || measures("x") && !measures("y")
 }
 
 /// Write the default types of x and y where the values alone tell another story: of a bar
@@ -410,7 +418,7 @@ pub(super) fn aggregate_rows(
 
     // The aggregated axis fixes a bar's orientation (`check_bar_orientation` rejects a
     // renderer that disagrees); the raw values may still hold nulls that hide it.
-    let horizontal = mark == "bar" && allowed == ["x"];
+    let horizontal = mark == "bar" && allowed[0] == "x";
     reject_unknown_fields(&records, &measures)?;
     let aggregated = aggregate_records(&records, &group_keys, &measures)?;
     let field_sorts = resolve_field_sorts(encoding, mark, horizontal, &records, &aggregated)?;
@@ -422,7 +430,7 @@ pub(super) fn aggregate_rows(
             matches!(mark, "bar" | "area") && super::draws_one_row_per_group(encoding, channel)
         })
         .collect();
-    let bar_aggregated_x = (mark == "bar").then_some(allowed == ["x"]);
+    let bar_aggregated_x = (mark == "bar").then_some(allowed[0] == "x");
 
     if let Some(encoding) = top.get_mut("encoding").and_then(Value::as_object_mut) {
         for (channel, order) in field_sorts {
@@ -437,12 +445,22 @@ pub(super) fn aggregate_rows(
                 *stack = Value::Null;
             }
         }
+        for channel in ["x", "y"] {
+            if let Some(channel) = encoding.get_mut(channel).and_then(Value::as_object_mut)
+                && channel.remove(super::bar_rows::UNSTACKED_KEY).is_some()
+            {
+                channel.insert("stack".into(), Value::Null);
+            }
+        }
         for measure in &measures {
             if let Some(channel) = encoding
                 .get_mut(&measure.channel)
                 .and_then(Value::as_object_mut)
             {
                 channel.remove("aggregate");
+                if mark == "bar" && !matches!(measure.channel.as_str(), "x" | "y" | "x2" | "y2") {
+                    channel.insert(super::bar_rows::MEASURE_KEY.to_owned(), Value::from(true));
+                }
                 if channel.get("type").is_none_or(Value::is_null) {
                     let picks_record =
                         matches!(measure.op, AggregateOp::ArgMin | AggregateOp::ArgMax);
@@ -788,9 +806,12 @@ fn key_role(mark: &str, path_scale: Option<super::path::PathScale>, channel: &st
 /// カテゴリごとに合算する。point 系は各レコードを別の点として描くので x / y / color / size。
 fn renderer_group_channels(mark: &str, encoding: &Map<String, Value>) -> &'static [&'static str] {
     match mark {
-        // A ranged (binned) bar keeps both endpoints of each bar.
-        "bar" if is_horizontal_aggregate(encoding) => &["y", "y2", "color", "yOffset", "detail"],
-        "bar" => &["x", "x2", "color", "xOffset", "detail"],
+        // A ranged (binned) bar keeps both endpoints of each bar, and an end without an aggregate
+        // tells the bars apart.
+        "bar" if is_horizontal_aggregate(encoding) => {
+            &["x", "x2", "y", "y2", "color", "yOffset", "detail"]
+        }
+        "bar" => &["x", "x2", "y", "y2", "color", "xOffset", "detail"],
         // The end of the bins on x.
         "line" if super::free_path::is_free(encoding) => &["x", "x2", "y", "color", "detail"],
         "line" => &["x", "x2", "color", "detail"],
@@ -1650,7 +1671,8 @@ mod tests {
                     json!({"x": {"field": "a", "aggregate": "count"}, "y": {"field": "b", "aggregate": "sum"}}),
                     rows.clone(),
                 ),
-                "encoding.x.aggregate is not supported for bar marks (supported channels: y)",
+                "encoding.x.aggregate is not supported for bar marks (supported channels: y, y2, \
+                  color, opacity, fillOpacity)",
             ),
             (
                 base(

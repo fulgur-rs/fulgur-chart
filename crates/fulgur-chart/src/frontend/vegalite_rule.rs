@@ -536,6 +536,10 @@ pub(super) fn parse_rule_spec(
             slots.count, limits.max_series
         ));
     }
+    let color = encoding.get("color").or_else(|| encoding.get("fill"));
+    let stack_color = color_field
+        .as_deref()
+        .filter(|_| color.is_none_or(|color| color.get(super::bar_rows::MEASURE_KEY).is_none()));
     let mut stacks = false;
     let mut paint_order = Vec::new();
     if x_baseline || y_baseline {
@@ -552,16 +556,14 @@ pub(super) fn parse_rule_spec(
         if series.is_empty() && explicit {
             series = vec![0; segments.len()];
         }
-        let is_split = color_field
-            .as_deref()
-            .is_some_and(|field| !super::fields::is_constant(field));
+        let is_split = stack_color.is_some_and(|field| !super::fields::is_constant(field));
         stacks = explicit || is_split;
     }
     if series.len() == segments.len() && stacks {
         let stack = super::value_stack(encoding, if y_baseline { "y" } else { "x" })?;
         let overlaid = stack == super::StackMode::Overlay;
         let (descending, order_field) =
-            stack_direction(encoding, color_field.as_deref(), color_time_key)?.unzip();
+            stack_direction(encoding, stack_color, color_time_key)?.unzip();
         let order_field = order_field.flatten();
         let stacked_by = super::bar_rows::stacked_by(encoding);
         let values = stacked_by.len().saturating_mul(records.len());
@@ -584,7 +586,7 @@ pub(super) fn parse_rule_spec(
             .map(|field| (field, dates.contains(field)))
             .collect();
         let ranks = |listed: Option<&[String]>| -> Result<Vec<usize>, String> {
-            if order_field.is_some() {
+            if order_field.is_some() || stack_color.is_none() {
                 return ranks_by_fields(vec![0; records.len()], &records, &further);
             }
             let ranks = stack_ranks(
