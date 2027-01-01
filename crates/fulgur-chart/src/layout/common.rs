@@ -4929,7 +4929,7 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
             dash: border.dash.clone(),
         });
     }
-    // 3c. The y axis lines. Chart.js draws each value scale's border at its edge, from the
+    // 3b'. The y axis lines. Chart.js draws each value scale's border at its edge, from the
     // top of the chart area to the bottom.
     if frame.value_axes.is_empty() {
         items.extend(y_axis_border(spec, &spec.y_axis, frame, frame.plot_left));
@@ -5700,8 +5700,6 @@ pub(crate) fn draw_chartjs_legend(
     }
 }
 
-/// Draws one value axis of a chart with several: grid lines across the plot, tick labels,
-/// tick marks and the rotated title, on the axis's side and at its offset from the plot.
 /// The line of a vertical value axis at `x`, unless its `border.display` is off.
 fn y_axis_border(spec: &ChartSpec, axis: &AxisSpec, frame: &Frame, x: f64) -> Option<Prim> {
     let border = &axis.border;
@@ -5716,6 +5714,8 @@ fn y_axis_border(spec: &ChartSpec, axis: &AxisSpec, frame: &Frame, x: f64) -> Op
     })
 }
 
+/// Draws one value axis of a chart with several: grid lines across the plot, tick labels,
+/// tick marks and the rotated title, on the axis's side and at its offset from the plot.
 fn draw_value_axis(
     items: &mut Vec<Prim>,
     spec: &ChartSpec,
