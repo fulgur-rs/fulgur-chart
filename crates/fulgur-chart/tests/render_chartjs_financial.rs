@@ -975,6 +975,10 @@ fn the_schema_and_the_strict_parser_take_the_same_financial_options() {
             "lineWidth":1,"armLength":2,"armLengthRatio":0.5"##,
         r#","parsing":false,"indexAxis":"x""#,
         r#","scales":{"x":{"type":"time"},"y":{"beginAtZero":true}}"#,
+        r#","datasets":null,"elements":null"#,
+        r#","datasets":{"candlestick":null,"ohlc":null}"#,
+        r#","datasets":{"candlestick":{"elements":null,"borderWidth":2}}"#,
+        r#","datasets":{"candlestick":{"elements":null}}"#,
     ] {
         assert_eq!(both(options), (true, true), "{options}");
     }
@@ -991,6 +995,21 @@ fn the_schema_and_the_strict_parser_take_the_same_financial_options() {
     ] {
         assert_eq!(both(options), (false, false), "{options}");
     }
+    // The same on an OHLC chart.
+    let ohlc = |options: &str| {
+        let json = financial("ohlc", "", options);
+        (
+            serde_json::from_str::<ChartJsSpec>(&json).is_ok(),
+            chartjs::parse(&json, true).is_ok(),
+        )
+    };
+    let other = r##","elements":{"candlestick":{"backgroundColors":"#0000ff"}},
+        "datasets":{"candlestick":{"borderWidth":1},"ohlc":{"elements":{"candlestick":{}}}}"##;
+    assert_eq!(ohlc(other), (true, true));
+    assert_eq!(
+        ohlc(r#","elements":{"candlestick":{"x":1}}"#),
+        (false, false)
+    );
     let labels = r#"{"type":"ohlc","data":{"datasets":[{"data":[]}]},
         "options":{"plugins":{"datalabels":false}}}"#;
     assert!(serde_json::from_str::<ChartJsSpec>(labels).is_ok());
