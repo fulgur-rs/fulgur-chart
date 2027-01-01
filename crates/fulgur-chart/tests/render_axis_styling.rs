@@ -76,6 +76,64 @@ fn axis_border_dashed_snapshot() {
     insta::assert_snapshot!(svg);
 }
 
+/// The vertical lines of the SVG that span the chart area: the y axis borders.
+fn y_axis_lines(svg: &str) -> Vec<String> {
+    svg.split("<line ")
+        .skip(1)
+        .filter_map(|part| {
+            let tag = &part[..part.find("/>")?];
+            let attr = |name: &str| -> Option<f64> {
+                let start = tag.find(&format!("{name}=\""))? + name.len() + 2;
+                tag[start..].split('"').next()?.parse().ok()
+            };
+            let vertical = attr("x1")? == attr("x2")? && attr("y2")? - attr("y1")? > 100.0;
+            vertical.then(|| tag.trim().to_string())
+        })
+        .collect()
+}
+
+#[test]
+fn every_vertical_value_scale_draws_its_border_at_its_edge() {
+    // Chart.js draws each y scale's border (on by default, in the global borderColor) at
+    // the scale's edge from the top of the chart area to the bottom; `border.display: false`
+    // hides it. Checked in Chromium with Chart.js 4.6.2: a red 2 px dashed line on the left,
+    // a grey one at the right edge of the chart area, nothing for the hidden one.
+    let svg = render(
+        r##"{"type":"line","data":{"labels":["a","b","c"],"datasets":[
+            {"label":"A","data":[3,5,2],"yAxisID":"y"},
+            {"label":"B","data":[30,10,20],"yAxisID":"y1"}]},
+          "options":{"plugins":{"legend":{"display":false}},"scales":{
+            "x":{"grid":{"display":false}},
+            "y":{"grid":{"display":false},"border":{"color":"#ff0000","width":2,"dash":[4,4]}},
+            "y1":{"position":"right","grid":{"display":false}},
+            "y2":{"position":"right","display":true,"grid":{"display":false},
+                  "border":{"display":false}}}}}"##,
+    );
+    let lines = y_axis_lines(&svg);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(
+        lines[0].contains(r##"stroke="#ff0000" stroke-width="2" stroke-dasharray="4 4""##),
+        "{lines:?}"
+    );
+    assert!(
+        lines[1].contains(r##"stroke="#e0e0e0" stroke-width="1""##),
+        "{lines:?}"
+    );
+
+    // A single value scale draws its line too, unless its border is hidden.
+    let svg = render(
+        r#"{"type":"bar","data":{"labels":["a","b","c"],"datasets":[{"label":"A","data":[3,5,2]}]},
+          "options":{"scales":{"x":{"grid":{"display":false}},"y":{"grid":{"display":false}}}}}"#,
+    );
+    assert_eq!(y_axis_lines(&svg).len(), 1, "{svg}");
+    let svg = render(
+        r#"{"type":"bar","data":{"labels":["a","b","c"],"datasets":[{"label":"A","data":[3,5,2]}]},
+          "options":{"scales":{"x":{"grid":{"display":false}},
+            "y":{"grid":{"display":false},"border":{"display":false}}}}}"#,
+    );
+    assert!(y_axis_lines(&svg).is_empty(), "{svg}");
+}
+
 #[test]
 fn linear_axis_step_size_generates_fixed_ticks() {
     let json = r#"{"type":"line","data":{"labels":["A","B"],"datasets":[{"data":[0,10]}]},

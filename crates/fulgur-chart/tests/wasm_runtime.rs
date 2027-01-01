@@ -254,8 +254,8 @@ fn vegalite_composition_errors_are_path_qualified_on_native_and_wasm() {
 
 // SVG は cross-platform 決定的なので全プラットフォーム共通の期待値。
 // (native の linux-x86_64 で観測。SVG の決定論は insta スナップショットが全 OS で実証。)
-const SVG_LEN: usize = 5072;
-const SVG_HASH: u64 = 0x3895_91e4_aef4_f5ee;
+const SVG_LEN: usize = 5154;
+const SVG_HASH: u64 = 0x0082_8d98_08fa_2b8f;
 
 // PNG の exact 期待値は wasm32 と linux-x86_64 native の同一レンダリング環境用。
 // それ以外の native では cfg で除外する
@@ -265,12 +265,12 @@ const SVG_HASH: u64 = 0x3895_91e4_aef4_f5ee;
     target_arch = "wasm32",
     all(target_os = "linux", target_arch = "x86_64")
 ))]
-const PNG_LEN_LINUX_X86: usize = 44429;
+const PNG_LEN_LINUX_X86: usize = 44382;
 #[cfg(any(
     target_arch = "wasm32",
     all(target_os = "linux", target_arch = "x86_64")
 ))]
-const PNG_HASH_LINUX_X86: u64 = 0x748e_29e4_8296_9d8c;
+const PNG_HASH_LINUX_X86: u64 = 0x76e5_9180_247d_301f;
 
 /// SVG: 全プラットフォーム共通で exact byte 一致を検証(cross-platform 決定的)。
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
