@@ -133,6 +133,14 @@ pub(super) fn rewrite(
     let element_scope = match options.remove("elements") {
         None | Some(Value::Null) => Map::new(),
         Some(Value::Object(mut elements)) => {
+            // The other financial type's defaults are read by no element here.
+            if let Some(other) = elements.remove(other_type(type_name)) {
+                check_ignored_element_scope(
+                    &other,
+                    &format!("options.elements.{}", other_type(type_name)),
+                    strict,
+                )?;
+            }
             let scope = match elements.remove(type_name) {
                 None | Some(Value::Null) => Map::new(),
                 Some(Value::Object(scope)) => scope,
@@ -452,6 +460,21 @@ fn take_dataset_type_scope(
     strict: bool,
 ) -> Result<(Scope, Scope), String> {
     let path = format!("options.datasets.{type_name}");
+    if options.get("datasets").is_some_and(Value::is_null) {
+        options.remove("datasets");
+    }
+    let Some(datasets) = options.get_mut("datasets").and_then(Value::as_object_mut) else {
+        return Ok((Map::new(), Map::new()));
+    };
+    // No dataset of the other financial type can be in this chart.
+    let other = other_type(type_name);
+    if let Some(other_scope) = datasets.remove(other) {
+        check_ignored_type_scope(&other_scope, &format!("options.datasets.{other}"), strict)?;
+        if datasets.is_empty() {
+            options.remove("datasets");
+            return Ok((Map::new(), Map::new()));
+        }
+    }
     let Some(datasets) = options.get_mut("datasets").and_then(Value::as_object_mut) else {
         return Ok((Map::new(), Map::new()));
     };
@@ -462,10 +485,24 @@ fn take_dataset_type_scope(
         if strict && !scope.is_null() {
             return Err(format!("{path} must be an object"));
         }
+        datasets.remove(type_name);
+        if datasets.is_empty() {
+            options.remove("datasets");
+        }
         return Ok((Map::new(), Map::new()));
     };
+    if scope.get("elements").is_some_and(Value::is_null) {
+        scope.remove("elements");
+    }
     let mut elements_scope = Map::new();
     if let Some(elements) = scope.get_mut("elements").and_then(Value::as_object_mut) {
+        if let Some(other) = elements.remove(other_type(type_name)) {
+            check_ignored_element_scope(
+                &other,
+                &format!("{path}.elements.{}", other_type(type_name)),
+                strict,
+            )?;
+        }
         match elements.remove(type_name) {
             None | Some(Value::Null) => {}
             Some(Value::Object(inner)) => {
@@ -502,6 +539,68 @@ fn take_dataset_type_scope(
         options.remove("datasets");
     }
     Ok((elements_scope, type_scope))
+}
+
+/// The other financial chart type, whose option scopes no element of this chart reads.
+fn other_type(type_name: &str) -> &'static str {
+    if type_name == "candlestick" {
+        "ohlc"
+    } else {
+        "candlestick"
+    }
+}
+
+/// Checks the keys of an `elements.<type>` scope that this chart does not read.
+fn check_ignored_element_scope(value: &Value, path: &str, strict: bool) -> Result<(), String> {
+    if !strict {
+        return Ok(());
+    }
+    match value {
+        Value::Null => Ok(()),
+        Value::Object(scope) => match scope
+            .keys()
+            .find(|key| !ELEMENT_KEYS.contains(&key.as_str()))
+        {
+            Some(key) => Err(format!("{path}.{key} is not supported")),
+            None => Ok(()),
+        },
+        _ => Err(format!("{path} must be an object")),
+    }
+}
+
+/// Checks the keys of a `datasets.<type>` scope that this chart does not read.
+fn check_ignored_type_scope(value: &Value, path: &str, strict: bool) -> Result<(), String> {
+    if !strict {
+        return Ok(());
+    }
+    let scope = match value {
+        Value::Null => return Ok(()),
+        Value::Object(scope) => scope,
+        _ => return Err(format!("{path} must be an object")),
+    };
+    for (key, value) in scope {
+        if key == "elements" {
+            match value {
+                Value::Null => {}
+                Value::Object(elements) => {
+                    for (name, value) in elements {
+                        if !matches!(name.as_str(), "candlestick" | "ohlc") {
+                            return Err(format!("{path}.elements.{name} is not supported"));
+                        }
+                        check_ignored_element_scope(
+                            value,
+                            &format!("{path}.elements.{name}"),
+                            strict,
+                        )?;
+                    }
+                }
+                _ => return Err(format!("{path}.elements must be an object")),
+            }
+        } else if !ELEMENT_KEYS.contains(&key.as_str()) && !FINANCIAL_KEYS.contains(&key.as_str()) {
+            return Err(format!("{path}.{key} is not supported"));
+        }
+    }
+    Ok(())
 }
 
 /// Removes a `parsing` option. `false` is what the plugin sets itself; other values would
