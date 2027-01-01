@@ -120,8 +120,12 @@ pub(super) fn write_color_bins(
     collect(spec, &mut Vec::new(), &mut paths);
     let meter = Meter::new();
     let mut written = HashMap::new();
+    let mut names = Names {
+        format,
+        starts: HashMap::new(),
+    };
     for path in paths {
-        write_view(spec, &path, format, &mut written, &meter)?;
+        write_view(spec, &path, &mut names, &mut written, &meter)?;
     }
     unmark(spec, 0);
     Ok(())
@@ -183,7 +187,7 @@ fn read_params(bin: &Value, path: &str) -> Result<Option<BinParams>, String> {
 fn write_view(
     spec: &mut Value,
     path: &[String],
-    format: Option<&NumberFormat>,
+    names: &mut Names<'_>,
     written: &mut HashMap<(Vec<String>, String), Bins>,
     meter: &Meter,
 ) -> Result<(), String> {
@@ -256,25 +260,6 @@ fn write_view(
     );
     if is_discrete {
         check_categories(spec, path, &color)?;
-        // Vega-Lite makes one category of the bins with one name.
-        if let Some(format) = format {
-            let tables = sources
-                .iter()
-                .filter_map(|(_, own, _)| Some((*own, self::edges(*own)?)));
-            for (own, edges) in tables {
-                let name = |start: &f64| {
-                    let start = round_start(*start, own, Some(format));
-                    category_label(start, bins.step, Some(format))
-                };
-                let names: Vec<_> = edges[..edges.len() - 1].iter().map(name).collect();
-                if names.windows(2).any(|pair| pair[0] == pair[1]) {
-                    return Err(format!(
-                        "{PATH}.bin of a discrete type needs a config.numberFormat that tells \
-                         its bins apart"
-                    ));
-                }
-            }
-        }
         // Vega-Lite orders the bins also without a sort.
         if color.get("sort").is_some_and(Value::is_null) {
             color.remove("sort");
@@ -324,12 +309,14 @@ fn write_view(
                     bounded_error_fragment(&field)
                 ));
             }
+            let mut known = HashMap::new();
             for record in records.iter_mut().filter_map(Value::as_object_mut) {
                 if has_field {
                     let value = super::bin::bin_value(record, &numbers)?;
                     let start = match value {
                         _ if is_discrete => {
-                            let start = value.map(|value| category(own, value, format));
+                            let start =
+                                value.map(|value| names.category(own, value, &mut known, meter));
                             record.insert(name.clone(), start.transpose()?.into());
                             continue;
                         }
@@ -403,32 +390,38 @@ fn check_categories(
     }
 }
 
-/// The `start` of one of the `bins` as a category, without the noise from the arithmetic,
-/// which differs between tables. It is as precise as the name of the bin: a plain name has 12
-/// digits, and a `config.numberFormat` can show any number of them.
-fn round_start(start: f64, bins: Bins, format: Option<&NumberFormat>) -> f64 {
-    if format.is_none() {
-        return format!("{start:.11e}").parse().unwrap_or(start);
-    }
-    // Nice bins start at multiples of the step.
-    let steps = bins.start / bins.step;
-    if (steps - steps.round()).abs() <= 4.0 * f64::EPSILON * steps.abs() {
-        let rounded = (start / bins.step).round() * bins.step;
-        return if rounded.is_finite() { rounded } else { start };
-    }
-    // Others start anywhere: drop the digits that are noise at the size of the numbers.
-    let size = bins.start.abs().max(bins.stop.abs());
-    let unit = (bins.step * 1e-9).max(size * 1e-14).min(bins.step * 1e-4);
-    let decimals = (-unit.log10()).ceil().clamp(0.0, 300.0) as usize;
-    format!("{start:.decimals$}").parse().unwrap_or(start)
+/// The names of bins that are categories. Vega-Lite makes one category of the bins with one
+/// name, which are also the same bins of tables that count them from elsewhere.
+struct Names<'a> {
+    format: Option<&'a NumberFormat>,
+    /// The start that stands for a name, with the bits of the step.
+    starts: HashMap<(u64, String), f64>,
 }
 
-/// The bin of `value` as a category.
-fn category(bins: Bins, value: f64, format: Option<&NumberFormat>) -> Result<f64, String> {
-    let start = bins.bin_start(value).ok_or_else(|| {
-        format!("{PATH}.bin of a discrete type needs an extent that holds every number")
-    })?;
-    Ok(round_start(start, bins, format))
+impl Names<'_> {
+    /// The category of the bin of `value`. `known` has those of the bins of this table.
+    fn category(
+        &mut self,
+        bins: Bins,
+        value: f64,
+        known: &mut HashMap<u64, f64>,
+        meter: &Meter,
+    ) -> Result<f64, String> {
+        let start = bins.bin_start(value).ok_or_else(|| {
+            format!("{PATH}.bin of a discrete type needs an extent that holds every number")
+        })?;
+        if let Some(start) = known.get(&start.to_bits()) {
+            return Ok(*start);
+        }
+        meter.charge_digits(start)?;
+        meter.charge_digits(start + bins.step)?;
+        let name = category_label(start, bins.step, self.format);
+        meter.allocate(JSON_FIELD_BYTES + name.len())?;
+        let key = (bins.step.to_bits(), name);
+        let category = *self.starts.entry(key).or_insert(start);
+        known.insert(start.to_bits(), category);
+        Ok(category)
+    }
 }
 
 fn write_color(spec: &mut Value, path: &[String], color: Map<String, Value>) {

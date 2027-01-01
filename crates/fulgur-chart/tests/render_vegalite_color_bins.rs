@@ -451,25 +451,47 @@ fn what_categories_of_bins_do_not_take_is_an_error() {
             assert!(error.contains(name), "{error}");
         }
     }
-    let mut short = circles(json!({"step": 0.25}), json!({"type": "ordinal"}));
-    short["config"] = json!({"numberFormat": ".0f"});
-    assert!(error(&short).contains("config.numberFormat"));
-    short["encoding"]["color"]["bin"] = json!({"step": 10});
-    assert_eq!(texts(&short)[0], "0 – 10");
-
-    // The bins of a layer with other data, too.
-    let mut layers = circles(json!({"step": 1}), json!({"type": "ordinal"}));
-    let mut other = layers.clone();
-    for (index, record) in (0..).zip(other["data"]["values"].as_array_mut().unwrap()) {
-        record["n"] = json!(1000 + index);
-    }
-    layers = json!({"layer": [layers, other], "config": {"numberFormat": ".3s"}});
-    assert!(error(&layers).contains("config.numberFormat"));
     for mark in ["area", "boxplot", "errorbar", "errorband"] {
         let error = error(&chart(json!(mark), json!(true), json!({"type": "ordinal"})));
         let named = format!("discrete type is not supported on {mark} marks");
         assert!(error.contains(&named), "{error}");
     }
+}
+
+/// Vega makes one category of the bins with one name, in all views.
+#[test]
+fn bins_with_one_name_are_one_category() {
+    let view = |bin: Value, numbers: [f64; 5]| {
+        let mut view = circles(bin, json!({"type": "ordinal"}));
+        for (record, number) in view["data"]["values"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .zip(numbers)
+        {
+            record["n"] = json!(number);
+        }
+        view
+    };
+    let names = |spec: &Value| -> Vec<String> {
+        let texts = texts(spec).into_iter();
+        texts.filter(|text| text.contains(" – ")).collect()
+    };
+    let mut spec = view(json!({"step": 0.25}), [0.0, 0.25, 0.5, 0.75, 1.0]);
+    spec["config"] = json!({"numberFormat": ".0f"});
+    assert_eq!(names(&spec), ["0 – 0", "0 – 1", "1 – 1"]);
+    let colors = marks_by_place(&spec);
+    assert_eq!(colors[3], colors[4]);
+
+    let bin = json!({"nice": false, "step": 10});
+    let views = json!({
+        "hconcat": [
+            view(bin.clone(), [0.1, 15.0, 25.0, 25.0, 25.0]),
+            view(bin, [0.2, 15.0, 35.0, 35.0, 35.0]),
+        ],
+        "config": {"numberFormat": ".0f"},
+    });
+    assert_eq!(names(&views), ["0 – 10", "10 – 20", "20 – 30", "30 – 40"]);
 }
 
 /// A number format can show more digits than the plain names.
@@ -487,7 +509,9 @@ fn a_number_format_tells_bins_of_large_numbers_apart() {
     assert_eq!(marks_by_place(&spec), BLUES);
     assert_eq!(texts(&spec)[1], "1000000000001 – 1000000000002");
     assert_eq!(marks_by_place(&large(1e15 + 0.25, Some(".0f"))), BLUES);
-    assert!(error(&large(1e16, Some(".0f"))).contains("config.numberFormat"));
+    // The ends, too, tell plain names apart.
+    let names = ["1e+12 – 1e+12", "1e+12 – 1.00000000001e+12"];
+    assert_eq!(texts(&large(1e12 + 3.25, None))[..2], names);
 
     // Bins counted from a far start are those counted from a near one.
     let mut near = circles(json!({"step": 0.1}), json!({"type": "ordinal"}));
