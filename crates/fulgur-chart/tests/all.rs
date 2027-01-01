@@ -165,6 +165,7 @@ mod vegalite_category_positions;
 mod vegalite_class_scales;
 mod vegalite_composition_frame;
 mod vegalite_composition_guards;
+mod vegalite_disabled;
 mod vegalite_error_mark_looks;
 mod vegalite_facet;
 mod vegalite_frame;

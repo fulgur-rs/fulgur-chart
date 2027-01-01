@@ -1,5 +1,6 @@
 //! `config.view`: the size of views without a `width` or `height`. Expected sizes are those of
 //! Vega-Lite 6.5.0 for the same specs.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::{ChartKind, ChartSpec, VegaCompositionNode};

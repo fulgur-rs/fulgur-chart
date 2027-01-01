@@ -1,6 +1,7 @@
 //! Vega-Lite lines, areas and trails along a quantitative x, and the order in which
 //! `encoding.order` connects their records. The expected numbers are those of Vega 6.4 /
 //! Vega-Lite 6.5 for the same specs.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;

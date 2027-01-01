@@ -1,5 +1,6 @@
 //! Bars on a time axis, and the order in which bars that lie over each other are painted.
 //! Positions were compared with Vega 6.4 and Vega-Lite 6.5.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;

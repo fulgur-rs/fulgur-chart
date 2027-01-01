@@ -1,6 +1,7 @@
 //! What `encoding.<x|y>.axis` draws, in single views and in layers. The expected pixels are
 //! those of the images Vega-Lite 6.5.0 / Vega 6 render for the same specs, with the widths of
 //! our font.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;

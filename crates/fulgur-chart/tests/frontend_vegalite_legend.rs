@@ -1,4 +1,5 @@
 //! Vega-Lite `encoding.color.legend`, and charts without a color legend.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::{ChartSpec, LegendPos, VegaLegendOrient};

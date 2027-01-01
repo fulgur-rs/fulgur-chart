@@ -1,3 +1,5 @@
+#![cfg(feature = "vegalite")]
+
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::guard::{InputLimits, validate_spec, validate_spec_with_measurer};

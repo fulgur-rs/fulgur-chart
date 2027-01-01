@@ -1,4 +1,5 @@
 //! Legends of Vega-Lite `layer` and `concat` views, as Vega-Lite 6 merges and places them.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;

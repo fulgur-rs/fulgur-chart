@@ -822,6 +822,7 @@ fn remap_colors(colors: &mut Vec<crate::ir::Color>, positions: &[Option<usize>],
 }
 
 /// The categories of a discrete `channel` axis from its first one, or `None` for other axes.
+#[cfg(feature = "vegalite")]
 pub(crate) fn category_labels(spec: &ChartSpec, channel: &str) -> Option<Vec<String>> {
     let axis = if channel == "x" {
         &spec.x_axis
@@ -1107,7 +1108,7 @@ pub(super) fn path_prefix(path: &str) -> String {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "vegalite"))]
 mod tests {
     use super::*;
     use crate::frontend::vegalite;

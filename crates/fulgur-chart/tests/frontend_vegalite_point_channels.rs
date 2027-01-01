@@ -1,5 +1,6 @@
 //! Sizes, colors, opacities and angles that Vega-Lite takes from the data or from the tests
 //! of a `condition`. The expected numbers are those of vega-lite 6.5.0.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;

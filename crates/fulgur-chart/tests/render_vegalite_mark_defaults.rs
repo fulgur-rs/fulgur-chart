@@ -1,5 +1,6 @@
 //! Defaults of marks in `config`, and what Vega-Lite infers of marks and positions: bars with
 //! one axis, categories without a type, numbers written as text.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;

@@ -1,4 +1,5 @@
 //! `data.url` support: listing the URLs of a spec and resolving loaded data into it.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;

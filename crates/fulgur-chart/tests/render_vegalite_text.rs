@@ -1,3 +1,5 @@
+#![cfg(feature = "vegalite")]
+
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::{ChartKind, VegaTextAlign};
 use fulgur_chart::scene::{Anchor, Prim, StyledText};

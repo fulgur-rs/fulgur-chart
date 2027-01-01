@@ -1,4 +1,5 @@
 //! Resource guards for Vega-Lite image and errorband marks.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::guard::{InputLimits, validate_spec};

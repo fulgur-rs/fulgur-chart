@@ -1,4 +1,5 @@
 //! What the labels of Vega-Lite axes say: time formats, tick intervals and `labelExpr`.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::vegalite;
 

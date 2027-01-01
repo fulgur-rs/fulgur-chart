@@ -1,4 +1,5 @@
 //! Vega-Lite `bin` on `x` / `y`: histograms and pre-binned ranged bars.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;

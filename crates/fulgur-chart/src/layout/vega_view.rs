@@ -394,7 +394,7 @@ pub(crate) fn plot_rect(spec: &ChartSpec, m: &TextMeasurer) -> Option<PlotRect> 
         })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "vegalite"))]
 mod tests {
     use super::*;
 

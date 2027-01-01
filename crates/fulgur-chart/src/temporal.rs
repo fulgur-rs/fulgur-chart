@@ -397,6 +397,7 @@ pub fn parse_rfc3339_millis(field: &str, raw: &str) -> Result<i64, String> {
 
 /// A Vega-Lite temporal value in epoch milliseconds: a date string in any form
 /// `Date.parse` takes (see [`crate::js_date`]), or a number of epoch milliseconds.
+#[cfg(feature = "vegalite")]
 pub(crate) fn vega_millis(field: &str, value: &serde_json::Value) -> Result<i64, String> {
     use serde_json::Value;
     const JS_DATE_LIMIT_MILLIS: f64 = 8.64e15;
@@ -427,6 +428,7 @@ pub(crate) fn vega_millis(field: &str, value: &serde_json::Value) -> Result<i64,
 }
 
 /// [`vega_millis`] of a string.
+#[cfg(feature = "vegalite")]
 pub(crate) fn vega_date_millis(field: &str, raw: &str) -> Result<i64, String> {
     let shown_field = bounded_error_fragment(field);
     if raw.len() > MAX_TIME_VALUE_BYTES {

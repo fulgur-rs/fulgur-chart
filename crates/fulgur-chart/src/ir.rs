@@ -438,6 +438,7 @@ pub struct CategoryWindowContext {
 
 impl DatasetLineStyle {
     /// Points without a line, for a Vega-Lite mark whose points differ from each other.
+    #[cfg_attr(not(feature = "vegalite"), allow(dead_code))]
     pub(crate) fn markers_only() -> Self {
         Self {
             show_line: false,
@@ -2698,6 +2699,7 @@ pub struct VegaBandConfig {
 
 impl VegaBandConfig {
     /// The inner padding of a band scale, and the outer one if the inner does not decide it.
+    #[cfg_attr(not(feature = "vegalite"), allow(dead_code))]
     fn band(&self, default: BandPadding) -> (f64, Option<f64>) {
         if default == BandPadding::OFFSET {
             let outer = self.nested_outer.unwrap_or(default.outer);
@@ -2730,6 +2732,7 @@ pub struct VegaBandOptions {
     pub range: Option<VegaScaleRange>,
 }
 
+#[cfg_attr(not(feature = "vegalite"), allow(dead_code))]
 impl VegaBandOptions {
     pub fn is_point(&self) -> bool {
         match self.kind {
@@ -3723,6 +3726,7 @@ pub struct GeoShapeStyle {
 
 impl GeoShapeStyle {
     /// The color that `encoding.color` sets.
+    #[cfg_attr(not(feature = "vegalite"), allow(dead_code))]
     pub(crate) fn painted(&mut self) -> &mut Option<Color> {
         if self.outlined {
             &mut self.stroke

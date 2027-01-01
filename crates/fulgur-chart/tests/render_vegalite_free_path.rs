@@ -1,4 +1,5 @@
 //! Vega-Lite lines on a `y` that is not a measure.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::render::render_chart;

@@ -2,6 +2,8 @@
 //! outer ones line up (`labelFlush`), and the ticks they belong to. Expected labels are the
 //! ones Vega-Lite 6.5 draws.
 
+#![cfg(feature = "vegalite")]
+
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::layout::{chart_size, override_output_size};

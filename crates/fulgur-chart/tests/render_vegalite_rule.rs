@@ -1,3 +1,5 @@
+#![cfg(feature = "vegalite")]
+
 use crate::support;
 
 use fulgur_chart::font::DEFAULT_FONT;

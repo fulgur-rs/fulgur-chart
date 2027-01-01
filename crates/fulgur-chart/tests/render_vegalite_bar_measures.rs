@@ -1,4 +1,5 @@
 //! Bars and rules whose looks and ends are aggregates. The numbers are those of Vega.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;

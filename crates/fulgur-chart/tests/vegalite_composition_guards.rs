@@ -1,5 +1,5 @@
 //! Composition-wide resource guards for shared legends and shared scale domains.
-#![cfg(feature = "default-font")]
+#![cfg(all(feature = "default-font", feature = "vegalite"))]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::guard::{InputLimits, validate_spec};

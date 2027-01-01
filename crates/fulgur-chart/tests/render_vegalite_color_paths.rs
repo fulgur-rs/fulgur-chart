@@ -1,5 +1,6 @@
 //! Vega-Lite lines, areas, rules and ticks in the colors of numbers and dates. The expected
 //! colors and labels are those of Vega 6.4 / Vega-Lite 6.5 for the same specs.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;

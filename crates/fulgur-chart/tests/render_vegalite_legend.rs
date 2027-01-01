@@ -1,5 +1,6 @@
 //! Placement and symbols of Vega-Lite legends. Expected offsets were read off the SVG
 //! Vega 6 renders for the same specs.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;

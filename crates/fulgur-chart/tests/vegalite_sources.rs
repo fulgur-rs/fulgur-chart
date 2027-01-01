@@ -1,5 +1,6 @@
 //! Data that a spec names, counts out or tells how to read is drawn like the same inline
 //! records. Rust checks the drawing here; `vegalite_sources.rs` in `src` checks the records.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::render::render_chart;

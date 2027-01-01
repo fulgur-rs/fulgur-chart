@@ -1,4 +1,5 @@
 //! Stack order of Vega-Lite stacked bars and areas, and `encoding.order` on them.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::ChartSpec;

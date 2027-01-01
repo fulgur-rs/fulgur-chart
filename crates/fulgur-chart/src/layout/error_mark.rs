@@ -1848,7 +1848,7 @@ fn build_with_bands(
 }
 
 /// Builds one error-mark Scene without applying the shared outer theme background pass.
-#[cfg(test)]
+#[cfg(all(test, feature = "vegalite"))]
 pub(crate) fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
     let frame = compute_frame(spec, m);
     let bands = mapped_errorbands(spec, &frame).expect("errorband coordinates must be valid");
@@ -1866,7 +1866,7 @@ pub(crate) fn build_checked(
     build_with_bands(spec, m, frame, bands)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "vegalite"))]
 mod tests {
     use super::*;
     use crate::font::TEST_FONT;

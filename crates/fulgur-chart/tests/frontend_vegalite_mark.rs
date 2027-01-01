@@ -1,5 +1,6 @@
 //! Vega-Lite mark style properties (`color`, `fill`, `stroke`, opacities, `strokeWidth`,
 //! `filled`).
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::{ChartSpec, Color};

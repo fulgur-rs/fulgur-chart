@@ -11,7 +11,9 @@
 
 use std::path::PathBuf;
 
-use fulgur_chart::frontend::{chartjs, vegalite};
+use fulgur_chart::frontend::chartjs;
+#[cfg(feature = "vegalite")]
+use fulgur_chart::frontend::vegalite;
 use fulgur_chart::raster_direct::render_chart_to_png;
 use tiny_skia::Pixmap;
 
@@ -111,19 +113,30 @@ fn golden_path(name: &str) -> PathBuf {
     p
 }
 
-/// spec を読み込み・parse・render し、scale 1.0 で PNG バイト列を返す。
-fn render_to_png(name: &str) -> Vec<u8> {
+/// Whether the spec is Vega-Lite: a top-level `mark` or composition operator.
+fn is_vegalite(name: &str) -> bool {
     let path = spec_path(name);
     let json =
         std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("spec 読み込み失敗 {path}: {e}"));
     let value: serde_json::Value =
         serde_json::from_str(&json).unwrap_or_else(|e| panic!("spec JSON 失敗 {name}: {e}"));
-    let is_vegalite = value.get("mark").is_some()
-        || ["layer", "hconcat", "vconcat"]
-            .iter()
-            .any(|operator| value.get(operator).is_some());
-    let spec = if is_vegalite {
-        vegalite::parse(&json, true).unwrap_or_else(|e| panic!("spec parse 失敗 {name}: {e}"))
+    ["mark", "layer", "hconcat", "vconcat"]
+        .iter()
+        .any(|key| value.get(key).is_some())
+}
+
+/// spec を読み込み・parse・render し、scale 1.0 で PNG バイト列を返す。
+fn render_to_png(name: &str) -> Vec<u8> {
+    let path = spec_path(name);
+    let json =
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("spec 読み込み失敗 {path}: {e}"));
+    let spec = if is_vegalite(name) {
+        #[cfg(feature = "vegalite")]
+        {
+            vegalite::parse(&json, true).unwrap_or_else(|e| panic!("spec parse 失敗 {name}: {e}"))
+        }
+        #[cfg(not(feature = "vegalite"))]
+        unreachable!("Vega-Lite specs are skipped without the vegalite feature: {name}")
     } else {
         chartjs::parse(&json, false).unwrap_or_else(|e| panic!("spec parse 失敗 {name}: {e}"))
     };
@@ -182,6 +195,14 @@ fn golden_png_matches() {
 
     for &name in NAMES {
         if !update_mode.includes(name) {
+            continue;
+        }
+        // Vega-Lite の spec は `vegalite` 機能が有効なときだけ parse できる。
+        if !cfg!(feature = "vegalite") && is_vegalite(name) {
+            assert!(
+                !matches!(update_mode, GoldenMode::UpdateOne(_)),
+                "UPDATE_GOLDEN={name} requires `--features vegalite`"
+            );
             continue;
         }
         // geoshape の投影は `geo` 機能が有効なときだけ描画できる。

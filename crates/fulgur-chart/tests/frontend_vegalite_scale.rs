@@ -1,4 +1,5 @@
 //! Vega-Lite `encoding.<x|y>.scale` on quantitative position channels.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::ChartSpec;

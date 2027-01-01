@@ -6,7 +6,9 @@
 use crate::support;
 
 use fulgur_chart::font::DEFAULT_FONT;
-use fulgur_chart::frontend::{chartjs, vegalite};
+use fulgur_chart::frontend::chartjs;
+#[cfg(feature = "vegalite")]
+use fulgur_chart::frontend::vegalite;
 use fulgur_chart::guard::{InputLimits, validate_spec};
 use fulgur_chart::ir::TextBaseline;
 use fulgur_chart::scene::{Prim, Scene, StyledText};
@@ -267,6 +269,7 @@ fn bar_horizontal_bar_scatter_and_extra_axes_use_the_title_box() {
     assert!((right.size - 12.0).abs() < EPS);
 }
 
+#[cfg(feature = "vegalite")]
 #[test]
 fn vega_lite_axis_titles_are_bold_11px() {
     let spec = vegalite::parse(

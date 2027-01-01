@@ -1,4 +1,5 @@
 //! Vega-Lite top-level `title`, `background` and `description` on unit marks.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::{ChartJsTitleAlign, ChartJsTitlePosition, ChartSpec, Color};

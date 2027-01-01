@@ -1,4 +1,5 @@
 //! Vega-Lite `interpolate` and `tension` on line and area marks.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::{ChartSpec, LineInterpolation, VegaCurve};

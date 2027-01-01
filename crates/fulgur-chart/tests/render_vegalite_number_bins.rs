@@ -1,4 +1,5 @@
 //! `bin` on `size`, `opacity`, `strokeWidth` and `angle`. The numbers are those of Vega.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;

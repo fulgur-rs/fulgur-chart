@@ -1,5 +1,6 @@
 //! Vega-Lite bars over categories with several records of one category. The expected numbers
 //! are those of Vega 6.4 / Vega-Lite 6.5 for the same specs.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;

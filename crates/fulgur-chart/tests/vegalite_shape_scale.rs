@@ -1,5 +1,6 @@
 //! The scale of Vega-Lite's `shape`: custom symbols, conditions, layers and the legends that
 //! the shapes share with the colors. Expected values are those of Vega-Lite 6.5 and Vega 6.4.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::{

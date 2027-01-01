@@ -1,5 +1,6 @@
 //! The image around a Vega-Lite view: `padding`, titles and output sizes. Expected sizes
 //! are those of Vega-Lite 6.5.0 / Vega 6 for the same specs.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;

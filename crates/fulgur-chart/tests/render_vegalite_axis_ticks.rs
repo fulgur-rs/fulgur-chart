@@ -1,4 +1,5 @@
 //! Tick labels of quantitative Vega-Lite position axes, against what Vega-Lite 6 draws.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::render::render_chart;

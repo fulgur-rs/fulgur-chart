@@ -1,7 +1,11 @@
 use fulgur_chart::font::DEFAULT_FONT;
-use fulgur_chart::frontend::{chartjs, vegalite};
+use fulgur_chart::frontend::chartjs;
+#[cfg(feature = "vegalite")]
+use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::{LegendPos, ScaleKind, SizeMode, XPositions};
-use fulgur_chart::layout::{ChartSize, chart_size, common};
+use fulgur_chart::layout::common;
+#[cfg(feature = "vegalite")]
+use fulgur_chart::layout::{ChartSize, chart_size};
 use fulgur_chart::model::{build_model, build_model_core};
 use fulgur_chart::temporal::parse_rfc3339_millis;
 use fulgur_chart::text::TextMeasurer;
@@ -43,6 +47,7 @@ fn snapshot_bar_horizontal_model() {
     insta::assert_yaml_snapshot!(model_yaml("bar-horizontal"));
 }
 
+#[cfg(feature = "vegalite")]
 #[test]
 fn error_mark_model_reports_type_series_and_range_centers() {
     let json = r##"{
@@ -133,6 +138,7 @@ fn logarithmic_model_preserves_non_positive_series_values() {
     );
 }
 
+#[cfg(feature = "vegalite")]
 #[test]
 fn temporal_line_model_uses_scene_dimensions_and_temporal_axis() {
     let json = include_str!("fixtures/vegalite-temporal-line.json");
@@ -241,6 +247,7 @@ fn temporal_line_model_preserves_logarithmic_y_axis() {
     assert_eq!(axes.y.kind, "logarithmic");
 }
 
+#[cfg(feature = "vegalite")]
 #[test]
 fn temporal_line_model_omits_explicitly_hidden_point_markers() {
     let json = include_str!("fixtures/vegalite-temporal-line.json")
@@ -255,6 +262,7 @@ fn temporal_line_model_omits_explicitly_hidden_point_markers() {
     );
 }
 
+#[cfg(feature = "vegalite")]
 #[test]
 fn geoshape_model_reports_type_and_feature_count() {
     let json = r##"{
@@ -357,6 +365,7 @@ fn horizontal_line_time_axis_model_has_no_offset_padding() {
     assert_eq!((index.min, index.max), (Some(first), Some(last)));
 }
 
+#[cfg(feature = "vegalite")]
 #[test]
 fn vega_lite_view_geometry_is_measured_on_the_resolved_canvas() {
     let spec = vegalite::parse(
@@ -374,6 +383,7 @@ fn vega_lite_view_geometry_is_measured_on_the_resolved_canvas() {
     assert!((plot_width - 40.0).abs() < 0.5, "plot width {plot_width}");
 }
 
+#[cfg(feature = "vegalite")]
 #[test]
 fn titled_vega_lite_views_report_the_rendered_image_size() {
     let spec = vegalite::parse(

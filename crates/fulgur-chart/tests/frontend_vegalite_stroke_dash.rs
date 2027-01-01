@@ -1,4 +1,5 @@
 //! Vega-Lite `strokeDash` and `strokeWidth` on line marks.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::{ChartSpec, Color, LegendPos};

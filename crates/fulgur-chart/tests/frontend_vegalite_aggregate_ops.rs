@@ -1,5 +1,6 @@
 //! Vega-Lite aggregate operators beyond the basics, and aggregation on horizontal and
 //! grouped bars.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::ChartSpec;

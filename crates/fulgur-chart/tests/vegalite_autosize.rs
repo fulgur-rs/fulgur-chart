@@ -1,5 +1,6 @@
 //! `autosize` and `"container"` sizes of Vega-Lite unit views and layers. The image sizes, and what
 //! the view loses to the surroundings, are those of Vega-Lite 6.5.0 / Vega 6.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;

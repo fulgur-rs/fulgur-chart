@@ -1,4 +1,5 @@
 //! Sorts by another channel rank by the field behind it, as Vega-Lite does.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::font::DEFAULT_FONT;
 use fulgur_chart::frontend::vegalite;

@@ -1184,6 +1184,7 @@ mod tests {
     use super::*;
     use crate::font::TEST_FONT as DEFAULT_FONT;
     use crate::frontend::chartjs;
+    #[cfg(feature = "vegalite")]
     use crate::frontend::vegalite;
     use crate::ir::Color;
     use crate::text::TextMeasurer;
@@ -1926,6 +1927,7 @@ mod tests {
         assert!(g.elements[1].nw > g.elements[0].nw, "大きい r は大きい nw");
     }
 
+    #[cfg(feature = "vegalite")]
     #[test]
     fn square_has_normalized_geometry_and_linear_axes() {
         let json = r#"{

@@ -3361,10 +3361,12 @@ mod tests {
             .collect()
     }
 
+    #[cfg(feature = "vegalite")]
     fn trail_spec_for(json: &str) -> ChartSpec {
         crate::frontend::vegalite::parse(json, true).unwrap()
     }
 
+    #[cfg(feature = "vegalite")]
     fn trail_scene_for(json: &str) -> Scene {
         let spec = trail_spec_for(json);
         build(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
@@ -3532,6 +3534,7 @@ mod tests {
         assert!(series_y_at(&spec, &frame, 0, 1, Some(&offsets)).is_none());
     }
 
+    #[cfg(feature = "vegalite")]
     #[test]
     fn line_points_report_the_vega_lite_overlay_radius() {
         let spec = crate::frontend::vegalite::parse(
@@ -4778,6 +4781,7 @@ mod tests {
             );
         }
     }
+    #[cfg(feature = "vegalite")]
     #[test]
     fn trail_renders_one_filled_path_without_stroke_or_markers() {
         let scene = trail_scene_for(
@@ -4824,6 +4828,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "vegalite")]
     #[test]
     fn trail_encoded_size_changes_the_rendered_outline_width() {
         let spec = trail_spec_for(
@@ -4860,6 +4865,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "vegalite")]
     #[test]
     fn trail_single_point_segment_emits_no_filled_path_or_marker() {
         let scene = trail_scene_for(
@@ -4873,6 +4879,7 @@ mod tests {
         )));
     }
 
+    #[cfg(feature = "vegalite")]
     #[test]
     fn trail_gap_segments_do_not_join_or_draw_markers() {
         let json = r#"{"mark":"trail","data":{"values":[{"x":"a","y":1},{"x":"b","y":2},{"x":"c","y":3}]},"encoding":{"x":{"field":"x"},"y":{"field":"y","type":"quantitative"}}}"#;
@@ -4885,6 +4892,7 @@ mod tests {
         )));
     }
 
+    #[cfg(feature = "vegalite")]
     #[test]
     fn trail_outline_widths_follow_points_after_line_decimation() {
         let values = (0..1200)

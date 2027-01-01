@@ -1,6 +1,8 @@
 //! Default colors and gradient legends of numeric and ordinal Vega-Lite color fields.
 //! Expected colors and offsets were read off the SVG Vega 6 renders for the same specs.
 
+#![cfg(feature = "vegalite")]
+
 use crate::support;
 
 use fulgur_chart::font::DEFAULT_FONT;

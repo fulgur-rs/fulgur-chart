@@ -1,4 +1,5 @@
 //! Vega-Lite point, circle and square marks on nominal, ordinal and temporal positions.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::{ChartSpec, ScaleKind};

@@ -1,4 +1,5 @@
 //! `chart_size` が、実際に描画した SVG / PNG の寸法と一致することを固定する。
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::{chartjs, vegalite};
 use fulgur_chart::guard::InputLimits;

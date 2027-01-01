@@ -1,5 +1,6 @@
 //! Vega-Lite text mark `format`, multi-line text (`lineBreak`, arrays, `lineHeight`) and
 //! `limit` / `ellipsis`.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::{ChartKind, ChartSpec};

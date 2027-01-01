@@ -1,4 +1,5 @@
 //! Vega-Lite `arc` mark geometry: innerRadius, outerRadius, padAngle and cornerRadius.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::ir::{ChartKind, ChartSpec, VegaArcGeometry, VegaCompositionNode};

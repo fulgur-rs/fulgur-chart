@@ -1,4 +1,5 @@
 //! `transform` draws the same chart as data that was transformed beforehand.
+#![cfg(feature = "vegalite")]
 
 use fulgur_chart::frontend::vegalite;
 use fulgur_chart::render::render_chart;
