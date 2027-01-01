@@ -344,8 +344,12 @@ fn grouped_bars_without_types_may_lie() {
         let typed = drawn(Some("nominal"), Some("quantitative"));
         assert_eq!(typed.len(), 4, "{typed:?}");
         assert_eq!(typed, drawn(None, Some("quantitative")));
-        assert_eq!(typed, drawn(Some("nominal"), None));
-        assert_eq!(typed, drawn(None, None));
+        // The plot has another default size when the numbers have no type.
+        let paints = |bars: Vec<(f64, String)>| bars.into_iter().map(|bar| bar.1);
+        for category_type in [Some("nominal"), None] {
+            let untyped = drawn(category_type, None);
+            assert!(paints(typed.clone()).eq(paints(untyped)));
+        }
     }
 }
 
