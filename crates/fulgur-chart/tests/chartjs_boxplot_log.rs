@@ -66,3 +66,37 @@ fn a_boxplot_draws_its_boxes_on_a_logarithmic_value_scale() {
         assert!((bottom - want_bottom).abs() < 0.5, "{boxes:?}");
     }
 }
+
+fn value_labels(svg: &str) -> Vec<&str> {
+    svg.split("<text ")
+        .skip(1)
+        .filter(|tag| tag.contains("text-anchor=\"end\""))
+        .filter_map(|tag| tag.split('>').nth(1)?.split('<').next())
+        .collect()
+}
+
+#[test]
+fn a_box_reaching_zero_puts_the_log_scale_a_decade_below_its_max() {
+    // Chart.js clamps the min of 0 to 0, then sets it to `changeExponent(max, -1)`: 10.
+    let svg = render(&SPEC.replace("[1,2,3,5,8,13,40]", "[0,2,3,5,8,13,40]"));
+    assert_eq!(
+        value_labels(&svg),
+        [
+            "10", "20", "30", "50", "100", "150", "200", "300", "500", "600", "700"
+        ]
+    );
+}
+
+#[test]
+fn boxes_of_one_value_span_the_decades_around_it() {
+    // min == max == 5: Chart.js spans `changeExponent(5, -1)` to `changeExponent(5, 1)`.
+    let svg = render(
+        r#"{"type":"boxplot","width":800,"height":400,
+            "data":{"labels":["A","B"],"datasets":[{"label":"S","data":[[5,5,5],[5,5]]}]},
+            "options":{"plugins":{"legend":{"display":false}},
+              "scales":{"y":{"type":"logarithmic","beginAtZero":false}}}}"#,
+    );
+    let labels = value_labels(&svg);
+    assert_eq!(labels.first(), Some(&"0.1"));
+    assert_eq!(labels.last(), Some(&"10.0"));
+}

@@ -31,6 +31,9 @@ fn aux_spec(spec: &ChartSpec) -> ChartSpec {
             data_max = data_max.max(bp.max);
         }
     }
+    if spec.y_axis.scale_kind == crate::ir::ScaleKind::Logarithmic {
+        (data_min, data_max) = chartjs_log_range(data_min, data_max);
+    }
     let mut aux = spec.clone();
     if data_min.is_finite() {
         let prev = aux
@@ -49,6 +52,31 @@ fn aux_spec(spec: &ChartSpec) -> ChartSpec {
         aux.y_axis.suggested_max = Some(data_max.max(prev));
     }
     aux
+}
+
+/// Chart.js `LogarithmicScale.determineDataLimits` / `handleTickRangeOptions` on the
+/// boxes' range: a bound at or below 0 becomes 0, then a decade from the other bound; a
+/// single value spans the decades either side of it.
+fn chartjs_log_range(min: f64, max: f64) -> (f64, f64) {
+    if !min.is_finite() || !max.is_finite() {
+        return (min, max);
+    }
+    let change_exponent = |value: f64, by: f64| 10_f64.powf(value.log10().floor() + by);
+    let (mut min, mut max) = (min.max(0.0), max.max(0.0));
+    if min == max {
+        if min <= 0.0 {
+            (min, max) = (1.0, 10.0);
+        } else {
+            (min, max) = (change_exponent(min, -1.0), change_exponent(max, 1.0));
+        }
+    }
+    if min <= 0.0 {
+        min = change_exponent(max, -1.0);
+    }
+    if max <= 0.0 {
+        max = change_exponent(min, 1.0);
+    }
+    (min, max)
 }
 
 /// model.rs の compute_axes から再利用できるよう Frame を公開する。
