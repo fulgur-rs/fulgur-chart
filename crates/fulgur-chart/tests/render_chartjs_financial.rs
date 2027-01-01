@@ -1140,6 +1140,13 @@ fn a_null_option_stops_at_its_scope_and_the_element_draws_its_defaults() {
     let marks = paths(&build_scene(&spec, &measurer()));
     assert!(marks.iter().all(|mark| mark.stroke_width == 1.0));
     assert_eq!(legend_width(&spec), 0.0);
+    // Chromium: a root `null` with no nearer scope gives no legend outline either.
+    let spec = chartjs::parse(
+        &financial("candlestick", "", r#","borderWidth":null"#),
+        true,
+    )
+    .unwrap();
+    assert_eq!(legend_width(&spec), 0.0);
 }
 
 #[test]

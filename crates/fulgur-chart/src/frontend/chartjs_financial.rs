@@ -180,7 +180,8 @@ pub(super) fn rewrite(
     let (type_elements_scope, type_scope) = take_dataset_type_scope(options, type_name, strict)?;
     let mut root_scope = Map::new();
     for key in ELEMENT_KEYS {
-        if let Some(value) = options.get(*key).filter(|value| !value.is_null()) {
+        // A `null` stops resolution here too.
+        if let Some(value) = options.get(*key) {
             root_scope.insert((*key).to_string(), value.clone());
         }
     }
