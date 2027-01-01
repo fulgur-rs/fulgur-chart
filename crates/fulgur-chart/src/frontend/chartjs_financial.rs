@@ -76,7 +76,6 @@ const FINANCIAL_KEYS: &[&str] = &[
 /// The element option keys read from `options.elements.candlestick` / `.ohlc`.
 const ELEMENT_KEYS: &[&str] = &["borderColors", "backgroundColors", "borderWidth"];
 
-/// The open / close values of each financial dataset, by dataset index.
 /// Each dataset's financial data, data label texts by time slot and the data index of the
 /// datum at each slot (the datalabels plugin orders labels by it).
 pub(super) struct FinancialTable(Vec<Option<FinancialEntry>>);
