@@ -176,6 +176,12 @@ pub(super) fn rewrite(
         ));
     }
     let x_bounds = apply_scale_overrides(options, type_name, strict)?;
+    let timeseries = options
+        .get("scales")
+        .and_then(|scales| scales.get("x"))
+        .and_then(|x| x.get("type"))
+        .and_then(Value::as_str)
+        == Some("timeseries");
 
     let data = object_entry(root, "data", "data")?;
     if data.get("labels").is_some_and(|labels| !labels.is_null()) {
@@ -287,14 +293,15 @@ pub(super) fn rewrite(
     // `FinancialController.getMinMax` gives a visible dataset with fewer than two data the
     // range `0..1` on the time scale too. The timeseries table then runs from the lowest
     // to the highest end (`buildLookupTable` adds both ends and drops the timestamps past
-    // them); a user bound replaces the end on its side.
+    // them); a user bound replaces the end on its side. (A `time` scale snaps its data
+    // ticks to real timestamps instead; only the value range is widened there.)
     // A hidden dataset takes no part (`getMatchingVisibleMetas`).
     let short: Vec<bool> = series_data
         .iter()
         .zip(&hidden)
         .map(|(data, hidden)| data.len() < 2 && !hidden)
         .collect();
-    if short.contains(&true) {
+    if timeseries && short.contains(&true) {
         let long = series_data
             .iter()
             .zip(&short)

@@ -820,6 +820,18 @@ fn a_dataset_with_fewer_than_two_data_spans_both_scales_zero_to_one() {
         (Some("16"), Some("0"))
     );
 
+    // The short dataset's candle is still drawn, clipped above the chart area.
+    let marks = paths(&drawn);
+    assert_eq!(marks.len(), 8);
+    assert!(marks[6].clipped && marks[7].clipped);
+
+    // A `time` scale keeps its data ticks on real timestamps: no 1970 tick.
+    let time = two.replace(
+        r#""options":{"#,
+        r#""options":{"scales":{"x":{"type":"time"}},"#,
+    );
+    assert!(!texts_on_bottom_row(&scene(&time)).contains(&"1970".to_string()));
+
     // A hidden short dataset takes no part.
     let hidden = two.replace(r#""label":"b","#, r#""label":"b","hidden":true,"#);
     let drawn = scene(&hidden);
