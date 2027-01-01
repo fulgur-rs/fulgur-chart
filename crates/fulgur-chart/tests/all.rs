@@ -14,6 +14,7 @@ mod chartjs_arc_borders;
 mod chartjs_aspect_ratio;
 mod chartjs_auto_padding;
 mod chartjs_bar_base_skipped;
+mod chartjs_category_offset;
 mod chartjs_colors_plugin;
 mod chartjs_dataset_clip;
 mod chartjs_dataset_hidden;

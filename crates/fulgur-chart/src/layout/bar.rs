@@ -2287,16 +2287,22 @@ pub(crate) fn build_horizontal_with_temporal_values(
 }
 
 /// Whether the horizontal index (y) scale is offset by half a category, as Chart.js
-/// `offset: true` (the bar default). Only mixed charts honor `offset: false`; a horizontal
-/// line chart (a mixed chart without bars) defaults to it.
+/// `offset: true` (the bar default). Bar and mixed charts honor `offset: false`; a horizontal
+/// line chart (a mixed chart without bars) defaults to it. Other horizontal layouts, and
+/// Vega-Lite's bands, stay offset.
 pub(crate) fn horizontal_index_offset(spec: &ChartSpec) -> bool {
-    !matches!(
-        spec.kind,
-        crate::ir::ChartKind::Mixed {
-            horizontal: true,
-            ..
-        }
-    ) || spec.y_axis.offset
+    spec.y_axis.offset
+        || !crate::layout::common::is_chartjs(spec)
+        || !matches!(
+            spec.kind,
+            crate::ir::ChartKind::Mixed {
+                horizontal: true,
+                ..
+            } | crate::ir::ChartKind::Bar {
+                horizontal: true,
+                ..
+            }
+        )
 }
 
 /// A category's `(center, spacing)` on the horizontal index (y) scale: band centers when
@@ -2309,10 +2315,18 @@ fn horizontal_category_position(
     plot_bottom: f64,
 ) -> (f64, f64) {
     let height = plot_bottom - plot_top;
-    if horizontal_index_offset(spec) || count <= 1 {
+    if horizontal_index_offset(spec) {
         spec.y_axis
             .band_padding
             .position(index, count, plot_top, plot_bottom)
+    } else if count <= 1 {
+        // A lone category sits at the start of the scale, and its bar spans the whole scale.
+        let start = if spec.y_axis.band_padding.reverse {
+            plot_bottom
+        } else {
+            plot_top
+        };
+        (start, height)
     } else {
         let interval = height / (count - 1) as f64;
         // Chart.js `reverse` runs the categories up from the bottom edge.

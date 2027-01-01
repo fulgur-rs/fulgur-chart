@@ -7095,14 +7095,22 @@ fn parse_chart(
     // Time axes too: the Chart.js time port honours `offset` (`initOffsets`), and bar
     // charts turn it on for their index scale whatever its type.
     let x_offset = x_opts.and_then(|a| a.offset).unwrap_or(default_x_offset);
-    // A horizontal mixed chart's index scale is offset by its bar datasets.
+    // A horizontal bar chart's index scale is offset, and a horizontal mixed chart's by its
+    // bar datasets.
     let default_y_offset = matches!(
+        &kind,
+        ChartKind::Bar {
+            horizontal: true,
+            ..
+        }
+    ) || matches!(
         &kind,
         ChartKind::Mixed {
             horizontal: true,
             ..
         }
-    ) && (!horizontal_lines || line_only_bar_defaults(y_opts.is_some()));
+    ) && (!horizontal_lines
+        || line_only_bar_defaults(y_opts.is_some()));
     let y_offset = y_opts.and_then(|a| a.offset).unwrap_or(default_y_offset);
     // Chart.js `grid.offset` comes with the same bar defaults as `offset`, but the user's
     // `offset` does not move it.

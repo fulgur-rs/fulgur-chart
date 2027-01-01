@@ -4571,15 +4571,20 @@ pub(crate) fn temporal_position_band(
     (center, center - size / 2.0, size)
 }
 
-/// カテゴリ軸の edge-to-edge x 座標。chart.js の category スケール offset:false に合わせ、
-/// n 個のカテゴリを [plot_left, plot_right] へ i/(n-1) で等間隔配置する(先頭=左端・末尾=右端)。
-/// offset:true の band 中心(category_center)とは異なる。n<=1 は (n-1)=0 で NaN になるため
-/// プロット中央へフォールバックする。
-fn category_edge_x(frame: &Frame, i: usize, n: usize) -> f64 {
-    if n <= 1 {
-        return frame.plot_left + (frame.plot_right - frame.plot_left) / 2.0;
+/// The `i`-th of `n` categories without an offset, edge to edge, as Chart.js `offset:
+/// false`; `reverse` runs them from the right edge. A lone category sits at the start of
+/// the scale.
+fn category_edge_x(frame: &Frame, i: usize, n: usize, reverse: bool) -> f64 {
+    let step = if n > 1 {
+        (frame.plot_right - frame.plot_left) / (n - 1) as f64
+    } else {
+        0.0
+    };
+    if reverse {
+        frame.plot_right - i as f64 * step
+    } else {
+        frame.plot_left + i as f64 * step
     }
-    frame.plot_left + i as f64 * (frame.plot_right - frame.plot_left) / (n - 1) as f64
 }
 
 /// The x positions of a category scale's grid lines and tick marks, for the shown ticks
@@ -4663,11 +4668,8 @@ pub(crate) fn category_x(spec: &ChartSpec, frame: &Frame, i: usize, n: usize) ->
             .band_padding
             .position(i, n, frame.plot_left, frame.plot_right)
             .0
-    } else if spec.x_axis.band_padding.reverse {
-        // Chart.js `reverse` runs the categories from the right edge.
-        category_edge_x(frame, n.saturating_sub(1).saturating_sub(i), n)
     } else {
-        category_edge_x(frame, i, n)
+        category_edge_x(frame, i, n, spec.x_axis.band_padding.reverse)
     }
 }
 
