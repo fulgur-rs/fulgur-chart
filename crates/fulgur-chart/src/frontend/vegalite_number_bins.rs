@@ -97,14 +97,24 @@ fn write_view(
     let Some(definition) = definition else {
         return Ok(());
     };
-    let bin = definition.remove("bin").unwrap_or_default();
+    let bin = definition.get("bin").cloned().unwrap_or_default();
     let maxbins = if channel == "angle" {
         MAXBINS.1
     } else {
         MAXBINS.0
     };
     // Data that comes in bins is scaled like any other.
-    let Some(params) = read_params(&bin, &path, maxbins)? else {
+    let params = read_params(&bin, &path, maxbins)?;
+    if params.is_none() && !matches!(bin, Value::Null | Value::Bool(false)) {
+        check_marks(spec, view, channel, false)?;
+    }
+    let definition = super::bin::object_at_path_mut(spec, view)
+        .and_then(|view| view.get_mut("encoding")?.get_mut(channel)?.as_object_mut());
+    let Some(definition) = definition else {
+        return Ok(());
+    };
+    definition.shift_remove("bin");
+    let Some(params) = params else {
         return Ok(());
     };
     let mut definition = definition.clone();
@@ -230,6 +240,42 @@ fn middle(bins: Bins, number: f64) -> Option<f64> {
         .map(|start| 0.5 * start + 0.5 * (start + bins.step))
 }
 
+/// The mark of the unit at `path` with its encoding and what the layers around it add.
+fn whole_unit(spec: &Value, path: &[String]) -> Map<String, Value> {
+    let mut encoding = Map::new();
+    let mut node = Some(spec);
+    let mut depth = 0;
+    loop {
+        for (channel, own) in node
+            .and_then(|node| node.get("encoding")?.as_object())
+            .into_iter()
+            .flatten()
+        {
+            // The ends and the bins of an axis are all that the mark asks for.
+            if matches!(channel.as_str(), "x" | "y" | "x2" | "y2") {
+                encoding.insert(channel.clone(), own.clone());
+            }
+        }
+        let Some(key) = path.get(depth) else {
+            break;
+        };
+        if key != "layer" {
+            encoding.clear();
+        }
+        depth += 1;
+        node = node.and_then(|node| node.get(key));
+        if let (Some(Value::Array(children)), Some(index)) = (node, path.get(depth)) {
+            node = index.parse::<usize>().ok().and_then(|at| children.get(at));
+            depth += 1;
+        }
+    }
+    let mark = node.and_then(|node| node.get("mark")).cloned();
+    Map::from_iter([
+        ("mark".to_owned(), mark.unwrap_or_default()),
+        ("encoding".to_owned(), encoding.into()),
+    ])
+}
+
 /// Only marks that scale the numbers of a field like points do know the bins.
 fn check_marks(
     spec: &Value,
@@ -242,16 +288,18 @@ fn check_marks(
         super::bin::inheriting_leaves(node, channel, &mut view.to_vec(), &mut leaves);
     }
     for leaf in leaves {
-        let unit = super::bin::value_at_path(spec, &leaf).and_then(Value::as_object);
+        let unit = whole_unit(spec, &leaf);
         // Bins on an axis are still to give bars and rects an end.
         let has_bins = |mark: &str| {
             matches!(mark, "bar" | "rect")
                 && ["x", "y"].iter().any(|axis| {
-                    let bin = unit.and_then(|unit| unit.get("encoding")?.get(*axis)?.get("bin"));
+                    let bin = unit
+                        .get("encoding")
+                        .and_then(|all| all.get(*axis)?.get("bin"));
                     bin.is_some_and(|bin| !matches!(bin, Value::Null | Value::Bool(false)))
                 })
         };
-        if let Some(mark) = unit.and_then(drawn_mark)
+        if let Some(mark) = drawn_mark(&unit)
             && !(takes_bars && mark == "bar" && channel.ends_with("pacity"))
             && !takes_field(if has_bins(mark) { RANGED } else { mark }, channel)
         {

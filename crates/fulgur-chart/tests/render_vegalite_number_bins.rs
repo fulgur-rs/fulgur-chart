@@ -243,8 +243,18 @@ fn bars_between_two_ends_take_bins_of_opacities() {
         if spec["encoding"].get("x2").is_some() {
             spec["encoding"]["y"]["type"] = "ordinal".into();
         }
+        // A bar takes its ends from the layer around it, too.
+        let mut inherited = spec.clone();
+        let unit = json!({"mark": "bar", "encoding": {"opacity": opacity}});
+        inherited.as_object_mut().unwrap().remove("mark");
+        inherited["layer"] = json!([unit]);
         spec["encoding"]["opacity"] = opacity.clone();
+        let inherited = svg(&inherited);
         let svg = svg(&spec);
+        assert_eq!(
+            inherited.matches("fill-opacity").count(),
+            svg.matches("fill-opacity").count()
+        );
         for opacity in ["0.36", "0.49", "0.61", "0.74"] {
             let opacity = format!("fill-opacity=\"{opacity}\"");
             assert!(svg.contains(&opacity), "{opacity}: {svg}");
@@ -298,6 +308,10 @@ fn what_is_not_drawn_is_an_error() {
         ),
         (
             on("trail", json!({"field": "s", "bin": true})),
+            "encoding.size.bin is not supported on trail marks",
+        ),
+        (
+            on("trail", json!({"field": "s", "bin": "binned"})),
             "encoding.size.bin is not supported on trail marks",
         ),
         (
