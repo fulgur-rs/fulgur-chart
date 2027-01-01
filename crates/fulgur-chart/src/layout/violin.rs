@@ -73,6 +73,8 @@ fn auxiliary_spec(spec: &ChartSpec, horizontal: bool) -> ChartSpec {
     }
     if horizontal {
         extend_suggested_bounds(&mut aux.x_axis, data_min, data_max);
+        // The violin layout keeps its categories in bands whatever `offset` says.
+        aux.y_axis.offset = true;
         aux.kind = ChartKind::Bar {
             horizontal: true,
             placement_stacked: false,
