@@ -89,3 +89,22 @@ fn a_scatter_curve_past_the_axis_range_is_clipped_to_the_plot() {
     );
     assert!(!svg[group..curve].contains("</g>"), "{svg}");
 }
+
+#[test]
+fn a_tension_above_one_or_below_zero_is_kept() {
+    let line = |tension: &str| {
+        first_curve(&render(&format!(
+            r#"{{"type":"line","width":800,"height":400,"data":{{"labels":["a","b","c","d","e"],
+                "datasets":[{{"label":"s","data":[1,5,2,4,1],"tension":{tension}}}]}}}}"#
+        )))
+    };
+    let close = |a: f64, b: f64| (a - b).abs() < 2.0;
+    // Chromium, tension 1.5: the first segment leaves towards (317.61, 32) (capped), and the
+    // second point is entered from (32.07, 102.1).
+    let n = line("1.5");
+    assert!(close(n[2], 317.61) && n[3] == 32.0, "{n:?}");
+    assert!(close(n[4], 32.07) && (n[5] - 102.1).abs() < 0.1, "{n:?}");
+    // Chromium, tension -0.5: the second point is entered from (327.21, 32).
+    let n = line("-0.5");
+    assert!(close(n[4], 327.21) && n[5] == 32.0, "{n:?}");
+}
