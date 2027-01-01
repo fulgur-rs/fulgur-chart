@@ -127,6 +127,8 @@ pub(super) mod point_scale;
 pub(in crate::frontend) mod point_stack;
 #[path = "vegalite_quantile_sources.rs"]
 mod quantile_sources;
+#[path = "vegalite_range_config.rs"]
+mod range_config;
 #[path = "vegalite_repeat.rs"]
 mod repeat;
 #[path = "vegalite_rule.rs"]
@@ -291,6 +293,8 @@ fn parse_prepared_value(
     }
     // Before the time units turn its values into labels.
     path::prepare_orders(&mut value, &mut Vec::new(), 0);
+    // config.range holds the colors of scales that name none (vegalite_range_config.rs).
+    range_config::write_defaults(&mut value, strict, limits)?;
     // config.legend sets the defaults of every legend (vegalite_legend.rs).
     // The colors of dates are a scale of numbers (vegalite_color_dates.rs).
     color_dates::write_color_dates(&mut value)?;
@@ -5234,6 +5238,7 @@ fn is_internal_key(key: &str) -> bool {
         || key == time_bars::UNIT_KEY
         || key == timeunit::SOURCE_KEY
         || key == sort::DATES_KEY
+        || key == range_config::DEFAULTS_KEY
         || key == bar_rows::ROWS_KEY
         || key == bar_rows::STACK_KEY
         || key == point_stack::LISTED_KEY

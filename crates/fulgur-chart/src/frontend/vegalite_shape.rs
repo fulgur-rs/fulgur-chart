@@ -94,6 +94,16 @@ impl Shapes {
     }
 }
 
+/// Check a list of names and SVG paths of symbols.
+pub(super) fn check_symbols(symbols: &[Value], path: &str) -> Result<(), String> {
+    let mut commands = 0;
+    for (index, raw) in symbols.iter().enumerate() {
+        commands += crate::guard::path_commands(&symbol(raw, &format!("{path}[{index}]"))?);
+        crate::guard::check_symbol_path_commands(commands)?;
+    }
+    Ok(())
+}
+
 /// The records of a unit.
 fn records(view: &Map<String, Value>) -> impl Iterator<Item = &Value> {
     let values = view.get("data").and_then(|data| data.get("values"));
@@ -138,12 +148,14 @@ impl ShapeScale {
         // The options of the views, which have to agree.
         let mut domain: Option<&Value> = None;
         let mut range: Option<&Value> = None;
+        let mut default_range: Option<&Value> = None;
         let mut is_used = false;
         for view in views {
             let Some((field, channel)) = scaled_field(view) else {
                 continue;
             };
             is_used = true;
+            default_range = default_range.or(channel.get(super::range_config::DEFAULTS_KEY));
             for (key, known) in [("domain", &mut domain), ("range", &mut range)] {
                 let own = channel.get("scale").and_then(|scale| scale.get(key));
                 let own = own.filter(|value| !value.is_null());
@@ -191,7 +203,7 @@ impl ShapeScale {
             }
             None => super::stroke_dash::ascending_domain(&values, "shape")?,
         };
-        let range = match range {
+        let range = match range.or(default_range) {
             None => DEFAULT_SYMBOLS.to_vec(),
             Some(Value::Array(symbols)) if !symbols.is_empty() => symbols
                 .iter()

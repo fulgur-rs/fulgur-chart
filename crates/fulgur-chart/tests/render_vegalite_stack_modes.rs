@@ -390,7 +390,7 @@ fn ranged_marks_reject_config_that_they_ignore() {
         })
     };
     for config in [
-        json!({"range": {"category": ["red"]}}),
+        json!({"range": {"category": "red"}}),
         json!({"view": {"foo": 1}}),
     ] {
         both_reject(histogram(config));
