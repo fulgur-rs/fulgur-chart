@@ -42,8 +42,8 @@ pub(crate) fn preflight_vegalite_stroke_dash_lengths(
     Ok(())
 }
 
-/// Error for Vega-Lite input in a build without the `vegalite` feature.
-#[cfg(not(feature = "vegalite"))]
+/// Error for Vega-Lite input in a build without the `vegalite` feature. Always defined, as
+/// another dependent may turn the feature on here but not in the crate that reports it.
 pub const VEGALITE_DISABLED: &str =
     "Vega-Lite input is not supported by this build (the `vegalite` feature is disabled)";
 
