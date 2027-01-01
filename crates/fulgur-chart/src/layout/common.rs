@@ -1132,10 +1132,10 @@ impl ChartjsYTime {
 /// Chart.js `autoSkip` on the category index scale of a horizontal chart: the categories
 /// whose label, tick and grid line are kept on a scale `height` tall, or `None` when every
 /// one is kept. `determineMaxTicks` runs over `_tickSize`, which a vertical scale takes
-/// from its label height (plus `autoSkipPadding`) at `minRotation`.
+/// from its label height (plus `autoSkipPadding`). Chart.js measures it at `minRotation`,
+/// but the y category labels are drawn unrotated here, so they are sized unrotated too.
 pub(crate) fn chartjs_y_category_kept(
     spec: &ChartSpec,
-    m: &TextMeasurer,
     height: f64,
     offset: bool,
 ) -> Option<Vec<usize>> {
@@ -1146,17 +1146,8 @@ pub(crate) fn chartjs_y_category_kept(
         return None;
     }
     let font = tick_label_font(spec, axis);
-    let every: Vec<usize> = (0..count).collect();
-    let widest = chartjs_label_sizes(m, &spec.categories, &every, font, layout, axis).widest
-        + layout.auto_skip_padding;
-    let tall = font * CHARTJS_LINE_HEIGHT + layout.auto_skip_padding;
-    let (sin, cos) = layout.min_rotation.to_radians().sin_cos();
-    let (sin, cos) = (sin.abs(), cos.abs());
-    let tick_size = if tall * sin < widest * cos {
-        tall / cos
-    } else {
-        widest / sin
-    };
+    // `_tickSize` at rotation 0: the label height.
+    let tick_size = font * CHARTJS_LINE_HEIGHT + layout.auto_skip_padding;
     if !(tick_size > 0.0 && tick_size.is_finite()) {
         return None;
     }

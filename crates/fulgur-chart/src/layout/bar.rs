@@ -2718,7 +2718,6 @@ fn lay_out_horizontal(
             .then(|| {
                 crate::layout::common::chartjs_y_category_kept(
                     spec,
-                    m,
                     bottom - top,
                     horizontal_index_offset(spec),
                 )

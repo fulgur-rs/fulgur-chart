@@ -102,3 +102,21 @@ fn max_ticks_limit_also_steps_over_the_grid_lines() {
     assert!((grid[0] - 121.5).abs() < 1.0, "{grid:?}");
     assert!((grid[1] - 266.5).abs() < 1.0, "{grid:?}");
 }
+
+#[test]
+fn min_rotation_does_not_thin_out_the_unrotated_y_labels() {
+    // The y category labels are drawn unrotated, so a `minRotation` must not size them as
+    // rotated (which would keep one wide label only).
+    let labels: Vec<String> = (0..12)
+        .map(|i| format!("\"C{i} a rather long category label\""))
+        .collect();
+    let json = format!(
+        r#"{{"type":"bar","width":800,"height":400,
+            "data":{{"labels":[{}],"datasets":[{{"label":"A","data":[1,2,3,4,5,6,7,8,9,10,11,12]}}]}},
+            "options":{{"indexAxis":"y","plugins":{{"legend":{{"display":false}}}},
+              "scales":{{"y":{{"ticks":{{"minRotation":90}}}}}}}}}}"#,
+        labels.join(",")
+    );
+    let shown = labels_and_grid(&render(&json)).0;
+    assert_eq!(shown.len(), 12, "{shown:?}");
+}
