@@ -123,6 +123,50 @@ pub(crate) fn spline_path(pts: &[(f64, f64)], tension: f64, area: Option<CapArea
     d
 }
 
+/// SVG path data of a closed Chart.js `tension` curve through `pts` (a radar dataset's
+/// `_fullLoop` line): each point's neighbors wrap around, and the last segment curves back
+/// to the first point. `capBezierPoints` does not wrap: the first point's incoming and the
+/// last point's outgoing control points are never capped.
+pub(crate) fn spline_loop_path(pts: &[(f64, f64)], tension: f64, area: CapArea) -> String {
+    let n = pts.len();
+    let mut d = String::new();
+    if n == 0 {
+        return d;
+    }
+    let mut curves: Vec<_> = (0..n)
+        .map(|i| spline_curve(pts[(i + n - 1) % n], pts[i], pts[(i + 1) % n], tension))
+        .collect();
+    for i in 0..n {
+        if !area.contains(pts[i]) {
+            continue;
+        }
+        if i > 0 && area.contains(pts[i - 1]) {
+            curves[i].0 = area.cap(curves[i].0);
+        }
+        if i + 1 < n && area.contains(pts[i + 1]) {
+            curves[i].1 = area.cap(curves[i].1);
+        }
+    }
+    write!(d, "M {} {} ", fmt_num(pts[0].0), fmt_num(pts[0].1)).unwrap();
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let ((cp1, cp2), end) = ((curves[i].1, curves[j].0), pts[j]);
+        write!(
+            d,
+            "C {} {} {} {} {} {} ",
+            fmt_num(cp1.0),
+            fmt_num(cp1.1),
+            fmt_num(cp2.0),
+            fmt_num(cp2.1),
+            fmt_num(end.0),
+            fmt_num(end.1)
+        )
+        .unwrap();
+    }
+    d.push('Z');
+    d
+}
+
 /// SVG path data of the part `range` of a Chart.js `tension` curve through all of `pts`:
 /// the points outside `range` are not drawn but shape the control points, like the
 /// neighbors Chart.js keeps past a category window.
