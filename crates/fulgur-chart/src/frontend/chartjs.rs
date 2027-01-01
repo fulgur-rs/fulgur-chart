@@ -3649,7 +3649,9 @@ fn decode_fill_index(
 ///
 /// Parsing allocates memory and CPU roughly linearly in the size of `json` (datasets, labels,
 /// and color arrays are decoded into owned collections; a pie's default palette expands to
-/// one color per data value). It does **not** apply [`crate::guard::InputLimits`]. When the
+/// one color per data value). It applies only a few fixed caps of its own (at the default
+/// [`crate::guard::InputLimits`] values; [`parse_with_limits`] takes the caller's for the
+/// candlestick / OHLC slot grid), not the limits policy. When the
 /// input is untrusted, bound its byte length before calling this (the bundled server uses a
 /// 100 KiB body limit) and run [`crate::guard::validate_spec`] on the result before any
 /// layout, model building, or rendering. The `render_*` and `raster_direct` entry points only
@@ -3661,8 +3663,8 @@ pub fn parse(json: &str, strict: bool) -> Result<ChartSpec, String> {
 
 /// [`parse`] with caller-supplied limits for the structures the parser itself builds (a
 /// candlestick / OHLC chart's dataset × timestamp slots follow `max_total_data_points`).
-/// The rest of [`crate::guard::InputLimits`] still applies only through
-/// [`crate::guard::validate_spec`].
+/// The parser's other fixed caps stay at their defaults, and the rest of
+/// [`crate::guard::InputLimits`] applies only through [`crate::guard::validate_spec`].
 pub fn parse_with_limits(
     json: &str,
     strict: bool,

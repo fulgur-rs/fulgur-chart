@@ -929,7 +929,7 @@ fn element_options_resolve_through_the_chart_option_scopes() {
 
 #[test]
 fn the_data_slot_cap_follows_the_callers_limits() {
-    // Two datasets over five days each: 2 × 6 slots (the second starts a day later).
+    // Five days and two days, six distinct timestamps: 2 × 6 slots.
     let json = format!(
         r#"{{"type":"candlestick","data":{{"datasets":[{{"data":{}}},{{"data":[
             {{"x":{},"o":1,"h":2,"l":0,"c":1}},{{"x":{},"o":1,"h":2,"l":0,"c":1}}]}}]}}}}"#,
