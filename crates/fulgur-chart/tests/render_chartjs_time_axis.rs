@@ -629,3 +629,27 @@ fn scatter_time_y_axes_fit_the_labels_auto_skip_keeps() {
         .fold(0.0_f32, f32::max);
     assert!((layout.y_label_width - f64::from(widest)).abs() < 1e-9);
 }
+
+#[test]
+fn scatter_time_axes_read_the_chart_labels() {
+    // Chart.js 4.6.2: a scatter chart's time scale reads `data.labels` too. They widen
+    // the scale, and `ticks.source: "labels"` ticks on them.
+    let json = |source: &str| {
+        format!(
+            r#"{{"type":"scatter","width":800,"height":400,
+                "data":{{"labels":["2024-01-01","2024-03-01","2024-06-01","not a date"],
+                    "datasets":[{{"label":"a","data":[
+                        {{"x":"2024-02-01","y":1}},{{"x":"2024-04-01","y":3}}]}}]}},
+                "options":{{"plugins":{{"legend":{{"display":false}}}},
+                    "scales":{{"x":{{"type":"time","ticks":{{"source":"{source}"}}}}}}}}}}"#
+        )
+    };
+    assert_eq!(
+        x_labels(&scene(&json("labels"))),
+        ["Jan 1", "Mar 1", "Jun 1"]
+    );
+    let auto = x_labels(&scene(&json("auto")));
+    assert_eq!(auto.len(), 31, "{auto:?}");
+    assert_eq!(auto[..3], ["Jan 1", "Jan 6", "Jan 11"]);
+    assert_eq!(auto.last().map(String::as_str), Some("May 30"));
+}

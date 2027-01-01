@@ -1023,7 +1023,7 @@ pub(crate) fn chartjs_value_x_time(
     max_width: f64,
     data: &[i64],
 ) -> Option<ChartjsXTime> {
-    chartjs_time_x_axis(spec, m, max_width, &[], data)
+    chartjs_time_x_axis(spec, m, max_width, &spec.x_axis.ticks.time_labels, data)
 }
 
 /// [`chartjs_x_time`] over the label timestamps (`labels`) and the data timestamps.
@@ -1153,7 +1153,14 @@ pub(crate) fn chartjs_value_y_time(
     height: f64,
     data: &[i64],
 ) -> Option<ChartjsYTime> {
-    chartjs_time_y_axis(spec, &spec.y_axis, m, height, &[], data)
+    chartjs_time_y_axis(
+        spec,
+        &spec.y_axis,
+        m,
+        height,
+        &spec.y_axis.ticks.time_labels,
+        data,
+    )
 }
 
 /// [`chartjs_y_time`] on `axis` over the label timestamps (`labels`) and the data
