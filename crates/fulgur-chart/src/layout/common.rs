@@ -1129,6 +1129,40 @@ impl ChartjsYTime {
     }
 }
 
+/// Chart.js `autoSkip` on the category index scale of a horizontal chart: the categories
+/// whose label, tick and grid line are kept on a scale `height` tall, or `None` when every
+/// one is kept. `determineMaxTicks` runs over `_tickSize`, which a vertical scale takes
+/// from its label height (plus `autoSkipPadding`). Chart.js measures it at `minRotation`,
+/// but the y category labels are drawn unrotated here, so they are sized unrotated too.
+pub(crate) fn chartjs_y_category_kept(
+    spec: &ChartSpec,
+    height: f64,
+    offset: bool,
+) -> Option<Vec<usize>> {
+    let axis = &spec.y_axis;
+    let layout = axis.ticks.label_layout?;
+    let count = spec.categories.len();
+    if !layout.auto_skip || axis.ticks.hide_labels || count == 0 || !is_chartjs(spec) {
+        return None;
+    }
+    let font = tick_label_font(spec, axis);
+    // `_tickSize` at rotation 0: the label height.
+    let tick_size = font * CHARTJS_LINE_HEIGHT + layout.auto_skip_padding;
+    if !(tick_size > 0.0 && tick_size.is_finite()) {
+        return None;
+    }
+    let by_scale = height.max(0.0) / tick_size + if offset { 0.0 } else { 1.0 };
+    let max_ticks = by_scale.min(spec.height / tick_size).floor();
+    let max_ticks = axis
+        .ticks
+        .auto_skip_limit
+        .map_or(max_ticks, |limit| max_ticks.min(limit as f64));
+    if count as f64 <= max_ticks {
+        return None;
+    }
+    Some(chartjs_auto_skip(count, None, max_ticks))
+}
+
 /// The Chart.js time y axis of a horizontal bar chart laid out over `height`; `None`
 /// when the y axis is not a Chart.js time axis.
 pub(crate) fn chartjs_y_time(
@@ -4620,9 +4654,29 @@ fn category_grid_xs(spec: &ChartSpec, frame: &Frame, step: usize) -> Vec<f64> {
 /// way to the previous one (the first mirrors the gap to the second; a lone tick reaches the
 /// farther edge), plus one after the last, dropping lines outside the scale.
 pub(crate) fn chartjs_offset_grid_lines(ticks: &[f64], start: f64, end: f64) -> Vec<f64> {
+    chartjs_offset_grid_lines_every(ticks, start, end, 1)
+}
+
+/// Chart.js `_computeGridLineItems` steps over its `ticks.length + offset` lines by
+/// `ceil(lines / maxTicksLimit)`, whatever auto-skip kept: the step for `lines` lines.
+pub(crate) fn chartjs_grid_line_step(axis: &AxisSpec, lines: usize) -> usize {
+    axis.ticks
+        .auto_skip_limit
+        .filter(|&limit| limit > 0)
+        .map_or(1, |limit| lines.div_ceil(limit).max(1))
+}
+
+/// [`chartjs_offset_grid_lines`] keeping every `step`-th line only.
+pub(crate) fn chartjs_offset_grid_lines_every(
+    ticks: &[f64],
+    start: f64,
+    end: f64,
+    step: usize,
+) -> Vec<f64> {
     const EPSILON: f64 = 1e-6;
     let length = ticks.len();
     (0..=length)
+        .step_by(step.max(1))
         .filter_map(|index| {
             let valid = index.min(length.checked_sub(1)?);
             let pixel = ticks[valid];
