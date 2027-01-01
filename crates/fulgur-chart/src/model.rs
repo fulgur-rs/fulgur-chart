@@ -545,15 +545,36 @@ pub fn build_model_core(spec: &ChartSpec) -> ChartModel {
         })
         .collect();
     if let ChartKind::MatrixCells(cells) = &spec.kind {
-        // Each cell carries its own resolved colors.
+        // Each cell carries its own resolved colors. The lists follow the data, as
+        // `elements[].index` does: a datum without a position draws no cell, so its
+        // colors are transparent.
         for ((model, s), cells) in series.iter_mut().zip(&spec.series).zip(cells) {
-            let fill: Vec<Color> = cells.iter().map(|cell| cell.fill).collect();
-            let stroke: Vec<Color> = cells
+            let count = cells
                 .iter()
-                .map(|cell| cell.stroke.unwrap_or(s.stroke_at(0)))
+                .map(|cell| cell.index.saturating_add(1))
+                .max()
+                .unwrap_or(0)
+                .max(s.values.len());
+            let mut by_index: Vec<Option<&crate::ir::MatrixCell>> = vec![None; count];
+            for cell in cells {
+                by_index[cell.index] = Some(cell);
+            }
+            const NONE: Color = Color {
+                r: 0,
+                g: 0,
+                b: 0,
+                a: 0.0,
+            };
+            let fill: Vec<Color> = by_index
+                .iter()
+                .map(|cell| cell.map_or(NONE, |cell| cell.fill))
                 .collect();
-            model.fill = colors_to_strings(&fill, cells.len(), 0);
-            model.stroke = colors_to_strings(&stroke, cells.len(), 0);
+            let stroke: Vec<Color> = by_index
+                .iter()
+                .map(|cell| cell.map_or(NONE, |cell| cell.stroke.unwrap_or(s.stroke_at(0))))
+                .collect();
+            model.fill = colors_to_strings(&fill, count, 0);
+            model.stroke = colors_to_strings(&stroke, count, 0);
         }
     }
     if let ChartKind::VegaBoxPlot(data) = &spec.kind {

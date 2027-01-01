@@ -416,8 +416,11 @@ fn scatter_layout(
             ..y_ticks
         }
     } else if is_matrix && !spec.y_axis.ticks.point_labels.is_empty() {
-        let step = y_label_step(spec, plot_bottom - plot_top);
-        keep(y_ticks, step)
+        let kept = y_label_kept(spec, plot_bottom - plot_top, y_ticks.ticks.len());
+        NiceTicks {
+            ticks: kept.iter().map(|&index| y_ticks.ticks[index]).collect(),
+            ..y_ticks
+        }
     } else {
         y_ticks
     };
@@ -535,26 +538,25 @@ fn offset_range(is_matrix: bool, axis: &AxisSpec, ticks: &NiceTicks) -> (f64, f6
     )
 }
 
-/// Every how many labels a vertical Chart.js category axis of `length` px keeps one
-/// (`autoSkip`).
-fn y_label_step(spec: &ChartSpec, length: f64) -> usize {
+/// The labels of a vertical Chart.js category axis of `length` px that `autoSkip`
+/// keeps, out of `count` ticks: as many as fit, at most `ticks.maxTicksLimit`.
+fn y_label_kept(spec: &ChartSpec, length: f64, count: usize) -> Vec<usize> {
     let ticks = &spec.y_axis.ticks;
     let layout = ticks.label_layout.unwrap_or_default();
     if !layout.auto_skip || ticks.hide_labels {
-        return 1;
+        return (0..count).collect();
     }
     let size = super::common::tick_label_font(spec, &spec.y_axis)
         * super::common::CHARTJS_LINE_HEIGHT
         + layout.auto_skip_padding;
-    let count = ticks.point_labels.len();
+    // `determineMaxTicks`: the labels that fit, capped by `maxTicksLimit`.
     let fitting = (length / size + if spec.y_axis.offset { 0.0 } else { 1.0 })
         .min(spec.height / size)
         .floor();
-    if fitting >= 1.0 {
-        ((count as f64 / fitting).ceil() as usize).max(1)
-    } else {
-        count.max(1)
-    }
+    let max_ticks = ticks
+        .auto_skip_limit
+        .map_or(fitting, |limit| fitting.min(limit as f64));
+    super::common::chartjs_auto_skip(count, None, max_ticks)
 }
 
 /// Whether a scatter / bubble x axis is a Chart.js linear scale, whose tick labels turn
