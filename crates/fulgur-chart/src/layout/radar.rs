@@ -239,6 +239,19 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             write!(d, "{} {} {} ", cmd, fmt_num(*x), fmt_num(*y)).unwrap();
         }
         d.push('Z');
+        // Chart.js radar lines with `tension` curve all the way round (`_fullLoop`), when
+        // every label has a value.
+        if let crate::ir::LineInterpolation::CatmullRom { tension } = ser.interpolation
+            && ser.line_style.as_deref().is_some_and(|style| style.chartjs)
+            && n >= 2
+            && (0..n).all(|i| ser.values.get(i).is_some_and(|v| v.is_finite()))
+        {
+            d = super::chartjs_spline::spline_loop_path(
+                &verts,
+                tension,
+                super::chartjs_spline::CapArea::new(area_left, area_right, area_top, area_bottom),
+            );
+        }
         let Some(style) = ser.line_style.as_deref().filter(|style| style.chartjs) else {
             items.push(Prim::Path {
                 d,

@@ -39,6 +39,7 @@ mod chartjs_radial_scale;
 mod chartjs_root_text;
 mod chartjs_scatter_stepped;
 mod chartjs_stacked_scale_range;
+mod chartjs_tension_curves;
 mod chartjs_tick_fraction_digits;
 mod frontend_chartjs;
 mod frontend_chartjs_category_window;

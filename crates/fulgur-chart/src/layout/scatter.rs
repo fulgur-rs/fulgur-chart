@@ -895,6 +895,26 @@ fn finish_scatter_line_segment(segments: &mut Vec<Vec<(f64, f64)>>, current: &mu
     }
 }
 
+/// The pixels of a showLine dataset in input order, split at the points that have none,
+/// and not clipped to the plot.
+fn scatter_pixel_runs(points: &[Point], layout: &ScatterLayout) -> Vec<Vec<(f64, f64)>> {
+    let mut runs = vec![Vec::new()];
+    for point in points {
+        let pixel = if point.x.is_finite() && point.y.is_finite() {
+            map_scatter_line_axis(&layout.xs, point.x)
+                .zip(map_scatter_line_axis(&layout.ys, point.y))
+        } else {
+            None
+        };
+        match pixel {
+            Some(pixel) => runs.last_mut().expect("a run").push(pixel),
+            None if runs.last().is_some_and(|run| !run.is_empty()) => runs.push(Vec::new()),
+            None => {}
+        }
+    }
+    runs
+}
+
 fn scatter_line_segments(points: &[Point], layout: &ScatterLayout) -> Vec<Vec<(f64, f64)>> {
     clipped_line_segments(
         points.iter().map(|point| {
@@ -1535,25 +1555,59 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
 
         let line_start = items.len();
         let line_width = line_style.line_width.unwrap_or(ser.stroke_width);
-        let segments = match ser.step_mode {
-            Some(mode) => stepped_scatter_line_segments(&ser.points, &layout, mode),
-            None => scatter_line_segments(&ser.points, &layout),
-        };
-        for points in segments.into_iter().filter(|segment| segment.len() >= 2) {
-            if line_style.border_dash.is_empty() {
-                items.push(Prim::Polyline {
-                    points,
-                    stroke: ser.stroke_at(0),
-                    stroke_width: line_width,
-                });
-            } else {
-                items.push(Prim::StyledPolyline {
-                    points,
-                    stroke: ser.stroke_at(0),
-                    stroke_width: line_width,
-                    dash: line_style.border_dash.clone(),
-                    dash_offset: line_style.border_dash_offset,
-                });
+        // Chart.js `tension` curves: the segments keep their points past the plot (the
+        // dataset clip cuts them) and their control points are capped to the chart area.
+        let mut curved = false;
+        if let (None, crate::ir::LineInterpolation::CatmullRom { tension }) =
+            (ser.step_mode, ser.interpolation)
+            && line_style.chartjs
+        {
+            let area =
+                super::chartjs_spline::CapArea::new(plot_left, plot_right, plot_top, plot_bottom);
+            curved = true;
+            for run in scatter_pixel_runs(&ser.points, &layout)
+                .into_iter()
+                .filter(|run| run.len() >= 2)
+            {
+                let d = super::chartjs_spline::spline_path(&run, tension, Some(area));
+                if line_style.border_dash.is_empty() {
+                    items.push(Prim::Path {
+                        d,
+                        fill: None,
+                        stroke: Some(ser.stroke_at(0)),
+                        stroke_width: line_width,
+                    });
+                } else {
+                    items.push(Prim::StyledPath {
+                        d,
+                        stroke: ser.stroke_at(0),
+                        stroke_width: line_width,
+                        dash: line_style.border_dash.clone(),
+                        dash_offset: line_style.border_dash_offset,
+                    });
+                }
+            }
+        } else {
+            let segments = match ser.step_mode {
+                Some(mode) => stepped_scatter_line_segments(&ser.points, &layout, mode),
+                None => scatter_line_segments(&ser.points, &layout),
+            };
+            for points in segments.into_iter().filter(|segment| segment.len() >= 2) {
+                if line_style.border_dash.is_empty() {
+                    items.push(Prim::Polyline {
+                        points,
+                        stroke: ser.stroke_at(0),
+                        stroke_width: line_width,
+                    });
+                } else {
+                    items.push(Prim::StyledPolyline {
+                        points,
+                        stroke: ser.stroke_at(0),
+                        stroke_width: line_width,
+                        dash: line_style.border_dash.clone(),
+                        dash_offset: line_style.border_dash_offset,
+                    });
+                }
             }
         }
         let clip = super::common::chartjs_default_clip_rect(
@@ -1563,7 +1617,26 @@ pub fn build(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             false,
             super::common::chartjs_line_overflow(ser, ser.points.len()),
         );
-        super::common::wrap_line_cap_join_clipped(&mut items, line_start, Some(line_style), clip);
+        if curved {
+            // The curve is not cut at the plot edges, so it always needs the clip.
+            super::common::wrap_line_cap_join(&mut items, line_start, Some(line_style));
+            if items.len() > line_start {
+                let children = items.split_off(line_start);
+                items.push(Prim::Group {
+                    translate_x: 0.0,
+                    translate_y: 0.0,
+                    clip: Some(Box::new(clip)),
+                    children,
+                });
+            }
+        } else {
+            super::common::wrap_line_cap_join_clipped(
+                &mut items,
+                line_start,
+                Some(line_style),
+                clip,
+            );
+        }
     }
 
     let mut datasets_end = items.len();
