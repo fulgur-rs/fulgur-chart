@@ -86,7 +86,8 @@ pub(crate) fn build_oriented(
             .unit
             .unwrap_or_else(|| unit_for_auto_ticks(min_unit, min, max, capacity()));
         let snap = (axis.ticks.time_source == TimeTickSource::Data).then_some(data.as_slice());
-        generate(min, max, unit, step_size(axis), snap)
+        let week_start = time.week_start.filter(|_| unit == TimeUnit::Week);
+        generate(min, max, unit, step_size(axis), week_start, snap)
     };
     let in_range: Vec<i64> = timestamps
         .iter()
@@ -205,9 +206,17 @@ fn step_size(axis: &AxisSpec) -> i64 {
 const CHARTJS_MAX_STEPS: usize = 100_000;
 
 /// `TimeScale._generate`: a tick every `step` units from the unit start before `min`
-/// until `max`. With `snap` (`ticks.source: "data"`) each one moves to the first data
-/// timestamp at or after it (the last one past the data).
-fn generate(min: i64, max: i64, unit: TimeUnit, step: i64, snap: Option<&[i64]>) -> Vec<i64> {
+/// until `max`; weekly ticks start on `week_start` (`isoWeekday`) when it is set. With
+/// `snap` (`ticks.source: "data"`) each one moves to the first data timestamp at or after
+/// it (the last one past the data).
+fn generate(
+    min: i64,
+    max: i64,
+    unit: TimeUnit,
+    step: i64,
+    week_start: Option<u8>,
+    snap: Option<&[i64]>,
+) -> Vec<i64> {
     // Chart.js generates every step and throws past 100000 of them; widen the step only
     // there, so the output stays bounded.
     let estimate = date_fns::diff(max, min, unit) / step as f64;
@@ -227,7 +236,10 @@ fn generate(min: i64, max: i64, unit: TimeUnit, step: i64, snap: Option<&[i64]>)
             ticks.insert(timestamps[after.min(timestamps.len() - 1)]);
         }
     };
-    let mut time = date_fns::start_of(min, unit);
+    let mut time = match week_start {
+        Some(day) => date_fns::start_of_week(min, day),
+        None => date_fns::start_of(min, unit),
+    };
     let mut count = 0;
     while time < max && count <= CHARTJS_MAX_STEPS {
         add_tick(time);

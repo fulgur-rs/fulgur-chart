@@ -1655,6 +1655,17 @@ pub(crate) mod date_fns {
         round_timestamp(unix_millis, unit)
     }
 
+    /// `adapter.startOf(time, 'isoWeek', weekday)`: the start of the day that begins the
+    /// week, weeks starting on `weekday` (0 Sunday; date-fns `startOfWeek` with
+    /// `weekStartsOn`).
+    pub(crate) fn start_of_week(unix_millis: i64, weekday: u8) -> i64 {
+        let day = round_timestamp(unix_millis, TimeUnit::Day);
+        // 1970-01-01 was a Thursday.
+        let today = (day.div_euclid(MILLIS_PER_DAY) + 4).rem_euclid(7);
+        let back = (today - i64::from(weekday)).rem_euclid(7);
+        day.saturating_sub(back * MILLIS_PER_DAY)
+    }
+
     /// `adapter.add(time, amount, unit)`. Months, quarters and years keep the day of the
     /// month, clamped to the month's last day (date-fns `addMonths`). `None` past the
     /// supported calendar.

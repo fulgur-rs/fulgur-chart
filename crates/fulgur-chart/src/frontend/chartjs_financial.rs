@@ -169,6 +169,7 @@ pub(super) fn rewrite(
         && let Some(labels) = plugins.remove("datalabels")
         && strict
         && !labels.is_null()
+        && labels != Value::Bool(false)
     {
         return Err(format!(
             "options.plugins.datalabels is not supported for {type_name} charts"
@@ -228,6 +229,7 @@ pub(super) fn rewrite(
         if let Some(labels) = dataset.remove("datalabels")
             && strict
             && !labels.is_null()
+            && labels != Value::Bool(false)
         {
             return Err(format!(
                 "{path}.datalabels is not supported for {type_name} charts"

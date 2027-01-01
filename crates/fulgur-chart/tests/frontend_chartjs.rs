@@ -3298,3 +3298,32 @@ fn chartjs_title_strict_allowlists_accept_both_plugins_for_all_kinds() {
     assert!(chartjs::parse(&typo.to_string(), true).is_err());
     assert!(chartjs::parse(&typo.to_string(), false).is_ok());
 }
+
+/// Chart.js reads a plugin set to `false` as off and `true` as its defaults.
+#[test]
+fn plugins_switch_on_and_off_with_booleans() {
+    let render = |plugins: &str| {
+        let json = format!(
+            r##"{{"type":"bar","data":{{"labels":["a"],"datasets":[{{"label":"Sales","data":[7],
+                "datalabels":{{"color":"#123456"}}}}]}},
+                "options":{{"plugins":{plugins}}}}}"##
+        );
+        for strict in [false, true] {
+            chartjs::parse(&json, strict).unwrap_or_else(|error| panic!("{plugins}: {error}"));
+        }
+        fulgur_chart::render::render_chart(&chartjs::parse(&json, true).unwrap())
+    };
+    let shown = render("{}");
+    assert!(shown.contains(">Sales</text>"), "{shown}");
+    assert!(!render(r#"{"legend":false}"#).contains(">Sales</text>"));
+    assert!(render(r#"{"legend":true}"#).contains(">Sales</text>"));
+    // The plugin off draws no labels, whatever the datasets say.
+    assert!(!render(r#"{"datalabels":false}"#).contains(r##"fill="#123456""##));
+    assert!(render(r#"{"datalabels":true}"#).contains(r##"fill="#123456""##));
+    for plugins in [
+        r#"{"title":false,"subtitle":true}"#,
+        r#"{"decimation":false,"annotation":false}"#,
+    ] {
+        render(plugins);
+    }
+}

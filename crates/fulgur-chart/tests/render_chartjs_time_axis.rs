@@ -449,3 +449,92 @@ fn horizontal_time_labels_are_measured_on_the_ticks_the_plot_height_picks() {
         }
     }
 }
+
+/// Weekly ticks of a line chart from 2024-01-03 (a Wednesday) to 2024-02-20.
+fn week_labels(time: &str) -> Vec<String> {
+    let lenient = |json: String| {
+        let spec = chartjs::parse(&json, false).unwrap();
+        build_scene(&spec, &TextMeasurer::new(DEFAULT_FONT).unwrap())
+    };
+    x_labels(&lenient(format!(
+        r#"{{"type":"line","width":800,"height":400,
+            "data":{{"datasets":[{{"label":"a","data":[
+                {{"x":"2024-01-03","y":1}},{{"x":"2024-02-20","y":3}}]}}]}},
+            "options":{{"plugins":{{"legend":false}},
+                "scales":{{"x":{{"type":"time","time":{time},"grid":{{"drawBorder":false}}}}}}}}}}"#
+    )))
+}
+
+#[test]
+fn iso_weekday_sets_the_day_weekly_ticks_start_on() {
+    // Chart.js 4.6.2 with chartjs-adapter-date-fns: Sundays by default, Mondays for
+    // `true`, the given day for a number.
+    let sundays = week_labels(r#"{"unit":"week"}"#);
+    assert_eq!(
+        sundays.first().map(String::as_str),
+        Some("Jan 7, 2024"),
+        "{sundays:?}"
+    );
+    let mondays = week_labels(r#"{"unit":"week","isoWeekday":true,"tooltipFormat":"PP"}"#);
+    assert_eq!(
+        mondays,
+        [
+            "Jan 8, 2024",
+            "Jan 15, 2024",
+            "Jan 22, 2024",
+            "Jan 29, 2024",
+            "Feb 5, 2024",
+            "Feb 12, 2024",
+            "Feb 19, 2024"
+        ]
+    );
+    // `round: week` moves the data to the same week starts: Feb 20 to Wednesday Feb 14.
+    let wednesdays = week_labels(r#"{"unit":"week","isoWeekday":3,"round":"week"}"#);
+    assert_eq!(
+        wednesdays,
+        [
+            "Jan 3, 2024",
+            "Jan 10, 2024",
+            "Jan 17, 2024",
+            "Jan 24, 2024",
+            "Jan 31, 2024",
+            "Feb 7, 2024",
+            "Feb 14, 2024"
+        ]
+    );
+    assert_eq!(
+        week_labels(r#"{"unit":"week","isoWeekday":false}"#),
+        sundays
+    );
+}
+
+#[test]
+fn iso_weekday_must_be_a_day_of_the_week() {
+    let json = |day: &str| {
+        format!(
+            r#"{{"type":"line","data":{{"datasets":[{{"data":[{{"x":"2024-01-03","y":1}}]}}]}},
+                "options":{{"scales":{{"x":{{"type":"time","time":{{"isoWeekday":{day}}}}}}}}}}}"#
+        )
+    };
+    // date-fns refuses a day past 0..=6 after truncating it.
+    for day in ["7", "-1", "6.5e1"] {
+        for strict in [false, true] {
+            let error = chartjs::parse(&json(day), strict).err().unwrap_or_default();
+            assert!(error.contains("isoWeekday"), "{day}: {error}");
+        }
+    }
+    // The adapter truncates a fraction, and Chart.js ignores what is not a number; the
+    // schema and strict mode take only whole days and booleans.
+    for day in ["1.5", "-0.5", "\"1\""] {
+        assert!(chartjs::parse(&json(day), false).is_ok(), "{day}");
+        let error = chartjs::parse(&json(day), true).err().unwrap_or_default();
+        assert!(error.contains("isoWeekday"), "{day}: {error}");
+    }
+    for day in ["1.0", "-0"] {
+        assert!(chartjs::parse(&json(day), true).is_ok(), "{day}");
+    }
+    let half = week_labels(r#"{"unit":"week","isoWeekday":1.5}"#);
+    assert_eq!(half, week_labels(r#"{"unit":"week","isoWeekday":1}"#));
+    let text = week_labels(r#"{"unit":"week","isoWeekday":"1"}"#);
+    assert_eq!(text, week_labels(r#"{"unit":"week"}"#));
+}

@@ -238,3 +238,23 @@ fn matrix_single_value_sits_in_the_middle() {
         "{x} {y}"
     );
 }
+
+#[test]
+fn strict_matrix_checks_the_types_of_sizes_and_anchors() {
+    for option in [
+        r#""anchorX":5"#,
+        r#""anchorY":true"#,
+        r#""anchorX":["left","middle"]"#,
+        r#""width":"abc""#,
+        r#""height":[1,"x"]"#,
+    ] {
+        let json = format!(
+            r#"{{"type":"matrix","data":{{"datasets":[{{"data":[{{"x":1,"y":1}}],{option}}}]}}}}"#
+        );
+        assert!(chartjs::parse(&json, true).is_err(), "{option}");
+        assert!(chartjs::parse(&json, false).is_ok(), "{option}");
+    }
+    let json = r#"{"type":"matrix","data":{"datasets":[{"data":[{"x":1,"y":1}],
+        "anchorX":["left","end"],"anchorY":"top","width":[10,12],"height":null}]}}"#;
+    assert!(chartjs::parse(json, true).is_ok());
+}

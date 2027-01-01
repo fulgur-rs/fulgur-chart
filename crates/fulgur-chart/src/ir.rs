@@ -1531,6 +1531,9 @@ pub struct TimeOptions {
     pub parser: Option<String>,
     pub round: Option<TimeUnit>,
     pub display_formats: BTreeMap<TimeUnit, String>,
+    /// `isoWeekday`: the day weeks start on (0 Sunday) when ticks or `round` step by
+    /// weeks, or `None` for date-fns' default `startOf('week')` (Sunday).
+    pub week_start: Option<u8>,
 }
 
 /// Chart.js `ticks.source` of a `time` / `timeseries` scale.

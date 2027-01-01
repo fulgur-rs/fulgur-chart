@@ -218,7 +218,7 @@ pub(super) fn apply_parsing_keys(spec: &mut Value, strict: bool) -> Result<Rewri
     let chart_labels = options
         .and_then(|options| options.get("plugins"))
         .and_then(|plugins| plugins.get("datalabels"))
-        .is_some_and(|labels| !labels.is_null());
+        .is_some_and(|labels| !labels.is_null() && labels != &Value::Bool(false));
     let Some(datasets) = root
         .get_mut("data")
         .and_then(|data| data.get_mut("datasets"))

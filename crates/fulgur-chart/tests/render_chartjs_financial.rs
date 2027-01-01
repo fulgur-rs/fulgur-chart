@@ -614,6 +614,14 @@ fn data_labels_are_rejected_in_strict_mode_and_dropped_otherwise() {
         )
         .is_err()
     );
+    // `false` turns the plugin off, which the financial charts allow.
+    let off = financial(
+        "ohlc",
+        r#","datalabels":false"#,
+        r#","plugins":{"datalabels":false}"#,
+    )
+    .replace(r#""plugins":{"legend":{"display":false}},"#, "");
+    assert!(chartjs::parse(&off, true).is_ok(), "{off}");
 }
 
 fn one_candle(candle: &str, y: &str, dataset_extra: &str) -> String {
