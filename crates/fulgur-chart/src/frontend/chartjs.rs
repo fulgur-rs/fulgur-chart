@@ -3649,14 +3649,28 @@ fn decode_fill_index(
 ///
 /// Parsing allocates memory and CPU roughly linearly in the size of `json` (datasets, labels,
 /// and color arrays are decoded into owned collections; a pie's default palette expands to
-/// one color per data value). It does **not** apply [`crate::guard::InputLimits`]. When the
+/// one color per data value). It applies only a few fixed caps of its own (at the default
+/// [`crate::guard::InputLimits`] values; [`parse_with_limits`] takes the caller's for the
+/// candlestick / OHLC slot grid), not the limits policy. When the
 /// input is untrusted, bound its byte length before calling this (the bundled server uses a
 /// 100 KiB body limit) and run [`crate::guard::validate_spec`] on the result before any
 /// layout, model building, or rendering. The `render_*` and `raster_direct` entry points only
 /// run narrower render-time checks, not the full [`crate::guard::validate_spec`] policy, so
 /// call `validate_spec` yourself before handing them an untrusted spec.
 pub fn parse(json: &str, strict: bool) -> Result<ChartSpec, String> {
-    parse_input(ChartJsInput::Json(json), strict)
+    parse_with_limits(json, strict, &crate::guard::InputLimits::default())
+}
+
+/// [`parse`] with caller-supplied limits for the structures the parser itself builds (a
+/// candlestick / OHLC chart's dataset × timestamp slots follow `max_total_data_points`).
+/// The parser's other fixed caps stay at their defaults, and the rest of
+/// [`crate::guard::InputLimits`] applies only through [`crate::guard::validate_spec`].
+pub fn parse_with_limits(
+    json: &str,
+    strict: bool,
+    limits: &crate::guard::InputLimits,
+) -> Result<ChartSpec, String> {
+    parse_input(ChartJsInput::Json(json), strict, limits)
 }
 
 /// Parse an already decoded chart.js spec, consuming its JSON data without serializing it again.
@@ -3664,7 +3678,16 @@ pub fn parse(json: &str, strict: bool) -> Result<ChartSpec, String> {
 /// The same untrusted-input contract as [`parse`] applies: bound the decoded input's size and
 /// validate the returned spec with [`crate::guard::validate_spec`].
 pub fn parse_value(value: serde_json::Value, strict: bool) -> Result<ChartSpec, String> {
-    parse_input(ChartJsInput::Value(value), strict)
+    parse_value_with_limits(value, strict, &crate::guard::InputLimits::default())
+}
+
+/// [`parse_value`] with caller-supplied limits, as [`parse_with_limits`].
+pub fn parse_value_with_limits(
+    value: serde_json::Value,
+    strict: bool,
+    limits: &crate::guard::InputLimits,
+) -> Result<ChartSpec, String> {
+    parse_input(ChartJsInput::Value(value), strict, limits)
 }
 
 enum ChartJsInput<'a> {
@@ -4658,7 +4681,11 @@ fn resolve_value_scales(
     Ok(scales)
 }
 
-fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, String> {
+fn parse_input(
+    input: ChartJsInput<'_>,
+    strict: bool,
+    limits: &crate::guard::InputLimits,
+) -> Result<ChartSpec, String> {
     let mut header = input.header();
     let canvas = std::mem::take(&mut header.canvas);
     if strict {
@@ -4666,7 +4693,7 @@ fn parse_input(input: ChartJsInput<'_>, strict: bool) -> Result<ChartSpec, Strin
     }
     let chart_type = header.chart_type.clone();
     let size = header.size;
-    let mut spec = parse_chart(input, header, strict)?;
+    let mut spec = parse_chart(input, header, strict, limits)?;
     if !is_responsive(&canvas) {
         let (width, height) = unresponsive_canvas_size(&canvas, chart_type.as_deref(), size);
         spec.width = width;
@@ -4905,6 +4932,7 @@ fn parse_chart(
     input: ChartJsInput<'_>,
     header: InputHeader,
     strict: bool,
+    limits: &crate::guard::InputLimits,
 ) -> Result<ChartSpec, String> {
     let chart_type = header.chart_type;
     let financial_kind = financial::kind_of(chart_type.as_deref());
@@ -4919,7 +4947,7 @@ fn parse_chart(
                     let ChartJsInput::Value(value) = input else {
                         unreachable!()
                     };
-                    return parse_matrix_cells(value, strict);
+                    return parse_matrix_cells(value, strict, limits);
                 }
                 if strict
                     && value
@@ -4946,7 +4974,7 @@ fn parse_chart(
     let (input, mut financial) = match financial_kind {
         Some(kind) => {
             let mut value = input.decode_value()?;
-            let table = financial::rewrite(&mut value, kind, strict)?;
+            let table = financial::rewrite(&mut value, kind, strict, limits.max_total_data_points)?;
             let input = ChartJsInput::Value(value);
             if strict {
                 input.check_unknown_keys(Some("bar"))?;
@@ -9750,11 +9778,15 @@ fn check_unknown_keys_wordcloud(value: &serde_json::Value) -> Result<(), String>
 }
 
 /// A matrix chart on real scales: read as a scatter chart, drawn as rectangles.
-fn parse_matrix_cells(value: serde_json::Value, strict: bool) -> Result<ChartSpec, String> {
+fn parse_matrix_cells(
+    value: serde_json::Value,
+    strict: bool,
+    limits: &crate::guard::InputLimits,
+) -> Result<ChartSpec, String> {
     let mut lowered = chartjs_matrix::lower(value)?;
     let input = ChartJsInput::Value(lowered.chart.take());
     let header = input.header();
-    let spec = parse_chart(input, header, strict)?;
+    let spec = parse_chart(input, header, strict, limits)?;
     lowered.raise(spec, parse_color)
 }
 
