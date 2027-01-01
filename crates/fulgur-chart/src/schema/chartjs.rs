@@ -70,7 +70,7 @@ pub enum ChartJsSpec {
 pub struct FinancialSpec {
     pub data: FinancialData,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub options: Option<BarOptions>,
+    pub options: Option<FinancialOptions>,
     /// Container width in px (default: fulgur's built-in size). While
     /// `options.maintainAspectRatio` is true (the default), the canvas keeps
     /// `options.aspectRatio` inside the container, so it can be smaller.
@@ -87,6 +87,208 @@ pub struct FinancialSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1.0, max = 32768.0))]
     pub height: Option<f64>,
+}
+
+/// The options of a `candlestick` / `ohlc` chart.
+#[derive(Serialize, Deserialize, JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
+pub struct FinancialOptions {
+    /// Only `"x"`: horizontal financial charts are not supported.
+    #[serde(rename = "indexAxis", skip_serializing_if = "Option::is_none")]
+    pub index_axis: Option<FinancialIndexAxis>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plugins: Option<FinancialPlugins>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scales: Option<FinancialScales>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub theme: Option<ThemeOptions>,
+    /// Chart.js `options.aspectRatio`: width / height of the canvas inside its container
+    /// (default 2).
+    #[serde(rename = "aspectRatio", skip_serializing_if = "Option::is_none")]
+    pub aspect_ratio: Option<f64>,
+    /// Chart.js `options.maintainAspectRatio` (default true). `false` fills the container.
+    #[serde(
+        rename = "maintainAspectRatio",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub maintain_aspect_ratio: Option<bool>,
+    /// Chart.js `options.responsive` (default true). `false` keeps the canvas at its
+    /// attribute size: the top-level `width` (default 300) and `height` (default
+    /// `width / aspectRatio`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub responsive: Option<bool>,
+    /// Only `false`, which the plugin sets itself: the data are always `{x, o, h, l, c}`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parsing: Option<FalseOnly>,
+    /// Element defaults of the financial elements (`options.elements.candlestick` /
+    /// `.ohlc`). A chart reads the entry of its own type.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub elements: Option<FinancialElements>,
+    /// Defaults for the datasets of a type (`options.datasets.candlestick` / `.ohlc`),
+    /// after the dataset's own options. A chart reads the entry of its own type.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datasets: Option<FinancialDatasetsOptions>,
+    /// Border colors of every mark no nearer option scope colors.
+    #[serde(rename = "borderColors", skip_serializing_if = "Option::is_none")]
+    pub border_colors: Option<FinancialColorsSpec>,
+    /// Candlestick body colors no nearer option scope sets.
+    #[serde(rename = "backgroundColors", skip_serializing_if = "Option::is_none")]
+    pub background_colors: Option<FinancialColorsSpec>,
+    /// Candlestick outline width no nearer option scope sets.
+    #[serde(rename = "borderWidth", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub border_width: Option<f64>,
+    /// Accepted and ignored, as by the OHLC element.
+    #[serde(rename = "lineWidth", skip_serializing_if = "Option::is_none")]
+    pub line_width: Option<f64>,
+    /// Accepted and ignored, as by the OHLC element.
+    #[serde(rename = "armLength", skip_serializing_if = "Option::is_none")]
+    pub arm_length: Option<f64>,
+    /// Accepted and ignored, as by the OHLC element.
+    #[serde(rename = "armLengthRatio", skip_serializing_if = "Option::is_none")]
+    pub arm_length_ratio: Option<f64>,
+    /// Legend box fill of every dataset that leaves `backgroundColor` unset.
+    #[serde(rename = "backgroundColor", skip_serializing_if = "Option::is_none")]
+    pub background_color: Option<ColorString>,
+    /// Legend box outline of every dataset that leaves `borderColor` unset.
+    #[serde(rename = "borderColor", skip_serializing_if = "Option::is_none")]
+    pub border_color: Option<ColorString>,
+    /// Default text color (Chart.js `options.color`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<ColorString>,
+    /// Chart.js `options.font`. Chart.js 4 draws no text with it, so it changes nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font: Option<FontSpec>,
+    /// Chart.js `options.layout`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layout: Option<LayoutOptions>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum FinancialIndexAxis {
+    X,
+}
+
+/// The plugins of a financial chart. Data labels are not supported (only `false`).
+#[derive(Serialize, Deserialize, JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
+pub struct FinancialPlugins {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<PluginOption<TitlePlugin>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<PluginOption<TitlePlugin>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub legend: Option<PluginOption<LegendPlugin>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datalabels: Option<FalseOnly>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decimation: Option<PluginOption<DecimationPlugin>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub colors: Option<ColorsPluginOption>,
+    /// chartjs-plugin-annotation: line, box, label, point, ellipse and polygon annotations.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub annotation: Option<PluginOption<AnnotationPlugin>>,
+}
+
+/// The `x` (time / timeseries) and `y` (value) scales; no other scales.
+#[derive(Serialize, Deserialize, JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
+pub struct FinancialScales {
+    /// The time axis: `type` is `"timeseries"` (the default) or `"time"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x: Option<AxisOptions>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y: Option<AxisOptions>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
+pub struct FinancialElements {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub candlestick: Option<FinancialElementOptions>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ohlc: Option<FinancialElementOptions>,
+}
+
+/// The options a financial element reads.
+#[derive(Serialize, Deserialize, JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
+pub struct FinancialElementOptions {
+    #[serde(rename = "borderColors", skip_serializing_if = "Option::is_none")]
+    pub border_colors: Option<FinancialColorsSpec>,
+    #[serde(rename = "backgroundColors", skip_serializing_if = "Option::is_none")]
+    pub background_colors: Option<FinancialColorsSpec>,
+    #[serde(rename = "borderWidth", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub border_width: Option<f64>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
+pub struct FinancialDatasetsOptions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub candlestick: Option<FinancialTypeOptions>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ohlc: Option<FinancialTypeOptions>,
+}
+
+/// `options.datasets.<type>`: the element options, and their own `elements.<type>`, which
+/// comes before them.
+#[derive(Serialize, Deserialize, JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
+pub struct FinancialTypeOptions {
+    #[serde(rename = "borderColors", skip_serializing_if = "Option::is_none")]
+    pub border_colors: Option<FinancialColorsSpec>,
+    #[serde(rename = "backgroundColors", skip_serializing_if = "Option::is_none")]
+    pub background_colors: Option<FinancialColorsSpec>,
+    #[serde(rename = "borderWidth", skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub border_width: Option<f64>,
+    /// Accepted and ignored, as by the OHLC element.
+    #[serde(rename = "lineWidth", skip_serializing_if = "Option::is_none")]
+    pub line_width: Option<f64>,
+    /// Accepted and ignored, as by the OHLC element.
+    #[serde(rename = "armLength", skip_serializing_if = "Option::is_none")]
+    pub arm_length: Option<f64>,
+    /// Accepted and ignored, as by the OHLC element.
+    #[serde(rename = "armLengthRatio", skip_serializing_if = "Option::is_none")]
+    pub arm_length_ratio: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub elements: Option<FinancialElements>,
+}
+
+/// An option that takes only `false`.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(try_from = "bool", into = "bool")]
+pub struct FalseOnly;
+
+impl TryFrom<bool> for FalseOnly {
+    type Error = &'static str;
+
+    fn try_from(value: bool) -> Result<Self, Self::Error> {
+        if value {
+            Err("only false is accepted")
+        } else {
+            Ok(Self)
+        }
+    }
+}
+
+impl From<FalseOnly> for bool {
+    fn from(_: FalseOnly) -> Self {
+        false
+    }
+}
+
+impl JsonSchema for FalseOnly {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "FalseOnly".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({ "type": "boolean", "const": false })
+    }
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]

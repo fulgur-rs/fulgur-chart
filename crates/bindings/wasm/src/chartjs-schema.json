@@ -998,7 +998,7 @@
         "options": {
           "anyOf": [
             {
-              "$ref": "#/$defs/BarOptions"
+              "$ref": "#/$defs/FinancialOptions"
             },
             {
               "type": "null"
@@ -1046,7 +1046,7 @@
         "options": {
           "anyOf": [
             {
-              "$ref": "#/$defs/BarOptions"
+              "$ref": "#/$defs/FinancialOptions"
             },
             {
               "type": "null"
@@ -11149,6 +11149,479 @@
           "type": [
             "string",
             "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "FinancialOptions": {
+      "description": "The options of a `candlestick` / `ohlc` chart.",
+      "type": "object",
+      "properties": {
+        "indexAxis": {
+          "description": "Only `\"x\"`: horizontal financial charts are not supported.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FinancialIndexAxis"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "plugins": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FinancialPlugins"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scales": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FinancialScales"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "theme": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThemeOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "aspectRatio": {
+          "description": "Chart.js `options.aspectRatio`: width / height of the canvas inside its container\n(default 2).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "maintainAspectRatio": {
+          "description": "Chart.js `options.maintainAspectRatio` (default true). `false` fills the container.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "responsive": {
+          "description": "Chart.js `options.responsive` (default true). `false` keeps the canvas at its\nattribute size: the top-level `width` (default 300) and `height` (default\n`width / aspectRatio`).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "parsing": {
+          "description": "Only `false`, which the plugin sets itself: the data are always `{x, o, h, l, c}`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FalseOnly"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "elements": {
+          "description": "Element defaults of the financial elements (`options.elements.candlestick` /\n`.ohlc`). A chart reads the entry of its own type.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FinancialElements"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "datasets": {
+          "description": "Defaults for the datasets of a type (`options.datasets.candlestick` / `.ohlc`),\nafter the dataset's own options. A chart reads the entry of its own type.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FinancialDatasetsOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "borderColors": {
+          "description": "Border colors of every mark no nearer option scope colors.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FinancialColorsSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "backgroundColors": {
+          "description": "Candlestick body colors no nearer option scope sets.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FinancialColorsSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "borderWidth": {
+          "description": "Candlestick outline width no nearer option scope sets.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "lineWidth": {
+          "description": "Accepted and ignored, as by the OHLC element.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "armLength": {
+          "description": "Accepted and ignored, as by the OHLC element.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "armLengthRatio": {
+          "description": "Accepted and ignored, as by the OHLC element.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "backgroundColor": {
+          "description": "Legend box fill of every dataset that leaves `backgroundColor` unset.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "borderColor": {
+          "description": "Legend box outline of every dataset that leaves `borderColor` unset.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "color": {
+          "description": "Default text color (Chart.js `options.color`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "font": {
+          "description": "Chart.js `options.font`. Chart.js 4 draws no text with it, so it changes nothing.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FontSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "layout": {
+          "description": "Chart.js `options.layout`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LayoutOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "FinancialIndexAxis": {
+      "type": "string",
+      "enum": [
+        "x"
+      ]
+    },
+    "FinancialPlugins": {
+      "description": "The plugins of a financial chart. Data labels are not supported (only `false`).",
+      "type": "object",
+      "properties": {
+        "title": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginOption"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "subtitle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginOption"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "legend": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginOption2"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "datalabels": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FalseOnly"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "decimation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginOption4"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "colors": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ColorsPluginOption"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "annotation": {
+          "description": "chartjs-plugin-annotation: line, box, label, point, ellipse and polygon annotations.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginOption5"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "FalseOnly": {
+      "type": "boolean",
+      "const": false
+    },
+    "FinancialScales": {
+      "description": "The `x` (time / timeseries) and `y` (value) scales; no other scales.",
+      "type": "object",
+      "properties": {
+        "x": {
+          "description": "The time axis: `type` is `\"timeseries\"` (the default) or `\"time\"`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AxisOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "y": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AxisOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "FinancialElements": {
+      "type": "object",
+      "properties": {
+        "candlestick": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FinancialElementOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ohlc": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FinancialElementOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "FinancialElementOptions": {
+      "description": "The options a financial element reads.",
+      "type": "object",
+      "properties": {
+        "borderColors": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FinancialColorsSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "backgroundColors": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FinancialColorsSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "borderWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        }
+      },
+      "additionalProperties": false
+    },
+    "FinancialDatasetsOptions": {
+      "type": "object",
+      "properties": {
+        "candlestick": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FinancialTypeOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ohlc": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FinancialTypeOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "FinancialTypeOptions": {
+      "description": "`options.datasets.<type>`: the element options, and their own `elements.<type>`, which\ncomes before them.",
+      "type": "object",
+      "properties": {
+        "borderColors": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FinancialColorsSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "backgroundColors": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FinancialColorsSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "borderWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
+        "lineWidth": {
+          "description": "Accepted and ignored, as by the OHLC element.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "armLength": {
+          "description": "Accepted and ignored, as by the OHLC element.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "armLengthRatio": {
+          "description": "Accepted and ignored, as by the OHLC element.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "elements": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FinancialElements"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
