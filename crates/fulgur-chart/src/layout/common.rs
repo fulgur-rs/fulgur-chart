@@ -1045,13 +1045,23 @@ fn chartjs_time_x_axis(
     let font = tick_label_font(spec, axis);
     let time_axis =
         super::chartjs_time::build(axis, labels, data, max_width.max(0.0), m, font as f32);
-    let labels: Vec<String> = time_axis
-        .ticks
-        .iter()
-        .map(|tick| tick.label.clone())
+    // `TimeScale.buildTicks` reverses a reversed scale's ticks, so the label layout and
+    // auto-skip run over them left to right.
+    let count = time_axis.ticks.len();
+    let reverse = axis.ticks.reverse;
+    let tick_index = |visual: usize| if reverse { count - 1 - visual } else { visual };
+    let labels: Vec<String> = (0..count)
+        .map(|visual| time_axis.ticks[tick_index(visual)].label.clone())
         .collect();
-    let majors: Vec<bool> = time_axis.ticks.iter().map(|tick| tick.major).collect();
-    let fraction = |index: usize| time_axis.map.fraction(time_axis.ticks[index].value as f64);
+    let majors: Vec<bool> = (0..count)
+        .map(|visual| time_axis.ticks[tick_index(visual)].major)
+        .collect();
+    let fraction = |visual: usize| {
+        let fraction = time_axis
+            .map
+            .fraction(time_axis.ticks[tick_index(visual)].value as f64);
+        if reverse { 1.0 - fraction } else { fraction }
+    };
     let layout = axis.ticks.label_layout.unwrap_or_default();
     let input = XLabelTicks {
         labels: &labels,
@@ -1062,6 +1072,8 @@ fn chartjs_time_x_axis(
         auto_skip: layout.auto_skip || axis.ticks.time_source == crate::ir::TimeTickSource::Auto,
     };
     let (labels, kept) = chartjs_x_label_layout(spec, m, max_width, &input);
+    let mut kept: Vec<usize> = kept.into_iter().map(tick_index).collect();
+    kept.sort_unstable();
     Some(ChartjsXTime {
         axis: time_axis,
         labels,

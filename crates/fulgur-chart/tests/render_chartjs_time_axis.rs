@@ -653,3 +653,38 @@ fn scatter_time_axes_read_the_chart_labels() {
     assert_eq!(auto[..3], ["Jan 1", "Jan 6", "Jan 11"]);
     assert_eq!(auto.last().map(String::as_str), Some("May 30"));
 }
+
+#[test]
+fn reversed_scatter_time_axes_skip_labels_from_the_left() {
+    // Chart.js 4.6.2 reverses the ticks before auto-skip: 40 days from Jan 1 keep
+    // Feb 9, Jan 26 and Jan 12, left to right.
+    let data: Vec<String> = (0..40)
+        .map(|day| {
+            format!(
+                r#"{{"x":{},"y":{}}}"#,
+                1_704_067_200_000_i64 + day * 86_400_000,
+                day % 5
+            )
+        })
+        .collect();
+    let json = format!(
+        r#"{{"type":"scatter","width":800,"height":400,
+            "data":{{"datasets":[{{"label":"a","data":[{}]}}]}},
+            "options":{{"plugins":{{"legend":{{"display":false}}}},
+                "scales":{{"x":{{"type":"time","reverse":true,"time":{{"unit":"day"}},
+                    "ticks":{{"maxTicksLimit":3}}}}}}}}}}"#,
+        data.join(",")
+    );
+    let scene = scene(&json);
+    let mut labels: Vec<(f64, String)> = scene
+        .items
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::Text { x, content, .. } if content.contains(' ') => Some((*x, content.clone())),
+            _ => None,
+        })
+        .collect();
+    labels.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let labels: Vec<&str> = labels.iter().map(|(_, text)| text.as_str()).collect();
+    assert_eq!(labels, ["Feb 9", "Jan 26", "Jan 12"]);
+}
