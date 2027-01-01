@@ -2939,8 +2939,8 @@ impl VegaNumberScale {
     /// single value gives the middle of the range.
     pub fn map(&self, value: f64) -> f64 {
         if let Some(classes) = &self.classes {
-            let last = self.range.len().saturating_sub(1);
-            let value = (!value.is_nan()).then(|| self.range.get(classes.index(value).min(last)));
+            let place = classes.place(value, self.range.len());
+            let value = (!value.is_nan()).then(|| self.range.get(place?));
             return value.flatten().copied().unwrap_or(f64::NAN);
         }
         let pieces = self.domain.len().min(self.range.len());
@@ -3155,27 +3155,55 @@ pub struct VegaClasses {
     pub distance: Option<f64>,
     /// Whether labels of the bar make way one by one, and not every other one.
     pub drops_single_labels: bool,
+    /// Whether the classes are bins from one end of the span to the other. Their colors start
+    /// over when there are too few.
+    pub is_binned: bool,
 }
 
 impl VegaClasses {
-    /// The place of the class that holds `value`.
-    pub fn index(&self, value: f64) -> usize {
-        self.bounds.partition_point(|bound| *bound <= value)
+    /// The place of the class that holds `value` among `count` colors.
+    pub fn place(&self, value: f64, count: usize) -> Option<usize> {
+        let index = self.bounds.partition_point(|bound| *bound <= value);
+        if !self.is_binned {
+            return Some(index.min(count.checked_sub(1)?));
+        }
+        // What the last bin leaves counts as one more.
+        let index = index + usize::from(value >= self.span.1);
+        (value >= self.span.0 && count > 0).then(|| index % count)
     }
 
-    /// The label of a bound.
-    pub(crate) fn label(
+    /// The number that the first class begins with.
+    pub(crate) fn start(&self) -> f64 {
+        match self.is_binned {
+            true => self.span.0,
+            false => f64::NEG_INFINITY,
+        }
+    }
+
+    /// What labels the bounds. `tick_count` is that of the legend.
+    pub(crate) fn labels(
         &self,
-        value: f64,
         format: Option<&crate::d3format::NumberFormat>,
-    ) -> String {
-        match (self.distance, format) {
-            (Some(distance), format) if distance > 0.0 => {
-                crate::scale::D3Ticks::new(0.0, distance, 30.0)
-                    .with_format(format)
-                    .label(value)
+        tick_count: Option<f64>,
+    ) -> impl Fn(f64) -> String {
+        let ticks = if self.is_binned {
+            let count = tick_count.unwrap_or(5.0);
+            let count = count.max(self.bounds.len() as f64 + 2.0);
+            Some((self.span.0, self.span.1, count))
+        } else {
+            let distance = self.distance.filter(|distance| *distance > 0.0);
+            distance.map(|distance| (0.0, distance, 30.0))
+        };
+        let ticks = ticks.map(|(first, last, count)| {
+            crate::scale::D3Ticks::new(first, last, count).with_format(format)
+        });
+        let format = format.cloned();
+        let has_distance = self.distance.is_some();
+        move |value| match (&ticks, format.as_ref()) {
+            (Some(ticks), _) => ticks.label(value),
+            (None, format) if has_distance => {
+                crate::layout::vega_legend::single_value_label(value, format)
             }
-            (Some(_), format) => crate::layout::vega_legend::single_value_label(value, format),
             (None, Some(format)) => format.format(value),
             (None, None) => crate::d3format::js_to_string(value),
         }

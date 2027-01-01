@@ -32,7 +32,7 @@ fn fitting_step(span: f64, maxbins: f64) -> f64 {
 }
 
 /// Vega-Lite's default `maxbins` for position channels.
-const DEFAULT_MAXBINS: f64 = 10.0;
+pub(super) const DEFAULT_MAXBINS: f64 = 10.0;
 
 /// Parameters of `bin: {...}` (Vega's bin transform).
 #[derive(Clone, Debug, PartialEq)]
@@ -63,8 +63,15 @@ impl Default for BinParams {
 }
 
 impl BinParams {
-    pub(super) fn parse(raw: &Map<String, Value>, path: &str) -> Result<Self, String> {
-        let mut params = Self::default();
+    pub(super) fn parse(
+        raw: &Map<String, Value>,
+        path: &str,
+        maxbins: f64,
+    ) -> Result<Self, String> {
+        let mut params = Self {
+            maxbins,
+            ..Self::default()
+        };
         let number = |key: &str, value: &Value| {
             value
                 .as_f64()
@@ -90,7 +97,15 @@ impl BinParams {
                 .map(|item| positive(key, item))
                 .collect::<Result<Vec<_>, _>>()
         };
+        const KEYS: [&str; 9] = [
+            "maxbins", "base", "divide", "step", "steps", "minstep", "extent", "nice", "binned",
+        ];
         for (key, value) in raw {
+            if value.is_null() && KEYS.contains(&key.as_str()) {
+                // Like a parameter left out, but not for `nice`, which Vega reads as false.
+                params.nice &= key != "nice";
+                continue;
+            }
             match key.as_str() {
                 "maxbins" => params.maxbins = positive(key, value)?.max(1.0),
                 "base" => {
@@ -135,6 +150,43 @@ impl BinParams {
             }
         }
         Ok(params)
+    }
+
+    /// The bins of the numbers that `field` has in the data of `tables`.
+    pub(super) fn over(
+        &self,
+        spec: &mut Value,
+        tables: &[Vec<String>],
+        field: &str,
+        path: &str,
+    ) -> Result<Bins, String> {
+        let mut extent = None;
+        if self.extent.is_none() {
+            for owner in tables {
+                field_extent(table_at(spec, owner), field, &mut extent)?;
+            }
+        }
+        self.over_extent(extent, field, path)
+    }
+
+    /// The bins of numbers from the first to the second of `extent`, which is `None` without
+    /// any. An extent of the parameters wins.
+    pub(super) fn over_extent(
+        &self,
+        extent: Option<(f64, f64)>,
+        field: &str,
+        path: &str,
+    ) -> Result<Bins, String> {
+        // A field without values has no bins: VL draws nothing.
+        let (min, max) = self.extent.or(extent).unwrap_or((0.0, 0.0));
+        let bins = self.bins(min, max).aligned();
+        if !(bins.start.is_finite() && bins.stop.is_finite() && bins.step > 0.0) {
+            return Err(format!(
+                "{path}.bin could not derive finite bins for field {}",
+                bounded_error_fragment(field)
+            ));
+        }
+        Ok(bins)
     }
 
     pub(super) fn has_extent(&self) -> bool {
@@ -262,26 +314,8 @@ pub(super) fn apply_bins(
     let mut ranges = Vec::with_capacity(pending.len());
     for bin in &pending {
         let owners = view_tables(spec, &bin.path[..bin.path.len() - 1], &bin.channel);
-        let bins = match bin.params.extent {
-            Some((min, max)) => bin.params.bins(min, max),
-            None => {
-                let mut extent: Option<(f64, f64)> = None;
-                for owner in &owners {
-                    field_extent(table_at(spec, owner), &bin.field, &mut extent)?;
-                }
-                // A field without values has no bins: VL draws nothing.
-                let (min, max) = extent.unwrap_or((0.0, 0.0));
-                bin.params.bins(min, max)
-            }
-        };
-        let bins = bins.aligned();
-        if !(bins.start.is_finite() && bins.stop.is_finite() && bins.step > 0.0) {
-            return Err(format!(
-                "encoding.{}.bin could not derive finite bins for field {}",
-                bin.channel,
-                bounded_error_fragment(&bin.field)
-            ));
-        }
+        let path = format!("encoding.{}", bin.channel);
+        let bins = bin.params.over(spec, &owners, &bin.field, &path)?;
         ranges.push(bins);
         for owner in owners {
             match resolved
@@ -500,7 +534,9 @@ fn collect_bins(
                     None
                 }
                 Value::Bool(true) => Some(BinParams::default()),
-                Value::Object(params) => Some(BinParams::parse(params, &channel_path)?),
+                Value::Object(params) => {
+                    Some(BinParams::parse(params, &channel_path, DEFAULT_MAXBINS)?)
+                }
                 _ => {
                     return Err(format!(
                         "{channel_path}.bin must be a boolean, \"binned\", or an object"
@@ -509,7 +545,7 @@ fn collect_bins(
             };
             if !matches!(name.as_str(), "x" | "y") {
                 return Err(format!(
-                    "{channel_path}.bin is only supported on the x and y channels"
+                    "{channel_path}.bin is only supported on the x, y and color channels"
                 ));
             }
             match channel.get("type").and_then(Value::as_str) {
@@ -580,7 +616,7 @@ pub(super) fn record_bins(
 ) -> Result<Vec<Option<(f64, f64)>>, String> {
     let mut params = match raw {
         Value::Bool(true) => BinParams::default(),
-        Value::Object(raw) => BinParams::parse(raw, path)?,
+        Value::Object(raw) => BinParams::parse(raw, path, DEFAULT_MAXBINS)?,
         _ => return Err(format!("{path}.bin must be a boolean or an object")),
     };
     if raw.get("maxbins").is_none() {
@@ -609,7 +645,7 @@ pub(super) fn record_bins(
 }
 
 /// Numeric value of `field` in a record; `None` for missing / null values.
-fn bin_value(record: &Map<String, Value>, field: &str) -> Result<Option<f64>, String> {
+pub(super) fn bin_value(record: &Map<String, Value>, field: &str) -> Result<Option<f64>, String> {
     match record.get(field) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Number(number)) => number
@@ -765,7 +801,7 @@ mod tests {
     use serde_json::json;
 
     fn bins(params: Value, min: f64, max: f64) -> Bins {
-        BinParams::parse(params.as_object().unwrap(), "encoding.x")
+        BinParams::parse(params.as_object().unwrap(), "encoding.x", DEFAULT_MAXBINS)
             .unwrap()
             .bins(min, max)
     }
@@ -883,7 +919,7 @@ mod tests {
     #[test]
     fn rejects_unsupported_bins() {
         for encoding in [
-            json!({"color": {"field": "v", "bin": true}}),
+            json!({"size": {"field": "v", "bin": true}}),
             json!({"x": {"bin": true}}),
             json!({"x": {"field": "v", "bin": true, "type": "nominal"}}),
             json!({"x": {"field": "v", "bin": {"anchor": 2}}}),
@@ -910,9 +946,10 @@ mod tests {
     fn rejects_a_base_that_cannot_grow_the_step() {
         for base in [json!(0.5), json!(1), json!(-2)] {
             let params = json!({ "base": base });
-            let error = BinParams::parse(params.as_object().unwrap(), "encoding.x")
-                .err()
-                .unwrap();
+            let error =
+                BinParams::parse(params.as_object().unwrap(), "encoding.x", DEFAULT_MAXBINS)
+                    .err()
+                    .unwrap();
             assert!(error.contains("greater than 1"), "{error}");
         }
     }
@@ -920,7 +957,8 @@ mod tests {
     #[test]
     fn a_base_whose_product_rounds_back_still_finds_a_step() {
         let params = json!({ "base": 1.000_000_000_000_000_2 });
-        let params = BinParams::parse(params.as_object().unwrap(), "encoding.x").unwrap();
+        let params =
+            BinParams::parse(params.as_object().unwrap(), "encoding.x", DEFAULT_MAXBINS).unwrap();
         let bins = params.bins(0.0, 1e-307);
         assert!(bins.step > 0.0 && (1e-307 / bins.step).ceil() <= params.maxbins);
     }
@@ -928,7 +966,8 @@ mod tests {
     #[test]
     fn a_slowly_growing_step_search_stops_within_maxbins() {
         let params = json!({ "base": 1.000_000_000_000_000_2, "maxbins": 1.5, "extent": [0, 1] });
-        let params = BinParams::parse(params.as_object().unwrap(), "encoding.x").unwrap();
+        let params =
+            BinParams::parse(params.as_object().unwrap(), "encoding.x", DEFAULT_MAXBINS).unwrap();
         let bins = params.bins(0.0, 1.0);
         assert!(
             bins.step > 0.0 && (1.0 / bins.step).ceil() <= 1.5,
@@ -942,7 +981,8 @@ mod tests {
         let params = json!({
             "base": 1.000_000_000_000_000_2, "maxbins": 2.5, "extent": [0, 1], "divide": [1.1]
         });
-        let params = BinParams::parse(params.as_object().unwrap(), "encoding.x").unwrap();
+        let params =
+            BinParams::parse(params.as_object().unwrap(), "encoding.x", DEFAULT_MAXBINS).unwrap();
         let bins = params.bins(0.0, 1.0);
         assert!((1.0 / bins.step).ceil() <= 2.5, "{}", bins.step);
     }

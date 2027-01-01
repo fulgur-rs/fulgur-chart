@@ -214,12 +214,13 @@ fn measure_gradient<'a>(
     let mut blocks = Vec::new();
     let values = if let Some(classes) = classes {
         blocks = class_blocks(classes, gradient, length);
+        let text = classes.labels(format, gradient.tick_count);
         // The first block has a label without text.
         blocks
             .iter()
             .enumerate()
             .map(|(index, (start, _, value, _))| {
-                let label = (index > 0).then(|| classes.label(*value, format));
+                let label = (index > 0).then(|| text(*value));
                 (start / length, label.unwrap_or_default())
             })
             .collect()
@@ -415,6 +416,14 @@ fn reduce_labels<T>(
     });
 }
 
+/// The block of a value that the scale does not hold.
+const NO_COLOR: Color = Color {
+    r: 0,
+    g: 0,
+    b: 0,
+    a: 0.0,
+};
+
 /// The blocks of a bar of classes: where each begins and ends, its number and its color.
 fn class_blocks(
     classes: &VegaClasses,
@@ -422,7 +431,7 @@ fn class_blocks(
     length: f64,
 ) -> Vec<(f64, f64, f64, Color)> {
     let values = gradient.values.clone().unwrap_or_else(|| {
-        let first = std::iter::once(f64::NEG_INFINITY);
+        let first = std::iter::once(classes.start());
         first.chain(classes.bounds.iter().copied()).collect()
     });
     let mut values = values;
@@ -438,15 +447,17 @@ fn class_blocks(
     values
         .iter()
         .enumerate()
-        .filter_map(|(index, &value)| {
+        .map(|(index, &value)| {
             let start = if index == 0 { 0.0 } else { place(value) };
             let end = match values.get(index + 1) {
                 _ if max <= min => start,
                 None => length,
                 Some(next) => place(*next),
             };
-            let color = classes.index(value).min(colors.len().saturating_sub(1));
-            Some((start, end, value, *colors.get(color)?))
+            let color = classes
+                .place(value, colors.len())
+                .map_or(NO_COLOR, |place| colors[place]);
+            (start, end, value, color)
         })
         .collect()
 }

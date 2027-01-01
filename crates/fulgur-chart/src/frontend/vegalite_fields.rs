@@ -61,11 +61,12 @@ pub(in crate::frontend) fn is_constant(field: &str) -> bool {
 
 /// Whether `field` is a column that a view adds to its data for itself.
 fn is_hidden(field: &str) -> bool {
-    is_constant(field) || super::color_dates::is_dates(field)
+    is_constant(field) || super::color_dates::is_dates(field) || super::color_bins::is_bins(field)
 }
 
 /// Write the constants in an error as `datum "a"`.
 pub(super) fn name_constants(error: String) -> String {
+    let error = super::color_bins::name_fields(error);
     super::color_dates::name_fields(error.replace(CONSTANT_PREFIX, "datum "))
 }
 

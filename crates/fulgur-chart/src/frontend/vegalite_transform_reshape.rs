@@ -56,7 +56,7 @@ pub(super) fn bin(definition: &Definition<'_>) -> Result<Box<dyn Operation>, Str
                     return definition.error("bin.anchor", "must be a number");
                 }
             }
-            BinParams::parse(&params, definition.path)?
+            BinParams::parse(&params, definition.path, super::bin::DEFAULT_MAXBINS)?
         }
         _ => return definition.error("bin", "must be true or an object"),
     };

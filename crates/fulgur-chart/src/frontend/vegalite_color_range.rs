@@ -453,7 +453,10 @@ impl ColorRange {
         {
             return Err(format!("{PATH} is not supported on dates yet"));
         }
-        if let Some(key) = scale.keys().find(|key| !OPTIONS.contains(&key.as_str())) {
+        if let Some(key) = scale
+            .keys()
+            .find(|key| !OPTIONS.contains(&key.as_str()) && *key != super::color_bins::EDGES_KEY)
+        {
             return Err(format!("{PATH}.{key} is not supported yet"));
         }
         let given = |key: &str| scale.get(key).filter(|value| !value.is_null());
@@ -515,7 +518,12 @@ impl ColorRange {
         // The range wins.
         let named = match (given("range"), scheme) {
             (Some(Value::Array(colors)), _) => {
-                let least = if numbers { 2 } else { 1 };
+                // Bins take the colors one by one; other numbers mix them.
+                let is_binned = range
+                    .classes
+                    .as_ref()
+                    .is_some_and(|classes| classes.is_binned());
+                let least = if numbers && !is_binned { 2 } else { 1 };
                 if !(least..=MAX_LISTED).contains(&colors.len()) {
                     return Err(format!(
                         "{PATH}.range must list {least} to {MAX_LISTED} colors"
@@ -620,9 +628,17 @@ impl ColorRange {
         self.dates.is_some()
     }
 
+    /// Whether the number is below the bins of the scale, which have no color for it.
+    pub(in crate::frontend) fn is_below_bins(&self, value: f64) -> bool {
+        matches!(&self.classes, Some(ClassRule::Bins(edges)) if edges.first() > Some(&value))
+    }
+
     /// Whether Vega-Lite gives the two fields scales of the same kind, which views can share.
     pub(in crate::frontend) fn is_like(&self, other: &Self) -> bool {
-        self.is_continuous() == other.is_continuous() && self.has_dates() == other.has_dates()
+        let has_bins = |range: &Self| range.classes.as_ref().is_some_and(ClassRule::is_binned);
+        self.is_continuous() == other.is_continuous()
+            && self.has_dates() == other.has_dates()
+            && has_bins(self) == has_bins(other)
     }
 
     /// The numbers from which the scale starts and at which it ends, over those of the data.
@@ -1044,8 +1060,8 @@ enum Colors {
 
 /// The color of the class of `value`.
 fn class_color(classes: &VegaClasses, colors: &[Color], value: f64) -> Color {
-    let last = colors.len().saturating_sub(1);
-    let color = colors.get(classes.index(value).min(last));
+    let color = classes.place(value, colors.len());
+    let color = color.and_then(|place| colors.get(place));
     color.copied().unwrap_or(INVISIBLE)
 }
 

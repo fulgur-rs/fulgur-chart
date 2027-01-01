@@ -1264,7 +1264,7 @@
       "type": "object",
       "properties": {
         "maxbins": {
-          "description": "Upper bound on the number of bins (default 10).",
+          "description": "Upper bound on the number of bins (default 10, or 6 for colors).",
           "type": [
             "number",
             "null"
@@ -4457,7 +4457,22 @@
         "required": [
           "type"
         ]
-      }
+      },
+      "allOf": [
+        {
+          "properties": {
+            "scale": {
+              "properties": {
+                "type": {
+                  "not": {
+                    "const": "bin-ordinal"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     "VlCategoricalType": {
       "type": "string",
@@ -4981,6 +4996,11 @@
           "description": "Classes that begin at the numbers in `domain`.",
           "type": "string",
           "const": "threshold"
+        },
+        {
+          "description": "One color for each bin of a field with `bin`.",
+          "type": "string",
+          "const": "bin-ordinal"
         }
       ]
     },
@@ -5114,6 +5134,21 @@
       "additionalProperties": false,
       "required": [
         "datum"
+      ],
+      "allOf": [
+        {
+          "properties": {
+            "scale": {
+              "properties": {
+                "type": {
+                  "not": {
+                    "const": "bin-ordinal"
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     "VlDatum": {
@@ -9722,6 +9757,17 @@
             "null"
           ]
         },
+        "bin": {
+          "description": "One color for each bin of the numbers (see [`VlBin`]; `maxbins` is 6 by default).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBin"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "timeUnit": {
           "description": "Time unit that truncates a temporal field (see [`VlTimeUnit`]).",
           "anyOf": [
@@ -9793,7 +9839,242 @@
         "scale": [
           "field"
         ]
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "not": {
+                  "enum": [
+                    null,
+                    false
+                  ]
+                }
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "quantitative",
+                  null
+                ]
+              },
+              "timeUnit": {
+                "type": "null"
+              },
+              "aggregate": {
+                "type": "null"
+              },
+              "bin": {
+                "if": {
+                  "type": "object",
+                  "properties": {
+                    "binned": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "binned"
+                  ]
+                },
+                "then": {
+                  "maxProperties": 1
+                }
+              }
+            },
+            "required": [
+              "field"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "scale": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "bin-ordinal",
+                      null
+                    ]
+                  },
+                  "domain": {
+                    "type": "null"
+                  },
+                  "domainMin": {
+                    "type": "null"
+                  },
+                  "domainMax": {
+                    "type": "null"
+                  },
+                  "domainMid": {
+                    "type": "null"
+                  },
+                  "zero": {
+                    "type": "null"
+                  },
+                  "clamp": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "scale": {
+                "properties": {
+                  "type": {
+                    "not": {
+                      "const": "bin-ordinal"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "VlBin": {
+      "description": "`encoding.<x|y|color>.bin`: `true` (Vega-Lite defaults: `maxbins` 10, or 6 for colors), `\"binned\"` /\n`{\"binned\": true}` for data that is already binned (with `x2` / `y2`), or bin\nparameters.",
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/VlBinnedLiteral"
+        },
+        {
+          "$ref": "#/$defs/VlBinParams"
+        }
+      ]
+    },
+    "VlBinnedLiteral": {
+      "type": "string",
+      "enum": [
+        "binned"
+      ]
+    },
+    "VlBinParams": {
+      "description": "Parameters of Vega's bin transform.",
+      "type": "object",
+      "properties": {
+        "maxbins": {
+          "description": "Upper bound on the number of bins (default 10, or 6 for colors).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "step": {
+          "description": "Exact bin width.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "steps": {
+          "description": "Allowed bin widths; the smallest that fits `maxbins` is used.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "minstep": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "base": {
+          "description": "Number base of the step search (default 10).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "divide": {
+          "description": "Step divisors tried when shrinking the step (default `[5, 2]`).",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "extent": {
+          "description": "`[min, max]` to bin instead of the data extent.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "nice": {
+          "description": "Snap the bin boundaries to multiples of the step (default true).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "binned": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
     },
     "VlTickStyleChannel": {
       "type": "object",
@@ -10542,6 +10823,17 @@
         "field": {
           "type": "string"
         },
+        "bin": {
+          "description": "One color for each bin of the numbers (see [`VlBin`]; `maxbins` is 6 by default).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBin"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "timeUnit": {
           "description": "Time unit that truncates a temporal field (see [`VlTimeUnit`]).",
           "anyOf": [
@@ -10603,6 +10895,135 @@
       "additionalProperties": false,
       "required": [
         "field"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "not": {
+                  "enum": [
+                    null,
+                    false
+                  ]
+                }
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "quantitative",
+                  null
+                ]
+              },
+              "timeUnit": {
+                "type": "null"
+              },
+              "aggregate": {
+                "type": "null"
+              },
+              "bin": {
+                "if": {
+                  "type": "object",
+                  "properties": {
+                    "binned": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "binned"
+                  ]
+                },
+                "then": {
+                  "maxProperties": 1
+                }
+              }
+            },
+            "required": [
+              "field"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "scale": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "bin-ordinal",
+                      null
+                    ]
+                  },
+                  "domain": {
+                    "type": "null"
+                  },
+                  "domainMin": {
+                    "type": "null"
+                  },
+                  "domainMax": {
+                    "type": "null"
+                  },
+                  "domainMid": {
+                    "type": "null"
+                  },
+                  "zero": {
+                    "type": "null"
+                  },
+                  "clamp": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "scale": {
+                "properties": {
+                  "type": {
+                    "not": {
+                      "const": "bin-ordinal"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     "VlColorValueDef": {
@@ -10647,6 +11068,17 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "bin": {
+          "description": "One color for each bin of the numbers (see [`VlBin`]; `maxbins` is 6 by default).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBin"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "timeUnit": {
@@ -10728,7 +11160,136 @@
         "legend": [
           "field"
         ]
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "not": {
+                  "enum": [
+                    null,
+                    false
+                  ]
+                }
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "quantitative",
+                  null
+                ]
+              },
+              "timeUnit": {
+                "type": "null"
+              },
+              "aggregate": {
+                "type": "null"
+              },
+              "bin": {
+                "if": {
+                  "type": "object",
+                  "properties": {
+                    "binned": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "binned"
+                  ]
+                },
+                "then": {
+                  "maxProperties": 1
+                }
+              }
+            },
+            "required": [
+              "field"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "scale": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "bin-ordinal",
+                      null
+                    ]
+                  },
+                  "domain": {
+                    "type": "null"
+                  },
+                  "domainMin": {
+                    "type": "null"
+                  },
+                  "domainMax": {
+                    "type": "null"
+                  },
+                  "domainMid": {
+                    "type": "null"
+                  },
+                  "zero": {
+                    "type": "null"
+                  },
+                  "clamp": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "scale": {
+                "properties": {
+                  "type": {
+                    "not": {
+                      "const": "bin-ordinal"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     "VlConditions": {
       "description": "`condition`: one or more tests; the first that holds decides.",
@@ -10762,6 +11323,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlAggregate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bin": {
+          "description": "One color for each bin of the numbers (see [`VlBin`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBin"
             },
             {
               "type": "null"
@@ -10835,6 +11407,135 @@
           "required": [
             "aggregate"
           ]
+        }
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "not": {
+                  "enum": [
+                    null,
+                    false
+                  ]
+                }
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "quantitative",
+                  null
+                ]
+              },
+              "timeUnit": {
+                "type": "null"
+              },
+              "aggregate": {
+                "type": "null"
+              },
+              "bin": {
+                "if": {
+                  "type": "object",
+                  "properties": {
+                    "binned": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "binned"
+                  ]
+                },
+                "then": {
+                  "maxProperties": 1
+                }
+              }
+            },
+            "required": [
+              "field"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "scale": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "bin-ordinal",
+                      null
+                    ]
+                  },
+                  "domain": {
+                    "type": "null"
+                  },
+                  "domainMin": {
+                    "type": "null"
+                  },
+                  "domainMax": {
+                    "type": "null"
+                  },
+                  "domainMid": {
+                    "type": "null"
+                  },
+                  "zero": {
+                    "type": "null"
+                  },
+                  "clamp": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "scale": {
+                "properties": {
+                  "type": {
+                    "not": {
+                      "const": "bin-ordinal"
+                    }
+                  }
+                }
+              }
+            }
+          }
         }
       ]
     },
@@ -11041,12 +11742,30 @@
             "condition": {
               "anyOf": [
                 {
-                  "type": "object",
-                  "properties": {
-                    "value": {
-                      "type": "number"
+                  "allOf": [
+                    {
+                      "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "value": {
+                          "type": "number"
+                        },
+                        "bin": {
+                          "enum": [
+                            null,
+                            false
+                          ]
+                        }
+                      },
+                      "not": {
+                        "required": [
+                          "value",
+                          "bin"
+                        ]
+                      }
                     }
-                  }
+                  ]
                 },
                 {
                   "type": "array",
@@ -11054,7 +11773,19 @@
                     "properties": {
                       "value": {
                         "type": "number"
+                      },
+                      "bin": {
+                        "enum": [
+                          null,
+                          false
+                        ]
                       }
+                    },
+                    "not": {
+                      "required": [
+                        "value",
+                        "bin"
+                      ]
                     }
                   }
                 }
@@ -11720,7 +12451,22 @@
         "required": [
           "type"
         ]
-      }
+      },
+      "allOf": [
+        {
+          "properties": {
+            "scale": {
+              "properties": {
+                "type": {
+                  "not": {
+                    "const": "bin-ordinal"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     "VlBoxPlotColorValueChannel": {
       "type": "object",
@@ -12653,112 +13399,6 @@
         "center"
       ]
     },
-    "VlBin": {
-      "description": "`encoding.<x|y>.bin`: `true` (Vega-Lite defaults: `maxbins` 10), `\"binned\"` /\n`{\"binned\": true}` for data that is already binned (with `x2` / `y2`), or bin\nparameters.",
-      "anyOf": [
-        {
-          "type": "boolean"
-        },
-        {
-          "$ref": "#/$defs/VlBinnedLiteral"
-        },
-        {
-          "$ref": "#/$defs/VlBinParams"
-        }
-      ]
-    },
-    "VlBinnedLiteral": {
-      "type": "string",
-      "enum": [
-        "binned"
-      ]
-    },
-    "VlBinParams": {
-      "description": "Parameters of Vega's bin transform.",
-      "type": "object",
-      "properties": {
-        "maxbins": {
-          "description": "Upper bound on the number of bins (default 10).",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "step": {
-          "description": "Exact bin width.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "steps": {
-          "description": "Allowed bin widths; the smallest that fits `maxbins` is used.",
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "number",
-            "format": "double"
-          }
-        },
-        "minstep": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "base": {
-          "description": "Number base of the step search (default 10).",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "divide": {
-          "description": "Step divisors tried when shrinking the step (default `[5, 2]`).",
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "number",
-            "format": "double"
-          }
-        },
-        "extent": {
-          "description": "`[min, max]` to bin instead of the data extent.",
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "minItems": 2,
-          "maxItems": 2
-        },
-        "nice": {
-          "description": "Snap the bin boundaries to multiples of the step (default true).",
-          "type": [
-            "boolean",
-            "null"
-          ]
-        },
-        "binned": {
-          "type": [
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "additionalProperties": false
-    },
     "VlBarCountChannel": {
       "description": "Field-less count on a bar `y`, which also accepts `stack`.",
       "type": "object",
@@ -13113,12 +13753,30 @@
             "condition": {
               "anyOf": [
                 {
-                  "type": "object",
-                  "properties": {
-                    "value": {
-                      "type": "number"
+                  "allOf": [
+                    {
+                      "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "value": {
+                          "type": "number"
+                        },
+                        "bin": {
+                          "enum": [
+                            null,
+                            false
+                          ]
+                        }
+                      },
+                      "not": {
+                        "required": [
+                          "value",
+                          "bin"
+                        ]
+                      }
                     }
-                  }
+                  ]
                 },
                 {
                   "type": "array",
@@ -13126,7 +13784,19 @@
                     "properties": {
                       "value": {
                         "type": "number"
+                      },
+                      "bin": {
+                        "enum": [
+                          null,
+                          false
+                        ]
                       }
+                    },
+                    "not": {
+                      "required": [
+                        "value",
+                        "bin"
+                      ]
                     }
                   }
                 }
@@ -14536,13 +15206,39 @@
         "required": [
           "type"
         ]
-      }
+      },
+      "allOf": [
+        {
+          "properties": {
+            "scale": {
+              "properties": {
+                "type": {
+                  "not": {
+                    "const": "bin-ordinal"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     "VlPathNumericColorChannel": {
       "type": "object",
       "properties": {
         "field": {
           "type": "string"
+        },
+        "bin": {
+          "description": "One color for each bin of the numbers (see [`VlBin`]; `maxbins` is 6 by default).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBin"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "timeUnit": {
           "description": "Time unit that truncates a temporal field (see [`VlTimeUnit`]).",
@@ -14620,6 +15316,150 @@
           "required": [
             "timeUnit"
           ]
+        },
+        {
+          "properties": {
+            "bin": {
+              "not": {
+                "enum": [
+                  null,
+                  false
+                ]
+              }
+            }
+          },
+          "required": [
+            "bin"
+          ]
+        }
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "not": {
+                  "enum": [
+                    null,
+                    false
+                  ]
+                }
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "quantitative",
+                  null
+                ]
+              },
+              "timeUnit": {
+                "type": "null"
+              },
+              "aggregate": {
+                "type": "null"
+              },
+              "bin": {
+                "if": {
+                  "type": "object",
+                  "properties": {
+                    "binned": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "binned"
+                  ]
+                },
+                "then": {
+                  "maxProperties": 1
+                }
+              }
+            },
+            "required": [
+              "field"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "scale": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "bin-ordinal",
+                      null
+                    ]
+                  },
+                  "domain": {
+                    "type": "null"
+                  },
+                  "domainMin": {
+                    "type": "null"
+                  },
+                  "domainMax": {
+                    "type": "null"
+                  },
+                  "domainMid": {
+                    "type": "null"
+                  },
+                  "zero": {
+                    "type": "null"
+                  },
+                  "clamp": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "scale": {
+                "properties": {
+                  "type": {
+                    "not": {
+                      "const": "bin-ordinal"
+                    }
+                  }
+                }
+              }
+            }
+          }
         }
       ]
     },
@@ -15504,7 +16344,22 @@
         "required": [
           "type"
         ]
-      }
+      },
+      "allOf": [
+        {
+          "properties": {
+            "scale": {
+              "properties": {
+                "type": {
+                  "not": {
+                    "const": "bin-ordinal"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     "VlFreeTrailSpec": {
       "description": "A trail (mark: \"trail\") on ranks, names or dates: `y` is not a measure.",
@@ -18969,6 +19824,17 @@
             }
           ]
         },
+        "bin": {
+          "description": "One color for each bin of the numbers (see [`VlBin`]; `maxbins` is 6 by default).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBin"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "timeUnit": {
           "description": "Time unit that truncates a temporal field (see [`VlTimeUnit`]).",
           "anyOf": [
@@ -19047,7 +19913,136 @@
         "scale": [
           "field"
         ]
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "not": {
+                  "enum": [
+                    null,
+                    false
+                  ]
+                }
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "quantitative",
+                  null
+                ]
+              },
+              "timeUnit": {
+                "type": "null"
+              },
+              "aggregate": {
+                "type": "null"
+              },
+              "bin": {
+                "if": {
+                  "type": "object",
+                  "properties": {
+                    "binned": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "binned"
+                  ]
+                },
+                "then": {
+                  "maxProperties": 1
+                }
+              }
+            },
+            "required": [
+              "field"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "scale": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "bin-ordinal",
+                      null
+                    ]
+                  },
+                  "domain": {
+                    "type": "null"
+                  },
+                  "domainMin": {
+                    "type": "null"
+                  },
+                  "domainMax": {
+                    "type": "null"
+                  },
+                  "domainMid": {
+                    "type": "null"
+                  },
+                  "zero": {
+                    "type": "null"
+                  },
+                  "clamp": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "scale": {
+                "properties": {
+                  "type": {
+                    "not": {
+                      "const": "bin-ordinal"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     "VlTextValueChannel": {
       "type": "object",
@@ -19788,6 +20783,21 @@
       "additionalProperties": false,
       "required": [
         "aggregate"
+      ],
+      "allOf": [
+        {
+          "properties": {
+            "scale": {
+              "properties": {
+                "type": {
+                  "not": {
+                    "const": "bin-ordinal"
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     "VlNumberChannel2": {
@@ -19952,12 +20962,30 @@
             "condition": {
               "anyOf": [
                 {
-                  "type": "object",
-                  "properties": {
-                    "value": {
-                      "type": "number"
+                  "allOf": [
+                    {
+                      "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "value": {
+                          "type": "number"
+                        },
+                        "bin": {
+                          "enum": [
+                            null,
+                            false
+                          ]
+                        }
+                      },
+                      "not": {
+                        "required": [
+                          "value",
+                          "bin"
+                        ]
+                      }
                     }
-                  }
+                  ]
                 },
                 {
                   "type": "array",
@@ -19965,7 +20993,19 @@
                     "properties": {
                       "value": {
                         "type": "number"
+                      },
+                      "bin": {
+                        "enum": [
+                          null,
+                          false
+                        ]
                       }
+                    },
+                    "not": {
+                      "required": [
+                        "value",
+                        "bin"
+                      ]
                     }
                   }
                 }
@@ -20164,12 +21204,30 @@
             "condition": {
               "anyOf": [
                 {
-                  "type": "object",
-                  "properties": {
-                    "value": {
-                      "type": "number"
+                  "allOf": [
+                    {
+                      "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "value": {
+                          "type": "number"
+                        },
+                        "bin": {
+                          "enum": [
+                            null,
+                            false
+                          ]
+                        }
+                      },
+                      "not": {
+                        "required": [
+                          "value",
+                          "bin"
+                        ]
+                      }
                     }
-                  }
+                  ]
                 },
                 {
                   "type": "array",
@@ -20177,7 +21235,19 @@
                     "properties": {
                       "value": {
                         "type": "number"
+                      },
+                      "bin": {
+                        "enum": [
+                          null,
+                          false
+                        ]
                       }
+                    },
+                    "not": {
+                      "required": [
+                        "value",
+                        "bin"
+                      ]
                     }
                   }
                 }
@@ -22689,6 +23759,17 @@
         "field": {
           "type": "string"
         },
+        "bin": {
+          "description": "One color for each bin of the numbers (see [`VlBin`]; `maxbins` is 6 by default).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBin"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "timeUnit": {
           "description": "Time unit that truncates a temporal field (see [`VlTimeUnit`]).",
           "anyOf": [
@@ -22765,6 +23846,135 @@
       "additionalProperties": false,
       "required": [
         "field"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "not": {
+                  "enum": [
+                    null,
+                    false
+                  ]
+                }
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "quantitative",
+                  null
+                ]
+              },
+              "timeUnit": {
+                "type": "null"
+              },
+              "aggregate": {
+                "type": "null"
+              },
+              "bin": {
+                "if": {
+                  "type": "object",
+                  "properties": {
+                    "binned": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "binned"
+                  ]
+                },
+                "then": {
+                  "maxProperties": 1
+                }
+              }
+            },
+            "required": [
+              "field"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "scale": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "bin-ordinal",
+                      null
+                    ]
+                  },
+                  "domain": {
+                    "type": "null"
+                  },
+                  "domainMin": {
+                    "type": "null"
+                  },
+                  "domainMax": {
+                    "type": "null"
+                  },
+                  "domainMid": {
+                    "type": "null"
+                  },
+                  "zero": {
+                    "type": "null"
+                  },
+                  "clamp": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "scale": {
+                "properties": {
+                  "type": {
+                    "not": {
+                      "const": "bin-ordinal"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     "VlRectColorCategoricalChannel": {
@@ -22844,6 +24054,21 @@
       "required": [
         "field",
         "type"
+      ],
+      "allOf": [
+        {
+          "properties": {
+            "scale": {
+              "properties": {
+                "type": {
+                  "not": {
+                    "const": "bin-ordinal"
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     "VlRectColorCategoricalType": {
@@ -23516,6 +24741,21 @@
       "additionalProperties": false,
       "required": [
         "field"
+      ],
+      "allOf": [
+        {
+          "properties": {
+            "scale": {
+              "properties": {
+                "type": {
+                  "not": {
+                    "const": "bin-ordinal"
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     "VlRangedTimeUnitColorFieldChannel": {
@@ -23578,6 +24818,21 @@
         "field",
         "timeUnit",
         "type"
+      ],
+      "allOf": [
+        {
+          "properties": {
+            "scale": {
+              "properties": {
+                "type": {
+                  "not": {
+                    "const": "bin-ordinal"
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     "VlYRangedEncoding": {
@@ -24529,6 +25784,17 @@
             "null"
           ]
         },
+        "bin": {
+          "description": "One color for each bin of the numbers (see [`VlBin`]; `maxbins` is 6 by default).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBin"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "timeUnit": {
           "description": "Time unit that truncates a temporal field (see [`VlTimeUnit`]).",
           "anyOf": [
@@ -24619,6 +25885,151 @@
             "field",
             "timeUnit"
           ]
+        },
+        {
+          "properties": {
+            "bin": {
+              "not": {
+                "enum": [
+                  null,
+                  false
+                ]
+              }
+            }
+          },
+          "required": [
+            "field",
+            "bin"
+          ]
+        }
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "not": {
+                  "enum": [
+                    null,
+                    false
+                  ]
+                }
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "quantitative",
+                  null
+                ]
+              },
+              "timeUnit": {
+                "type": "null"
+              },
+              "aggregate": {
+                "type": "null"
+              },
+              "bin": {
+                "if": {
+                  "type": "object",
+                  "properties": {
+                    "binned": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "binned"
+                  ]
+                },
+                "then": {
+                  "maxProperties": 1
+                }
+              }
+            },
+            "required": [
+              "field"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "scale": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "bin-ordinal",
+                      null
+                    ]
+                  },
+                  "domain": {
+                    "type": "null"
+                  },
+                  "domainMin": {
+                    "type": "null"
+                  },
+                  "domainMax": {
+                    "type": "null"
+                  },
+                  "domainMid": {
+                    "type": "null"
+                  },
+                  "zero": {
+                    "type": "null"
+                  },
+                  "clamp": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "scale": {
+                "properties": {
+                  "type": {
+                    "not": {
+                      "const": "bin-ordinal"
+                    }
+                  }
+                }
+              }
+            }
+          }
         }
       ]
     },
@@ -25951,6 +27362,21 @@
       "additionalProperties": false,
       "required": [
         "field"
+      ],
+      "allOf": [
+        {
+          "properties": {
+            "scale": {
+              "properties": {
+                "type": {
+                  "not": {
+                    "const": "bin-ordinal"
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     "VlGeoColorType": {

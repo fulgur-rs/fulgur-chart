@@ -160,7 +160,7 @@ fn bin_errors() {
         r#"{"x":{"field":"v","bin":true,"type":"nominal"},"y":{"aggregate":"count"}}"#,
         r#"{"x":{"field":"v","bin":{"anchor":1}},"y":{"aggregate":"count"}}"#,
         r#"{"x":{"field":"v","bin":true},"x2":{"field":"v"},"y":{"aggregate":"count"}}"#,
-        r#"{"x":{"field":"v"},"y":{"aggregate":"count"},"color":{"field":"v","bin":true}}"#,
+        r#"{"x":{"field":"v"},"y":{"aggregate":"count"},"opacity":{"field":"v","bin":true}}"#,
     ] {
         let error = vegalite::parse(&spec(encoding), false).expect_err(encoding);
         assert!(error.contains("bin"), "{encoding}: {error}");

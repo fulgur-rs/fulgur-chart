@@ -26,11 +26,13 @@ pub(super) enum ClassRule {
     Quantile(Option<Rc<Vec<f64>>>),
     /// At these numbers, or at the ends of the domain.
     Threshold(Option<Rc<Vec<f64>>>),
+    /// From each of these numbers to the next one.
+    Bins(Rc<Vec<f64>>),
 }
 
 fn name_of(scale: &Map<String, Value>) -> Option<&str> {
     let name = scale.get("type").and_then(Value::as_str);
-    name.filter(|name| matches!(*name, "quantize" | "quantile" | "threshold"))
+    name.filter(|name| matches!(*name, "quantize" | "quantile" | "threshold" | "bin-ordinal"))
 }
 
 impl ClassRule {
@@ -39,6 +41,14 @@ impl ClassRule {
         let Some(name) = name_of(scale) else {
             return Ok(None);
         };
+        if name == "bin-ordinal" {
+            let edges = scale.get(super::color_bins::EDGES_KEY).and_then(numbers_of);
+            let edges = edges.filter(|edges| edges.len() > 1);
+            return match edges {
+                Some(edges) => Ok(Some(Self::Bins(Rc::new(edges)))),
+                None => Err(format!("{path}.type \"bin-ordinal\" needs a bin")),
+            };
+        }
         let given = scale.get("domain").filter(|domain| !domain.is_null());
         if name == "quantize" {
             let falls = |domain: &Value| {
@@ -80,6 +90,10 @@ impl ClassRule {
         !matches!(self, Self::Quantize)
     }
 
+    pub(super) fn is_binned(&self) -> bool {
+        matches!(self, Self::Bins(_))
+    }
+
     /// Whether the numbers of the field are still to come.
     pub(super) fn needs_numbers(&self) -> bool {
         matches!(self, Self::Quantile(None))
@@ -94,7 +108,15 @@ impl ClassRule {
         let Some(first) = rules.peek().copied() else {
             return Ok(());
         };
+        let is_binned = first.is_some_and(Self::is_binned);
         if rules.any(|rule| rule != first) {
+            if is_binned {
+                return Err(
+                    "encoding.color.bin makes different bins in views that share the scale: give \
+                     them the same step and extent, or resolve the scale as independent"
+                        .into(),
+                );
+            }
             return Err(
                 "encoding.color.scale differs between views that share the scale: give them the \
                  same type and domain, or resolve the scale as independent"
@@ -108,6 +130,7 @@ impl ClassRule {
     pub(super) fn color_count(&self, given: Option<usize>) -> usize {
         match self {
             Self::Threshold(bounds) => bounds.as_ref().map_or(2, |bounds| bounds.len()) + 1,
+            Self::Bins(edges) => edges.len() - 1,
             _ => given.unwrap_or(DEFAULT_COLORS),
         }
     }
@@ -134,6 +157,7 @@ impl ClassRule {
                     span: domain,
                     distance: Some(last - first),
                     drops_single_labels: false,
+                    is_binned: false,
                 }
             }
             Self::Quantile(numbers) => {
@@ -161,6 +185,17 @@ impl ClassRule {
                     span: (first - room, last + room),
                     distance: None,
                     drops_single_labels: true,
+                    is_binned: false,
+                }
+            }
+            Self::Bins(edges) => {
+                let last = edges.len() - 1;
+                VegaClasses {
+                    bounds: edges[1..last].to_vec(),
+                    span: (edges[0], edges[last]),
+                    distance: None,
+                    drops_single_labels: false,
+                    is_binned: true,
                 }
             }
         }
@@ -182,6 +217,7 @@ fn quantile_classes(bounds: Vec<f64>, span: (f64, f64)) -> VegaClasses {
         span,
         distance,
         drops_single_labels: true,
+        is_binned: false,
     }
 }
 
