@@ -4,7 +4,6 @@ require_relative "test_helper"
 
 class TestAcceptance < Minitest::Test
   CJ = Fixtures::LINE
-  VL = Fixtures::VEGALITE_BAR
 
   # Public surface is exactly: build (builder entry), render (low-level primitive), schema, version.
   def test_public_surface
@@ -19,13 +18,11 @@ class TestAcceptance < Minitest::Test
   def test_builder_full_flow
     assert FulgurChart.build(CJ).render(:svg).start_with?("<svg")
     assert FulgurChart.build(CJ).render(:png).start_with?(Fixtures::PNG_MAGIC)
-    assert FulgurChart.build(VL).render(:svg).start_with?("<svg")
   end
 
   def test_meta_functions
     require "json"
     assert_kind_of Hash, JSON.parse(FulgurChart.schema(:chartjs))
-    assert_kind_of Hash, JSON.parse(FulgurChart.schema("vegalite"))
     assert_match(/\A\d+\.\d+\.\d+\z/, FulgurChart.version)
   end
 

@@ -240,7 +240,7 @@ async fn decoded_validate_handles_both_frontends_and_parse_errors() {
         (
             "vegalite",
             serde_json::json!({"mark":"bar","data":{"values":[{"x":"A","y":2}]},"encoding":{"x":{"field":"x"},"y":{"field":"y"}}}),
-            true,
+            cfg!(feature = "vegalite"),
         ),
         (
             "chartjs",
@@ -278,6 +278,7 @@ async fn decoded_validate_handles_both_frontends_and_parse_errors() {
     }
 }
 
+#[cfg(feature = "vegalite")]
 #[tokio::test]
 async fn post_sizes_the_whole_vega_lite_image() {
     let router = build_router(&default_config(), Arc::new(NoopBackend));
@@ -306,6 +307,7 @@ async fn post_sizes_the_whole_vega_lite_image() {
     );
 }
 
+#[cfg(feature = "vegalite")]
 #[tokio::test]
 async fn post_sizes_the_whole_vega_lite_composition() {
     let router = build_router(&default_config(), Arc::new(NoopBackend));
@@ -335,6 +337,7 @@ async fn post_sizes_the_whole_vega_lite_composition() {
     );
 }
 
+#[cfg(feature = "vegalite")]
 #[tokio::test]
 async fn post_request_sizes_replace_an_oversized_vega_lite_view() {
     let router = build_router(&default_config(), Arc::new(NoopBackend));

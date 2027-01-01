@@ -5,7 +5,7 @@ build-backend = "maturin"
 [project]
 name = "fulgur_chart"
 version = "0.6.0"
-description = "Render chart.js / Vega-Lite specs to deterministic SVG/PNG"
+description = "Render chart.js specs to deterministic SVG/PNG"
 license = {text = "MIT OR Apache-2.0"}
 requires-python = ">=3.8"
 classifiers = [

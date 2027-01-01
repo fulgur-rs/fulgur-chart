@@ -42,8 +42,8 @@ windows-sys = { version = "0.61", features = [
 assert_cmd = "2"
 
 [features]
-default = ["vegalite"]
-# Accepts Vega-Lite specs. Disable default features for a smaller chart.js-only build.
+default = []
+# Accepts Vega-Lite specs. Off by default; without it, Vega-Lite input returns an error.
 vegalite = ["dep:url", "fulgur-chart/vegalite"]
 # Renders Vega-Lite `geoshape` marks (see fulgur-chart's `geo` feature).
 geo = ["vegalite", "fulgur-chart/geo"]

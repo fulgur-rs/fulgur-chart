@@ -17,12 +17,12 @@ const VEGA = JSON.stringify({
 const refused = (error) =>
   error instanceof FulgurParseError && /`vegalite` feature is disabled/.test(error.message)
 
-test('chartjs-only build renders chart.js specs', () => {
+test('default build renders chart.js specs', () => {
   assert.ok(render(BAR, 'svg').startsWith('<svg'))
   assert.ok(JSON.parse(schema('chartjs')))
 })
 
-test('chartjs-only build refuses Vega-Lite with the reason', () => {
+test('default build refuses Vega-Lite with the reason', () => {
   assert.throws(() => render(VEGA, 'svg'), refused)
   assert.throws(() => render(VEGA, 'svg', { dsl: 'vegalite' }), refused)
   assert.throws(() => schema('vegalite'), refused)

@@ -53,8 +53,9 @@ Run the same checks CI runs:
 
 ```sh
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo clippy --workspace --all-targets --features vegalite -- -D warnings
+cargo test --workspace --features vegalite
+cargo test --workspace                 # Vega-Lite is off by default; test that build too
 ```
 
 All three must pass. `clippy` warnings are treated as errors in CI.
@@ -83,7 +84,7 @@ on purpose, review and accept the new snapshots:
 ```sh
 cargo insta review                 # interactive review (needs: cargo install cargo-insta)
 # or, to accept all without review:
-INSTA_UPDATE=always cargo test --workspace
+INSTA_UPDATE=always cargo test --workspace --features vegalite
 ```
 
 Commit the updated `*.snap` files together with the code change, and describe in the PR
@@ -96,7 +97,7 @@ images (with a small pixel tolerance). Regenerate the goldens only when a render
 change is intended, then **visually verify** the new PNGs before committing:
 
 ```sh
-UPDATE_GOLDEN=1 cargo test -p fulgur-chart --test all golden_png
+UPDATE_GOLDEN=1 cargo test -p fulgur-chart --features vegalite --test all golden_png
 ```
 
 ## Commit messages

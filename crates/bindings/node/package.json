@@ -1,7 +1,7 @@
 {
   "name": "@fulgur-rs/chart-node",
   "version": "0.7.0",
-  "description": "Deterministic chart.js v4 / Vega-Lite JSON to SVG/PNG renderer (Node.js native binding)",
+  "description": "Deterministic chart.js v4 JSON to SVG/PNG renderer (Node.js native binding)",
   "main": "index.js",
   "types": "index.d.ts",
   "repository": {
@@ -32,8 +32,8 @@
   },
   "scripts": {
     "build": "napi build --platform --release --js binding.js --dts binding.d.ts",
-    "build:chartjs-only": "npm run build -- --no-default-features",
-    "test:chartjs-only": "npm run build:chartjs-only && node __test__/chartjs-only-smoke.mjs",
+    "build:vegalite": "npm run build -- --features vegalite",
+    "test:vegalite": "npm run build:vegalite && node __test__/vegalite-smoke.mjs",
     "build:debug": "napi build --platform --js binding.js --dts binding.d.ts",
     "test": "node --test",
     "typecheck": "tsc --noEmit -p tsconfig.json",

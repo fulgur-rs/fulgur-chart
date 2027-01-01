@@ -21,8 +21,8 @@ serde_json = "1"
 schemars = { version = "1.2", features = ["preserve_order"] }
 
 [features]
-default = ["vegalite"]
-# Accepts Vega-Lite specs. Disable default features for a smaller chart.js-only build.
+default = []
+# Accepts Vega-Lite specs. Off by default; without it, Vega-Lite input returns an error.
 vegalite = ["fulgur-chart/vegalite"]
 
 [build-dependencies]

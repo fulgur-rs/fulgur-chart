@@ -130,10 +130,13 @@ fn schema(dsl: &str) -> PyResult<String> {
         "chartjs" => {
             serde_json::to_string(&schemars::schema_for!(fulgur_core::schema::ChartJsSpec)).unwrap()
         }
+        #[cfg(feature = "vegalite")]
         "vegalite" => {
             serde_json::to_string(&schemars::schema_for!(fulgur_core::schema::VegaLiteSpec))
                 .unwrap()
         }
+        #[cfg(not(feature = "vegalite"))]
+        "vegalite" => return Err(parse_error(fulgur_core::frontend::VEGALITE_DISABLED)),
         other => return Err(parse_error(format!("未知のDSL: {other}"))),
     };
     Ok(s)

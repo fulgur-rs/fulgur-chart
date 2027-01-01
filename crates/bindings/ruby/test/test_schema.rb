@@ -10,10 +10,6 @@ class TestSchema < Minitest::Test
     assert_kind_of Hash, JSON.parse(s)
   end
 
-  def test_vegalite_schema_is_json
-    assert_kind_of Hash, JSON.parse(FulgurChart.schema("vegalite"))
-  end
-
   def test_unknown_dsl_raises_parse_error
     assert_raises(FulgurChart::ParseError) { FulgurChart.schema("nope") }
   end

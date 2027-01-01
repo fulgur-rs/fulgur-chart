@@ -38,10 +38,6 @@ class TestBuilder < Minitest::Test
     end
   end
 
-  def test_vegalite_autodetected
-    assert FulgurChart.build(Fixtures::VEGALITE_BAR).render(:svg).start_with?("<svg")
-  end
-
   # --- format precedence: argument > .format() setter > default :svg ---
 
   def test_default_format_is_svg
@@ -86,15 +82,6 @@ class TestBuilder < Minitest::Test
   def test_scale_changes_png
     refute_equal FulgurChart.build(Fixtures::BAR).scale(1.0).render(:png),
                  FulgurChart.build(Fixtures::BAR).scale(2.0).render(:png)
-  end
-
-  def test_dsl_override_switches_parser
-    # VEGALITE_BAR auto-detects vegalite; forcing chartjs must actually switch the parser
-    # (the vegalite spec is invalid chartjs) → ParseError. Fails if the override is ignored.
-    assert FulgurChart.build(Fixtures::VEGALITE_BAR).render(:svg).start_with?("<svg")
-    assert_raises(FulgurChart::ParseError) do
-      FulgurChart.build(Fixtures::VEGALITE_BAR).dsl(:chartjs).render(:svg)
-    end
   end
 
   # --- builder is reusable; setters and render return chainably/deterministically ---

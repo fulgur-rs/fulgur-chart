@@ -1,6 +1,7 @@
 // Public type definitions for the fulgur-chart WASM binding (builder API).
 // Hand-written: the generated pkg/*.d.ts only types the low-level native primitive.
 
+/** `'vegalite'` needs a build with the `vegalite` Cargo feature; others raise `FulgurParseError`. */
 export type Dsl = 'chartjs' | 'vegalite'
 export type Format = 'svg' | 'png' | 'webp'
 

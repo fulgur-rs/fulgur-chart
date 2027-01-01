@@ -1,7 +1,7 @@
 # fulgur_chart (Ruby)
 
 Ruby binding for [fulgur-chart](https://github.com/fulgur-rs/fulgur-chart) — render
-chart.js v4 / Vega-Lite JSON specs to deterministic SVG/PNG via a Rust native extension
+chart.js v4 JSON specs to deterministic SVG/PNG via a Rust native extension
 ([magnus](https://github.com/matsadler/magnus) / [rb-sys](https://github.com/oxidize-rb/rb-sys)).
 
 ## Requirements
@@ -19,6 +19,16 @@ bundle exec rake          # compile the native extension + run the test suite
 
 `bundle exec rake` runs the `compile` task (which builds the Rust extension) followed by
 the minitest suite.
+
+### Vega-Lite
+
+The gem accepts chart.js only by default; Vega-Lite input and `FulgurChart.schema("vegalite")`
+raise `FulgurChart::ParseError`. To accept Vega-Lite, compile the extension with the feature:
+
+```sh
+bundle exec rake clobber
+bundle exec rake compile -- --enable-vegalite
+```
 
 ## Usage
 
@@ -55,8 +65,7 @@ a = chart.width(400).render(:svg)
 b = chart.width(1234).render(:svg)
 
 # JSON Schema for a DSL (compact JSON String)
-chartjs_schema  = FulgurChart.schema(:chartjs)
-vegalite_schema = FulgurChart.schema("vegalite")
+chartjs_schema = FulgurChart.schema(:chartjs)
 
 # Library version (String, e.g. "0.1.0")
 FulgurChart.version
