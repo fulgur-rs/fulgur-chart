@@ -6168,6 +6168,7 @@ fn parse_chart(
         } | ChartKind::Line { .. }
             | ChartKind::Scatter
             | ChartKind::Bubble
+            | ChartKind::BoxPlot
             | ChartKind::Violin { horizontal: false }
     ) && is_logarithmic(y_opts);
     let x_axis_scale_kind = if x_axis_is_log {
