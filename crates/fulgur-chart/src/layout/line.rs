@@ -1622,6 +1622,10 @@ fn area_line_points(
         LineInterpolation::Monotone => {
             super::monotone::monotone_samples(points, AREA_CURVE_SAMPLES)
         }
+        LineInterpolation::ChartjsMonotone => {
+            let controls = super::chartjs_spline::monotone_controls(points, Some(cap_area));
+            bezier_samples(points, &controls)
+        }
         LineInterpolation::Vega(curve) => super::d3_curve::line_samples(points, curve),
     }
 }
@@ -1630,8 +1634,16 @@ fn spline_samples(points: &[AreaPoint], tension: f64, cap_area: CapArea) -> Vec<
     if points.len() < 2 {
         return points.to_vec();
     }
-    let mut sampled = vec![points[0]];
     let controls = super::chartjs_spline::spline_controls(points, tension, Some(cap_area));
+    bezier_samples(points, &controls)
+}
+
+/// Samples of the cubic segments `points[i] → points[i + 1]` with their `controls`.
+fn bezier_samples(points: &[AreaPoint], controls: &[(AreaPoint, AreaPoint)]) -> Vec<AreaPoint> {
+    let Some(&first) = points.first() else {
+        return Vec::new();
+    };
+    let mut sampled = vec![first];
     for (index, &(cp1, cp2)) in controls.iter().enumerate() {
         for step in 1..=AREA_CURVE_SAMPLES {
             sampled.push(cubic_point(
@@ -2296,6 +2308,15 @@ pub(crate) fn build_checked_with_limits(
                             dash_offset: border_dash_offset,
                         });
                     }
+                    crate::ir::LineInterpolation::ChartjsMonotone => {
+                        items.push(Prim::StyledPath {
+                            d: chartjs_monotone_path(&xy, &frame),
+                            stroke: ser.stroke_at(0),
+                            stroke_width: ser.stroke_width,
+                            dash: border_dash.to_vec(),
+                            dash_offset: border_dash_offset,
+                        });
+                    }
                     crate::ir::LineInterpolation::Monotone => {
                         items.push(Prim::StyledPath {
                             d: monotone_path(&xy),
@@ -2336,6 +2357,14 @@ pub(crate) fn build_checked_with_limits(
                     let d = spline_path_between(&xy, tension, &frame, skip_start, skip_end);
                     items.push(Prim::Path {
                         d,
+                        fill: None,
+                        stroke: Some(ser.stroke_at(0)),
+                        stroke_width: ser.stroke_width,
+                    });
+                }
+                crate::ir::LineInterpolation::ChartjsMonotone => {
+                    items.push(Prim::Path {
+                        d: chartjs_monotone_path(&xy, &frame),
                         fill: None,
                         stroke: Some(ser.stroke_at(0)),
                         stroke_width: ser.stroke_width,
@@ -2745,7 +2774,9 @@ pub(super) fn apply_dataset_clip(
         && match series.interpolation {
             LineInterpolation::Linear => false,
             LineInterpolation::CatmullRom { tension } => tension != 0.0,
-            LineInterpolation::Monotone | LineInterpolation::Vega(_) => true,
+            LineInterpolation::Monotone
+            | LineInterpolation::ChartjsMonotone
+            | LineInterpolation::Vega(_) => true,
         };
     if items.len() > range.line_start
         && (must_clip
@@ -3044,6 +3075,19 @@ fn spline_path_between(
             frame.plot_bottom,
         )),
         skip_start..xy.len() - skip_end,
+    )
+}
+
+/// A Chart.js monotone curve, its control points capped to the plot area.
+fn chartjs_monotone_path(xy: &[(f64, f64)], frame: &Frame) -> String {
+    super::chartjs_spline::monotone_path(
+        xy,
+        Some(CapArea::new(
+            frame.plot_left,
+            frame.plot_right,
+            frame.plot_top,
+            frame.plot_bottom,
+        )),
     )
 }
 

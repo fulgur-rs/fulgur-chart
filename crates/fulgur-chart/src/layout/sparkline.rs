@@ -102,6 +102,7 @@ pub fn build(spec: &ChartSpec, _m: &TextMeasurer) -> Scene {
             match ser.interpolation {
                 crate::ir::LineInterpolation::Linear
                 | crate::ir::LineInterpolation::Monotone
+                | crate::ir::LineInterpolation::ChartjsMonotone
                 | crate::ir::LineInterpolation::Vega(_) => {
                     items.push(Prim::Polyline {
                         points: pts.iter().map(|&(x, y, _)| (x, y)).collect(),

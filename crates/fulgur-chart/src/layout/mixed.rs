@@ -1069,11 +1069,26 @@ fn draw_line_dataset(
             });
             continue;
         }
+        let cap = super::chartjs_spline::CapArea::new(
+            frame.plot_left,
+            frame.plot_right,
+            frame.plot_top,
+            frame.plot_bottom,
+        );
         if !border_dash.is_empty() {
             match ser.interpolation {
                 crate::ir::LineInterpolation::Linear => {
                     items.push(Prim::StyledPolyline {
                         points: xy,
+                        stroke: ser.stroke_at(0),
+                        stroke_width: ser.stroke_width,
+                        dash: border_dash.to_vec(),
+                        dash_offset: border_dash_offset,
+                    });
+                }
+                crate::ir::LineInterpolation::ChartjsMonotone => {
+                    items.push(Prim::StyledPath {
+                        d: super::chartjs_spline::monotone_path(&xy, Some(cap)),
                         stroke: ser.stroke_at(0),
                         stroke_width: ser.stroke_width,
                         dash: border_dash.to_vec(),
@@ -1129,6 +1144,14 @@ fn draw_line_dataset(
                 items.push(Prim::Polyline {
                     points: xy,
                     stroke: ser.stroke_at(0),
+                    stroke_width: ser.stroke_width,
+                });
+            }
+            crate::ir::LineInterpolation::ChartjsMonotone => {
+                items.push(Prim::Path {
+                    d: super::chartjs_spline::monotone_path(&xy, Some(cap)),
+                    fill: None,
+                    stroke: Some(ser.stroke_at(0)),
                     stroke_width: ser.stroke_width,
                 });
             }
