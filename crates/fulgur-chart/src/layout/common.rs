@@ -1104,6 +1104,9 @@ fn data_timestamp_count(spec: &ChartSpec, unix_millis: &[i64]) -> usize {
 pub(crate) struct ChartjsYTime {
     pub(crate) axis: super::chartjs_time::TimeAxis,
     pub(crate) kept: Vec<usize>,
+    /// The widest label Chart.js `fit` measures: of the kept ticks, or a sample of them
+    /// (`ticks.sampleSize`).
+    pub(crate) label_width: f64,
 }
 
 impl ChartjsYTime {
@@ -1206,16 +1209,23 @@ fn chartjs_time_y_axis(
     let reverse = axis.ticks.reverse;
     let tick_index = |visual: usize| if reverse { count - 1 - visual } else { visual };
     let layout = axis.ticks.label_layout.unwrap_or_default();
+    let labels: Vec<&str> = time_axis
+        .ticks
+        .iter()
+        .map(|tick| tick.label.as_str())
+        .collect();
+    let every_tick: Vec<usize> = (0..count).collect();
     // A time axis whose ticks come from the unit steps is always thinned out.
     let auto_skip = layout.auto_skip || axis.ticks.time_source == crate::ir::TimeTickSource::Auto;
     let kept = if auto_skip && count > 0 && !axis.ticks.hide_labels {
         // `determineMaxTicks` over `_tickSize`: a vertical scale keeps its labels at
         // `minRotation` (`calculateLabelRotation`).
-        let widest = widest_label_width(
-            m,
-            time_axis.ticks.iter().map(|tick| tick.label.as_str()),
-            font,
-        ) + layout.auto_skip_padding;
+        let drawn: Vec<usize> = every_tick
+            .iter()
+            .map(|&visual| tick_index(visual))
+            .collect();
+        let widest = chartjs_label_sizes(m, &labels, &drawn, font, layout, axis).widest
+            + layout.auto_skip_padding;
         let tall = font * CHARTJS_LINE_HEIGHT + layout.auto_skip_padding;
         let (sin, cos) = layout.min_rotation.to_radians().sin_cos();
         let (sin, cos) = (sin.abs(), cos.abs());
@@ -1245,11 +1255,20 @@ fn chartjs_time_y_axis(
         kept.sort_unstable();
         kept
     } else {
-        (0..count).collect()
+        every_tick.clone()
     };
+    // `fit` measures the labels auto-skip keeps, a sample of them with `sampleSize`.
+    // Both sample the ticks in drawn order.
+    let drawn_kept: Vec<usize> = if reverse {
+        kept.iter().rev().copied().collect()
+    } else {
+        kept.clone()
+    };
+    let label_width = chartjs_label_sizes(m, &labels, &drawn_kept, font, layout, axis).widest;
     Some(ChartjsYTime {
         axis: time_axis,
         kept,
+        label_width,
     })
 }
 
