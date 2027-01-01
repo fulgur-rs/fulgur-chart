@@ -6,6 +6,20 @@
 
 ## [Unreleased]
 
+## [0.2.1](https://github.com/fulgur-rs/fulgur-chart/compare/fulgur-chart-cli-v0.2.0...fulgur-chart-cli-v0.2.1) - 2027-01-02
+
+### Fixed
+
+- Build the npm CLI for Linux x64 on Ubuntu 22.04 so it runs on systems with glibc 2.35, including Ubuntu 24.04.
+
+## [0.14.1](https://github.com/fulgur-rs/fulgur-chart/compare/fulgur-chart-v0.14.0...fulgur-chart-v0.14.1) - 2027-01-02
+
+### Fixed
+
+- Restore Ruby cross builds and load the native extension for the running Ruby version.
+- Build GNU/Linux Node.js addons natively on x64 and ARM64 and match the loader version to the packaged binaries.
+- Publish Node.js and WebAssembly packages from local archives with repository metadata for npm Trusted Publishing.
+
 ## [0.2.0](https://github.com/fulgur-rs/fulgur-chart/compare/fulgur-chart-cli-v0.1.21...fulgur-chart-cli-v0.2.0) - 2027-01-01
 
 ### Added
