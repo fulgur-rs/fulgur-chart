@@ -277,6 +277,9 @@ fn scatter_layout(
         .then(|| super::common::chartjs_value_x_time(spec, m, base_right - base_left, &x_values))
         .flatten();
     let mut x_ticks = x_ticks;
+    let mut x_minor_ticks = x_minor_ticks;
+    // Whether the Chart.js label layout already auto-skipped a logarithmic x scale.
+    let mut x_log_laid_out = false;
     let chartjs_x_labels = if let Some(time) = &chartjs_time {
         let (min, max) = time.axis.map.limits();
         x_ticks = NiceTicks {
@@ -299,6 +302,63 @@ fn scatter_layout(
         Some(time.labels)
     } else if is_matrix && !spec.x_axis.ticks.point_labels.is_empty() {
         super::common::chartjs_x_labels(spec, m, base_right - base_left)
+    } else if uses_chartjs_log_x_labels(spec, &x_temporal_ticks) {
+        // Chart.js `calculateLabelRotation` and `autoSkip` run over every log tick, the
+        // blank-label ones included, with the powers of ten as majors.
+        let texts = x_tick_labels(spec, &x_ticks, &x_temporal_ticks);
+        let mut merged: Vec<(f64, Option<String>)> = x_ticks
+            .ticks
+            .iter()
+            .zip(texts)
+            .map(|(&tick, text)| (tick, Some(text)))
+            .chain(x_minor_ticks.iter().map(|&tick| (tick, None)))
+            .collect();
+        merged.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // A reversed scale reverses its ticks before the layout, which goes by index.
+        if spec.x_axis.ticks.reverse {
+            merged.reverse();
+        }
+        let visual_texts: Vec<String> = merged
+            .iter()
+            .map(|(_, text)| text.clone().unwrap_or_default())
+            .collect();
+        let majors: Vec<bool> = merged
+            .iter()
+            .map(|(tick, _)| {
+                !spec.x_axis.ticks.major_disabled && crate::scale::chartjs_log_is_major(*tick)
+            })
+            .collect();
+        let unit = axis_scale(&spec.x_axis, x_range, &x_values, 0.0, 1.0);
+        let fraction = |visual: usize| unit.map(merged[visual].0);
+        let layout = spec.x_axis.ticks.label_layout.unwrap_or_default();
+        let input = super::common::XLabelTicks {
+            labels: &visual_texts,
+            majors: Some(&majors),
+            fraction: &fraction,
+            offset: spec.x_axis.offset,
+            auto_skip: layout.auto_skip,
+        };
+        let (labels, kept) =
+            super::common::chartjs_x_label_layout(spec, m, base_right - base_left, &input);
+        let mut kept: Vec<usize> = kept;
+        if spec.x_axis.ticks.reverse {
+            kept.reverse();
+        }
+        let labeled: Vec<(f64, String)> = kept
+            .iter()
+            .filter_map(|&index| Some((merged[index].0, merged[index].1.clone()?)))
+            .collect();
+        x_minor_ticks = kept
+            .iter()
+            .filter(|&&index| merged[index].1.is_none())
+            .map(|&index| merged[index].0)
+            .collect();
+        let (values, kept_texts): (Vec<f64>, Vec<String>) = labeled.into_iter().unzip();
+        x_ticks.ticks = values;
+        let every: Vec<usize> = (0..x_ticks.ticks.len()).collect();
+        x_kept = Some((every, kept_texts));
+        x_log_laid_out = true;
+        Some(labels)
     } else if uses_chartjs_linear_x_labels(spec, &x_temporal_ticks) {
         // Chart.js `calculateLabelRotation` and `autoSkip` run over a linear x scale's
         // ticks as over a category scale's labels.
@@ -424,14 +484,18 @@ fn scatter_layout(
     } else {
         y_ticks
     };
-    let (x_ticks, x_minor_ticks) = super::common::chartjs_log_horizontal_skip(
-        spec,
-        &spec.x_axis,
-        x_ticks,
-        x_minor_ticks,
-        plot_right - plot_left,
-        m,
-    );
+    let (x_ticks, x_minor_ticks) = if x_log_laid_out {
+        (x_ticks, x_minor_ticks)
+    } else {
+        super::common::chartjs_log_horizontal_skip(
+            spec,
+            &spec.x_axis,
+            x_ticks,
+            x_minor_ticks,
+            plot_right - plot_left,
+            m,
+        )
+    };
     let (y_ticks, y_minor_ticks) = super::common::chartjs_log_vertical_skip(
         spec,
         &spec.y_axis,
@@ -561,6 +625,16 @@ fn y_label_kept(spec: &ChartSpec, length: f64, count: usize) -> Vec<usize> {
 
 /// Whether a scatter / bubble x axis is a Chart.js linear scale, whose tick labels turn
 /// and thin out the Chart.js way.
+fn uses_chartjs_log_x_labels(spec: &ChartSpec, temporal_ticks: &[TemporalTick]) -> bool {
+    let axis = &spec.x_axis;
+    axis.scale_kind == ScaleKind::Logarithmic
+        && temporal_ticks.is_empty()
+        && axis.ticks.vega.is_none()
+        && axis.ticks.point_labels.is_empty()
+        && axis.ticks.label_layout.is_some()
+        && axis.ticks.label_padding.is_some()
+}
+
 fn uses_chartjs_linear_x_labels(spec: &ChartSpec, temporal_ticks: &[TemporalTick]) -> bool {
     let axis = &spec.x_axis;
     axis.scale_kind == ScaleKind::Linear

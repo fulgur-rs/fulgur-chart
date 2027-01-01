@@ -789,21 +789,15 @@ pub(crate) struct ChartjsLogTick {
     pub significand: f64,
 }
 
-/// Exponents whose V8 `Math.pow(10, n)` lands one ulp above the correctly rounded `1e{n}`.
-const V8_POW10_ULP_UP: [i32; 38] = [
-    -307, -303, -278, -268, -246, -207, -163, -148, -145, -106, -104, -88, -76, -57, -39, -29, -24,
-    -23, -21, -20, 29, 34, 39, 49, 58, 61, 111, 126, 165, 166, 169, 187, 210, 215, 225, 273, 274,
-    275,
-];
-/// Exponents whose V8 `Math.pow(10, n)` lands one ulp below the correctly rounded `1e{n}`
-/// (`Math.pow(10, -4)` is `0.00009999999999999999`).
-const V8_POW10_ULP_DOWN: [i32; 31] = [
-    -306, -222, -166, -138, -128, -122, -111, -101, -63, -32, -17, -5, -4, 26, 36, 42, 70, 95, 96,
-    136, 142, 191, 218, 232, 242, 244, 260, 279, 284, 290, 294,
-];
+/// Exponents whose `Math.pow(10, n)` lands one ulp above the correctly rounded `1e{n}` in
+/// the V8 of Chromium 158, the browser the upstream charts are compared in. (Node 22's V8
+/// is off by one ulp for many more exponents, `Math.pow(10, -4)` among them.)
+const V8_POW10_ULP_UP: [i32; 2] = [23, 210];
+/// Exponents whose `Math.pow(10, n)` lands one ulp below `1e{n}` there: none.
+const V8_POW10_ULP_DOWN: [i32; 0] = [];
 
-/// `Math.pow(10, exp)` as V8 computes it. Chart.js' log scale compares these results
-/// exactly (`isMajor`, the formatter's significand), so `0.0001` is not a power of ten there.
+/// `Math.pow(10, exp)` as Chromium's V8 computes it. Chart.js' log scale compares these
+/// results exactly (`isMajor`, the formatter's significand).
 pub(crate) fn js_pow10(exp: f64) -> f64 {
     static EXACT: std::sync::OnceLock<Vec<f64>> = std::sync::OnceLock::new();
     if exp.fract() != 0.0 || !(-330.0..=310.0).contains(&exp) {
@@ -3195,15 +3189,15 @@ mod tests {
 
     #[test]
     fn js_pow10_matches_v8_math_pow() {
-        // `Math.pow(10, n)` in V8.
-        assert_eq!(js_pow10(-4.0), 0.00009999999999999999);
-        assert_eq!(js_pow10(-5.0), 0.000009999999999999999);
+        // `Math.pow(10, n)` in Chromium 158's V8.
+        assert_eq!(js_pow10(-4.0), 0.0001);
+        assert_eq!(js_pow10(-5.0), 0.00001);
         assert_eq!(js_pow10(-3.0), 0.001);
-        assert_eq!(js_pow10(-20.0), 1.0000000000000001e-20);
-        assert_eq!(js_pow10(26.0), 9.999999999999999e25);
+        assert_eq!(js_pow10(23.0), 1.0000000000000001e23);
+        assert_eq!(js_pow10(26.0), 1e26);
         assert_eq!(js_pow10(5.0), 100000.0);
-        // So `0.0001` is not a power of ten to Chart.js' `isMajor`.
-        assert!(!chartjs_log_is_major(0.0001));
+        // So `0.0001` is a power of ten to Chart.js' `isMajor`.
+        assert!(chartjs_log_is_major(0.0001));
         assert!(chartjs_log_is_major(0.001));
     }
 

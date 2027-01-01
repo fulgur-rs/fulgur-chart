@@ -3586,47 +3586,34 @@ pub(crate) fn log_axis_domain_from_extrema(
                 min_positive
             }
         };
-        let automatic_min = if has_zero {
-            // データに 0 が含まれる場合は begin_at_zero の値によらず常に1桁下げる
-            // (chart.js 実測で確認済み: beginAtZero:false でも 0 混在データの min は
-            // 変わらない)。
+        // Chart.js `_zero`: a 0 in the data, `beginAtZero`, or a user `min` / `max` of 0
+        // (`parse(0)` flags it) floors the min to its decade, one more when it is a
+        // decade already (`determineDataLimits`), unless the min is the suggested one.
+        let chartjs = axis.ticks.label_layout.is_some();
+        let zero = has_zero
+            || axis.begin_at_zero
+            || (chartjs
+                && [axis.min, axis.max, axis.suggested_min, axis.suggested_max]
+                    .contains(&Some(0.0)));
+        let suggested = axis.suggested_min.filter(|s| s.is_finite() && *s > 0.0);
+        let base = suggested.map_or(min_positive, |s| s.min(min_positive));
+        let automatic_min = if has_zero && !chartjs {
+            // Other front ends put a 0 a decade below the smallest positive value.
             decade_below()
-        } else if axis.begin_at_zero {
-            // chart.js 実測(tools/ で node chart.js 実行し、40/80/11/5/2/10/100/999/12/99
-            // 等の多数の値で確認): beginAtZero:true の対数軸は、min_positive の
-            // "decade floor"(10^floor(log10(min_positive)))に常にドメイン下端を
-            // 切り下げる。ちょうど decade 境界(min_positive 自身が 10^n)のときは
-            // その切り下げが no-op になってしまう(床が自分自身と一致する)ため、
-            // さらにもう1 decade 下げる。
-            //
-            // ピクセル写像は `log_ticks_within(domain_min, domain_max)` が返す
-            // tight ドメインをそのまま使う(P1 修正済み、common.rs::compute() の
-            // ValueScale::Log 構築部参照)ため、ここで求めた domain_min の値が
-            // そのまま軸の描画上の床になる。この関数がまだ log_ticks の decade
-            // 外側丸めに依存していた頃は、非境界値(例: 40)を切り下げなくても
-            // log_ticks 自身が同じ丸めを暗黙に行っていたため見た目に差が出ず、
-            // 一時的にこの一般規則を「境界のときだけ」に縮小していたが、tight
-            // ドメイン化により log_ticks 側の暗黙の丸めが無くなったため、
-            // この一般規則を明示的に適用しないと非境界の最小値バーの高さが
-            // 0 になって消えてしまう(実機で再現・確認済み)。
-            let exp = min_positive.log10().floor();
-            let decade_floor = 10f64.powf(exp);
-            if crate::scale::is_exact_decade_boundary(min_positive) {
-                let one_more = decade_floor / 10.0;
-                if one_more.is_finite() && one_more > 0.0 {
-                    one_more
-                } else {
-                    decade_floor
-                }
-            } else if decade_floor.is_finite() && decade_floor > 0.0 && decade_floor < min_positive
-            {
-                decade_floor
+        } else if zero && Some(base) != suggested {
+            let floor = crate::scale::chartjs_change_exponent(base, 0.0);
+            let floored = if base == floor {
+                crate::scale::chartjs_change_exponent(base, -1.0)
             } else {
-                // decade_floor の計算が破綻した極端な入力(非正規化数近傍等)への防御。
-                min_positive
+                floor
+            };
+            if floored.is_finite() && floored > 0.0 {
+                floored
+            } else {
+                decade_below()
             }
         } else {
-            min_positive
+            base
         };
         (
             hard_min.unwrap_or(automatic_min),
