@@ -346,7 +346,6 @@ impl ComposedLegend {
                         style.merge_paint(&other);
                     }
                     *own = entries;
-                    (self.view, self.own_side) = (other.view, other.own_side);
                 }
                 _ => {}
             }
@@ -360,7 +359,6 @@ impl ComposedLegend {
                     style.merge(other);
                 }
                 *own = entries;
-                (self.view, self.own_side) = (other.view, other.own_side);
             }
             (entries, Entries::Unscaled(other)) => {
                 if let Some(style) = entries.style_mut() {
@@ -432,6 +430,24 @@ impl ComposedLegend {
             ..LegendProperties::default()
         }
         .or_config(config);
+        let own_side = self.own_side.map(|(orient, horizontal)| {
+            let orient = orient.or(config.orient).unwrap_or_default();
+            (orient, horizontal.or(config.style.horizontal))
+        });
+        // A legend that runs horizontally on the side from `config.legend` still does so where
+        // another view moves it.
+        let lies_down = own_side.is_some_and(|(orient, _)| match orient {
+            VegaLegendOrient::Top | VegaLegendOrient::Bottom => true,
+            orient => {
+                let bar = matches!(
+                    &self.entries, Entries::Gradient { ramp, .. } if ramp.classes.is_none()
+                );
+                orient.is_corner() && bar
+            }
+        });
+        if lies_down {
+            properties.style.horizontal.get_or_insert(true);
+        }
         let is_corner = properties.orient.unwrap_or_default().is_corner();
         let runs_like_its_colors = matches!(
             &self.entries, Entries::Size(scale) if scale.runs_like_a_bar(config.orient)
@@ -487,10 +503,7 @@ impl ComposedLegend {
             entries,
             gradient: bar,
             view: self.view,
-            own_side: self.own_side.map(|(orient, horizontal)| {
-                let orient = orient.or(config.orient).unwrap_or_default();
-                (orient, horizontal.or(config.style.horizontal))
-            }),
+            own_side,
         })
     }
 }

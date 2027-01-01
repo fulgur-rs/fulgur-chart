@@ -561,5 +561,28 @@ fn a_shared_bar_is_as_long_as_the_first_view_with_its_colors() {
         [(16.0, 80.0), (16.0, 120.0)]
     );
     // A later view can lay the bar down, and the length stays the height of the first.
-    assert_eq!(concat(&[low, view(180, 120, below)]), [(80.0, 16.0)]);
+    let beside = [low.clone(), view(180, 120, below)];
+    assert_eq!(concat(&beside), [(80.0, 16.0)]);
+    // A facet counts its views with data: two of the four cells here.
+    let facet = format!(
+        r#"{{"data":{{"values":[{{"x":"A","y":"r","q":4}},{{"x":"B","y":"s","q":9}}]}},
+            "facet":{{"row":{{"field":"x"}},"column":{{"field":"y"}}}},"spec":{plain}}}"#
+    );
+    assert_eq!(concat(&[facet, low.clone(), tall]), [(16.0, 80.0)]);
+    // A view that gives its colors itself takes part in the shared legend.
+    let own = r#","color":{"field":"k","type":"nominal","scale":null}"#;
+    let own = view(90, 150, own).replacen(
+        '{',
+        r#"{"data":{"values":[{"q":4,"k":"red"},{"q":9,"k":"blue"}]},"#,
+        1,
+    );
+    assert_eq!(concat(&[own, low.clone()]), [(16.0, 150.0)]);
+    // A bar that `config.legend` lays down stays so on the side from another view.
+    let right = r#","color":{"field":"q","type":"quantitative","legend":{"orient":"right"}}"#;
+    let config = bars(&format!(
+        r#"{{"data":{{"values":[{CELLS}]}},"hconcat":[{low},{}],
+            "config":{{"legend":{{"orient":"bottom"}}}}}}"#,
+        view(90, 120, right)
+    ));
+    assert_eq!(config, [(100.0, 16.0)]);
 }

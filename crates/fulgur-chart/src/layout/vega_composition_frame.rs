@@ -1123,6 +1123,8 @@ fn concat_cell(
             let items = fill.into_iter().chain(rectangle).collect();
             let reach = view_box.map_or(0.0, |view_box| view_box.reach);
             cells[index] = Cell::new(items, view, bounds.expanded(reach));
+            // Legends count only the views with data.
+            cells[index].views.clear();
         }
     }
     let boxes: Vec<Bounds> = cells
