@@ -6,6 +6,10 @@
     {
       "type": "object",
       "properties": {
+        "type": {
+          "type": "string",
+          "const": "bar"
+        },
         "data": {
           "$ref": "#/$defs/BarData"
         },
@@ -38,10 +42,6 @@
           "format": "double",
           "minimum": 1.0,
           "maximum": 32768.0
-        },
-        "type": {
-          "type": "string",
-          "const": "bar"
         }
       },
       "additionalProperties": false,
@@ -53,6 +53,10 @@
     {
       "type": "object",
       "properties": {
+        "type": {
+          "type": "string",
+          "const": "line"
+        },
         "data": {
           "$ref": "#/$defs/LineData"
         },
@@ -85,10 +89,6 @@
           "format": "double",
           "minimum": 1.0,
           "maximum": 32768.0
-        },
-        "type": {
-          "type": "string",
-          "const": "line"
         }
       },
       "additionalProperties": false,
@@ -100,53 +100,10 @@
     {
       "type": "object",
       "properties": {
-        "data": {
-          "$ref": "#/$defs/PieArcData"
-        },
-        "options": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/PieOptions"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "width": {
-          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas width attribute (default 300).",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "minimum": 1.0,
-          "maximum": 32768.0
-        },
-        "height": {
-          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "minimum": 1.0,
-          "maximum": 32768.0
-        },
         "type": {
           "type": "string",
           "const": "pie"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "type",
-        "data"
-      ]
-    },
-    {
-      "type": "object",
-      "properties": {
+        },
         "data": {
           "$ref": "#/$defs/PieArcData"
         },
@@ -179,10 +136,6 @@
           "format": "double",
           "minimum": 1.0,
           "maximum": 32768.0
-        },
-        "type": {
-          "type": "string",
-          "const": "doughnut"
         }
       },
       "additionalProperties": false,
@@ -194,6 +147,57 @@
     {
       "type": "object",
       "properties": {
+        "type": {
+          "type": "string",
+          "const": "doughnut"
+        },
+        "data": {
+          "$ref": "#/$defs/PieArcData"
+        },
+        "options": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PieOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "width": {
+          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas width attribute (default 300).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 1.0,
+          "maximum": 32768.0
+        },
+        "height": {
+          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 1.0,
+          "maximum": 32768.0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "data"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "scatter"
+        },
         "data": {
           "$ref": "#/$defs/ScatterData"
         },
@@ -226,10 +230,6 @@
           "format": "double",
           "minimum": 1.0,
           "maximum": 32768.0
-        },
-        "type": {
-          "type": "string",
-          "const": "scatter"
         }
       },
       "additionalProperties": false,
@@ -241,6 +241,10 @@
     {
       "type": "object",
       "properties": {
+        "type": {
+          "type": "string",
+          "const": "bubble"
+        },
         "data": {
           "$ref": "#/$defs/BubbleData"
         },
@@ -273,10 +277,6 @@
           "format": "double",
           "minimum": 1.0,
           "maximum": 32768.0
-        },
-        "type": {
-          "type": "string",
-          "const": "bubble"
         }
       },
       "additionalProperties": false,
@@ -288,6 +288,10 @@
     {
       "type": "object",
       "properties": {
+        "type": {
+          "type": "string",
+          "const": "radar"
+        },
         "data": {
           "$ref": "#/$defs/RadarData"
         },
@@ -320,10 +324,6 @@
           "format": "double",
           "minimum": 1.0,
           "maximum": 32768.0
-        },
-        "type": {
-          "type": "string",
-          "const": "radar"
         }
       },
       "additionalProperties": false,
@@ -335,6 +335,10 @@
     {
       "type": "object",
       "properties": {
+        "type": {
+          "type": "string",
+          "const": "matrix"
+        },
         "data": {
           "$ref": "#/$defs/MatrixData"
         },
@@ -367,10 +371,6 @@
           "format": "double",
           "minimum": 1.0,
           "maximum": 32768.0
-        },
-        "type": {
-          "type": "string",
-          "const": "matrix"
         }
       },
       "additionalProperties": false,
@@ -382,6 +382,10 @@
     {
       "type": "object",
       "properties": {
+        "type": {
+          "type": "string",
+          "const": "treemap"
+        },
         "data": {
           "$ref": "#/$defs/TreemapData"
         },
@@ -414,10 +418,6 @@
           "format": "double",
           "minimum": 1.0,
           "maximum": 32768.0
-        },
-        "type": {
-          "type": "string",
-          "const": "treemap"
         }
       },
       "additionalProperties": false,
@@ -430,6 +430,10 @@
       "description": "QuickChart's canonical name is `progressBar`; `progress` is accepted too.",
       "type": "object",
       "properties": {
+        "type": {
+          "type": "string",
+          "const": "progress"
+        },
         "data": {
           "$ref": "#/$defs/ProgressData"
         },
@@ -462,10 +466,6 @@
           "format": "double",
           "minimum": 1.0,
           "maximum": 32768.0
-        },
-        "type": {
-          "type": "string",
-          "const": "progress"
         }
       },
       "additionalProperties": false,
@@ -477,6 +477,10 @@
     {
       "type": "object",
       "properties": {
+        "type": {
+          "type": "string",
+          "const": "boxplot"
+        },
         "data": {
           "$ref": "#/$defs/BoxplotData"
         },
@@ -509,10 +513,6 @@
           "format": "double",
           "minimum": 1.0,
           "maximum": 32768.0
-        },
-        "type": {
-          "type": "string",
-          "const": "boxplot"
         }
       },
       "additionalProperties": false,
@@ -524,51 +524,10 @@
     {
       "type": "object",
       "properties": {
-        "data": {
-          "$ref": "#/$defs/ViolinData"
-        },
-        "options": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ViolinOptions"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "width": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "minimum": 1.0,
-          "maximum": 32768.0
-        },
-        "height": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "minimum": 1.0,
-          "maximum": 32768.0
-        },
         "type": {
           "type": "string",
           "const": "violin"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "type",
-        "data"
-      ]
-    },
-    {
-      "type": "object",
-      "properties": {
+        },
         "data": {
           "$ref": "#/$defs/ViolinData"
         },
@@ -599,10 +558,51 @@
           "format": "double",
           "minimum": 1.0,
           "maximum": 32768.0
-        },
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "data"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
         "type": {
           "type": "string",
           "const": "horizontalViolin"
+        },
+        "data": {
+          "$ref": "#/$defs/ViolinData"
+        },
+        "options": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ViolinOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "width": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 1.0,
+          "maximum": 32768.0
+        },
+        "height": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 1.0,
+          "maximum": 32768.0
         }
       },
       "additionalProperties": false,
@@ -615,6 +615,10 @@
       "description": "QuickChart-compatible sparkline: minimal line chart with no axes, labels, or legend.",
       "type": "object",
       "properties": {
+        "type": {
+          "type": "string",
+          "const": "sparkline"
+        },
         "data": {
           "$ref": "#/$defs/SparklineData"
         },
@@ -647,10 +651,6 @@
           "format": "double",
           "minimum": 1.0,
           "maximum": 32768.0
-        },
-        "type": {
-          "type": "string",
-          "const": "sparkline"
         }
       },
       "additionalProperties": false,
@@ -662,6 +662,10 @@
     {
       "type": "object",
       "properties": {
+        "type": {
+          "type": "string",
+          "const": "gauge"
+        },
         "data": {
           "$ref": "#/$defs/GaugeData"
         },
@@ -694,10 +698,6 @@
           "format": "double",
           "minimum": 1.0,
           "maximum": 32768.0
-        },
-        "type": {
-          "type": "string",
-          "const": "gauge"
         }
       },
       "additionalProperties": false,
@@ -709,6 +709,10 @@
     {
       "type": "object",
       "properties": {
+        "type": {
+          "type": "string",
+          "const": "polarArea"
+        },
         "data": {
           "$ref": "#/$defs/PieData"
         },
@@ -741,10 +745,6 @@
           "format": "double",
           "minimum": 1.0,
           "maximum": 32768.0
-        },
-        "type": {
-          "type": "string",
-          "const": "polarArea"
         }
       },
       "additionalProperties": false,
@@ -756,6 +756,10 @@
     {
       "type": "object",
       "properties": {
+        "type": {
+          "type": "string",
+          "const": "radialGauge"
+        },
         "data": {
           "$ref": "#/$defs/RadialGaugeData"
         },
@@ -788,10 +792,6 @@
           "format": "double",
           "minimum": 1.0,
           "maximum": 32768.0
-        },
-        "type": {
-          "type": "string",
-          "const": "radialGauge"
         }
       },
       "additionalProperties": false,
@@ -803,53 +803,10 @@
     {
       "type": "object",
       "properties": {
-        "data": {
-          "$ref": "#/$defs/OutlabeledPieData"
-        },
-        "options": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/OutlabeledPieOptions"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "width": {
-          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas width attribute (default 300).",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "minimum": 1.0,
-          "maximum": 32768.0
-        },
-        "height": {
-          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "minimum": 1.0,
-          "maximum": 32768.0
-        },
         "type": {
           "type": "string",
           "const": "outlabeledPie"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "type",
-        "data"
-      ]
-    },
-    {
-      "type": "object",
-      "properties": {
+        },
         "data": {
           "$ref": "#/$defs/OutlabeledPieData"
         },
@@ -882,10 +839,6 @@
           "format": "double",
           "minimum": 1.0,
           "maximum": 32768.0
-        },
-        "type": {
-          "type": "string",
-          "const": "outlabeledDoughnut"
         }
       },
       "additionalProperties": false,
@@ -897,6 +850,57 @@
     {
       "type": "object",
       "properties": {
+        "type": {
+          "type": "string",
+          "const": "outlabeledDoughnut"
+        },
+        "data": {
+          "$ref": "#/$defs/OutlabeledPieData"
+        },
+        "options": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OutlabeledPieOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "width": {
+          "description": "Container width in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas width attribute (default 300).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 1.0,
+          "maximum": 32768.0
+        },
+        "height": {
+          "description": "Container height in px (default: fulgur's built-in size). While\n`options.maintainAspectRatio` is true (the default), the canvas keeps\n`options.aspectRatio` inside the container, so it can be smaller: a bar chart in a 1200 px wide, 450 px high container is 900 × 450.\nWith `maintainAspectRatio: false` the canvas is exactly this size.\nWith `responsive: false` this is the canvas height attribute (default `width / aspectRatio`).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 1.0,
+          "maximum": 32768.0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "data"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "wordCloud"
+        },
         "data": {
           "$ref": "#/$defs/WordCloudData"
         },
@@ -929,10 +933,6 @@
           "format": "double",
           "minimum": 1.0,
           "maximum": 32768.0
-        },
-        "type": {
-          "type": "string",
-          "const": "wordCloud"
         }
       },
       "additionalProperties": false,
@@ -944,6 +944,10 @@
     {
       "type": "object",
       "properties": {
+        "type": {
+          "type": "string",
+          "const": "sankey"
+        },
         "data": {
           "$ref": "#/$defs/SankeyData"
         },
@@ -976,10 +980,6 @@
           "format": "double",
           "minimum": 1.0,
           "maximum": 32768.0
-        },
-        "type": {
-          "type": "string",
-          "const": "sankey"
         }
       },
       "additionalProperties": false,
@@ -992,6 +992,10 @@
       "description": "chartjs-chart-financial candlestick chart: `{x, o, h, l, c}` data on a time scale.",
       "type": "object",
       "properties": {
+        "type": {
+          "type": "string",
+          "const": "candlestick"
+        },
         "data": {
           "$ref": "#/$defs/FinancialData"
         },
@@ -1024,10 +1028,6 @@
           "format": "double",
           "minimum": 1.0,
           "maximum": 32768.0
-        },
-        "type": {
-          "type": "string",
-          "const": "candlestick"
         }
       },
       "additionalProperties": false,
@@ -1040,6 +1040,10 @@
       "description": "chartjs-chart-financial OHLC chart: `{x, o, h, l, c}` data on a time scale.",
       "type": "object",
       "properties": {
+        "type": {
+          "type": "string",
+          "const": "ohlc"
+        },
         "data": {
           "$ref": "#/$defs/FinancialData"
         },
@@ -1072,10 +1076,6 @@
           "format": "double",
           "minimum": 1.0,
           "maximum": 32768.0
-        },
-        "type": {
-          "type": "string",
-          "const": "ohlc"
         }
       },
       "additionalProperties": false,
