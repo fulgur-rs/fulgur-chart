@@ -309,6 +309,7 @@ pub(super) fn rewrite(
         .zip(&hidden)
         .map(|(data, hidden)| data.len() < 2 && !hidden)
         .collect();
+    let mut placeholder_bounds = None;
     if timeseries && short.contains(&true) {
         let long = series_data
             .iter()
@@ -330,15 +331,24 @@ pub(super) fn rewrite(
             .1
             .filter(|x| x.is_finite())
             .map_or(high, |x| high.max(x));
-        if x_bounds.0.is_none() {
-            xs.retain(|&x| x >= low);
-            xs.insert(0, low);
+        let (mut low, mut high) = (x_bounds.0.unwrap_or(low), x_bounds.1.unwrap_or(high));
+        // `Scale.getMinMax`: a user bound the data range crosses pulls the other end to it.
+        if x_bounds.1.is_some() && low > high {
+            low = high;
         }
-        if x_bounds.1.is_none() {
-            xs.retain(|&x| x <= high);
-            xs.push(high);
+        if x_bounds.0.is_some() && low > high {
+            high = low;
         }
+        // `TimeScale.determineDataLimits` keeps the scale at least 1 ms wide.
+        let (low, high) = (low.min(high - 1.0), (low + 1.0).max(high));
+        xs.retain(|&x| x >= low && x <= high);
+        xs.insert(0, low);
+        xs.push(high);
         xs.dedup();
+        // The scale's own bounds move with them (both ends are on the table already).
+        if x_bounds.0.is_some() || x_bounds.1.is_some() {
+            placeholder_bounds = Some((low, high));
+        }
     }
     // Every dataset gets a slot per timestamp, so bound the grid before building it.
     if datasets.len().saturating_mul(xs.len()) > MAX_GRID_CELLS {
@@ -385,6 +395,16 @@ pub(super) fn rewrite(
         }));
     }
     data_labels(root, &xs);
+    if let Some((low, high)) = placeholder_bounds
+        && let Some(x) = root
+            .get_mut("options")
+            .and_then(|options| options.get_mut("scales"))
+            .and_then(|scales| scales.get_mut("x"))
+            .and_then(Value::as_object_mut)
+    {
+        x.insert("min".to_string(), Value::from(low));
+        x.insert("max".to_string(), Value::from(high));
+    }
     Ok(FinancialTable(table))
 }
 

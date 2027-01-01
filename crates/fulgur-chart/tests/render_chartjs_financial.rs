@@ -872,6 +872,14 @@ fn a_short_dataset_on_log_y_and_under_a_suggested_x_bound() {
     let drawn = scene(suggested);
     assert_eq!(texts_on_bottom_row(&drawn).len(), 3);
     assert_eq!(paths(&drawn).len(), 2);
+    // A user `min` past the placeholder's end pulls the end to it, then the scale keeps
+    // 1 ms each side (Chromium: 3..5 with the candle drawn at 4).
+    let crossed = suggested
+        .replace(r#""x":2,"#, r#""x":4,"#)
+        .replace(r#""suggestedMax":4"#, r#""min":4"#);
+    let drawn = scene(&crossed);
+    assert_eq!(texts_on_bottom_row(&drawn).len(), 3);
+    assert_eq!(paths(&drawn).len(), 2);
     // A datum at -0 sits on the 0 end.
     let zero = suggested.replace(r#""x":2,"#, r#""x":-0.0,"#);
     assert_eq!(paths(&scene(&zero)).len(), 2);
