@@ -4216,6 +4216,76 @@ fn has_encoding_aggregate(unit: &Value) -> bool {
         })
 }
 
+/// This fast path only accepts plain bar summaries that discard the raw rows. Sort fields and
+/// other aggregate operators can refer to columns another view added.
+fn can_borrow_bar_summary_data(
+    unit: &serde_json::Map<String, Value>,
+    encoding: Option<&Value>,
+    data: &Value,
+) -> bool {
+    fn indirect_read(value: &Value) -> bool {
+        match value {
+            Value::Object(object) => object.iter().any(|(key, value)| {
+                matches!(
+                    key.as_str(),
+                    "field" | "sort" | "condition" | "test" | "expr"
+                ) || indirect_read(value)
+            }),
+            Value::Array(items) => items.iter().any(indirect_read),
+            _ => false,
+        }
+    }
+
+    let bar_mark = match unit.get("mark") {
+        Some(Value::String(mark)) => mark == "bar",
+        Some(Value::Object(mark)) => {
+            mark.get("type").and_then(Value::as_str) == Some("bar")
+                && mark.iter().all(|(key, value)| match key.as_str() {
+                    "type" => true,
+                    "invalid" => value.is_null(),
+                    _ => false,
+                })
+        }
+        _ => false,
+    };
+    if !bar_mark {
+        return false;
+    }
+    let Some(encoding) = encoding.and_then(Value::as_object) else {
+        return false;
+    };
+    let Some(rows) = data.get("values").and_then(Value::as_array) else {
+        return false;
+    };
+    if !rows.iter().all(Value::is_object) {
+        return false;
+    }
+    let mut found = false;
+    for (name, channel) in encoding {
+        let Some(channel) = channel.as_object() else {
+            return false;
+        };
+        if channel.iter().any(|(key, value)| {
+            (key == "sort" && !value.is_null())
+                || matches!(key.as_str(), "condition" | "test" | "expr")
+                || (key != "field" && indirect_read(value))
+        }) || channel.get("field").is_some_and(|field| !field.is_string())
+        {
+            return false;
+        }
+        if let Some(operation) = channel.get("aggregate") {
+            if found
+                || !matches!(name.as_str(), "x" | "y")
+                || !matches!(operation.as_str(), Some("sum" | "mean" | "count"))
+            {
+                return false;
+            }
+            found = true;
+        }
+    }
+    found
+}
+
 fn preflight_composition(
     value: &Value,
     limits: &crate::guard::InputLimits,
@@ -4270,7 +4340,18 @@ fn expand_node<'v>(
         // The spec has a placeholder for the data until its own records are known: they are few
         // in a view that aggregates a large table.
         let data = object.get("data").or(inherited.data);
-        let data = data.map(|data| super::vegalite::fields::data_of(data, encoding.as_ref()));
+        let borrows_summary_data = data.is_some_and(|data| {
+            can_borrow_bar_summary_data(effective_object, encoding.as_ref(), data)
+        });
+        let data = data.map(|data| {
+            if borrows_summary_data {
+                // Aggregation produces fresh summary rows, so filtering another layer's
+                // derived columns would copy the entire raw table only to discard it.
+                Cow::Borrowed(data)
+            } else {
+                super::vegalite::fields::data_of(data, encoding.as_ref())
+            }
+        });
         if data.is_some() {
             effective_object.insert("data".into(), Value::Null);
         }
@@ -4984,11 +5065,15 @@ mod tests {
         let sum = |field: &str| {
             json!({"mark": "bar", "encoding": {
                 "x": {"field": "day", "type": "nominal"},
-                "y": {"field": field, "type": "quantitative", "aggregate": "sum"}
+                "y": {"field": field, "type": "quantitative", "aggregate": "sum"},
+                "color": {"field": format!("\u{1}datum:{field}")}
             }})
         };
         let value = json!({
-            "data": {"values": [{"day": "Mon", "a": 1, "b": 5}, {"day": "Mon", "a": 2, "b": 6}]},
+            "data": {"values": [
+                {"day": "Mon", "a": 1, "b": 5, "\u{1}datum:a": "a", "\u{1}datum:b": "b"},
+                {"day": "Mon", "a": 2, "b": 6, "\u{1}datum:a": "a", "\u{1}datum:b": "b"}
+            ]},
             "hconcat": [sum("a"), sum("b")]
         });
         let expanded = expand(value, true).unwrap();
@@ -5007,6 +5092,125 @@ mod tests {
             .collect();
         assert!(std::ptr::eq(tables[0], tables[1]));
         assert_eq!(tables[0]["values"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn aggregate_sort_cannot_read_another_views_derived_column() {
+        let value = json!({
+            "data": {"values": [
+                {"c": "A", "v": 1, "x": 0},
+                {"c": "B", "v": 1, "x": 1},
+                {"c": "B", "v": 1, "x": 2}
+            ]},
+            "hconcat": [
+                {"mark": "point", "encoding": {
+                    "x": {"field": "x", "type": "quantitative"},
+                    "y": {"field": "v", "type": "quantitative"},
+                    "color": {"datum": 1}
+                }},
+                {"mark": "bar", "encoding": {
+                    "x": {"field": "c", "type": "nominal", "sort": {
+                        "field": "\u{1}datum:1", "op": "sum", "order": "descending"
+                    }},
+                    "y": {"field": "v", "type": "quantitative", "aggregate": "sum"}
+                }}
+            ]
+        });
+        for strict in [false, true] {
+            let parsed = crate::frontend::vegalite::parse(&value.to_string(), strict).unwrap();
+            let crate::ir::ChartKind::VegaComposition(root) = parsed.kind else {
+                panic!("the views remain a composition")
+            };
+            let crate::ir::VegaCompositionNode::Concat(concat) = *root else {
+                panic!("hconcat remains a concat")
+            };
+            let crate::ir::VegaCompositionNode::Unit(bar) = &concat.children[1] else {
+                panic!("the bar is a unit")
+            };
+            assert_eq!(bar.spec.categories, ["A", "B"]);
+        }
+    }
+
+    #[test]
+    fn aggregate_detail_array_cannot_split_on_another_views_derived_column() {
+        let chart = |second| {
+            json!({
+                "data": {"values": [
+                    {"c": "A", "v": 1, "x": 0, "\u{1}datum:other": 0},
+                    {"c": "A", "v": 1, "x": 1, "\u{1}datum:other": second}
+                ]},
+                "hconcat": [
+                    {"mark": "point", "encoding": {
+                        "x": {"field": "x", "type": "quantitative"},
+                        "y": {"field": "v", "type": "quantitative"}
+                    }},
+                    {"mark": "bar", "encoding": {
+                        "x": {"field": "c", "type": "nominal"},
+                        "y": {"field": "v", "type": "quantitative", "aggregate": "sum"},
+                        "detail": [{"field": "\u{1}datum:other", "type": "nominal"}]
+                    }}
+                ]
+            })
+        };
+        let bar = |value: Value, strict| {
+            let parsed = crate::frontend::vegalite::parse(&value.to_string(), strict).unwrap();
+            let crate::ir::ChartKind::VegaComposition(root) = parsed.kind else {
+                panic!("the views remain a composition")
+            };
+            let crate::ir::VegaCompositionNode::Concat(concat) = *root else {
+                panic!("hconcat remains a concat")
+            };
+            let crate::ir::VegaCompositionNode::Unit(bar) = &concat.children[1] else {
+                panic!("the bar is a unit")
+            };
+            bar.spec.clone()
+        };
+        for strict in [false, true] {
+            assert_eq!(bar(chart(1), strict), bar(chart(0), strict));
+        }
+    }
+
+    #[test]
+    fn raw_summary_borrowing_requires_supported_aggregate_and_object_rows() {
+        let bar = json!({"mark": "bar"});
+        let point = json!({"mark": "point"});
+        let encoding = json!({
+            "x": {"field": "c", "type": "nominal"},
+            "y": {"field": "v", "aggregate": "sum"}
+        });
+        let rows = json!({"values": [{"c": "A", "v": 1, "\u{1}datum:other": 2}]});
+        let can_borrow = |mark: &Value, encoding: &Value, data: &Value| {
+            can_borrow_bar_summary_data(mark.as_object().unwrap(), Some(encoding), data)
+        };
+        assert!(can_borrow(&bar, &encoding, &rows));
+        let configured_bar = json!({"mark": {"type": "bar", "invalid": null}});
+        let mut defaulted = encoding.clone();
+        defaulted["color"] = json!({"field": "\u{1}datum:other", "sort": null});
+        defaulted["xOffset"] = json!({"field": "\u{1}datum:other", "sort": null});
+        assert!(can_borrow(&configured_bar, &defaulted, &rows));
+        assert!(!can_borrow(&point, &encoding, &rows));
+        assert!(!can_borrow(&bar, &encoding, &json!({"values": [42]})));
+        let mut sorted = encoding.clone();
+        sorted["x"]["sort"] = json!({"field": "\u{1}datum:other", "op": "sum"});
+        assert!(!can_borrow(&bar, &sorted, &rows));
+        let mut with_detail = encoding.clone();
+        with_detail["detail"] = json!([{"field": "\u{1}datum:other"}]);
+        assert!(!can_borrow(&bar, &with_detail, &rows));
+        let mut nested_field = encoding.clone();
+        nested_field["x"]["scale"] = json!({"domain": {"field": "\u{1}datum:other"}});
+        assert!(!can_borrow(&bar, &nested_field, &rows));
+        for aggregate in [json!({"argmax": "other"}), json!("median"), Value::Null] {
+            let mut other_operation = encoding.clone();
+            other_operation["y"]["aggregate"] = aggregate;
+            assert!(!can_borrow(&bar, &other_operation, &rows));
+        }
+        let mut unsupported_channel = encoding.clone();
+        unsupported_channel["y"]
+            .as_object_mut()
+            .unwrap()
+            .remove("aggregate");
+        unsupported_channel["color"] = json!({"field": "v", "aggregate": "sum"});
+        assert!(!can_borrow(&bar, &unsupported_channel, &rows));
     }
 
     #[test]

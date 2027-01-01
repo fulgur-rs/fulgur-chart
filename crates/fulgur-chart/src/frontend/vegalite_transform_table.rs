@@ -219,16 +219,21 @@ pub(super) enum Keys {
 }
 
 impl Keys {
-    fn key(self, values: &[V], meter: &Meter) -> Result<Rc<str>, String> {
+    fn key(
+        self,
+        values: &[V],
+        meter: &Meter,
+        numeric_keys: &mut NumericKeyCache,
+    ) -> Result<Rc<str>, String> {
         let key: Rc<str> = match (self, values) {
-            (Keys::Bars, [value]) => return value.to_text(meter),
+            (Keys::Bars, [value]) => return numeric_keys.text(value, meter),
             (Keys::Bars, _) => {
                 let mut key = String::new();
                 for (index, value) in values.iter().enumerate() {
                     if index > 0 {
                         key.push('|');
                     }
-                    let text = value.to_text(meter)?;
+                    let text = numeric_keys.text(value, meter)?;
                     meter.charge(1 + text.len() / 8)?;
                     key.push_str(&text);
                 }
@@ -252,6 +257,35 @@ impl Keys {
     }
 }
 
+/// Reuse JavaScript's decimal text for repeated numeric group keys. Keep the cache bounded:
+/// a column of unique numbers should not retain a second copy of every key.
+#[derive(Default)]
+struct NumericKeyCache(HashMap<u64, Rc<str>>);
+
+impl NumericKeyCache {
+    fn text(&mut self, value: &V, meter: &Meter) -> Result<Rc<str>, String> {
+        match value {
+            V::Num(number) => self.key(*number, meter),
+            _ => value.to_text(meter),
+        }
+    }
+
+    fn key(&mut self, number: f64, meter: &Meter) -> Result<Rc<str>, String> {
+        if let Some(text) = self.0.get(&number.to_bits()) {
+            // Preserve the transform budget that `V::to_text` charges per row.
+            meter.charge_digits(number)?;
+            meter.charge(text.len())?;
+            meter.allocate(BLOCK_BYTES + text.len())?;
+            return Ok(text.clone());
+        }
+        let text = V::Num(number).to_text(meter)?;
+        if self.0.len() < 256 {
+            self.0.insert(number.to_bits(), text.clone());
+        }
+        Ok(text)
+    }
+}
+
 /// The records of each group, by their position, in the order they come first.
 pub(super) fn group(
     records: &[Record],
@@ -271,12 +305,13 @@ pub(super) fn group(
     let mut groups: Vec<Vec<usize>> = Vec::new();
     let mut index: HashMap<Rc<str>, usize> = HashMap::new();
     let mut values = Vec::with_capacity(fields.len());
+    let mut numeric_keys = NumericKeyCache::default();
     for (row, record) in records.iter().enumerate() {
         values.clear();
         for field in fields {
             values.push(field.read(record, meter)?);
         }
-        let key = keys.key(&values, meter)?;
+        let key = keys.key(&values, meter, &mut numeric_keys)?;
         // Hashing reads the key.
         meter.charge(2 + key.len() / 4)?;
         match index.get(&key) {
@@ -461,4 +496,73 @@ pub(super) fn is_missing(value: &V) -> bool {
 
 pub(super) fn not_a(field: &Field, what: &str) -> String {
     format!("field {} is not {what} in a record", shown(&field.name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn repeated_numeric_group_keys_reuse_text_with_the_same_work_charge() {
+        let mut keys = NumericKeyCache::default();
+        let cold = Meter::new();
+        let first = keys.key(7.5, &cold).unwrap();
+        let warm = Meter::new();
+        let second = keys.key(7.5, &warm).unwrap();
+        assert!(Rc::ptr_eq(&first, &second));
+        assert_eq!(cold.work_left(), warm.work_left());
+        assert_eq!(&*keys.key(-0.0, &Meter::new()).unwrap(), "0");
+        assert_eq!(&*keys.key(0.0, &Meter::new()).unwrap(), "0");
+        for number in 0..300 {
+            keys.key(number as f64, &Meter::new()).unwrap();
+        }
+        assert_eq!(keys.0.len(), 256);
+    }
+
+    #[test]
+    fn numeric_and_text_group_keys_keep_javascript_string_equivalence() {
+        let values = [
+            json!(1),
+            json!("1"),
+            json!(1.0),
+            json!(-0.0),
+            json!(0),
+            json!(2),
+        ];
+        let records: Vec<_> = values
+            .into_iter()
+            .map(|value| Record {
+                base: Rc::new(Map::from_iter([("v".into(), value)])),
+                changes: Vec::new(),
+            })
+            .collect();
+        let groups = group(&records, &[Field::key("v")], Keys::Bars, &Meter::new()).unwrap();
+        assert_eq!(groups, [vec![0, 1, 2], vec![3, 4], vec![5]]);
+    }
+
+    #[test]
+    fn composite_group_keys_keep_javascript_string_equivalence() {
+        let pairs = [
+            (json!(1), json!(2)),
+            (json!("1"), json!(2.0)),
+            (json!(1.0), json!("2")),
+            (json!(1), json!(3)),
+        ];
+        let records: Vec<_> = pairs
+            .into_iter()
+            .map(|(a, b)| Record {
+                base: Rc::new(Map::from_iter([("a".into(), a), ("b".into(), b)])),
+                changes: Vec::new(),
+            })
+            .collect();
+        let groups = group(
+            &records,
+            &[Field::key("a"), Field::key("b")],
+            Keys::Bars,
+            &Meter::new(),
+        )
+        .unwrap();
+        assert_eq!(groups, [vec![0, 1, 2], vec![3]]);
+    }
 }
