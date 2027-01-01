@@ -28,8 +28,8 @@ pub enum VegaLiteSpec {
     Square(VlSquareSpec),
     Arc(VlArcSpec),
     Rect(VlRectSpec),
-    RangedBar(VlRangedSpec<MarkBar, VlRangedBarColorChannel>),
-    RangedRect(VlRangedSpec<MarkRangedRect, VlRangedRectColorChannel>),
+    RangedBar(VlRangedBarSpec),
+    RangedRect(VlRangedRectSpec),
     RangedArea(VlRangedAreaSpec),
     Image(VlImageSpec),
     GeoShape(Box<VlGeoShapeSpec>),
@@ -5260,7 +5260,7 @@ pub struct VlRuleEncoding {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub y2: Option<VlRuleEnd>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlMarkColor>,
+    pub color: Option<VlSymbolColor>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stroke: Option<VlMarkColor>,
     /// Width of the lines.
@@ -5367,6 +5367,8 @@ pub struct VlRuleEndMeasure {
     /// Not needed to count records.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlQuantitativeType>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -5585,10 +5587,37 @@ pub enum MarkRangedRect {
     Object(Box<MarkRangedRectObject>),
 }
 
-/// A bar or rect between two positions. `M` is the mark and `C` its color.
+/// A bar between two positions. They and the looks may be aggregates.
+pub type VlRangedBarSpec = VlRangedSpec<
+    MarkBar,
+    VlRangedBarColorChannel,
+    VlSymbolColor,
+    VlRangedValueChannel,
+    VlRangedBarEnd,
+>;
+
+/// A rect between two positions.
+pub type VlRangedRectSpec = VlRangedSpec<
+    MarkRangedRect,
+    VlRangedRectColorChannel,
+    VlMarkColor,
+    VlRangedAxisChannel,
+    VlErrorAxisChannel,
+>;
+
+/// Where a ranged bar ends: a field, or an aggregate of the records of the bar.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlRangedBarEnd {
+    Field(VlErrorAxisChannel),
+    Measure(VlRuleEndMeasure),
+}
+
+/// A bar or rect between two positions. `M` is the mark, `C` its color, `F` its fill, `S` where
+/// it starts and `E` where it ends.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct VlRangedSpec<M, C> {
+pub struct VlRangedSpec<M, C, F, S, E> {
     pub mark: M,
     pub data: VlData,
     /// Data that views read by `data.name`.
@@ -5597,7 +5626,7 @@ pub struct VlRangedSpec<M, C> {
     /// Applied to the data before everything else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transform: Option<Vec<VlTransform>>,
-    pub encoding: VlRangedEncoding<C>,
+    pub encoding: VlRangedEncoding<C, F, S, E>,
     #[serde(rename = "$schema", skip_serializing_if = "Option::is_none")]
     pub schema: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -5802,13 +5831,13 @@ pub struct VlBinParams {
 /// Ranged encoding: `x` + `x2` and/or `y` + `y2`.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
-pub enum VlRangedEncoding<C> {
-    XRange(VlXRangedEncoding<C>),
-    YRange(VlYRangedEncoding<C>),
+pub enum VlRangedEncoding<C, F, S, E> {
+    XRange(VlXRangedEncoding<C, F, S, E>),
+    YRange(VlYRangedEncoding<C, F, S, E>),
     /// Raw `bin` on `x` (a histogram or a 2-D binned rect): the bin end is derived.
-    XBinned(VlXBinnedEncoding<C>),
+    XBinned(VlXBinnedEncoding<C, F>),
     /// Raw `bin` on `y`, with `x` optionally binned or plain.
-    YBinned(VlYBinnedEncoding<C>),
+    YBinned(VlYBinnedEncoding<C, F>),
 }
 
 /// A position channel that bins its field (`bin` is required).
@@ -5843,14 +5872,14 @@ pub struct VlBinnedAxisChannel {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct VlXBinnedEncoding<C> {
+pub struct VlXBinnedEncoding<C, F> {
     pub x: VlBinnedAxisChannel,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub y: Option<VlRangedValueChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<C>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub fill: Option<VlMarkColor>,
+    pub fill: Option<F>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opacity: Option<VlNumberChannel<VlUnitNumber>>,
     #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
@@ -5874,14 +5903,14 @@ pub struct VlXBinnedEncoding<C> {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct VlYBinnedEncoding<C> {
+pub struct VlYBinnedEncoding<C, F> {
     pub y: VlBinnedAxisChannel,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub x: Option<VlRangedValueChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<C>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub fill: Option<VlMarkColor>,
+    pub fill: Option<F>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opacity: Option<VlNumberChannel<VlUnitNumber>>,
     #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
@@ -5905,9 +5934,9 @@ pub struct VlYBinnedEncoding<C> {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct VlXRangedEncoding<C> {
-    pub x: VlRangedAxisChannel,
-    pub x2: VlErrorAxisChannel,
+pub struct VlXRangedEncoding<C, F, S, E> {
+    pub x: S,
+    pub x2: E,
     /// Bin-capable so a binned `y` (or a 2-D binned rect) can pair with the x range.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub y: Option<VlRangedValueChannel>,
@@ -5916,7 +5945,7 @@ pub struct VlXRangedEncoding<C> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<C>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub fill: Option<VlMarkColor>,
+    pub fill: Option<F>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opacity: Option<VlNumberChannel<VlUnitNumber>>,
     #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
@@ -5940,9 +5969,9 @@ pub struct VlXRangedEncoding<C> {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct VlYRangedEncoding<C> {
-    pub y: VlRangedAxisChannel,
-    pub y2: VlErrorAxisChannel,
+pub struct VlYRangedEncoding<C, F, S, E> {
+    pub y: S,
+    pub y2: E,
     /// `x2: null` means "no x2" (a non-null `x2` is the `XRange` form).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub x2: Option<()>,
@@ -5951,7 +5980,7 @@ pub struct VlYRangedEncoding<C> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<C>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub fill: Option<VlMarkColor>,
+    pub fill: Option<F>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opacity: Option<VlNumberChannel<VlUnitNumber>>,
     #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
@@ -6458,12 +6487,14 @@ pub enum VlRangedColorChannel {
     Datum(VlDatumColor),
 }
 
-/// Color of a ranged bar: names, constants, or a field of numbers or dates on a continuous scale.
+/// Color of a ranged bar: names, constants, a field of numbers or dates on a continuous scale, or
+/// an aggregate of the records of the bar.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum VlRangedBarColorChannel {
     Category(VlRangedColorChannel),
     Number(VlRectColorQuantitativeChannel),
+    Measure(VlAggregateColor),
 }
 
 /// Color of a ranged rect: names, constants, numbers or dates.
@@ -7133,7 +7164,7 @@ pub struct VlBarEncoding {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub y: Option<VlMeasure<VlBarMeasureChannel, VlBarCountChannel>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<VlMarkColor>,
+    pub color: Option<VlSymbolColor>,
     /// Grouped bars: splits each x band by this field (vertical bars).
     #[serde(rename = "xOffset", skip_serializing_if = "Option::is_none")]
     pub x_offset: Option<VlFieldOrValue<VlChannel, VlOffsetDatum>>,
@@ -7141,7 +7172,7 @@ pub struct VlBarEncoding {
     #[serde(rename = "yOffset", skip_serializing_if = "Option::is_none")]
     pub y_offset: Option<VlFieldOrValue<VlChannel, VlOffsetDatum>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub fill: Option<VlMarkColor>,
+    pub fill: Option<VlSymbolColor>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(extend("not" = number_bins()))]
     pub opacity: Option<VlNumberChannel<VlUnitNumber>>,
@@ -10022,10 +10053,10 @@ pub struct VlDatumColor {
     pub scale: Option<Option<Box<VlColorScale>>>,
 }
 
-/// The color of a symbol, which may also be an aggregate.
+/// The color of a symbol, a bar or a rule, which may also be an aggregate.
 pub type VlSymbolColor = VlFieldOrValue<VlMarkColor, VlAggregateColor>;
 
-/// A color from the aggregated records at a point or in a cell.
+/// A color from the aggregated records at a point, in a cell, or behind a bar or a rule.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(extend("allOf" = no_bin_scale()))]
@@ -10186,7 +10217,7 @@ pub enum VlConditions {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(extend("oneOf" = [
-    {"required": ["value"]}, {"required": ["field"]}, {"required": ["aggregate"]}
+    {"required": ["value"]}, {"anyOf": [{"required": ["field"]}, {"required": ["aggregate"]}]}
 ]))]
 pub struct VlCondition {
     pub test: VlPredicate,

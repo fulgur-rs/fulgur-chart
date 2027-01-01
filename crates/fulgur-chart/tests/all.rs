@@ -117,6 +117,7 @@ mod render_vegalite_axis_look;
 mod render_vegalite_axis_options;
 mod render_vegalite_axis_ticks;
 mod render_vegalite_axis_titles;
+mod render_vegalite_bar_measures;
 mod render_vegalite_bar_rows;
 mod render_vegalite_bin;
 mod render_vegalite_boxplot;

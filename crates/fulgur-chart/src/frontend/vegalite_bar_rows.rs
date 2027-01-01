@@ -31,6 +31,12 @@ pub(super) const ROWS_KEY: &str = "\u{0}rows";
 /// The parser has taken the opacity out before it stacks.
 pub(super) const STACK_KEY: &str = "\u{0}stacked by";
 
+/// Marks a look of a bar that is an aggregate, which takes no part in the stack.
+pub(super) const MEASURE_KEY: &str = "\u{0}measure";
+
+/// The channels of the looks of a bar that may be aggregates.
+const LOOKS: [&str; 5] = ["color", "fill", "stroke", "opacity", "fillOpacity"];
+
 /// The channel of the categories across which a bar with rows of its own stands.
 pub(super) fn across(encoding: &Map<String, Value>) -> Option<&'static str> {
     ["x", "y"].into_iter().find(|channel| {
@@ -62,7 +68,7 @@ pub(super) fn stacked_by(encoding: &Map<String, Value>) -> Vec<String> {
     })
 }
 
-/// Whether Vega keeps the places of the records that `channel`, an opacity, hides for want of a
+/// Whether Vega keeps the places of the records that `channel`, a look, hides for want of a
 /// number: in their stack, unless they are at its end, and among sorted categories.
 pub(super) fn keeps_hidden_places(
     view: &Map<String, Value>,
@@ -71,25 +77,36 @@ pub(super) fn keeps_hidden_places(
     let Some(encoding) = view.get("encoding").and_then(Value::as_object) else {
         return Ok(false);
     };
+    let given = |channel: &str, key: &str| {
+        let value = encoding.get(channel).and_then(|channel| channel.get(key));
+        value.is_some_and(|value| !value.is_null())
+    };
     let is_bar = super::read_mark_name(view) == Some("bar");
+    let is_sorted = |channel: &&str| {
+        given(channel, "sort") && super::channel_type(encoding, channel) != Some("quantitative")
+    };
+    if is_bar && given(channel, MEASURE_KEY) && ["x", "y"].iter().any(is_sorted) {
+        return Ok(true);
+    }
     let measure = super::rule::channel_along(view, encoding)
         .filter(|measure| is_bar && super::channel_type(encoding, measure) == Some("quantitative"));
     let Some(measure) = measure else {
         return Ok(false);
     };
-    let given = |channel: &str, key: &str| {
-        let value = encoding.get(channel).and_then(|channel| channel.get(key));
-        value.is_some_and(|value| !value.is_null())
-    };
     if across(encoding).is_some_and(|category| given(category, "sort")) {
         return Ok(true);
     }
+    let names = |channel: &str| given(channel, "field") && !given(channel, MEASURE_KEY);
     Ok(match super::value_stack(encoding, measure)? {
         super::StackMode::Overlay => false,
+        // An aggregate orders no stack, so what it hides can be anywhere.
+        super::StackMode::Zero if given(channel, MEASURE_KEY) => {
+            !stacked_by(encoding).is_empty() || names("color") || names("order")
+        }
         // Missing values sort first, and the first is the last on y.
         super::StackMode::Zero => {
             measure == "x"
-                || given("color", "field")
+                || names("color")
                 || given("order", "field")
                 || channel == "fillOpacity" && given("opacity", "field")
         }
@@ -97,13 +114,19 @@ pub(super) fn keeps_hidden_places(
     })
 }
 
+/// Whether `channel` is an aggregate, which tells no records apart.
+fn is_measure(encoding: &Map<String, Value>, channel: &str) -> bool {
+    is_set(encoding.get(channel).and_then(|own| own.get("aggregate")))
+}
+
 /// The fields of the opacities and of the `detail`.
 fn dividing_fields(encoding: &Map<String, Value>) -> Option<(bool, Vec<String>)> {
-    let opacities = ["opacity", "fillOpacity"]
-        .into_iter()
-        .filter_map(|channel| super::channel_field(encoding, channel));
-    let mut fields: Vec<String> = opacities.collect();
-    let is_faded = !fields.is_empty();
+    let opacities = || ["opacity", "fillOpacity"].into_iter();
+    let mut fields: Vec<String> = opacities()
+        .filter(|channel| !is_measure(encoding, channel))
+        .filter_map(|channel| super::channel_field(encoding, channel))
+        .collect();
+    let is_faded = !fields.is_empty() || opacities().any(|channel| is_measure(encoding, channel));
     let details = super::detail::fields(encoding.get("detail"), false).ok()?;
     fields.extend(details.into_iter().map(str::to_owned));
     let mut known = HashSet::new();
@@ -204,6 +227,40 @@ pub(super) fn drop_nothing(view: &mut Map<String, Value>) {
     }
 }
 
+/// Report the looks of a bar that the parser of plain bars gets wrong: an opacity that nothing has
+/// taken yet, which it would leave out, and a color that is an aggregate where the bars stand at
+/// numbers, which it takes for categories.
+pub(super) fn reject_unread_looks(view: &Map<String, Value>) -> Result<(), String> {
+    if super::read_mark_name(view) != Some("bar") {
+        return Ok(());
+    }
+    let Some(encoding) = view.get("encoding").and_then(Value::as_object) else {
+        return Ok(());
+    };
+    let is_number = |channel| super::channel_type(encoding, channel) == Some("quantitative");
+    let stands_at_numbers = is_number("x")
+        && is_number("y")
+        && ["x2", "y2"].iter().all(|end| !is_set(encoding.get(*end)));
+    for channel in ["color", "fill"] {
+        let measure = encoding.get(channel).and_then(|own| own.get(MEASURE_KEY));
+        if stands_at_numbers && is_set(measure) {
+            return Err(format!(
+                "encoding.{channel}.aggregate is not supported yet on bars with a quantitative \
+                 x and y"
+            ));
+        }
+    }
+    for channel in ["opacity", "fillOpacity"] {
+        let field = encoding.get(channel).and_then(|own| own.get("field"));
+        if is_set(field) {
+            return Err(format!(
+                "encoding.{channel} from data is not supported on these bars yet"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// What a view inherits.
 #[derive(Clone, Default)]
 struct View<'a> {
@@ -289,12 +346,23 @@ fn shown_rows(
         ("x", "y", "xOffset")
     };
     let aggregates = is_set(given(measure)?.get("aggregate"));
-    if !matches!(kind(category), Some("nominal" | "ordinal"))
+    // The parser of plain bars finds out what a category without a type is, but it knows none of
+    // these looks.
+    let has_look = || {
+        let fades = |look: &&str| super::channel_field(encoding, look).is_some();
+        LOOKS.iter().any(|look| is_measure(encoding, look))
+            || ["opacity", "fillOpacity"].iter().any(fades)
+    };
+    let names_categories = match kind(category) {
+        Some(kind) => matches!(kind, "nominal" | "ordinal"),
+        None => has_look(),
+    };
+    if !names_categories
         || !matches!(kind(measure), None | Some("quantitative"))
         || is_set(given(measure)?.get("bin"))
-        || encoding
-            .iter()
-            .any(|(name, channel)| name != measure && is_set(channel.get("aggregate")))
+        || encoding.iter().any(|(name, _)| {
+            name != measure && is_measure(encoding, name) && !LOOKS.contains(&name.as_str())
+        })
     {
         return None;
     }
@@ -304,7 +372,10 @@ fn shown_rows(
     if beside.is_none() && given(offset).is_some() {
         return None;
     }
-    let color = field_of("color").or_else(|| field_of("fill"));
+    let colors = ["color", "fill"].into_iter();
+    let color = colors
+        .filter(|channel| !is_measure(encoding, channel))
+        .find_map(field_of);
     let (is_faded, mut stacked_by) = dividing_fields(encoding)?;
     stacked_by.retain(|name| *name != field && Some(name) != beside.as_ref());
     // The order may name a time unit of the color by the field that it reads.
@@ -316,10 +387,15 @@ fn shown_rows(
         Some(&order) != color.as_ref() && time_unit.is_none_or(|key| key.source != order)
     });
     // A bar of its own for each color beside each other needs no rows.
+    let has_measure = ["color", "fill"]
+        .iter()
+        .any(|channel| is_measure(encoding, channel));
     let is_split = beside
         .as_ref()
-        .is_some_and(|beside| color.as_ref().is_some_and(|color| color != beside));
-    let shows = is_faded || ordered || is_split || given("detail").is_some();
+        .is_some_and(|beside| has_measure || color.as_ref().is_some_and(|color| color != beside));
+    // Each value has a bar with the looks of its records.
+    let is_overlaid = !aggregates && LOOKS.iter().any(|look| is_measure(encoding, look));
+    let shows = is_faded || ordered || is_split || is_overlaid || given("detail").is_some();
     let value = field_of(measure);
     let has_value = |record: &Map<String, Value>| {
         let value = value.as_ref().and_then(|value| record.get(value.as_str()));
@@ -328,10 +404,14 @@ fn shown_rows(
     let aggregate = given(measure)?.get("aggregate").and_then(Value::as_str);
     let counts = matches!(aggregate, Some("count" | "valid" | "missing" | "distinct"));
     let is_empty = records.is_empty() || !counts && !rows().any(has_value);
+    let mut definition = given(category)?.as_object()?.clone();
+    if kind(category).is_none() {
+        definition.insert("type".to_owned(), "nominal".into());
+    }
     let found = Found {
         path: Vec::new(),
         channel: category,
-        definition: given(category)?.as_object()?.clone(),
+        definition,
         stacked_by,
         has_rows: !is_empty,
         is_empty,

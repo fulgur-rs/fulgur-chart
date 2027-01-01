@@ -331,6 +331,14 @@ impl EntryOptions {
         let count = self.tick_count.unwrap_or(count);
         let ticks = (count > 0.0)
             .then(|| crate::scale::D3Ticks::new(min, max, count).with_format(self.scale_format()));
+        if min == max && ticks.is_some() {
+            // A single number has no step to round by either.
+            let values = self.numbers().unwrap_or_else(|| vec![min]);
+            return values
+                .into_iter()
+                .map(|value| (value, self.single_label(value)))
+                .collect();
+        }
         match (self.numbers(), ticks) {
             (Some(values), ticks) => values
                 .into_iter()

@@ -11808,7 +11808,7 @@
         "stroke": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue3"
+              "$ref": "#/$defs/VlFieldOrValue4"
             },
             {
               "type": "null"
@@ -12125,6 +12125,16 @@
             "string",
             "null"
           ]
+        },
+        "type": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlQuantitativeType"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -12152,11 +12162,22 @@
           "$ref": "#/$defs/VlFieldOrValue4"
         },
         {
-          "$ref": "#/$defs/VlFieldOrValue5"
+          "$ref": "#/$defs/VlAggregateColor"
         }
       ]
     },
     "VlFieldOrValue4": {
+      "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlFieldOrValue5"
+        },
+        {
+          "$ref": "#/$defs/VlFieldOrValue6"
+        }
+      ]
+    },
+    "VlFieldOrValue5": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
@@ -12993,7 +13014,7 @@
         "value"
       ]
     },
-    "VlFieldOrValue5": {
+    "VlFieldOrValue6": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
@@ -13956,13 +13977,17 @@
           ]
         },
         {
-          "required": [
-            "field"
-          ]
-        },
-        {
-          "required": [
-            "aggregate"
+          "anyOf": [
+            {
+              "required": [
+                "field"
+              ]
+            },
+            {
+              "required": [
+                "aggregate"
+              ]
+            }
           ]
         }
       ]
@@ -14106,6 +14131,599 @@
           "type": "string",
           "const": "threshold"
         }
+      ]
+    },
+    "VlAggregateColor": {
+      "description": "A color from the aggregated records at a point, in a cell, or behind a bar or a rule.",
+      "type": "object",
+      "properties": {
+        "aggregate": {
+          "$ref": "#/$defs/VlAggregate"
+        },
+        "field": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlContinuousColorType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sort": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlSort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "legend": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlLegend"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "condition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlConditions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scale": {
+          "description": "The colors and the domain (see [`VlColorScale`]). `null` paints the values themselves.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlColorScale"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "description": "Legend title, or `null` for none. The default names the field.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "aggregate"
+      ],
+      "allOf": [
+        {
+          "properties": {
+            "scale": {
+              "properties": {
+                "type": {
+                  "not": {
+                    "const": "bin-ordinal"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "condition": {
+              "if": {
+                "type": "array"
+              },
+              "then": {
+                "items": {
+                  "allOf": [
+                    {
+                      "if": {
+                        "properties": {
+                          "bin": {
+                            "not": {
+                              "enum": [
+                                null,
+                                false
+                              ]
+                            }
+                          }
+                        },
+                        "required": [
+                          "bin"
+                        ]
+                      },
+                      "then": {
+                        "properties": {
+                          "type": {
+                            "enum": [
+                              "quantitative",
+                              "ordinal",
+                              "nominal",
+                              null
+                            ]
+                          },
+                          "timeUnit": {
+                            "type": "null"
+                          },
+                          "aggregate": {
+                            "type": "null"
+                          },
+                          "bin": {
+                            "if": {
+                              "type": "object",
+                              "properties": {
+                                "binned": {
+                                  "const": true
+                                }
+                              },
+                              "required": [
+                                "binned"
+                              ]
+                            },
+                            "then": {
+                              "maxProperties": 1
+                            }
+                          }
+                        },
+                        "required": [
+                          "field"
+                        ]
+                      }
+                    },
+                    {
+                      "if": {
+                        "properties": {
+                          "bin": {
+                            "anyOf": [
+                              {
+                                "const": true
+                              },
+                              {
+                                "type": "object",
+                                "not": {
+                                  "properties": {
+                                    "binned": {
+                                      "const": true
+                                    }
+                                  },
+                                  "required": [
+                                    "binned"
+                                  ]
+                                }
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "bin"
+                        ]
+                      },
+                      "then": {
+                        "properties": {
+                          "scale": {
+                            "type": "object",
+                            "properties": {
+                              "domain": {
+                                "type": "null"
+                              },
+                              "domainMin": {
+                                "type": "null"
+                              },
+                              "domainMax": {
+                                "type": "null"
+                              },
+                              "domainMid": {
+                                "type": "null"
+                              },
+                              "zero": {
+                                "type": "null"
+                              },
+                              "clamp": {
+                                "type": "null"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "if": {
+                        "properties": {
+                          "bin": {
+                            "anyOf": [
+                              {
+                                "const": true
+                              },
+                              {
+                                "type": "object",
+                                "not": {
+                                  "properties": {
+                                    "binned": {
+                                      "const": true
+                                    }
+                                  },
+                                  "required": [
+                                    "binned"
+                                  ]
+                                }
+                              }
+                            ]
+                          },
+                          "type": {
+                            "enum": [
+                              "quantitative",
+                              null
+                            ]
+                          }
+                        },
+                        "required": [
+                          "bin"
+                        ]
+                      },
+                      "then": {
+                        "properties": {
+                          "scale": {
+                            "properties": {
+                              "type": {
+                                "enum": [
+                                  "bin-ordinal",
+                                  null
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "else": {
+                        "properties": {
+                          "scale": {
+                            "properties": {
+                              "type": {
+                                "not": {
+                                  "const": "bin-ordinal"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "if": {
+                        "properties": {
+                          "bin": {
+                            "anyOf": [
+                              {
+                                "const": true
+                              },
+                              {
+                                "type": "object",
+                                "not": {
+                                  "properties": {
+                                    "binned": {
+                                      "const": true
+                                    }
+                                  },
+                                  "required": [
+                                    "binned"
+                                  ]
+                                }
+                              }
+                            ]
+                          },
+                          "type": {
+                            "enum": [
+                              "ordinal",
+                              "nominal"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "bin",
+                          "type"
+                        ]
+                      },
+                      "then": {
+                        "properties": {
+                          "sort": {
+                            "not": {
+                              "type": "array"
+                            }
+                          },
+                          "scale": {
+                            "properties": {
+                              "type": {
+                                "enum": [
+                                  "ordinal",
+                                  null
+                                ]
+                              }
+                            }
+                          },
+                          "legend": {
+                            "properties": {
+                              "values": {
+                                "type": "null"
+                              },
+                              "format": {
+                                "type": "null"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              },
+              "else": {
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "bin": {
+                          "not": {
+                            "enum": [
+                              null,
+                              false
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "bin"
+                      ]
+                    },
+                    "then": {
+                      "properties": {
+                        "type": {
+                          "enum": [
+                            "quantitative",
+                            "ordinal",
+                            "nominal",
+                            null
+                          ]
+                        },
+                        "timeUnit": {
+                          "type": "null"
+                        },
+                        "aggregate": {
+                          "type": "null"
+                        },
+                        "bin": {
+                          "if": {
+                            "type": "object",
+                            "properties": {
+                              "binned": {
+                                "const": true
+                              }
+                            },
+                            "required": [
+                              "binned"
+                            ]
+                          },
+                          "then": {
+                            "maxProperties": 1
+                          }
+                        }
+                      },
+                      "required": [
+                        "field"
+                      ]
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "bin": {
+                          "anyOf": [
+                            {
+                              "const": true
+                            },
+                            {
+                              "type": "object",
+                              "not": {
+                                "properties": {
+                                  "binned": {
+                                    "const": true
+                                  }
+                                },
+                                "required": [
+                                  "binned"
+                                ]
+                              }
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "bin"
+                      ]
+                    },
+                    "then": {
+                      "properties": {
+                        "scale": {
+                          "type": "object",
+                          "properties": {
+                            "domain": {
+                              "type": "null"
+                            },
+                            "domainMin": {
+                              "type": "null"
+                            },
+                            "domainMax": {
+                              "type": "null"
+                            },
+                            "domainMid": {
+                              "type": "null"
+                            },
+                            "zero": {
+                              "type": "null"
+                            },
+                            "clamp": {
+                              "type": "null"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "bin": {
+                          "anyOf": [
+                            {
+                              "const": true
+                            },
+                            {
+                              "type": "object",
+                              "not": {
+                                "properties": {
+                                  "binned": {
+                                    "const": true
+                                  }
+                                },
+                                "required": [
+                                  "binned"
+                                ]
+                              }
+                            }
+                          ]
+                        },
+                        "type": {
+                          "enum": [
+                            "quantitative",
+                            null
+                          ]
+                        }
+                      },
+                      "required": [
+                        "bin"
+                      ]
+                    },
+                    "then": {
+                      "properties": {
+                        "scale": {
+                          "properties": {
+                            "type": {
+                              "enum": [
+                                "bin-ordinal",
+                                null
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "else": {
+                      "properties": {
+                        "scale": {
+                          "properties": {
+                            "type": {
+                              "not": {
+                                "const": "bin-ordinal"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "bin": {
+                          "anyOf": [
+                            {
+                              "const": true
+                            },
+                            {
+                              "type": "object",
+                              "not": {
+                                "properties": {
+                                  "binned": {
+                                    "const": true
+                                  }
+                                },
+                                "required": [
+                                  "binned"
+                                ]
+                              }
+                            }
+                          ]
+                        },
+                        "type": {
+                          "enum": [
+                            "ordinal",
+                            "nominal"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "bin",
+                        "type"
+                      ]
+                    },
+                    "then": {
+                      "properties": {
+                        "sort": {
+                          "not": {
+                            "type": "array"
+                          }
+                        },
+                        "scale": {
+                          "properties": {
+                            "type": {
+                              "enum": [
+                                "ordinal",
+                                null
+                              ]
+                            }
+                          }
+                        },
+                        "legend": {
+                          "properties": {
+                            "values": {
+                              "type": "null"
+                            },
+                            "format": {
+                              "type": "null"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "VlContinuousColorType": {
+      "description": "The type of a color on a continuous scale: numbers, or dates.",
+      "type": "string",
+      "enum": [
+        "quantitative",
+        "temporal"
       ]
     },
     "VlPixelsValueDef": {
@@ -14768,7 +15386,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue6"
+              "$ref": "#/$defs/VlFieldOrValue7"
             },
             {
               "type": "null"
@@ -14916,7 +15534,7 @@
         "ordinal"
       ]
     },
-    "VlFieldOrValue6": {
+    "VlFieldOrValue7": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
@@ -15782,7 +16400,7 @@
           "description": "Grouped bars: splits each x band by this field (vertical bars).",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue7"
+              "$ref": "#/$defs/VlFieldOrValue8"
             },
             {
               "type": "null"
@@ -15793,7 +16411,7 @@
           "description": "Grouped bars: splits each y band by this field (horizontal bars).",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue7"
+              "$ref": "#/$defs/VlFieldOrValue8"
             },
             {
               "type": "null"
@@ -16051,7 +16669,7 @@
           "description": "Color of the outline. With `filled: false` it can read a field.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue3"
+              "$ref": "#/$defs/VlFieldOrValue4"
             },
             {
               "type": "null"
@@ -16335,7 +16953,7 @@
         "count"
       ]
     },
-    "VlFieldOrValue7": {
+    "VlFieldOrValue8": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
@@ -17844,7 +18462,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue8"
+              "$ref": "#/$defs/VlFieldOrValue9"
             },
             {
               "type": "null"
@@ -17864,7 +18482,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue8"
+              "$ref": "#/$defs/VlFieldOrValue9"
             },
             {
               "type": "null"
@@ -18219,14 +18837,14 @@
         "aggregate"
       ]
     },
-    "VlFieldOrValue8": {
+    "VlFieldOrValue9": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
           "$ref": "#/$defs/VlPathColorChannel"
         },
         {
-          "$ref": "#/$defs/VlFieldOrValue9"
+          "$ref": "#/$defs/VlFieldOrValue10"
         }
       ]
     },
@@ -19923,15 +20541,7 @@
         }
       ]
     },
-    "VlContinuousColorType": {
-      "description": "The type of a color on a continuous scale: numbers, or dates.",
-      "type": "string",
-      "enum": [
-        "quantitative",
-        "temporal"
-      ]
-    },
-    "VlFieldOrValue9": {
+    "VlFieldOrValue10": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
@@ -20321,7 +20931,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue10"
+              "$ref": "#/$defs/VlFieldOrValue11"
             },
             {
               "type": "null"
@@ -20341,7 +20951,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue10"
+              "$ref": "#/$defs/VlFieldOrValue11"
             },
             {
               "type": "null"
@@ -20687,14 +21297,14 @@
         "aggregate"
       ]
     },
-    "VlFieldOrValue10": {
+    "VlFieldOrValue11": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
           "$ref": "#/$defs/VlPathColorChannel2"
         },
         {
-          "$ref": "#/$defs/VlFieldOrValue9"
+          "$ref": "#/$defs/VlFieldOrValue10"
         }
       ]
     },
@@ -21702,7 +22312,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue8"
+              "$ref": "#/$defs/VlFieldOrValue9"
             },
             {
               "type": "null"
@@ -21722,7 +22332,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue8"
+              "$ref": "#/$defs/VlFieldOrValue9"
             },
             {
               "type": "null"
@@ -22339,7 +22949,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue8"
+              "$ref": "#/$defs/VlFieldOrValue9"
             },
             {
               "type": "null"
@@ -22349,7 +22959,7 @@
         "stroke": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue8"
+              "$ref": "#/$defs/VlFieldOrValue9"
             },
             {
               "type": "null"
@@ -22402,7 +23012,7 @@
           "description": "Stroke width: a discrete field spreads the lines over 1 to 4 px, with a legend.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue11"
+              "$ref": "#/$defs/VlFieldOrValue12"
             },
             {
               "type": "null"
@@ -22435,7 +23045,7 @@
           "description": "Dash pattern: a field gives each line a dash from the default range, with a\nlegend; a value dashes every line.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue12"
+              "$ref": "#/$defs/VlFieldOrValue13"
             },
             {
               "type": "null"
@@ -22460,7 +23070,7 @@
         "y"
       ]
     },
-    "VlFieldOrValue11": {
+    "VlFieldOrValue12": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
@@ -22527,7 +23137,7 @@
         "value"
       ]
     },
-    "VlFieldOrValue12": {
+    "VlFieldOrValue13": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
@@ -22868,7 +23478,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue10"
+              "$ref": "#/$defs/VlFieldOrValue11"
             },
             {
               "type": "null"
@@ -22878,7 +23488,7 @@
         "stroke": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue10"
+              "$ref": "#/$defs/VlFieldOrValue11"
             },
             {
               "type": "null"
@@ -22931,7 +23541,7 @@
           "description": "Stroke width: a discrete field spreads the lines over 1 to 4 px, with a legend.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue11"
+              "$ref": "#/$defs/VlFieldOrValue12"
             },
             {
               "type": "null"
@@ -22964,7 +23574,7 @@
           "description": "Dash pattern: a field gives each line a dash from the default range, with a\nlegend; a value dashes every line.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue12"
+              "$ref": "#/$defs/VlFieldOrValue13"
             },
             {
               "type": "null"
@@ -23142,7 +23752,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue8"
+              "$ref": "#/$defs/VlFieldOrValue9"
             },
             {
               "type": "null"
@@ -23152,7 +23762,7 @@
         "stroke": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue8"
+              "$ref": "#/$defs/VlFieldOrValue9"
             },
             {
               "type": "null"
@@ -23205,7 +23815,7 @@
           "description": "Stroke width: a discrete field spreads the lines over 1 to 4 px, with a legend.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue11"
+              "$ref": "#/$defs/VlFieldOrValue12"
             },
             {
               "type": "null"
@@ -23238,7 +23848,7 @@
           "description": "Dash pattern: a field gives each line a dash from the default range, with a\nlegend; a value dashes every line.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue12"
+              "$ref": "#/$defs/VlFieldOrValue13"
             },
             {
               "type": "null"
@@ -23546,7 +24156,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue8"
+              "$ref": "#/$defs/VlFieldOrValue9"
             },
             {
               "type": "null"
@@ -23556,7 +24166,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue8"
+              "$ref": "#/$defs/VlFieldOrValue9"
             },
             {
               "type": "null"
@@ -24027,7 +24637,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue10"
+              "$ref": "#/$defs/VlFieldOrValue11"
             },
             {
               "type": "null"
@@ -24037,7 +24647,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue10"
+              "$ref": "#/$defs/VlFieldOrValue11"
             },
             {
               "type": "null"
@@ -24808,7 +25418,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue13"
+              "$ref": "#/$defs/VlFieldOrValue14"
             },
             {
               "type": "null"
@@ -25141,7 +25751,7 @@
       },
       "additionalProperties": false
     },
-    "VlFieldOrValue13": {
+    "VlFieldOrValue14": {
       "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
       "anyOf": [
         {
@@ -26913,7 +27523,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue14"
+              "$ref": "#/$defs/VlFieldOrValue3"
             },
             {
               "type": "null"
@@ -26933,7 +27543,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue14"
+              "$ref": "#/$defs/VlFieldOrValue3"
             },
             {
               "type": "null"
@@ -26943,7 +27553,7 @@
         "stroke": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue14"
+              "$ref": "#/$defs/VlFieldOrValue3"
             },
             {
               "type": "null"
@@ -27140,602 +27750,6 @@
         },
         {
           "$ref": "#/$defs/VlPlaceValue2"
-        }
-      ]
-    },
-    "VlFieldOrValue14": {
-      "description": "A channel that takes a field definition or a constant `{\"value\": ...}`.",
-      "anyOf": [
-        {
-          "$ref": "#/$defs/VlFieldOrValue3"
-        },
-        {
-          "$ref": "#/$defs/VlAggregateColor"
-        }
-      ]
-    },
-    "VlAggregateColor": {
-      "description": "A color from the aggregated records at a point or in a cell.",
-      "type": "object",
-      "properties": {
-        "aggregate": {
-          "$ref": "#/$defs/VlAggregate"
-        },
-        "field": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "type": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlContinuousColorType"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "sort": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlSort"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "legend": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlLegend"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "condition": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlConditions"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "scale": {
-          "description": "The colors and the domain (see [`VlColorScale`]). `null` paints the values themselves.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VlColorScale"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "title": {
-          "description": "Legend title, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "aggregate"
-      ],
-      "allOf": [
-        {
-          "properties": {
-            "scale": {
-              "properties": {
-                "type": {
-                  "not": {
-                    "const": "bin-ordinal"
-                  }
-                }
-              }
-            }
-          }
-        },
-        {
-          "properties": {
-            "condition": {
-              "if": {
-                "type": "array"
-              },
-              "then": {
-                "items": {
-                  "allOf": [
-                    {
-                      "if": {
-                        "properties": {
-                          "bin": {
-                            "not": {
-                              "enum": [
-                                null,
-                                false
-                              ]
-                            }
-                          }
-                        },
-                        "required": [
-                          "bin"
-                        ]
-                      },
-                      "then": {
-                        "properties": {
-                          "type": {
-                            "enum": [
-                              "quantitative",
-                              "ordinal",
-                              "nominal",
-                              null
-                            ]
-                          },
-                          "timeUnit": {
-                            "type": "null"
-                          },
-                          "aggregate": {
-                            "type": "null"
-                          },
-                          "bin": {
-                            "if": {
-                              "type": "object",
-                              "properties": {
-                                "binned": {
-                                  "const": true
-                                }
-                              },
-                              "required": [
-                                "binned"
-                              ]
-                            },
-                            "then": {
-                              "maxProperties": 1
-                            }
-                          }
-                        },
-                        "required": [
-                          "field"
-                        ]
-                      }
-                    },
-                    {
-                      "if": {
-                        "properties": {
-                          "bin": {
-                            "anyOf": [
-                              {
-                                "const": true
-                              },
-                              {
-                                "type": "object",
-                                "not": {
-                                  "properties": {
-                                    "binned": {
-                                      "const": true
-                                    }
-                                  },
-                                  "required": [
-                                    "binned"
-                                  ]
-                                }
-                              }
-                            ]
-                          }
-                        },
-                        "required": [
-                          "bin"
-                        ]
-                      },
-                      "then": {
-                        "properties": {
-                          "scale": {
-                            "type": "object",
-                            "properties": {
-                              "domain": {
-                                "type": "null"
-                              },
-                              "domainMin": {
-                                "type": "null"
-                              },
-                              "domainMax": {
-                                "type": "null"
-                              },
-                              "domainMid": {
-                                "type": "null"
-                              },
-                              "zero": {
-                                "type": "null"
-                              },
-                              "clamp": {
-                                "type": "null"
-                              }
-                            }
-                          }
-                        }
-                      }
-                    },
-                    {
-                      "if": {
-                        "properties": {
-                          "bin": {
-                            "anyOf": [
-                              {
-                                "const": true
-                              },
-                              {
-                                "type": "object",
-                                "not": {
-                                  "properties": {
-                                    "binned": {
-                                      "const": true
-                                    }
-                                  },
-                                  "required": [
-                                    "binned"
-                                  ]
-                                }
-                              }
-                            ]
-                          },
-                          "type": {
-                            "enum": [
-                              "quantitative",
-                              null
-                            ]
-                          }
-                        },
-                        "required": [
-                          "bin"
-                        ]
-                      },
-                      "then": {
-                        "properties": {
-                          "scale": {
-                            "properties": {
-                              "type": {
-                                "enum": [
-                                  "bin-ordinal",
-                                  null
-                                ]
-                              }
-                            }
-                          }
-                        }
-                      },
-                      "else": {
-                        "properties": {
-                          "scale": {
-                            "properties": {
-                              "type": {
-                                "not": {
-                                  "const": "bin-ordinal"
-                                }
-                              }
-                            }
-                          }
-                        }
-                      }
-                    },
-                    {
-                      "if": {
-                        "properties": {
-                          "bin": {
-                            "anyOf": [
-                              {
-                                "const": true
-                              },
-                              {
-                                "type": "object",
-                                "not": {
-                                  "properties": {
-                                    "binned": {
-                                      "const": true
-                                    }
-                                  },
-                                  "required": [
-                                    "binned"
-                                  ]
-                                }
-                              }
-                            ]
-                          },
-                          "type": {
-                            "enum": [
-                              "ordinal",
-                              "nominal"
-                            ]
-                          }
-                        },
-                        "required": [
-                          "bin",
-                          "type"
-                        ]
-                      },
-                      "then": {
-                        "properties": {
-                          "sort": {
-                            "not": {
-                              "type": "array"
-                            }
-                          },
-                          "scale": {
-                            "properties": {
-                              "type": {
-                                "enum": [
-                                  "ordinal",
-                                  null
-                                ]
-                              }
-                            }
-                          },
-                          "legend": {
-                            "properties": {
-                              "values": {
-                                "type": "null"
-                              },
-                              "format": {
-                                "type": "null"
-                              }
-                            }
-                          }
-                        }
-                      }
-                    }
-                  ]
-                }
-              },
-              "else": {
-                "allOf": [
-                  {
-                    "if": {
-                      "properties": {
-                        "bin": {
-                          "not": {
-                            "enum": [
-                              null,
-                              false
-                            ]
-                          }
-                        }
-                      },
-                      "required": [
-                        "bin"
-                      ]
-                    },
-                    "then": {
-                      "properties": {
-                        "type": {
-                          "enum": [
-                            "quantitative",
-                            "ordinal",
-                            "nominal",
-                            null
-                          ]
-                        },
-                        "timeUnit": {
-                          "type": "null"
-                        },
-                        "aggregate": {
-                          "type": "null"
-                        },
-                        "bin": {
-                          "if": {
-                            "type": "object",
-                            "properties": {
-                              "binned": {
-                                "const": true
-                              }
-                            },
-                            "required": [
-                              "binned"
-                            ]
-                          },
-                          "then": {
-                            "maxProperties": 1
-                          }
-                        }
-                      },
-                      "required": [
-                        "field"
-                      ]
-                    }
-                  },
-                  {
-                    "if": {
-                      "properties": {
-                        "bin": {
-                          "anyOf": [
-                            {
-                              "const": true
-                            },
-                            {
-                              "type": "object",
-                              "not": {
-                                "properties": {
-                                  "binned": {
-                                    "const": true
-                                  }
-                                },
-                                "required": [
-                                  "binned"
-                                ]
-                              }
-                            }
-                          ]
-                        }
-                      },
-                      "required": [
-                        "bin"
-                      ]
-                    },
-                    "then": {
-                      "properties": {
-                        "scale": {
-                          "type": "object",
-                          "properties": {
-                            "domain": {
-                              "type": "null"
-                            },
-                            "domainMin": {
-                              "type": "null"
-                            },
-                            "domainMax": {
-                              "type": "null"
-                            },
-                            "domainMid": {
-                              "type": "null"
-                            },
-                            "zero": {
-                              "type": "null"
-                            },
-                            "clamp": {
-                              "type": "null"
-                            }
-                          }
-                        }
-                      }
-                    }
-                  },
-                  {
-                    "if": {
-                      "properties": {
-                        "bin": {
-                          "anyOf": [
-                            {
-                              "const": true
-                            },
-                            {
-                              "type": "object",
-                              "not": {
-                                "properties": {
-                                  "binned": {
-                                    "const": true
-                                  }
-                                },
-                                "required": [
-                                  "binned"
-                                ]
-                              }
-                            }
-                          ]
-                        },
-                        "type": {
-                          "enum": [
-                            "quantitative",
-                            null
-                          ]
-                        }
-                      },
-                      "required": [
-                        "bin"
-                      ]
-                    },
-                    "then": {
-                      "properties": {
-                        "scale": {
-                          "properties": {
-                            "type": {
-                              "enum": [
-                                "bin-ordinal",
-                                null
-                              ]
-                            }
-                          }
-                        }
-                      }
-                    },
-                    "else": {
-                      "properties": {
-                        "scale": {
-                          "properties": {
-                            "type": {
-                              "not": {
-                                "const": "bin-ordinal"
-                              }
-                            }
-                          }
-                        }
-                      }
-                    }
-                  },
-                  {
-                    "if": {
-                      "properties": {
-                        "bin": {
-                          "anyOf": [
-                            {
-                              "const": true
-                            },
-                            {
-                              "type": "object",
-                              "not": {
-                                "properties": {
-                                  "binned": {
-                                    "const": true
-                                  }
-                                },
-                                "required": [
-                                  "binned"
-                                ]
-                              }
-                            }
-                          ]
-                        },
-                        "type": {
-                          "enum": [
-                            "ordinal",
-                            "nominal"
-                          ]
-                        }
-                      },
-                      "required": [
-                        "bin",
-                        "type"
-                      ]
-                    },
-                    "then": {
-                      "properties": {
-                        "sort": {
-                          "not": {
-                            "type": "array"
-                          }
-                        },
-                        "scale": {
-                          "properties": {
-                            "type": {
-                              "enum": [
-                                "ordinal",
-                                null
-                              ]
-                            }
-                          }
-                        },
-                        "legend": {
-                          "properties": {
-                            "values": {
-                              "type": "null"
-                            },
-                            "format": {
-                              "type": "null"
-                            }
-                          }
-                        }
-                      }
-                    }
-                  }
-                ]
-              }
-            }
-          }
         }
       ]
     },
@@ -29365,7 +29379,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue14"
+              "$ref": "#/$defs/VlFieldOrValue3"
             },
             {
               "type": "null"
@@ -29385,7 +29399,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue14"
+              "$ref": "#/$defs/VlFieldOrValue3"
             },
             {
               "type": "null"
@@ -29395,7 +29409,7 @@
         "stroke": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue14"
+              "$ref": "#/$defs/VlFieldOrValue3"
             },
             {
               "type": "null"
@@ -29902,7 +29916,7 @@
         "color": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue14"
+              "$ref": "#/$defs/VlFieldOrValue3"
             },
             {
               "type": "null"
@@ -29922,7 +29936,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue14"
+              "$ref": "#/$defs/VlFieldOrValue3"
             },
             {
               "type": "null"
@@ -29932,7 +29946,7 @@
         "stroke": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue14"
+              "$ref": "#/$defs/VlFieldOrValue3"
             },
             {
               "type": "null"
@@ -30873,7 +30887,7 @@
           "$ref": "#/$defs/VlLegendColorChannel"
         },
         {
-          "$ref": "#/$defs/VlFieldOrValue9"
+          "$ref": "#/$defs/VlFieldOrValue10"
         }
       ]
     },
@@ -32907,7 +32921,7 @@
       ]
     },
     "VlRangedSpec": {
-      "description": "A bar or rect between two positions. `M` is the mark and `C` its color.",
+      "description": "A bar or rect between two positions. `M` is the mark, `C` its color, `F` its fill, `S` where\nit starts and `E` where it ends.",
       "type": "object",
       "properties": {
         "mark": {
@@ -33048,10 +33062,10 @@
       "type": "object",
       "properties": {
         "x": {
-          "$ref": "#/$defs/VlRangedAxisChannel"
+          "$ref": "#/$defs/VlRangedValueChannel"
         },
         "x2": {
-          "$ref": "#/$defs/VlErrorAxisChannel"
+          "$ref": "#/$defs/VlRangedBarEnd"
         },
         "y": {
           "description": "Bin-capable so a binned `y` (or a 2-D binned rect) can pair with the x range.",
@@ -33129,7 +33143,7 @@
           "description": "Color of the outline. With `filled: false` it can read a field.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue3"
+              "$ref": "#/$defs/VlFieldOrValue4"
             },
             {
               "type": "null"
@@ -33174,6 +33188,20 @@
       "required": [
         "x",
         "x2"
+      ]
+    },
+    "VlRangedValueChannel": {
+      "description": "The other axis of a ranged bar / rect: a plain or binned field, or (for a\nhistogram's value axis) an encoding-level aggregate, including a field-less count.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlRangedAxisChannel"
+        },
+        {
+          "$ref": "#/$defs/VlRangedMeasureChannel"
+        },
+        {
+          "$ref": "#/$defs/VlRangedCountChannel"
+        }
       ]
     },
     "VlRangedAxisChannel": {
@@ -33273,20 +33301,6 @@
       "additionalProperties": false,
       "required": [
         "field"
-      ]
-    },
-    "VlRangedValueChannel": {
-      "description": "The other axis of a ranged bar / rect: a plain or binned field, or (for a\nhistogram's value axis) an encoding-level aggregate, including a field-less count.",
-      "anyOf": [
-        {
-          "$ref": "#/$defs/VlRangedAxisChannel"
-        },
-        {
-          "$ref": "#/$defs/VlRangedMeasureChannel"
-        },
-        {
-          "$ref": "#/$defs/VlRangedCountChannel"
-        }
       ]
     },
     "VlRangedMeasureChannel": {
@@ -33449,14 +33463,28 @@
         "aggregate"
       ]
     },
+    "VlRangedBarEnd": {
+      "description": "Where a ranged bar ends: a field, or an aggregate of the records of the bar.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VlErrorAxisChannel"
+        },
+        {
+          "$ref": "#/$defs/VlRuleEndMeasure"
+        }
+      ]
+    },
     "VlRangedBarColorChannel": {
-      "description": "Color of a ranged bar: names, constants, or a field of numbers or dates on a continuous scale.",
+      "description": "Color of a ranged bar: names, constants, a field of numbers or dates on a continuous scale, or\nan aggregate of the records of the bar.",
       "anyOf": [
         {
           "$ref": "#/$defs/VlRangedColorChannel"
         },
         {
           "$ref": "#/$defs/VlRectColorQuantitativeChannel"
+        },
+        {
+          "$ref": "#/$defs/VlAggregateColor"
         }
       ]
     },
@@ -34864,10 +34892,10 @@
       "type": "object",
       "properties": {
         "y": {
-          "$ref": "#/$defs/VlRangedAxisChannel"
+          "$ref": "#/$defs/VlRangedValueChannel"
         },
         "y2": {
-          "$ref": "#/$defs/VlErrorAxisChannel"
+          "$ref": "#/$defs/VlRangedBarEnd"
         },
         "x2": {
           "description": "`x2: null` means \"no x2\" (a non-null `x2` is the `XRange` form).",
@@ -34938,7 +34966,7 @@
           "description": "Color of the outline. With `filled: false` it can read a field.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue3"
+              "$ref": "#/$defs/VlFieldOrValue4"
             },
             {
               "type": "null"
@@ -35056,7 +35084,7 @@
           "description": "Color of the outline. With `filled: false` it can read a field.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue3"
+              "$ref": "#/$defs/VlFieldOrValue4"
             },
             {
               "type": "null"
@@ -35244,7 +35272,7 @@
           "description": "Color of the outline. With `filled: false` it can read a field.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue3"
+              "$ref": "#/$defs/VlFieldOrValue4"
             },
             {
               "type": "null"
@@ -35291,7 +35319,7 @@
       ]
     },
     "VlRangedSpec2": {
-      "description": "A bar or rect between two positions. `M` is the mark and `C` its color.",
+      "description": "A bar or rect between two positions. `M` is the mark, `C` its color, `F` its fill, `S` where\nit starts and `E` where it ends.",
       "type": "object",
       "properties": {
         "mark": {
@@ -35699,7 +35727,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue3"
+              "$ref": "#/$defs/VlFieldOrValue4"
             },
             {
               "type": "null"
@@ -35741,7 +35769,7 @@
           "description": "Color of the outline. With `filled: false` it can read a field.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue3"
+              "$ref": "#/$defs/VlFieldOrValue4"
             },
             {
               "type": "null"
@@ -36697,7 +36725,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue3"
+              "$ref": "#/$defs/VlFieldOrValue4"
             },
             {
               "type": "null"
@@ -36739,7 +36767,7 @@
           "description": "Color of the outline. With `filled: false` it can read a field.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue3"
+              "$ref": "#/$defs/VlFieldOrValue4"
             },
             {
               "type": "null"
@@ -36815,7 +36843,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue3"
+              "$ref": "#/$defs/VlFieldOrValue4"
             },
             {
               "type": "null"
@@ -36857,7 +36885,7 @@
           "description": "Color of the outline. With `filled: false` it can read a field.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue3"
+              "$ref": "#/$defs/VlFieldOrValue4"
             },
             {
               "type": "null"
@@ -36932,7 +36960,7 @@
         "fill": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue3"
+              "$ref": "#/$defs/VlFieldOrValue4"
             },
             {
               "type": "null"
@@ -36974,7 +37002,7 @@
           "description": "Color of the outline. With `filled: false` it can read a field.",
           "anyOf": [
             {
-              "$ref": "#/$defs/VlFieldOrValue3"
+              "$ref": "#/$defs/VlFieldOrValue4"
             },
             {
               "type": "null"

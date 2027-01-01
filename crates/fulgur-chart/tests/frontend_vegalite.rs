@@ -2431,12 +2431,12 @@ fn strict_accepts_supported_aggregate_and_rejects_it_elsewhere() {
             vec![4.0]
         );
     }
-    // 未対応チャネル(bar の color)の aggregate は誤った集計を黙認しないよう拒否する。
+    // 未対応チャネル(bar の stroke)の aggregate は誤った集計を黙認しないよう拒否する。
     let json = r#"{
         "mark": "bar",
         "data": {"values": [{"cat":"A","val":3}]},
         "encoding": {"x": {"field":"cat"}, "y": {"field":"val"},
-                     "color": {"field":"val","aggregate":"mean"}}
+                     "stroke": {"field":"val","aggregate":"mean"}}
     }"#;
     assert!(vegalite::parse(json, true).is_err());
 }
@@ -5804,7 +5804,8 @@ fn aggregate_errors_are_reported_in_both_modes() {
         );
         assert_eq!(
             vegalite::parse(unsupported_channel, strict).unwrap_err(),
-            "encoding.x.aggregate is not supported for bar marks (supported channels: y)"
+            "encoding.x.aggregate is not supported for bar marks (supported channels: y, y2, \
+              color, opacity, fillOpacity)"
         );
     }
     assert!(serde_json::from_str::<fulgur_chart::schema::VegaLiteSpec>(unsupported_op).is_err());
