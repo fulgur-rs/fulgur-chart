@@ -9,6 +9,9 @@
 name: Ruby Gem Release
 
 on:
+  # Exercise the actual build matrix without publishing when this workflow changes.
+  pull_request:
+    paths: ['.github/workflows/ruby-gem-release.yml']
   release:
     types: [published]
 
@@ -19,23 +22,29 @@ permissions:
 jobs:
   validate-release-tag:
     name: Validate release tag
-    if: startsWith(github.ref_name, 'fulgur-chart-v')
+    if: github.event_name == 'pull_request' || startsWith(github.ref_name, 'fulgur-chart-v')
     runs-on: ubuntu-latest
     outputs:
-      tag: ${{ steps.version.outputs.tag }}
       version: ${{ steps.version.outputs.version }}
     steps:
+      - uses: actions/checkout@v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          persist-credentials: false
       - name: Validate SemVer tag
         id: version
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          VERSION="${RELEASE_TAG#fulgur-chart-v}"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            VERSION=$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/fulgur-chart/Cargo.toml)
+          else
+            VERSION="${RELEASE_TAG#fulgur-chart-v}"
+          fi
           if [[ ! "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]]; then
             echo "Invalid release tag version: $VERSION" >&2
             exit 1
           fi
-          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
   cross-gem:
@@ -56,7 +65,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-          ref: refs/tags/${{ needs.validate-release-tag.outputs.tag }}
+          ref: ${{ github.sha }}
 
       - name: Set gem version from tag
         env:
@@ -73,6 +82,11 @@ jobs:
           bundler-cache: true
           cargo-cache: true
           working-directory: crates/bindings/ruby
+
+      # rb-sys-dock mounts the checkout. The root toolchain pin would select
+      # a fresh host-only compiler instead of the image's cross toolchain.
+      - name: Use the container's preinstalled Rust targets
+        run: echo stable > crates/bindings/ruby/rust-toolchain
 
       - uses: oxidize-rb/actions/cross-gem@v1.4.4
         id: cross-gem
@@ -94,7 +108,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-          ref: refs/tags/${{ needs.validate-release-tag.outputs.tag }}
+          ref: ${{ github.sha }}
 
       - name: Set gem version from tag
         env:
@@ -121,6 +135,7 @@ jobs:
           path: crates/bindings/ruby/fulgur_chart-*.gem
 
   push-gem:
+    if: github.event_name == 'release'
     name: Push to RubyGems.org
     needs: [validate-release-tag, cross-gem, source-gem]
     runs-on: ubuntu-latest
