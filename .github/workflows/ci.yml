@@ -45,7 +45,7 @@ jobs:
 
       - run: rustup toolchain install
 
-      - uses: Swatinem/rust-cache@v2.9.2
+      - uses: Swatinem/rust-cache@v2.9.3
         with:
           key: ${{ matrix.target }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -105,12 +105,12 @@ jobs:
           rustup toolchain install
           rustup component add llvm-tools-preview
 
-      - uses: Swatinem/rust-cache@v2.9.2
+      - uses: Swatinem/rust-cache@v2.9.3
         with:
           key: coverage
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - uses: taiki-e/install-action@v2.86.7
+      - uses: taiki-e/install-action@v2.91.13
         with:
           tool: cargo-llvm-cov
 
@@ -124,7 +124,7 @@ jobs:
       # fail_ci_if_error stays false so a Codecov rate-limit/upload hiccup doesn't
       # fail the build.
       - name: Upload to Codecov
-        uses: codecov/codecov-action@v7.0.0
+        uses: codecov/codecov-action@v7.2.0
         with:
           use_oidc: true
           files: lcov.info
@@ -151,7 +151,7 @@ jobs:
           rustup toolchain install
           rustup target add ${{ matrix.target }}
 
-      - uses: Swatinem/rust-cache@v2.9.2
+      - uses: Swatinem/rust-cache@v2.9.3
         with:
           key: ${{ matrix.target }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -174,7 +174,7 @@ jobs:
           rustup toolchain install
           rustup target add wasm32-unknown-unknown
 
-      - uses: Swatinem/rust-cache@v2.9.2
+      - uses: Swatinem/rust-cache@v2.9.3
         with:
           key: wasm32
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -194,7 +194,7 @@ jobs:
           version="$(cargo metadata --format-version 1 --locked | jq -er '[.packages[] | select(.name == "wasm-bindgen") | .version] | if length == 1 then .[0] else error("expected one wasm-bindgen version") end')"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - uses: taiki-e/install-action@v2.86.7
+      - uses: taiki-e/install-action@v2.91.13
         with:
           tool: wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
 
@@ -216,7 +216,7 @@ jobs:
 
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
 
-      - uses: Swatinem/rust-cache@v2.9.2
+      - uses: Swatinem/rust-cache@v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
@@ -236,13 +236,13 @@ jobs:
 
       - run: rustup toolchain install
 
-      - uses: Swatinem/rust-cache@v2.9.2
+      - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: crates/bindings/ruby
           key: ruby-binding
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - uses: ruby/setup-ruby@v1.321.0
+      - uses: ruby/setup-ruby@v1.353.0
         with:
           ruby-version: "3.3"
           working-directory: crates/bindings/ruby
@@ -276,13 +276,13 @@ jobs:
 
       - run: rustup toolchain install
 
-      - uses: Swatinem/rust-cache@v2.9.2
+      - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: crates/bindings/python
           key: python-binding
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - uses: actions/setup-python@v7.0.0
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.12"
 
@@ -317,13 +317,13 @@ jobs:
 
       - run: rustup toolchain install
 
-      - uses: Swatinem/rust-cache@v2.9.2
+      - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: crates/bindings/node
           key: node-binding
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - uses: actions/setup-node@v7.0.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: "20"
 
@@ -362,12 +362,12 @@ jobs:
 
       - run: rustup toolchain install
 
-      - uses: Swatinem/rust-cache@v2.9.2
+      - uses: Swatinem/rust-cache@v2.9.3
         with:
           key: chart-cli
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - uses: actions/setup-node@v7.0.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: "20"
 
@@ -415,17 +415,17 @@ jobs:
           rustup toolchain install
           rustup target add wasm32-unknown-unknown
 
-      - uses: Swatinem/rust-cache@v2.9.2
+      - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: crates/bindings/wasm
           key: wasm-binding
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - uses: actions/setup-node@v7.0.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: "20"
 
-      - uses: taiki-e/install-action@v2.86.7
+      - uses: taiki-e/install-action@v2.91.13
         with:
           tool: wasm-pack
 
@@ -493,7 +493,7 @@ jobs:
           rustup target add wasm32-unknown-unknown
 
       # The root workspace is listed too: the script ends with a `cargo test` there.
-      - uses: Swatinem/rust-cache@v2.9.2
+      - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: |
             crates/bindings/wasm
@@ -501,11 +501,11 @@ jobs:
           key: wasm-no-default-font
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - uses: actions/setup-node@v7.0.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: "20"
 
-      - uses: taiki-e/install-action@v2.86.7
+      - uses: taiki-e/install-action@v2.91.13
         with:
           tool: wasm-pack
 
@@ -529,7 +529,7 @@ jobs:
 
       - run: rustup toolchain install
 
-      - uses: Swatinem/rust-cache@v2.9.2
+      - uses: Swatinem/rust-cache@v2.9.3
         with:
           key: perf
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -559,7 +559,7 @@ jobs:
 
       - name: Upload criterion report
         if: always() && github.ref == 'refs/heads/main'
-        uses: actions/upload-artifact@v7.0.1
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: criterion-report
           path: target/criterion

@@ -134,13 +134,13 @@ jobs:
           rustup toolchain install
           rustup target add ${{ matrix.settings.target }}
 
-      - uses: Swatinem/rust-cache@v2.9.2
+      - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: crates/bindings/node
           key: ${{ matrix.settings.target }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - uses: actions/setup-node@v7.0.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: "24"
 
@@ -161,7 +161,7 @@ jobs:
 
       - name: Install cargo-zigbuild
         if: matrix.settings.use-cross
-        uses: taiki-e/install-action@v2.86.7
+        uses: taiki-e/install-action@v2.91.13
         with:
           tool: cargo-zigbuild
 
@@ -177,7 +177,7 @@ jobs:
         if: endsWith(matrix.settings.target, '-linux-gnu')
         run: node -e 'require("./" + process.argv[1])' chart-node.*.node
 
-      - uses: actions/upload-artifact@v7.0.1
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: bindings-${{ matrix.settings.target }}
           path: crates/bindings/node/*.node
@@ -200,13 +200,13 @@ jobs:
 
       - run: rustup toolchain install
 
-      - uses: Swatinem/rust-cache@v2.9.2
+      - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: crates/bindings/node
           key: package
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - uses: actions/setup-node@v7.0.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: "24"
 
@@ -230,7 +230,7 @@ jobs:
         run: npm install
 
       - name: Download all .node artifacts
-        uses: actions/download-artifact@v8.0.1
+        uses: actions/download-artifact@v8.0.2
         with:
           pattern: bindings-*
           path: crates/bindings/node/artifacts/
@@ -300,7 +300,7 @@ jobs:
           '
 
       - name: Upload npm tarballs
-        uses: actions/upload-artifact@v7.0.1
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: npm-tarballs
           path: crates/bindings/node/packed/*.tgz
@@ -323,7 +323,7 @@ jobs:
       # npm uses instead of OIDC (publish 404s). v6.1.0 removed always-auth
       # handling (actions/setup-node#1436). `registry-url` is required so npm
       # engages the OIDC handshake against the registry; do NOT pass a token.
-      - uses: actions/setup-node@v7.0.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: "24"
           registry-url: "https://registry.npmjs.org"
@@ -347,7 +347,7 @@ jobs:
           fi
 
       - name: Download npm tarballs
-        uses: actions/download-artifact@v8.0.1
+        uses: actions/download-artifact@v8.0.2
         with:
           name: npm-tarballs
           path: npm-tarballs
@@ -380,18 +380,18 @@ jobs:
           rustup toolchain install
           rustup target add wasm32-unknown-unknown
 
-      - uses: Swatinem/rust-cache@v2.9.2
+      - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: crates/bindings/wasm
           key: wasm-build
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install wasm-pack
-        uses: taiki-e/install-action@v2.86.7
+        uses: taiki-e/install-action@v2.91.13
         with:
           tool: wasm-pack
 
-      - uses: actions/setup-node@v7.0.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: "24"
 
@@ -478,7 +478,7 @@ jobs:
           tar tzf packed/*.tgz | grep -q 'package/pkg/fulgur_chart_wasm_bg.wasm' \
             || { echo "ERROR: packed tarball is missing pkg/fulgur_chart_wasm_bg.wasm" >&2; exit 1; }
 
-      - uses: actions/upload-artifact@v7.0.1
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: chart-wasm-tarball
           path: crates/bindings/wasm/packed/*.tgz
@@ -503,7 +503,7 @@ jobs:
       # npm uses instead of OIDC (publish 404s). v6.1.0 removed always-auth
       # handling (actions/setup-node#1436). `registry-url` is required so npm
       # engages the OIDC handshake against the registry; do NOT pass a token.
-      - uses: actions/setup-node@v7.0.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: "24"
           registry-url: "https://registry.npmjs.org"
@@ -527,7 +527,7 @@ jobs:
           fi
 
       - name: Download prebuilt WASM tarball
-        uses: actions/download-artifact@v8.0.1
+        uses: actions/download-artifact@v8.0.2
         with:
           name: chart-wasm-tarball
           path: wasm-tarball

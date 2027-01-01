@@ -43,11 +43,11 @@ jobs:
 
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
 
-      - uses: taiki-e/install-action@v2.86.7
+      - uses: taiki-e/install-action@v2.91.13
         with:
           tool: cargo-fuzz@0.13.2
 
-      - uses: Swatinem/rust-cache@v2.9.2
+      - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: fuzz
           key: fuzz-${{ matrix.target }}
@@ -80,7 +80,7 @@ jobs:
 
       - name: Upload crash inputs
         if: failure()
-        uses: actions/upload-artifact@v7.0.1
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: fuzz-artifacts-${{ matrix.target }}
           path: fuzz/artifacts/${{ matrix.target }}

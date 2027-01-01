@@ -78,7 +78,7 @@ jobs:
           sed -i -E "s|^(fulgur-chart = ).*|\1\"$VERSION\"|" \
             crates/bindings/ruby/ext/fulgur_chart/Cargo.toml
 
-      - uses: oxidize-rb/actions/setup-ruby-and-rust@v1.4.4
+      - uses: oxidize-rb/actions/setup-ruby-and-rust@v1.5.0
         with:
           ruby-version: "3.3"
           bundler-cache: true
@@ -90,7 +90,7 @@ jobs:
       - name: Use the container's preinstalled Rust targets
         run: echo stable > crates/bindings/ruby/rust-toolchain
 
-      - uses: oxidize-rb/actions/cross-gem@v1.4.4
+      - uses: oxidize-rb/actions/cross-gem@v1.5.0
         id: cross-gem
         with:
           platform: ${{ matrix.platform }}
@@ -108,7 +108,7 @@ jobs:
             abort "missing bar chart" unless svg.include?("Monthly Revenue")
           '
 
-      - uses: actions/upload-artifact@v7.0.1
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: cross-gem-${{ matrix.platform }}
           path: ${{ steps.cross-gem.outputs.gem-path }}
@@ -132,7 +132,7 @@ jobs:
           sed -i -E "s|^(fulgur-chart = ).*|\1\"$VERSION\"|" \
             crates/bindings/ruby/ext/fulgur_chart/Cargo.toml
 
-      - uses: ruby/setup-ruby@v1.321.0
+      - uses: ruby/setup-ruby@v1.353.0
         with:
           ruby-version: "3.3"
           bundler-cache: true
@@ -142,7 +142,7 @@ jobs:
         working-directory: crates/bindings/ruby
         run: gem build fulgur_chart.gemspec
 
-      - uses: actions/upload-artifact@v7.0.1
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: source-gem
           path: crates/bindings/ruby/fulgur_chart-*.gem
@@ -159,18 +159,18 @@ jobs:
       url: https://rubygems.org/gems/fulgur_chart
 
     steps:
-      - uses: actions/download-artifact@v8.0.1
+      - uses: actions/download-artifact@v8.0.2
         with:
           pattern: "*-gem*"
           merge-multiple: true
           path: gems/
 
-      - uses: ruby/setup-ruby@v1.321.0
+      - uses: ruby/setup-ruby@v1.353.0
         with:
           ruby-version: "3.3"
 
       - name: Configure RubyGems credentials (Trusted Publishing)
-        uses: rubygems/configure-rubygems-credentials@v2.1.0
+        uses: rubygems/configure-rubygems-credentials@v2.2.0
 
       - name: Push all gems
         run: for gem in gems/*.gem; do gem push "$gem"; done
