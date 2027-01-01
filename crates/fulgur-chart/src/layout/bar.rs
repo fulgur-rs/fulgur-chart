@@ -2707,12 +2707,29 @@ fn lay_out_horizontal(
     };
     // A Chart.js time axis builds its ticks the way `TimeScale` does, over the plot's
     // height, which the y labels' width does not change: the labels are measured on them.
-    let chartjs_y_time = {
+    let (chartjs_y_time, y_category_kept) = {
         let (_, top, _, bottom) = crate::layout::common::chartjs_auto_padded_edges(
             spec,
             (0.0, plot_top, spec.width, plot_bottom),
         );
-        crate::layout::common::chartjs_y_time(spec, m, bottom - top)
+        let time = crate::layout::common::chartjs_y_time(spec, m, bottom - top);
+        // A Chart.js category index scale drops the labels that do not fit (`autoSkip`).
+        let kept = (time.is_none() && y_temporal_positions.is_none())
+            .then(|| {
+                crate::layout::common::chartjs_y_category_kept(
+                    spec,
+                    m,
+                    bottom - top,
+                    horizontal_index_offset(spec),
+                )
+            })
+            .flatten();
+        (time, kept)
+    };
+    let y_category_shown = |index: usize| {
+        y_category_kept
+            .as_ref()
+            .is_none_or(|kept| kept.binary_search(&index).is_ok())
     };
     if let Some(time) = &chartjs_y_time {
         y_temporal_ticks = time.kept_ticks();
@@ -2725,7 +2742,13 @@ fn lay_out_horizontal(
             .map(|tick| tick.label.as_str())
             .collect::<Vec<_>>()
     } else {
-        spec.categories.iter().map(String::as_str).collect()
+        // `fit` measures the labels that auto-skip keeps.
+        spec.categories
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| y_category_shown(*index))
+            .map(|(_, label)| label.as_str())
+            .collect()
     };
     let y_font = crate::layout::common::tick_label_font(spec, &spec.y_axis);
     let y_ink = crate::layout::common::tick_label_ink(spec, &spec.y_axis);
@@ -3146,12 +3169,27 @@ fn lay_out_horizontal(
     {
         let count = spec.categories.len();
         let centers: Vec<f64> = (0..count)
+            .filter(|&i| y_category_shown(i))
             .map(|i| horizontal_category_position(spec, i, count, plot_top, plot_bottom).0)
             .collect();
-        let tick_ys = if spec.y_axis.grid.offset {
-            crate::layout::common::chartjs_offset_grid_lines(&centers, plot_top, plot_bottom)
+        let offset = spec.y_axis.grid.offset;
+        let step = if crate::layout::common::is_chartjs(spec) {
+            crate::layout::common::chartjs_grid_line_step(
+                &spec.y_axis,
+                centers.len() + usize::from(offset),
+            )
         } else {
-            centers
+            1
+        };
+        let tick_ys = if offset {
+            crate::layout::common::chartjs_offset_grid_lines_every(
+                &centers,
+                plot_top,
+                plot_bottom,
+                step,
+            )
+        } else {
+            centers.into_iter().step_by(step).collect()
         };
         let y_grid_cfg = &spec.y_axis.grid;
         for y in tick_ys {
@@ -3337,7 +3375,11 @@ fn lay_out_horizontal(
         };
 
         // カテゴリラベル(左)。
-        if y_labels_shown && y_temporal_positions.is_none() && !spec.categories[i].is_empty() {
+        if y_labels_shown
+            && y_temporal_positions.is_none()
+            && y_category_shown(i)
+            && !spec.categories[i].is_empty()
+        {
             items.push(crate::layout::common::tick_label_text(
                 &spec.y_axis,
                 Prim::Text {
