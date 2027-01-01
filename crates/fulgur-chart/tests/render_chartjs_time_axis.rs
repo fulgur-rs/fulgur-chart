@@ -597,3 +597,35 @@ fn scatter_time_y_axes_tick_like_the_time_scale() {
         ]
     );
 }
+
+#[test]
+fn scatter_time_y_axes_fit_the_labels_auto_skip_keeps() {
+    // Many month ticks on a short y axis: the skipped labels take no room.
+    let json = |y: &str| {
+        format!(
+            r#"{{"type":"scatter","width":800,"height":160,
+                "data":{{"datasets":[{{"label":"a","data":[
+                    {{"x":1,"y":"2024-02-01"}},{{"x":2,"y":"2024-12-31"}}]}}]}},
+                "options":{{"plugins":{{"legend":{{"display":false}}}},
+                    "scales":{{"y":{{"type":"time","time":{{"unit":"month",
+                        "displayFormats":{{"month":"{y}"}}}}}}}}}}}}"#
+        )
+    };
+    let spec = chartjs::parse(&json("%B"), true).unwrap();
+    let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let layout = fulgur_chart::layout::scatter::compute_scatter_layout(&spec, &m);
+    let kept = layout.y_temporal_ticks.len();
+    assert!(kept < 12, "{kept}");
+    let names: std::collections::BTreeSet<&str> = layout
+        .y_temporal_ticks
+        .iter()
+        .map(|tick| tick.label.as_str())
+        .collect();
+    assert!(!names.contains("September"), "{names:?}");
+    let widest = layout
+        .y_temporal_ticks
+        .iter()
+        .map(|tick| m.width(&tick.label, 12.0))
+        .fold(0.0_f32, f32::max);
+    assert!((layout.y_label_width - f64::from(widest)).abs() < 1e-9);
+}

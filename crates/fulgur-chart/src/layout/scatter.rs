@@ -135,6 +135,13 @@ fn scatter_layout(
     let x_font = super::common::tick_label_font(spec, &spec.x_axis) as f32;
     let mut max_y_w = 0.0_f32;
     for (index, &t) in y_ticks.ticks.iter().enumerate() {
+        // Chart.js fits a time axis to the labels auto-skip keeps.
+        if chartjs_y_time
+            .as_ref()
+            .is_some_and(|time| !time.kept.contains(&index))
+        {
+            continue;
+        }
         let label = super::common::axis_temporal_tick_label(
             &spec.y_axis,
             &y_ticks,
