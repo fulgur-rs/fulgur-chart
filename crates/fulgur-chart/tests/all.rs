@@ -139,6 +139,7 @@ mod render_vegalite_mark_looks;
 mod render_vegalite_official_examples;
 mod render_vegalite_path_rows;
 mod render_vegalite_places;
+mod render_vegalite_range_config;
 mod render_vegalite_ranged;
 mod render_vegalite_rule;
 mod render_vegalite_sort_sources;

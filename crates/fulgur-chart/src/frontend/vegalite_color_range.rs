@@ -72,7 +72,13 @@ pub(in crate::frontend) struct ColorRange {
     dates: Option<ColorDates>,
     /// Set when the categories are bins.
     bins: Option<Categories>,
+    /// The colors of `config.range`, by their place in [`DEFAULT_RANGES`].
+    defaults: [Option<Rc<Named>>; DEFAULT_RANGES.len()],
 }
+
+/// The members of `config.range` that hold colors.
+pub(super) const DEFAULT_RANGES: [&str; 5] =
+    ["category", "ordinal", "ramp", "heatmap", "diverging"];
 
 #[derive(Clone, Debug, Default, PartialEq)]
 enum Scheme {
@@ -96,9 +102,11 @@ enum Scheme {
 }
 
 /// `scale.scheme` or `scale.range`.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Named {
     colors: Vec<Color>,
+    /// Whether the spec lists the colors and does not name a scheme.
+    is_listed: bool,
     /// Whether the colors are steps of a ramp and not a palette.
     is_ramp: bool,
     /// How many steps of the ramp a discrete scale takes. The default is one for each value.
@@ -107,6 +115,19 @@ struct Named {
     extent: (f64, f64),
     /// The space between the colors of a palette on a scale of numbers.
     space: Space,
+}
+
+impl Named {
+    fn listed(colors: Vec<Color>) -> Self {
+        Self {
+            colors,
+            is_listed: true,
+            is_ramp: false,
+            count: None,
+            extent: (0.0, 1.0),
+            space: Space::Hcl,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -214,6 +235,18 @@ const EVEN_STEPS: usize = 128;
 const MAX_LISTED: usize = 10_000;
 
 impl Scheme {
+    /// The place of a default range in [`DEFAULT_RANGES`].
+    fn default_place(&self) -> Option<usize> {
+        match self {
+            Self::Category => Some(0),
+            Self::Ordinal => Some(1),
+            Self::Ramp => Some(2),
+            Self::Heatmap => Some(3),
+            Self::Diverging => Some(4),
+            Self::Discrete(_) | Self::Continuous(_) | Self::Values => None,
+        }
+    }
+
     fn continuous(mark: &str) -> Self {
         if matches!(mark, "rect" | "geoshape") {
             Self::Heatmap
@@ -447,8 +480,11 @@ impl ColorRange {
             range.scheme = Scheme::Values;
             return Ok(range);
         }
-        let Some(scale) = channel.get("scale").and_then(Value::as_object) else {
-            return Ok(range);
+        let empty = Map::new();
+        let scale = match channel.get("scale").and_then(Value::as_object) {
+            Some(scale) => scale,
+            None if channel.get(super::range_config::COLORS_KEY).is_some() => &empty,
+            None => return Ok(range),
         };
         const PATH: &str = "encoding.color.scale";
         let numbers = holds_numbers(channel);
@@ -507,18 +543,16 @@ impl ColorRange {
                 ));
             }
         };
-        let mut scheme = given("scheme").map(parse_scheme).transpose()?;
-        if let (Some(classes), Some(scheme)) = (&range.classes, &mut scheme)
-            && !scheme.is_ramp
-        {
-            scheme.colors.truncate(classes.color_count(scheme.count));
+        range.defaults = read_defaults(channel, space)?;
+        for named in range.defaults.iter_mut().flatten() {
+            *named = Rc::new(range_fit(
+                range.classes.as_ref(),
+                range.dates.is_some(),
+                named,
+            ));
         }
-        // Vega takes two colors for dates, before it turns them around.
-        if let Some(scheme) = scheme.as_mut().filter(|scheme| !scheme.is_ramp)
-            && range.dates.is_some()
-        {
-            scheme.colors.truncate(2);
-        }
+        let fit = |scheme: Named| range_fit(range.classes.as_ref(), range.dates.is_some(), &scheme);
+        let scheme = given("scheme").map(parse_scheme).transpose()?.map(fit);
         // The range wins.
         let named = match (given("range"), scheme) {
             (Some(Value::Array(colors)), _) => {
@@ -535,15 +569,27 @@ impl ColorRange {
                 }
                 let colors = colors
                     .iter()
-                    .map(parse_listed_color)
+                    .map(|color| parse_listed_color(color, "encoding.color.scale.range"))
                     .collect::<Result<_, _>>()?;
                 Some(Named {
-                    colors,
-                    is_ramp: false,
-                    count: None,
-                    extent: (0.0, 1.0),
                     space,
+                    ..Named::listed(colors)
                 })
+            }
+            (Some(Value::String(name)), _) => {
+                let Some(place) = DEFAULT_RANGES.iter().position(|known| known == name) else {
+                    return Err(format!(
+                        "{PATH}.range must be an array of colors or one of {}",
+                        DEFAULT_RANGES.join(", ")
+                    ));
+                };
+                match &range.defaults[place] {
+                    Some(named) => Some(Named::clone(named)),
+                    None => Some(Named {
+                        space,
+                        ..fit(built_in(place)?)
+                    }),
+                }
             }
             (Some(_), _) => return Err(format!("{PATH}.range must be an array of colors")),
             (None, Some(scheme)) => Some(Named { space, ..scheme }),
@@ -756,6 +802,7 @@ impl ColorRange {
             is_nominal: ranges.iter().all(|range| range.is_nominal),
             classes: ranges.iter().find_map(|range| range.classes.clone()),
             bins: first.bins.clone(),
+            defaults: named.defaults.clone(),
             dates: ColorDates::joined(ranges.iter().filter_map(|range| range.dates.as_ref())),
         })
     }
@@ -787,9 +834,19 @@ impl ColorRange {
         }
     }
 
+    /// The scheme, with the colors of `config.range` in place of a default that it replaces.
+    fn scheme(&self) -> Scheme {
+        let place = self.scheme.default_place();
+        match place.and_then(|place| self.defaults[place].as_ref()) {
+            Some(named) if self.is_continuous() => Scheme::Continuous(Rc::clone(named)),
+            Some(named) => Scheme::Discrete(Rc::clone(named)),
+            None => self.scheme.clone(),
+        }
+    }
+
     /// The colors of the classes of `rule`.
     fn class_colors(&self, rule: &ClassRule) -> Vec<Color> {
-        let (colors, count, extent) = match &self.scheme {
+        let (colors, count, extent) = match &self.scheme() {
             Scheme::Continuous(named) if !named.is_ramp => (named.colors.clone(), None, None),
             Scheme::Continuous(named) => {
                 (named.colors.clone(), Some(named.count), Some(named.extent))
@@ -836,7 +893,8 @@ impl ColorRange {
             });
         }
         let ramp = |colors: &[Color]| Colors::Even(colors.to_vec());
-        let (mut colors, mut extent) = match &self.scheme {
+        let scheme = self.scheme();
+        let (mut colors, mut extent) = match &scheme {
             Scheme::Category | Scheme::Ordinal | Scheme::Discrete(_) | Scheme::Values => {
                 return None;
             }
@@ -856,7 +914,7 @@ impl ColorRange {
         if dates.is_some() {
             // Vega does not take the colors of a time scale from a whole ramp: it has two of
             // them, which leave out the ends of a scheme, and what lies between.
-            let space = match &self.scheme {
+            let space = match &scheme {
                 Scheme::Continuous(named) => named.space,
                 _ => Space::Hcl,
             };
@@ -934,7 +992,7 @@ impl ColorRange {
     /// The colors of a discrete scale of `count` values, which are used in turn. Only
     /// `reverse` turns them around.
     fn discrete(&self, count: usize) -> Vec<Color> {
-        let mut colors = match &self.scheme {
+        let mut colors = match &self.scheme() {
             Scheme::Discrete(named) if !named.is_ramp => named.colors.clone(),
             Scheme::Discrete(named) => {
                 steps(&named.colors, named.count.unwrap_or(count), named.extent)
@@ -957,7 +1015,7 @@ impl ColorRange {
         domain: Option<(f64, f64)>,
     ) {
         let listed = self.listed_values();
-        if self.scheme == Scheme::Category && self.reverse != Some(true) && listed.is_none() {
+        if self.scheme() == Scheme::Category && self.reverse != Some(true) && listed.is_none() {
             return;
         }
         let names: Vec<String> = match (&spec.kind, shared) {
@@ -1199,11 +1257,115 @@ impl ColorScale {
     }
 }
 
-fn parse_listed_color(color: &Value) -> Result<Color, String> {
+fn parse_listed_color(color: &Value, path: &str) -> Result<Color, String> {
     color
         .as_str()
         .and_then(crate::color::parse_color)
-        .ok_or_else(|| "encoding.color.scale.range must list valid CSS colors".to_string())
+        .ok_or_else(|| format!("{path} must list valid CSS colors"))
+}
+
+/// The colors that Vega has for a member of `config.range`.
+fn built_in(place: usize) -> Result<Named, String> {
+    let scheme = match DEFAULT_RANGES[place] {
+        "category" => Value::from("tableau10"),
+        "heatmap" => Value::from("yellowgreenblue"),
+        "diverging" => serde_json::json!({"name": "blueorange", "extent": [1, 0]}),
+        _ => Value::from("blues"),
+    };
+    parse_scheme(&scheme)
+}
+
+/// A member of `config.range`: a list of colors, or `{scheme, count, extent}`.
+fn parse_default(name: &str, value: &Value) -> Result<Named, String> {
+    let path = format!("config.range.{name}");
+    let list = |colors: &[Value], path: &str, least: usize| {
+        if !(least..=MAX_LISTED).contains(&colors.len()) {
+            return Err(format!("{path} must list {least} to {MAX_LISTED} colors"));
+        }
+        let colors = colors.iter().map(|color| parse_listed_color(color, path));
+        colors.collect::<Result<Vec<_>, _>>()
+    };
+    let scheme = match value {
+        Value::Array(colors) => {
+            // Scales of numbers mix two of them.
+            let is_discrete = matches!(name, "category" | "ordinal");
+            let least = if is_discrete { 1 } else { 2 };
+            return list(colors, &path, least).map(Named::listed);
+        }
+        Value::Object(scheme) => scheme,
+        _ => {
+            return Err(format!(
+                "{path} must be an array of colors or an object with a scheme"
+            ));
+        }
+    };
+    super::check_object(scheme, &["scheme", "count", "extent"], &path)?;
+    // Vega runs through listed colors as through those of a scheme.
+    let listed = match scheme.get("scheme") {
+        Some(Value::Array(colors)) => Some(list(colors, &format!("{path}.scheme"), 2)?),
+        _ => None,
+    };
+    let mut named = Map::from_iter([(
+        "name".to_owned(),
+        match &listed {
+            Some(_) => "blues".into(),
+            None => scheme.get("scheme").cloned().unwrap_or_default(),
+        },
+    )]);
+    for key in ["count", "extent"] {
+        named.extend(scheme.get(key).map(|value| (key.to_owned(), value.clone())));
+    }
+    let named = parse_scheme(&Value::Object(named)).map_err(|error| {
+        let error = error.replace(
+            "encoding.color.scale.scheme.name",
+            &format!("{path}.scheme"),
+        );
+        let error = error.replace("encoding.color.scale.scheme.", &format!("{path}."));
+        error.replace("encoding.color.scale.scheme", &format!("{path}.scheme"))
+    })?;
+    Ok(match listed {
+        Some(colors) => Named { colors, ..named },
+        None => named,
+    })
+}
+
+/// Check a member of `config.range`.
+pub(super) fn check_default(name: &str, value: &Value) -> Result<(), String> {
+    parse_default(name, value).map(drop)
+}
+
+/// The colors of `config.range` that came with the channel.
+fn read_defaults(
+    channel: &Value,
+    space: Space,
+) -> Result<[Option<Rc<Named>>; DEFAULT_RANGES.len()], String> {
+    let mut defaults = <[Option<Rc<Named>>; DEFAULT_RANGES.len()]>::default();
+    let Some(given) = channel.get(super::range_config::COLORS_KEY) else {
+        return Ok(defaults);
+    };
+    for (name, slot) in DEFAULT_RANGES.iter().zip(&mut defaults) {
+        if let Some(value) = given.get(*name) {
+            let named = parse_default(name, value)?;
+            *slot = Some(Rc::new(Named { space, ..named }));
+        }
+    }
+    Ok(defaults)
+}
+
+/// The colors of a scheme that a scale of classes or dates takes.
+fn range_fit(classes: Option<&ClassRule>, has_dates: bool, scheme: &Named) -> Named {
+    let mut scheme = scheme.clone();
+    if scheme.is_ramp || scheme.is_listed {
+        return scheme;
+    }
+    if let Some(classes) = classes {
+        scheme.colors.truncate(classes.color_count(scheme.count));
+    }
+    // Vega takes two colors for dates, before it turns them around.
+    if has_dates {
+        scheme.colors.truncate(2);
+    }
+    scheme
 }
 
 /// `scale.scheme`: a name, or `{name, count, extent}`.
@@ -1266,6 +1428,7 @@ fn parse_scheme(scheme: &Value) -> Result<Named, String> {
         .collect();
     Ok(Named {
         colors,
+        is_listed: false,
         is_ramp,
         count,
         extent,

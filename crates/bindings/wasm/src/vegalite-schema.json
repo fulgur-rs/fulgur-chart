@@ -5060,15 +5060,14 @@
         },
         "range": {
           "description": "CSS colors, which win over `scheme`.",
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "string"
-          },
-          "minItems": 1,
-          "maxItems": 10000
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlColorScaleRange"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "domain": {
           "type": [
@@ -5218,6 +5217,32 @@
       "additionalProperties": false,
       "required": [
         "name"
+      ]
+    },
+    "VlColorScaleRange": {
+      "description": "The colors of a scale, or the member of `config.range` that holds them.",
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 10000
+        },
+        {
+          "$ref": "#/$defs/VlColorRangeName"
+        }
+      ]
+    },
+    "VlColorRangeName": {
+      "type": "string",
+      "enum": [
+        "category",
+        "ordinal",
+        "ramp",
+        "heatmap",
+        "diverging"
       ]
     },
     "VlColorDomainValue": {
@@ -5996,6 +6021,16 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlLegendConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "range": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRangeConfig"
             },
             {
               "type": "null"
@@ -6938,6 +6973,162 @@
         }
       },
       "additionalProperties": false
+    },
+    "VlRangeConfig": {
+      "description": "The colors and symbols of scales that name none of their own.",
+      "type": "object",
+      "properties": {
+        "category": {
+          "description": "For nominal fields.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlDefaultColors"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ordinal": {
+          "description": "For ordinal fields.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlDefaultColors"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ramp": {
+          "description": "For numbers and dates.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlDefaultColors2"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "heatmap": {
+          "description": "The same for `rect` and `geoshape` marks.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlDefaultColors2"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "diverging": {
+          "description": "For numbers on a scale with a `domainMid`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlDefaultColors2"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "symbol": {
+          "description": "For `shape` fields: names of symbols, or SVG paths.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "VlDefaultColors": {
+      "description": "CSS colors, at least `LEAST`, or a scheme.",
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 10000
+        },
+        {
+          "$ref": "#/$defs/VlDefaultScheme"
+        }
+      ]
+    },
+    "VlDefaultScheme": {
+      "type": "object",
+      "properties": {
+        "scheme": {
+          "$ref": "#/$defs/VlDefaultSchemeColors"
+        },
+        "count": {
+          "description": "How many colors a discrete scale takes from a continuous scheme.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "extent": {
+          "description": "The part of a continuous scheme in use, from 0 to 1.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "scheme"
+      ]
+    },
+    "VlDefaultSchemeColors": {
+      "description": "The name of a color scheme of Vega, or the colors that a continuous one runs through.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 2,
+          "maxItems": 10000
+        }
+      ]
+    },
+    "VlDefaultColors2": {
+      "description": "CSS colors, at least `LEAST`, or a scheme.",
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 2,
+          "maxItems": 10000
+        },
+        {
+          "$ref": "#/$defs/VlDefaultScheme"
+        }
+      ]
     },
     "VlFieldTitle": {
       "description": "`Mean of price`, `MEAN(price)` or `price`.",
@@ -14560,6 +14751,16 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlLegendConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "range": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRangeConfig"
             },
             {
               "type": "null"
@@ -31295,6 +31496,16 @@
             }
           ]
         },
+        "range": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRangeConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "countTitle": {
           "description": "The default title of counts, \"Count of Records\" if absent.",
           "type": [
@@ -33102,6 +33313,16 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlViewConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "range": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlRangeConfig"
             },
             {
               "type": "null"

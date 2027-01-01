@@ -3401,6 +3401,8 @@ macro_rules! config_with_axes {
         $(#[$meta])*
         pub struct $name {
             $($members)*
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub range: Option<Box<VlRangeConfig>>,
             /// The default title of counts, "Count of Records" if absent.
             #[serde(
                 rename = "countTitle",
@@ -7793,6 +7795,24 @@ pub enum VlColorDomainValue {
     Parts(serde_json::Map<String, serde_json::Value>),
 }
 
+/// The colors of a scale, or the member of `config.range` that holds them.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlColorScaleRange {
+    Listed(#[schemars(length(min = 1, max = 10_000))] Vec<String>),
+    Named(VlColorRangeName),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlColorRangeName {
+    Category,
+    Ordinal,
+    Ramp,
+    Heatmap,
+    Diverging,
+}
+
 /// The `scale` of a color field. A field of numbers takes a `domain` of two numbers, or three
 /// with a middle point, and a field of dates one of two dates; the other fields list their values. Values that a listed domain leaves
 /// out are not painted. The `domain` of a `threshold` scale lists where its classes begin, and
@@ -7806,8 +7826,7 @@ pub struct VlColorScale {
     pub scheme: Option<VlColorScheme>,
     /// CSS colors, which win over `scheme`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = 10_000))]
-    pub range: Option<Vec<String>>,
+    pub range: Option<VlColorScaleRange>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1, max = 10_000))]
     pub domain: Option<Vec<VlColorDomainValue>>,
@@ -8805,6 +8824,60 @@ pub struct VlChartConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub legend: Option<Box<VlLegendConfig>>,
 }
+}
+
+/// The colors and symbols of scales that name none of their own.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlRangeConfig {
+    /// For nominal fields.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category: Option<VlDefaultColors>,
+    /// For ordinal fields.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ordinal: Option<VlDefaultColors>,
+    /// For numbers and dates.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ramp: Option<VlDefaultColors<2>>,
+    /// The same for `rect` and `geoshape` marks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub heatmap: Option<VlDefaultColors<2>>,
+    /// For numbers on a scale with a `domainMid`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diverging: Option<VlDefaultColors<2>>,
+    /// For `shape` fields: names of symbols, or SVG paths.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1))]
+    pub symbol: Option<Vec<String>>,
+}
+
+/// CSS colors, at least `LEAST`, or a scheme.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlDefaultColors<const LEAST: usize = 1> {
+    Listed(#[schemars(length(min = LEAST, max = 10_000))] Vec<String>),
+    Scheme(VlDefaultScheme),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VlDefaultScheme {
+    pub scheme: VlDefaultSchemeColors,
+    /// How many colors a discrete scale takes from a continuous scheme.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 10_000))]
+    pub count: Option<u32>,
+    /// The part of a continuous scheme in use, from 0 to 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extent: Option<[f64; 2]>,
+}
+
+/// The name of a color scheme of Vega, or the colors that a continuous one runs through.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VlDefaultSchemeColors {
+    Name(String),
+    Listed(#[schemars(length(min = 2, max = 10_000))] Vec<String>),
 }
 
 /// Points over a line or an area.

@@ -438,7 +438,14 @@ fn split_paint_scales(
                 .to_owned(),
         );
     }
-    if used.children.iter().any(|count| *count > 1) {
+    let is_split = object
+        .get("resolve")
+        .and_then(|resolve| resolve.get("scale")?.get("color"))
+        .is_some_and(|mode| mode == "independent");
+    let shares = |paint: &Paint| {
+        used.children[*paint as usize] > 1 && !(is_split && matches!(paint, Paint::Color))
+    };
+    if Paint::ALL.iter().any(shares) {
         return Err(
             "views that share a color scale must all take it from the same channel: \
              color, fill or stroke"

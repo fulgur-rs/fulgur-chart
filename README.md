@@ -438,8 +438,8 @@ rendering. See the [tick mark example](examples/specs/vegalite-tick.json).
 `encoding.color.scale` sets the colors of a field:
 
 - `scheme`: a [color scheme of Vega](https://vega.github.io/vega/docs/schemes/), or `{"name",
-  "count", "extent"}`; `range`: a list of CSS colors. A field of numbers blends them (`interpolate`:
-  `"hcl"`, the default for listed colors, or `"rgb"`).
+  "count", "extent"}`; `range`: a list of CSS colors, or the name of a member of `config.range`.
+  A field of numbers blends them (`interpolate`: `"hcl"`, the default for listed colors, or `"rgb"`).
 - `domain` for numbers: `[first, last]` or `[first, middle, last]`, with `domainMin`, `domainMax`,
   `domainMid` (which makes the default colors diverge), `zero` and `clamp`.
 - `domain` for other fields: the list of values, in the order of the legend. Values that are left out
@@ -465,7 +465,13 @@ missing numbers. An `extent` has to hold every number, and `scale.domain`, an ar
 `legend.values`, `legend.format`, and areas, box plots and error bars are errors for now. Views that
 share such a scale need the same field, sort and bins.
 
-Views that share a color scale share these settings. `unionWith` is an error for now.
+`config.range` sets the colors of scales without a `scheme` or `range`: `category` for nominal fields,
+`ordinal`, `ramp` for numbers and dates, `heatmap` for those of `rect` and `geoshape` marks, and
+`diverging` with a `domainMid`. Each is a list of CSS colors or `{"scheme", "count", "extent"}`. Its
+`symbol` lists the symbols of `shape` fields.
+
+Views that share a color scale share these settings. The default colors are those of the first view.
+`unionWith` is an error for now.
 
 ### Sorting discrete scales
 

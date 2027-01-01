@@ -466,7 +466,7 @@ fn what_is_not_supported_is_an_error() {
         (names(json!({"range": []})), "scale.range must list 1"),
         (names(json!({"range": ["nocolor"]})), "valid CSS colors"),
         (
-            names(json!({"range": "category"})),
+            names(json!({"range": "symbol"})),
             "scale.range must be an array",
         ),
         (numbers(json!({"domain": [0, 1, 2, 3]})), "scale.domain"),
@@ -722,4 +722,23 @@ fn a_fill_beside_the_color_of_a_heatmap_has_its_own_colors() {
     for color in ["#1c3185", "#0a4a90"] {
         assert!(svg.contains(color), "{color}: {svg}");
     }
+}
+
+#[test]
+fn independent_colors_stand_beside_a_fill() {
+    let place = json!({"field": "g", "type": "nominal"});
+    let numbers = json!({"field": "v", "type": "quantitative"});
+    let heatmap = json!({"mark": "rect", "encoding": {"x": place, "y": place, "color": numbers}});
+    let mut spec = json!({
+        "data": {"values": [{"g": "A", "v": 5}, {"g": "B", "v": 30}]},
+        "hconcat": [
+            heatmap,
+            heatmap,
+            {"mark": "circle", "encoding": {"x": place, "y": place, "fill": numbers}},
+        ]
+    });
+    let error = vegalite::parse(&spec.to_string(), true).unwrap_err();
+    assert!(error.contains("the same channel"), "{error}");
+    spec["resolve"] = json!({"scale": {"color": "independent"}});
+    vegalite::parse(&spec.to_string(), true).unwrap();
 }

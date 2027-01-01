@@ -1,0 +1,261 @@
+//! `config.range` holds the colors and symbols of scales that name none of their own.
+
+use fulgur_chart::font::DEFAULT_FONT;
+use fulgur_chart::frontend::vegalite;
+use fulgur_chart::layout;
+use fulgur_chart::svg::render_svg;
+use fulgur_chart::text::TextMeasurer;
+use serde_json::{Value, json};
+
+fn svg(spec: &Value) -> String {
+    let chart = vegalite::parse(&spec.to_string(), true).unwrap_or_else(|e| panic!("{spec}: {e}"));
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    render_svg(&layout::build_scene(&chart, &measurer), "Noto Sans")
+}
+
+fn view(mark: &str, channel: &str, definition: &Value) -> Value {
+    let y = match mark {
+        "rect" => json!({"field": "h", "type": "nominal"}),
+        _ => json!({"field": "v", "type": "quantitative"}),
+    };
+    json!({
+        "mark": mark,
+        "encoding": {"x": {"field": "g", "type": "nominal"}, "y": y, channel: definition},
+    })
+}
+
+fn with_data(mut spec: Value, range: Option<Value>) -> Value {
+    spec["data"] = json!({"values": [
+        {"g": "A", "h": "p", "v": 5, "t": "2020-01-01"},
+        {"g": "B", "h": "q", "v": 8, "t": "2020-04-01"},
+        {"g": "C", "h": "r", "v": 30, "t": "2020-06-01"},
+        {"g": "D", "h": "p", "v": 12, "t": "2020-09-01"},
+        {"g": "E", "h": "q", "v": 21, "t": "2020-12-01"},
+    ]});
+    if let Some(range) = range {
+        spec["config"] = json!({"range": range});
+    }
+    spec
+}
+
+/// The colors of Vega, where they stand in a fixed order.
+#[test]
+fn defaults_reach_the_scales_of_their_kind() {
+    let nominal = json!({"field": "h", "type": "nominal"});
+    let ordinal = json!({"field": "h", "type": "ordinal"});
+    let numbers = json!({"field": "v", "type": "quantitative"});
+    let around = json!({"field": "v", "type": "quantitative", "scale": {"domainMid": 12}});
+    let listed = json!(["#ff0000", "#00ff00", "#0000ff"]);
+    for (name, range, mark, definition, expected) in [
+        (
+            "category",
+            listed.clone(),
+            "bar",
+            &nominal,
+            vec!["#ff0000", "#00ff00", "#0000ff"],
+        ),
+        (
+            "category",
+            json!({"scheme": "viridis"}),
+            "point",
+            &nominal,
+            vec!["#3b528b", "#21918d", "#5dc963"],
+        ),
+        (
+            "category",
+            json!({"scheme": ["#ff0000", "#00ff00"]}),
+            "point",
+            &nominal,
+            vec!["#bf4000", "#808000", "#40bf00"],
+        ),
+        (
+            "ordinal",
+            json!({"scheme": "reds", "extent": [0.5, 1]}),
+            "point",
+            &ordinal,
+            vec!["#e83a2d", "#d22321", "#b81419"],
+        ),
+        (
+            "ramp",
+            json!(["#ffffff", "#ff0000"]),
+            "bar",
+            &numbers,
+            vec!["#ffa16d", "#ff8b5a"],
+        ),
+        (
+            "heatmap",
+            json!({"scheme": "magma"}),
+            "rect",
+            &numbers,
+            vec!["#1c1043", "#5d177f"],
+        ),
+        (
+            "diverging",
+            json!({"scheme": "redblue"}),
+            "bar",
+            &around,
+            vec!["#f2efee", "#7db6d6"],
+        ),
+    ] {
+        let spec = with_data(view(mark, "color", definition), Some(json!({name: range})));
+        let svg = svg(&spec);
+        for color in expected {
+            assert!(svg.contains(color), "{color}: {spec}");
+        }
+    }
+}
+
+#[test]
+fn defaults_look_like_colors_of_the_scale_itself() {
+    let cases = [
+        ("category", json!({"field": "h", "type": "nominal"})),
+        ("ordinal", json!({"field": "h", "type": "ordinal"})),
+        ("ramp", json!({"field": "v", "type": "quantitative"})),
+        (
+            "ramp",
+            json!({"field": "v", "type": "quantitative", "bin": true}),
+        ),
+        (
+            "ordinal",
+            json!({"field": "v", "type": "ordinal", "bin": true}),
+        ),
+        ("ramp", json!({"field": "t", "type": "temporal"})),
+        (
+            "ramp",
+            json!({"field": "v", "type": "quantitative", "scale": {"type": "quantize"}}),
+        ),
+    ];
+    let ranges = [
+        (
+            json!(["#ffeeaa", "#aa0000", "#000044"]),
+            json!({"range": ["#ffeeaa", "#aa0000", "#000044"]}),
+        ),
+        (json!({"scheme": "set2"}), json!({"scheme": "set2"})),
+        (
+            json!({"scheme": "magma", "extent": [0.2, 0.9]}),
+            json!({"scheme": {"name": "magma", "extent": [0.2, 0.9]}}),
+        ),
+    ];
+    for (name, definition) in &cases {
+        for (range, scale) in &ranges {
+            for (mark, channel) in [("bar", "color"), ("point", "stroke"), ("tick", "color")] {
+                let mut named = definition.clone();
+                for (key, value) in scale.as_object().unwrap() {
+                    named["scale"][key] = value.clone();
+                }
+                let config = json!({*name: range});
+                let by_config = with_data(view(mark, channel, definition), Some(config));
+                let by_scale = with_data(view(mark, channel, &named), None);
+                assert_eq!(svg(&by_config), svg(&by_scale), "{by_config}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_scale_names_a_default_range() {
+    let of = |range: &str, config: Option<Value>| {
+        let definition = json!({"field": "h", "type": "nominal", "scale": {"range": range}});
+        svg(&with_data(view("point", "color", &definition), config))
+    };
+    assert!(of("heatmap", None).contains("#45b4c2"));
+    assert!(of("diverging", None).contains("#f2a952"));
+    let config = json!({"heatmap": ["#ff0000", "#00ff00"]});
+    assert!(of("heatmap", Some(config)).contains("#ff0000"));
+}
+
+/// The first view gives a shared scale its default, and colors that a view names win.
+#[test]
+fn shared_scales_take_one_default() {
+    let numbers = json!({"field": "v", "type": "quantitative"});
+    let named = json!({"field": "v", "type": "quantitative", "scale": {"scheme": "blues"}});
+    let range = json!({"ramp": ["#ffffff", "#ff0000"], "heatmap": ["#ffffff", "#0000ff"]});
+    let svg_of =
+        |views: [Value; 2]| svg(&with_data(json!({"hconcat": views}), Some(range.clone())));
+    let heatmap_first = svg_of([
+        view("rect", "color", &numbers),
+        view("bar", "color", &numbers),
+    ]);
+    assert!(heatmap_first.contains("#0000ff") && !heatmap_first.contains("#ff0000"));
+    let bars_first = svg_of([
+        view("bar", "color", &numbers),
+        view("rect", "color", &numbers),
+    ]);
+    assert!(bars_first.contains("#ff0000") && !bars_first.contains("#0000ff"));
+    let other_named = svg_of([
+        view("bar", "color", &numbers),
+        view("rect", "color", &named),
+    ]);
+    assert!(other_named.contains("#0a4a90") && !other_named.contains("#ff0000"));
+}
+
+#[test]
+fn symbols_are_those_of_the_config() {
+    let symbols = json!(["triangle-up", "square", "cross"]);
+    let shape = json!({"field": "h", "type": "nominal"});
+    let listed = json!({"field": "h", "type": "nominal", "scale": {"range": symbols}});
+    let by_config = with_data(
+        view("point", "shape", &shape),
+        Some(json!({"symbol": symbols})),
+    );
+    let by_scale = with_data(view("point", "shape", &listed), None);
+    assert_eq!(svg(&by_config), svg(&by_scale));
+    assert_ne!(
+        svg(&by_config),
+        svg(&with_data(view("point", "shape", &shape), None))
+    );
+}
+
+#[test]
+fn unusable_ranges_are_errors() {
+    let plain = view("bar", "color", &json!({"field": "h", "type": "nominal"}));
+    for (range, expected) in [
+        (
+            json!({"category": []}),
+            "config.range.category must list 1 to",
+        ),
+        (json!({"ramp": ["red"]}), "config.range.ramp must list 2 to"),
+        (
+            json!({"category": ["nocolor"]}),
+            "config.range.category must list valid CSS colors",
+        ),
+        (
+            json!({"ramp": "viridis"}),
+            "config.range.ramp must be an array of colors",
+        ),
+        (
+            json!({"heatmap": {"scheme": "nope"}}),
+            "config.range.heatmap.scheme",
+        ),
+        (
+            json!({"heatmap": {"count": 3}}),
+            "config.range.heatmap.scheme",
+        ),
+        (json!({"symbol": []}), "config.range.symbol"),
+        (json!([]), "config.range must be an object"),
+    ] {
+        let spec = with_data(plain.clone(), Some(range));
+        for strict in [false, true] {
+            let error = vegalite::parse(&spec.to_string(), strict).unwrap_err();
+            assert!(error.contains(expected), "{error}");
+        }
+    }
+    let other = with_data(plain, Some(json!({"other": ["red"]})));
+    vegalite::parse(&other.to_string(), false).unwrap();
+    let error = vegalite::parse(&other.to_string(), true).unwrap_err();
+    assert!(error.contains("config.range.other"), "{error}");
+}
+
+#[test]
+fn many_views_cannot_multiply_the_colors_without_limit() {
+    let limits = fulgur_chart::guard::InputLimits {
+        max_total_data_points: 1_000,
+        ..Default::default()
+    };
+    let numbers = json!({"field": "v", "type": "quantitative"});
+    let views = vec![view("bar", "color", &numbers); 11];
+    let colors = vec!["#ff0000"; 100];
+    let spec = with_data(json!({"hconcat": views}), Some(json!({"ramp": colors})));
+    let error = vegalite::parse_with_limits(&spec.to_string(), false, &limits).unwrap_err();
+    assert!(error.contains("config.range"), "{error}");
+}
