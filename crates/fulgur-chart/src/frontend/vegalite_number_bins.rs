@@ -106,7 +106,7 @@ fn write_view(
     // Data that comes in bins is scaled like any other.
     let params = read_params(&bin, &path, maxbins)?;
     if params.is_none() && !matches!(bin, Value::Null | Value::Bool(false)) {
-        check_marks(spec, view, channel, false)?;
+        check_marks(spec, view, channel, true)?;
     }
     let definition = super::bin::object_at_path_mut(spec, view)
         .and_then(|view| view.get_mut("encoding")?.get_mut(channel)?.as_object_mut());
