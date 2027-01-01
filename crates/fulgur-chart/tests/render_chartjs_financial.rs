@@ -781,6 +781,18 @@ fn an_explicitly_unstacked_index_scale_keeps_one_slot_per_dataset() {
     let single = paths(&scene(&financial("candlestick", "", "")));
     let split = paths(&scene(&json));
     assert!((width(&split[1]) - width(&single[1]) / 2.0).abs() < 1.0);
+    // `_getStackIndex` takes `indexOf` of the stack id, so both datasets sit in the first
+    // slot (Chromium: both candles of a day at one x) and overlap, the first on top.
+    let bodies: Vec<&PathPrim> = split.iter().filter(|path| path.fill.is_some()).collect();
+    assert_eq!(bodies.len(), 2 * PRICES.len());
+    let (later, first) = bodies.split_at(PRICES.len());
+    for (b, a) in later.iter().zip(first) {
+        assert_eq!(a.d, b.d);
+    }
+    // Without stack ids every dataset keeps its own slot.
+    let apart = paths(&scene(&json.replace(r#""stack":"s","#, "")));
+    let bodies: Vec<&PathPrim> = apart.iter().filter(|path| path.fill.is_some()).collect();
+    assert_ne!(bodies[0].d, bodies[PRICES.len()].d);
 }
 
 #[test]

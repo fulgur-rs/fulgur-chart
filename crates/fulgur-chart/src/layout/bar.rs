@@ -4609,13 +4609,17 @@ mod geom_tests {
             "the s stack starts from zero"
         );
 
+        // `x.stacked: false` counts a slot per dataset, but `_getStackIndex` puts the bars
+        // naming "s" in the first one (Chromium: both at x 211.25, the third at 620.82, all
+        // 184.30 wide).
         let separate = boxes_for(
-            r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[2],"stack":"s"},{"data":[3],"stack":"s"}]},"options":{"scales":{"x":{"stacked":false},"y":{"stacked":true}}}}"#,
+            r#"{"type":"bar","data":{"labels":["a"],"datasets":[{"data":[2],"stack":"s"},{"data":[3],"stack":"s"},{"data":[4]}]},"options":{"scales":{"x":{"stacked":false},"y":{"stacked":true}}}}"#,
         );
-        assert!(
-            separate[0].x + separate[0].w <= separate[1].x,
-            "x.stacked false keeps every bar in its own slot"
-        );
+        assert_eq!(separate.len(), 3);
+        assert_eq!(separate[0].x, separate[1].x, "one stack id, one slot");
+        assert_eq!(separate[0].w, separate[2].w);
+        // The third slot: two slot widths past the first.
+        assert!((separate[2].x - separate[0].x - 2.0 * separate[0].w / 0.9).abs() < 1.0);
     }
 
     #[test]

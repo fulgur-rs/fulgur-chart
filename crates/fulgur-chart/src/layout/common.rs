@@ -2615,7 +2615,9 @@ pub(crate) fn stack_group_indices(spec: &ChartSpec) -> (Vec<usize>, usize) {
 /// How bars choose their slot within a category band (Chart.js `_getStacks`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BarSlotMode {
-    /// Every bar takes its own slot (index scale `stacked: false`, Vega-Lite grouped bars).
+    /// Every bar counts a slot of its own (index scale `stacked: false`, Vega-Lite grouped
+    /// bars), but a bar naming a stack id sits in the slot of the first bar naming it
+    /// (Chart.js `_getStackIndex` takes `indexOf` of the id), so such bars overlap.
     Separate,
     /// Bars naming the same stack id share a slot; bars without one keep their own
     /// (Chart.js index scale `stacked` left unset).
@@ -2672,6 +2674,9 @@ pub(crate) fn chartjs_shared_slots(kind: &crate::ir::ChartKind) -> bool {
 /// datasets last to first, so there the first dataset ends on top.
 pub(crate) fn bars_may_overlap(spec: &ChartSpec) -> bool {
     chartjs_shared_slots(&spec.kind)
+        // With `stacked: false` on the index scale, bars naming one stack id still share
+        // the first such bar's slot.
+        || separate_slots_share_ids(spec)
         // Bars on index scales of their own may share slots whatever `x_axis` says.
         || spec.index_axes.is_some()
         || spec.series.iter().any(|series| {
@@ -2680,6 +2685,24 @@ pub(crate) fn bars_may_overlap(spec: &ChartSpec) -> bool {
                     .bar_geometry
                     .is_some_and(|geometry| geometry.ungrouped || geometry.skip_null)
         })
+}
+
+/// Whether two slot-taking bars of a Chart.js chart whose index scale sets `stacked: false`
+/// name the same stack id ([`BarSlotMode::Separate`]).
+fn separate_slots_share_ids(spec: &ChartSpec) -> bool {
+    if !matches!(
+        spec.kind,
+        crate::ir::ChartKind::Bar { .. } | crate::ir::ChartKind::Mixed { .. }
+    ) || BarSlotMode::of(&spec.kind) != BarSlotMode::Separate
+    {
+        return false;
+    }
+    let mut seen = std::collections::HashSet::new();
+    spec.series
+        .iter()
+        .filter(|series| takes_bar_slot(series))
+        .filter_map(|series| series.stack.as_deref())
+        .any(|stack| !seen.insert(stack))
 }
 
 /// Maps each bar's raw stack id to a slot, in order, and returns the slot count. Chart.js
@@ -2695,6 +2718,14 @@ pub(crate) fn bar_slot_indices<'a>(
     let indices = stacks
         .into_iter()
         .map(|stack| {
+            if mode == BarSlotMode::Separate {
+                let slot = slot_count;
+                slot_count += 1;
+                return match stack {
+                    Some(_) => *known.entry(stack).or_insert(slot),
+                    None => slot,
+                };
+            }
             let shares = match mode {
                 BarSlotMode::Separate => false,
                 BarSlotMode::ExplicitIds => stack.is_some(),
