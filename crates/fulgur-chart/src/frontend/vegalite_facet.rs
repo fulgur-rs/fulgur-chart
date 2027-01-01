@@ -5,6 +5,7 @@
 //! transforms, bins and time units see one view with the whole data, as in Vega-Lite.
 //! [`split`] then divides the data and puts one view for each part into that `concat`.
 
+use super::axis_titles::title_text;
 use super::expr::{Expression, Meter, Record, V};
 use crate::guard::InputLimits;
 use crate::ir::{ChartJsTitleAlign, VegaFacet, VegaFacetHeader, VegaHeaderOrient, VegaHeaderText};
@@ -612,9 +613,12 @@ fn check_definition(definition: &Value, place: &str, strict: bool) -> Result<(),
     }
     if strict
         && let Some(title) = definition.get("title")
-        && !matches!(title, Value::Null | Value::String(_))
+        && !title.is_null()
+        && title_text(title).is_none()
     {
-        return Err(format!("{place}.title must be a string or null"));
+        return Err(format!(
+            "{place}.title must be a string, an array of strings or null"
+        ));
     }
     match definition.get("header") {
         None | Some(Value::Null | Value::Object(_)) => Ok(()),
@@ -642,8 +646,11 @@ fn check_header(header: &Map<String, Value>, place: &str) -> Result<(), String> 
     check_header_keys(header, place)?;
     check_types::<crate::schema::vegalite::VlHeader>(header, place)?;
     match header.get("title") {
-        None | Some(Value::Null | Value::String(_)) => Ok(()),
-        Some(_) => Err(format!("{place}.title must be a string or null")),
+        None | Some(Value::Null) => Ok(()),
+        Some(title) if title_text(title).is_some() => Ok(()),
+        Some(_) => Err(format!(
+            "{place}.title must be a string, an array of strings or null"
+        )),
     }
 }
 
@@ -1675,14 +1682,10 @@ impl Header {
             .get("title")
             .or_else(|| definition.get("title"));
         Ok(match title {
-            Some(Value::String(title)) => Some(title.clone()),
-            Some(Value::Array(lines)) => {
-                // Vega-Lite draws one line for each.
-                let lines: Vec<&str> = lines.iter().filter_map(Value::as_str).collect();
-                Some(lines.join(" "))
-            }
             Some(Value::Null | Value::Bool(false)) => None,
-            Some(_) => return Err(format!("{place}: the title of a facet must be a string")),
+            Some(title) => Some(title_text(title).ok_or_else(|| {
+                format!("{place}: the title of a facet must be a string or an array of strings")
+            })?),
             None if !self.has_default_title => None,
             None => self.titles.title(definition, None),
         })
@@ -1700,6 +1703,9 @@ impl Header {
         let title = title
             .map(|title| self.text("title", vec![title], TITLE_FONT_SIZE, Some("bold"), place))
             .transpose()?;
+        // A label takes one line, whatever the data holds.
+        let labels = labels.iter().map(|label| label.replace('\n', " "));
+        let labels = labels.collect();
         let has_labels = match self.properties.get("labels") {
             None | Some(Value::Null) => true,
             Some(Value::Bool(labels)) => *labels,
@@ -1717,7 +1723,7 @@ impl Header {
         }
         Ok(VegaFacetHeader {
             title,
-            label: self.text("label", labels.to_vec(), LABEL_FONT_SIZE, None, place)?,
+            label: self.text("label", labels, LABEL_FONT_SIZE, None, place)?,
             has_labels: has_labels && !self.is_removed,
         })
     }
@@ -1757,6 +1763,7 @@ impl Header {
         let weight = read.weight(&key("FontWeight"))?;
         Ok(VegaHeaderText {
             texts,
+            line_height: read.number(&key("LineHeight"))?,
             orient,
             anchor: anchor.unwrap_or(ChartJsTitleAlign::Center),
             angle: read

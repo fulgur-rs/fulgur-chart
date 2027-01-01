@@ -18,6 +18,7 @@
 //! The legends of layered and concatenated views are merged in
 //! vegalite_composed_legends.rs.
 
+use super::axis_titles::title_text;
 use super::guides::{EntryOptions, LegendValue, SymbolOverrides};
 use crate::ir::{
     ChartJsTitleAlign, ChartSpec, LegendPos, VegaHeaderOrient, VegaLegendOrient, VegaLegendShape,
@@ -284,7 +285,8 @@ pub(in crate::frontend) fn take_color_legend(value: &mut Value) -> Result<ColorL
         || color.get("aggregate").is_some_and(|op| op == "count");
     // `LegendContext` has read it.
     if let Some(title) = color.remove("title")
-        && !matches!(title, Value::Null | Value::String(_))
+        && !title.is_null()
+        && title_text(&title).is_none()
     {
         return Err(format!(
             "encoding.color.title must be a string, got {}",
@@ -410,10 +412,12 @@ pub(super) fn parse_legend(raw: &Value, path: &str) -> Result<LegendProperties, 
     match legend.get("title") {
         None => {}
         Some(Value::Null) => parsed.title = Some(None),
-        Some(Value::String(text)) => {
-            parsed.title = Some(Some(text.clone()));
+        Some(title) => {
+            let text = title_text(title).ok_or_else(|| {
+                format!("{path}.title must be a string, an array of strings or null")
+            })?;
+            parsed.title = Some(Some(text));
         }
-        Some(_) => return Err(format!("{path}.title must be a string or null")),
     }
     let style = &mut parsed.style;
     let symbols = &mut parsed.symbols;

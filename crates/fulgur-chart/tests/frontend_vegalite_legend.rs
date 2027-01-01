@@ -275,7 +275,7 @@ fn unsupported_legends_are_rejected_in_both_modes() {
         ),
         (
             colored("bar", r#","legend":{"title":3}"#),
-            "encoding.color.legend.title must be a string or null",
+            "encoding.color.legend.title must be a string, an array of strings or null",
         ),
         (
             colored("bar", r#","legend":{"labelFontSize":0}"#),

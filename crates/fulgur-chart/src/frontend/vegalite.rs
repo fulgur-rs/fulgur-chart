@@ -3241,11 +3241,12 @@ fn channel_title(
         .and_then(|channel| channel.get("title"));
     match title {
         None | Some(Value::Null) => Ok(fallback_field.to_owned()),
-        Some(Value::String(value)) => Ok(value.clone()),
-        Some(value) => Err(format!(
-            "encoding.{name}.title must be a string, got {}",
-            json_value_type(value)
-        )),
+        Some(value) => axis_titles::title_text(value).ok_or_else(|| {
+            format!(
+                "encoding.{name}.title must be a string, got {}",
+                json_value_type(value)
+            )
+        }),
     }
 }
 

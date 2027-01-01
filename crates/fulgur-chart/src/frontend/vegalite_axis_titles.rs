@@ -330,13 +330,14 @@ fn takes_range(top: &Map<String, Value>, encoding: &Map<String, Value>, channel:
 }
 
 /// The text of a title: a string, or the lines of an array with line breaks between them.
-fn title_text(title: &Value) -> Option<String> {
+pub(super) fn title_text(title: &Value) -> Option<String> {
     // A line break inside a string does not start a line in Vega.
     let line = |line: &Value| Some(line.as_str()?.replace('\n', " "));
     match title {
-        Value::Array(lines) if !lines.is_empty() => {
+        Value::Array(lines) => {
             let lines: Option<Vec<String>> = lines.iter().map(line).collect();
-            Some(lines?.join("\n"))
+            // Vega keeps the room of a line for an array without text.
+            Some(lines?.join("\n")).map(|text| if text.is_empty() { " ".into() } else { text })
         }
         title => line(title),
     }

@@ -78,7 +78,7 @@ struct GradientBox<'a> {
 
 /// The title, positioned inside its legend.
 struct TitleBox {
-    text: String,
+    lines: Vec<String>,
     x: f64,
     y: f64,
     anchor: Anchor,
@@ -116,6 +116,11 @@ pub(crate) struct Placement<'a> {
 
 fn label_font(legend: &VegaLegend) -> f64 {
     legend.style.label_font_size.unwrap_or(LABEL_FONT)
+}
+
+/// From one line of a title to the next, in Vega.
+fn title_line_height(size: f64) -> f64 {
+    size + 2.0
 }
 
 fn title_font(legend: &VegaLegend) -> f64 {
@@ -499,10 +504,12 @@ fn measure<'a>(legend: &'a VegaLegend, view: (f64, f64), m: &TextMeasurer) -> Le
     let style = &legend.style;
     let title_size = title_font(legend);
     let title_limit = style.title_limit.unwrap_or(TITLE_LIMIT);
-    let title = legend
-        .title
-        .as_deref()
-        .map(|title| vega_text::truncate_to(title, title_limit, None, title_size, m));
+    let title = legend.title.as_deref().map(|title| {
+        let lines = title
+            .split('\n')
+            .map(|line| vega_text::truncate_to(line.trim(), title_limit, None, title_size, m));
+        lines.collect::<Vec<_>>()
+    });
     let padding = style.padding.unwrap_or(0.0);
     let vertical_bar = legend.gradient.is_some() && !is_horizontal(legend);
     let (mut entries, mut gradient) = (Vec::new(), None);
@@ -525,9 +532,12 @@ fn measure<'a>(legend: &'a VegaLegend, view: (f64, f64), m: &TextMeasurer) -> Le
     };
     let placed = place_title(
         style,
-        title.map(|text| {
-            let width = f64::from(m.width(&text, title_size as f32));
-            (text, width, title_size)
+        title.map(|lines| {
+            let widths = lines
+                .iter()
+                .map(|line| f64::from(m.width(line, title_size as f32)));
+            let width = widths.fold(0.0, f64::max);
+            (lines, width, title_size)
         }),
         content,
         bar,
@@ -566,11 +576,11 @@ struct PlacedTitle {
     end: (f64, f64),
 }
 
-/// Vega's `legendGroupLayout`. `title` is the text with its width and font size, `content` the
+/// Vega's `legendGroupLayout`. `title` has the lines with their width and font size, `content` the
 /// size of the entries or of the bar with its labels, and `bar` that of the bar itself.
 fn place_title(
     style: &VegaLegendStyle,
-    title: Option<(String, f64, f64)>,
+    title: Option<(Vec<String>, f64, f64)>,
     content: (f64, f64),
     bar: Option<(f64, f64)>,
     vertical_bar: bool,
@@ -578,7 +588,7 @@ fn place_title(
     use ChartJsTitleAlign::{Center, End, Start};
     let padding = style.padding.unwrap_or(0.0);
     let round = |value: f64| (value + 0.5).floor();
-    let Some((text, width, size)) = title else {
+    let Some((lines, width, size)) = title else {
         return PlacedTitle {
             title: None,
             content: (padding, padding),
@@ -625,23 +635,26 @@ fn place_title(
         _ => top,
     };
     let line = below - (0.8 * size).round();
+    // The room of the lines after the first.
+    let more = lines.len().saturating_sub(1) as f64 * title_line_height(size);
+    let high = size + more;
     // The bounds around the position, and where the text starts to be drawn.
     let ((x1, x2), (y1, y2), pen, rotate_deg) = match (turned, orient) {
         (true, VegaHeaderOrient::Right) => (
-            (-line - size, -line),
+            (-line - high, -line),
             (-before, width - before),
             (-below, 0.0),
             Some(90.0),
         ),
         (true, _) => (
-            (line, line + size),
+            (line, line + high),
             (before - width, before),
             (below, 0.0),
             Some(-90.0),
         ),
         _ => (
             (-before, width - before),
-            (line, line + size),
+            (line, line + high),
             (0.0, below),
             None,
         ),
@@ -666,10 +679,12 @@ fn place_title(
         } else {
             (0.0, span)
         };
+        // The lines of a title beside the legend end where a single one would.
+        let more = if along_side { more } else { 0.0 };
         round(match anchor {
             Start => start,
-            Center => 0.5 * span,
-            End => end,
+            Center => 0.5 * (span - more),
+            End => end - more,
         })
     };
     let (mut x, mut y) = (padding, padding);
@@ -691,7 +706,7 @@ fn place_title(
     entry_x += shift;
     PlacedTitle {
         title: Some(TitleBox {
-            text,
+            lines,
             x: x + pen.0,
             y: y + pen.1,
             anchor: match align {
@@ -864,21 +879,32 @@ impl LegendBox<'_> {
             gradient.draw(items, legend, x, y);
         }
         if let Some(title) = &self.title {
-            items.push(Prim::StyledText(Box::new(StyledText {
-                x: x + title.x,
-                y: y + title.y,
-                size: title_font(legend),
-                anchor: title.anchor,
-                fill: legend.style.title_color.unwrap_or(BLACK),
-                content: title.text.clone(),
-                rotate_deg: title.rotate_deg,
-                baseline: TextBaseline::Alphabetic,
-                font_family: None,
-                font_weight: Some("bold".to_string()),
-                font_style: None,
-                stroke: None,
-                shadow: None,
-            })));
+            let size = title_font(legend);
+            let drawn = title.lines.iter().enumerate();
+            for (index, line) in drawn.filter(|(_, line)| !line.is_empty()) {
+                // Across the lines, which turn with the text.
+                let down = index as f64 * title_line_height(size);
+                let (dx, dy) = match title.rotate_deg {
+                    Some(angle) if angle < 0.0 => (down, 0.0),
+                    Some(_) => (-down, 0.0),
+                    None => (0.0, down),
+                };
+                items.push(Prim::StyledText(Box::new(StyledText {
+                    x: x + title.x + dx,
+                    y: y + title.y + dy,
+                    size,
+                    anchor: title.anchor,
+                    fill: legend.style.title_color.unwrap_or(BLACK),
+                    content: line.clone(),
+                    rotate_deg: title.rotate_deg,
+                    baseline: TextBaseline::Alphabetic,
+                    font_family: None,
+                    font_weight: Some("bold".to_string()),
+                    font_style: None,
+                    stroke: None,
+                    shadow: None,
+                })));
+            }
         }
     }
 }

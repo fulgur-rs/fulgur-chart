@@ -1088,8 +1088,8 @@ fn values_of_other_types_are_errors_in_strict_mode() {
         json!({"header": {"format": 7}}),
         json!({"header": {"labelExpr": 7}}),
         json!({"header": {"labelLineHeight": "x"}}),
-        json!({"header": {"title": ["one", "two"]}}),
-        json!({"title": ["one", "two"]}),
+        json!({"header": {"title": ["one", 2]}}),
+        json!({"title": ["one", 2]}),
         json!({"type": "bogus"}),
         json!({"sort": {"field": "v", "by": 1}}),
     ] {
