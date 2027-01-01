@@ -7,7 +7,7 @@
 use super::common::{
     AnnotationPlugin, AxisOptions, ColorString, ColorsPluginOption, DataLabelsOptions,
     DataLabelsPlugin, DatasetDataLabels, DecimationPlugin, FontSpec, LayoutOptions, LegendPlugin,
-    LegendPointStyle, ScalarOrArray, ThemeOptions, TitlePlugin,
+    LegendPointStyle, PluginOption, ScalarOrArray, ThemeOptions, TitlePlugin,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -561,20 +561,20 @@ pub enum IndexAxis {
 #[serde(deny_unknown_fields)]
 pub struct BarPlugins {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<TitlePlugin>,
+    pub title: Option<PluginOption<TitlePlugin>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub subtitle: Option<TitlePlugin>,
+    pub subtitle: Option<PluginOption<TitlePlugin>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub legend: Option<LegendPlugin>,
+    pub legend: Option<PluginOption<LegendPlugin>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub datalabels: Option<DataLabelsOptions>,
+    pub datalabels: Option<PluginOption<DataLabelsOptions>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub decimation: Option<DecimationPlugin>,
+    pub decimation: Option<PluginOption<DecimationPlugin>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub colors: Option<ColorsPluginOption>,
     /// chartjs-plugin-annotation: line, box, label, point, ellipse and polygon annotations.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub annotation: Option<AnnotationPlugin>,
+    pub annotation: Option<PluginOption<AnnotationPlugin>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Default)]
@@ -1181,15 +1181,15 @@ pub struct LineOptions {
 #[serde(deny_unknown_fields)]
 pub struct CommonPlugins {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<TitlePlugin>,
+    pub title: Option<PluginOption<TitlePlugin>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub subtitle: Option<TitlePlugin>,
+    pub subtitle: Option<PluginOption<TitlePlugin>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub legend: Option<LegendPlugin>,
+    pub legend: Option<PluginOption<LegendPlugin>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub datalabels: Option<DataLabelsPlugin>,
+    pub datalabels: Option<PluginOption<DataLabelsPlugin>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub decimation: Option<DecimationPlugin>,
+    pub decimation: Option<PluginOption<DecimationPlugin>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub colors: Option<ColorsPluginOption>,
 }
@@ -1200,9 +1200,9 @@ pub struct CommonPlugins {
 #[serde(deny_unknown_fields)]
 pub struct GaugePlugins {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<TitlePlugin>,
+    pub title: Option<PluginOption<TitlePlugin>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub subtitle: Option<TitlePlugin>,
+    pub subtitle: Option<PluginOption<TitlePlugin>>,
 }
 
 /// progress バーには凡例が描けないため legend は非公開。datalabels は % 表示制御に使用。
@@ -1210,11 +1210,11 @@ pub struct GaugePlugins {
 #[serde(deny_unknown_fields)]
 pub struct ProgressPlugins {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<TitlePlugin>,
+    pub title: Option<PluginOption<TitlePlugin>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub subtitle: Option<TitlePlugin>,
+    pub subtitle: Option<PluginOption<TitlePlugin>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub datalabels: Option<DataLabelsPlugin>,
+    pub datalabels: Option<PluginOption<DataLabelsPlugin>>,
 }
 
 // ────────────────────────────────────────────────
@@ -2245,13 +2245,13 @@ pub struct MatrixOptions {
 #[serde(deny_unknown_fields)]
 pub struct MatrixPlugins {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<TitlePlugin>,
+    pub title: Option<PluginOption<TitlePlugin>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub subtitle: Option<TitlePlugin>,
+    pub subtitle: Option<PluginOption<TitlePlugin>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub legend: Option<LegendPlugin>,
+    pub legend: Option<PluginOption<LegendPlugin>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub decimation: Option<DecimationPlugin>,
+    pub decimation: Option<PluginOption<DecimationPlugin>>,
 }
 
 // ────────────────────────────────────────────────
@@ -2377,12 +2377,12 @@ pub struct TreemapOptions {
 #[serde(deny_unknown_fields)]
 pub struct TreemapPlugins {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<TitlePlugin>,
+    pub title: Option<PluginOption<TitlePlugin>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub subtitle: Option<TitlePlugin>,
+    pub subtitle: Option<PluginOption<TitlePlugin>>,
     /// The legend lists the dataset (shown by default, as in Chart.js).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub legend: Option<LegendPlugin>,
+    pub legend: Option<PluginOption<LegendPlugin>>,
 }
 
 // ────────────────────────────────────────────────
@@ -2664,11 +2664,11 @@ pub struct SparklineDataset {
 #[serde(deny_unknown_fields)]
 pub struct SparklinePlugins {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<TitlePlugin>,
+    pub title: Option<PluginOption<TitlePlugin>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub subtitle: Option<TitlePlugin>,
+    pub subtitle: Option<PluginOption<TitlePlugin>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub decimation: Option<DecimationPlugin>,
+    pub decimation: Option<PluginOption<DecimationPlugin>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2965,11 +2965,11 @@ pub struct OutlabeledPieOptions {
 #[serde(deny_unknown_fields)]
 pub struct OutlabeledPiePlugins {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<TitlePlugin>,
+    pub title: Option<PluginOption<TitlePlugin>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub subtitle: Option<TitlePlugin>,
+    pub subtitle: Option<PluginOption<TitlePlugin>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub legend: Option<LegendPlugin>,
+    pub legend: Option<PluginOption<LegendPlugin>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outlabels: Option<OutlabelsPlugin>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3139,11 +3139,11 @@ pub struct WordElementOptions {
 #[serde(deny_unknown_fields)]
 pub struct WordCloudPlugins {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<TitlePlugin>,
+    pub title: Option<PluginOption<TitlePlugin>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub subtitle: Option<TitlePlugin>,
+    pub subtitle: Option<PluginOption<TitlePlugin>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub legend: Option<LegendPlugin>,
+    pub legend: Option<PluginOption<LegendPlugin>>,
 }
 
 // ────────────────────────────────────────────────
@@ -3210,9 +3210,9 @@ pub struct SankeyOptions {
 #[serde(deny_unknown_fields)]
 pub struct SankeyPlugins {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<TitlePlugin>,
+    pub title: Option<PluginOption<TitlePlugin>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub subtitle: Option<TitlePlugin>,
+    pub subtitle: Option<PluginOption<TitlePlugin>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]

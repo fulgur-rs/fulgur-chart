@@ -992,6 +992,15 @@ pub enum DatasetDataLabels {
     Options(Box<DataLabelsOptions>),
 }
 
+/// A plugin's options, or `false` to turn the plugin off and `true` for its defaults
+/// (Chart.js reads plugin options that way).
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum PluginOption<T> {
+    Toggle(bool),
+    Options(T),
+}
+
 /// `options.plugins.colors`: the Chart.js Colors plugin. `false` turns it off.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
@@ -1136,6 +1145,10 @@ pub struct GridLineOptions {
     pub tick_border_dash: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tick_border_dash_offset: Option<serde_json::Value>,
+    /// Chart.js 3 `grid.drawBorder`. Chart.js 4 moved it to `border.display` and ignores
+    /// it here, so it is accepted and ignored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draw_border: Option<bool>,
 }
 
 /// options.scales.<axis>.border (Chart.js 準拠)。
@@ -1339,6 +1352,63 @@ pub struct TimeScaleOptions {
     pub round: Option<TimeUnitOption>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display_formats: Option<TimeDisplayFormats>,
+    /// Chart.js `time.isoWeekday`: with the `week` unit (ticks, or `round`), weeks start
+    /// on Monday for `true`, or on the given day (0 Sunday to 6 Saturday). Default `false`:
+    /// Sunday.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_iso_weekday",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub iso_weekday: Option<IsoWeekday>,
+    /// Chart.js `time.tooltipFormat`: only tooltips read it. Accepted and ignored.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tooltip_format: Option<String>,
+}
+
+/// Chart.js `time.isoWeekday`: `true` (Monday), `false` (Sunday) or a day of the week.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum IsoWeekday {
+    Flag(bool),
+    /// 0 (Sunday) to 6 (Saturday), as date-fns `weekStartsOn`.
+    Day(#[schemars(range(min = 0, max = 6))] u8),
+}
+
+impl IsoWeekday {
+    /// The day weeks start on (0 Sunday), or `None` for weeks that start on the unit's
+    /// own boundary (`false`).
+    pub fn week_start(self) -> Option<u8> {
+        match self {
+            Self::Flag(true) => Some(1),
+            Self::Flag(false) => None,
+            Self::Day(day) => Some(day),
+        }
+    }
+}
+
+/// Reads `isoWeekday` as the adapter does: a number is truncated to a whole day and
+/// refused past 0..=6 (date-fns `RangeError`); any other value is not a number to
+/// Chart.js (`isNumber`) and leaves weeks on Sunday. Strict mode refuses those itself.
+fn deserialize_iso_weekday<'de, D>(deserializer: D) -> Result<Option<IsoWeekday>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::de::Error;
+    match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::Bool(flag) => Ok(Some(IsoWeekday::Flag(flag))),
+        serde_json::Value::Number(number) => number
+            .as_f64()
+            .map(f64::trunc)
+            .filter(|day| (0.0..=6.0).contains(day))
+            .map(|day| Some(IsoWeekday::Day(day as u8)))
+            .ok_or_else(|| {
+                D::Error::custom(format!(
+                    "time.isoWeekday must be a day from 0 to 6, got {number}"
+                ))
+            }),
+        _ => Ok(None),
+    }
 }
 
 /// Chart.js scale `grace`: a number in data units or a string such as `"5%"`.

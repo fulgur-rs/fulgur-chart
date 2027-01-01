@@ -41,6 +41,33 @@ pub(super) fn check_element_keys(options: &Map<String, Value>, path: &str) -> Re
             super::chartjs::check_object(value, sides, &format!("{path}.{key}"))?;
         }
     }
+    // The schema's types, which the lenient reading would otherwise skip.
+    let each = |key: &str| match options.get(key) {
+        Some(Value::Array(values)) => values.iter().collect::<Vec<_>>(),
+        Some(Value::Null) | None => Vec::new(),
+        Some(value) => vec![value],
+    };
+    for key in ["width", "height"] {
+        if each(key).iter().any(|value| !value.is_number()) {
+            return Err(format!(
+                "{path}.{key}: expected a number or an array of numbers"
+            ));
+        }
+    }
+    for (key, names) in [
+        ("anchorX", ["left", "start", "center", "right", "end"]),
+        ("anchorY", ["top", "start", "center", "bottom", "end"]),
+    ] {
+        if each(key)
+            .iter()
+            .any(|value| !value.as_str().is_some_and(|name| names.contains(&name)))
+        {
+            return Err(format!(
+                "{path}.{key}: expected one of {} or an array of them",
+                names.join(", ")
+            ));
+        }
+    }
     Ok(())
 }
 
