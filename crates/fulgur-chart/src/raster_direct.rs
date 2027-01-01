@@ -168,26 +168,32 @@ impl RasterLimits {
 /// PNG エンコードの圧縮プリセット。速度↔サイズのトレードオフを選ぶ。
 ///
 /// いずれも可逆(同一ピクセル)・決定的。既定は `Balanced`(高速のままサイズを大幅削減)で、
-/// `render_chart_to_png` はこれを使う。`Fast` は tiny-skia の `encode_png()` と
-/// バイト一致する最速プリセット。
+/// `render_chart_to_png` はこれを使う。`High` は tiny-skia の `encode_png()` と
+/// 同じ設定で、出力もバイト一致する。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PngCompression {
-    /// fdeflate(Fast) + Sub フィルタ。最速・最大サイズ。tiny-skia 既定と同一出力。
+    /// fdeflate(Fast) + Sub フィルタ。最速・最大サイズ。
     Fast,
     /// fdeflate(Fast) + 適応フィルタ。高速のままサイズを大幅に削減する(既定)。
     #[default]
     Balanced,
-    /// zlib(Level 6) + 適応フィルタ。最小サイズ。最も遅い。
+    /// zlib(Level 6) + 適応フィルタ。最小サイズ。最も遅い。tiny-skia 既定と同一出力。
     High,
 }
 
 impl PngCompression {
-    /// `(png 圧縮レベル, 基本フィルタ, 適応フィルタ有効)` へ落とす。
-    fn params(self) -> (png::Compression, png::FilterType, bool) {
+    /// `(DEFLATE 圧縮方式, フィルタ)` へ落とす。
+    ///
+    /// png の簡易設定(`png::Compression`)は版によって対応する方式とフィルタが変わるため、
+    /// 方式を直接指定する。
+    fn params(self) -> (png::DeflateCompression, png::Filter) {
         match self {
-            Self::Fast => (png::Compression::Fast, png::FilterType::Sub, false),
-            Self::Balanced => (png::Compression::Fast, png::FilterType::Paeth, true),
-            Self::High => (png::Compression::Default, png::FilterType::Paeth, true),
+            Self::Fast => (png::DeflateCompression::FdeflateUltraFast, png::Filter::Sub),
+            Self::Balanced => (
+                png::DeflateCompression::FdeflateUltraFast,
+                png::Filter::Adaptive,
+            ),
+            Self::High => (png::DeflateCompression::Level(6), png::Filter::Adaptive),
         }
     }
 }
@@ -1085,9 +1091,9 @@ fn demultiply_in_place(pixmap: &mut Pixmap) {
 
 /// Pixmap を PNG バイト列にエンコードする（tiny-skia `encode_png()` の高速等価版）。
 ///
-/// 圧縮 `Compression::Fast`(fdeflate)・フィルタ `Sub` は tiny-skia の png デフォルトと同値。
-/// straight 変換を高速化した点だけが異なり、出力は tiny-skia `encode_png()` とバイト一致する
-/// （回帰: `encode_png_fast_matches_tiny_skia_byte_for_byte`）。
+/// `PngCompression::High` の設定は tiny-skia の png デフォルトと同値。straight 変換を
+/// 高速化した点だけが異なり、`High` の出力は tiny-skia `encode_png()` とバイト一致する
+/// （回帰: `encode_png_high_matches_tiny_skia_byte_for_byte`）。
 ///
 /// `skip_demultiply == true`（呼び出し元が全画素 α==255 を保証: [`all_pixels_opaque`]）のときは
 /// demultiply スキャンを丸ごと省き、premultiplied バッファ(`pixmap.data()`)をそのまま
@@ -1109,9 +1115,9 @@ fn encode_png_fast(
 
 /// straight RGBA8 バイト列を PNG にエンコードする。
 ///
-/// `PngCompression::Fast` の (`Compression::Fast`(fdeflate) + `FilterType::Sub`) は
-/// tiny-skia が用いる png のデフォルトと同値で、出力バイト一致を保つ。Balanced/High は
-/// 適応フィルタ・より高い圧縮でサイズを縮める(可逆=同一ピクセル)。エラーは png 由来の
+/// `PngCompression::High` の (Level 6 + 適応フィルタ) は tiny-skia が用いる png の
+/// デフォルトと同値で、出力バイト一致を保つ。Fast/Balanced は fdeflate で速度を優先する
+/// (どの設定も可逆=同一ピクセル)。エラーは png 由来の
 /// 型で返し、整形は呼び出し元の `encode_png_fast` に一本化する。
 fn encode_rgba_png(
     rgba: &[u8],
@@ -1119,17 +1125,14 @@ fn encode_rgba_png(
     height: u32,
     compression: PngCompression,
 ) -> Result<Vec<u8>, png::EncodingError> {
-    let (comp, filter, adaptive) = compression.params();
+    let (deflate, filter) = compression.params();
     let mut data = Vec::new();
     {
         let mut encoder = png::Encoder::new(&mut data, width, height);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
-        encoder.set_compression(comp);
+        encoder.set_deflate_compression(deflate);
         encoder.set_filter(filter);
-        if adaptive {
-            encoder.set_adaptive_filter(png::AdaptiveFilterType::Adaptive);
-        }
         // writer は data を可変借用する。ブロック末尾で drop し IDAT/IEND を
         // 確定させてから data を返す（tiny-skia の encode_png と同じ構造）。
         let mut writer = encoder.write_header()?;
@@ -3573,11 +3576,11 @@ mod tests {
         assert_eq!(a, b, "直接描画の出力は決定的でなければならない");
     }
 
-    /// 自前の高速 PNG エンコードは、tiny-skia の `encode_png()` と
+    /// 自前の PNG エンコードは `High` で tiny-skia の `encode_png()` と
     /// バイト単位で完全一致しなければならない（部分α=AA縁を含む実チャートで検証）。
     /// 一致しないと golden 回帰・公開出力変化を招く。
     #[test]
-    fn encode_png_fast_matches_tiny_skia_byte_for_byte() {
+    fn encode_png_high_matches_tiny_skia_byte_for_byte() {
         let face = crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
         let measurer = crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
         let scene = crate::layout::build_scene(&bar_spec(), &measurer);
@@ -3587,18 +3590,18 @@ mod tests {
         // encode_png_fast は pixmap を in-place で straight 化するため、参照出力を先に取る。
         let expected = pixmap.encode_png().unwrap();
         // bar_spec は背景なし → 非 opaque → skip=false（従来どおり全画素 demultiply）。
-        let actual = encode_png_fast(&mut pixmap, PngCompression::Fast, false).unwrap();
+        let actual = encode_png_fast(&mut pixmap, PngCompression::High, false).unwrap();
 
         assert_eq!(
             actual, expected,
-            "fast PNG encode は tiny-skia encode_png とバイト一致でなければならない"
+            "High の PNG encode は tiny-skia encode_png とバイト一致でなければならない"
         );
     }
 
     /// opaque 背景では demultiply をスキップしても tiny-skia の全画素 demultiply と
     /// バイト一致しなければならない（全画素 α==255 で premult==straight）。
     #[test]
-    fn encode_png_fast_opaque_bg_skip_matches_tiny_skia_byte_for_byte() {
+    fn encode_png_high_opaque_bg_skip_matches_tiny_skia_byte_for_byte() {
         let face = crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
         let measurer = crate::text::TextMeasurer::new(DEFAULT_FONT).unwrap();
         let scene = crate::layout::build_scene(&opaque_bar_spec(), &measurer);
@@ -3608,7 +3611,7 @@ mod tests {
         // 参照: tiny-skia の全画素 demultiply（&self、pixmap を破壊しない）。
         let expected = pixmap.encode_png().unwrap();
         // スキップ経路（demultiply を呼ばない）。opaque なので一致するはず。
-        let actual = encode_png_fast(&mut pixmap, PngCompression::Fast, true).unwrap();
+        let actual = encode_png_fast(&mut pixmap, PngCompression::High, true).unwrap();
         assert_eq!(
             actual, expected,
             "opaque skip 経路は tiny-skia encode_png とバイト一致でなければならない"
@@ -3626,7 +3629,7 @@ mod tests {
         let scene = crate::layout::build_scene(&bar_spec(), &measurer);
         let mut pixmap = scene_to_pixmap(&scene, 1.0, &face, &PNG_LIMITS).unwrap();
         let expected = pixmap.encode_png().unwrap(); // 全画素 demultiply（正しい出力）
-        let wrongly_skipped = encode_png_fast(&mut pixmap, PngCompression::Fast, true).unwrap();
+        let wrongly_skipped = encode_png_fast(&mut pixmap, PngCompression::High, true).unwrap();
         assert_ne!(
             wrongly_skipped, expected,
             "部分α内容で skip すると出力は食い違うはず（demultiply は load-bearing）"
