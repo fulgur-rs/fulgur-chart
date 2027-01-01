@@ -1081,6 +1081,10 @@ pub struct DataLabelStyle {
     /// Label text per value, as the plugin's default formatter writes the raw datum; `None`
     /// (a null datum) draws no label.
     pub texts: Vec<Option<String>>,
+    /// The plugin's draw order key of each value where it is not the value index (a
+    /// chartjs-chart-financial datum's index in its own dataset, while `texts` go by time
+    /// slot). Empty: the value index.
+    pub draw_order: Vec<usize>,
     /// Further labels of each value (the plugin's named `labels`, from the second in key
     /// order), each drawn above the ones before it. They read this style's `texts`; their
     /// own `texts` and `extra` stay empty.
@@ -1132,6 +1136,7 @@ impl DataLabelStyle {
             }),
             text_shadow_blur: 0.0,
             texts,
+            draw_order: Vec::new(),
             extra: Vec::new(),
         }
     }

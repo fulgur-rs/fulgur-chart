@@ -77,11 +77,15 @@ const FINANCIAL_KEYS: &[&str] = &[
 const ELEMENT_KEYS: &[&str] = &["borderColors", "backgroundColors", "borderWidth"];
 
 /// The open / close values of each financial dataset, by dataset index.
-pub(super) struct FinancialTable(Vec<Option<(FinancialSeries, Vec<Option<String>>)>>);
+/// Each dataset's financial data, data label texts by time slot and the data index of the
+/// datum at each slot (the datalabels plugin orders labels by it).
+pub(super) struct FinancialTable(Vec<Option<FinancialEntry>>);
+
+type FinancialEntry = (FinancialSeries, Vec<Option<String>>, Vec<usize>);
 
 impl FinancialTable {
-    /// The financial data of dataset `index` and its data label texts by slot, once.
-    pub(super) fn take(&mut self, index: usize) -> Option<(FinancialSeries, Vec<Option<String>>)> {
+    /// The entry of dataset `index`, once.
+    pub(super) fn take(&mut self, index: usize) -> Option<FinancialEntry> {
         self.0.get_mut(index).and_then(Option::take)
     }
 }
@@ -382,11 +386,16 @@ pub(super) fn rewrite(
         let mut outside_x_bounds = vec![false; xs.len()];
         // chartjs-plugin-datalabels formats the plugin's datum objects, not the bars.
         let mut texts = vec![None; xs.len()];
-        for datum in data.into_iter().flatten() {
+        let mut draw_order = vec![usize::MAX; xs.len()];
+        for (data_index, datum) in data.into_iter().enumerate() {
+            let Some(datum) = datum else {
+                continue;
+            };
             let Some(at) = position(datum.x) else {
                 continue;
             };
             texts[at] = datum.text;
+            draw_order[at] = data_index;
             bars[at] = Value::Array(vec![Value::from(datum.low), Value::from(datum.high)]);
             open[at] = datum.open;
             close[at] = datum.close;
@@ -410,6 +419,7 @@ pub(super) fn rewrite(
                 border_width,
             },
             texts,
+            draw_order,
         )));
     }
     data_labels(root, &xs);

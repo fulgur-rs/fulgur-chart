@@ -1044,3 +1044,37 @@ fn the_schema_and_the_strict_parser_take_the_same_financial_options() {
     assert!(serde_json::from_str::<ChartJsSpec>(&labels).is_ok());
     assert!(chartjs::parse(&labels, true).is_ok());
 }
+
+#[test]
+fn data_labels_paint_in_the_order_of_each_datasets_own_data() {
+    // chartjs-plugin-datalabels `layout.prepare` sorts labels by their element's index in
+    // its own dataset (last first), then by dataset (last first): the time slot does not
+    // count.
+    let datum =
+        |day: i64, c: i64| format!(r#"{{"x":{},"o":1,"h":9,"l":0,"c":{c}}}"#, MAR_1 + day * DAY);
+    let json = format!(
+        r#"{{"type":"candlestick","width":800,"height":400,"data":{{"datasets":[
+            {{"data":[{},{},{}]}},{{"data":[{},{}]}}]}},
+            "options":{{"plugins":{{"legend":{{"display":false}},"datalabels":{{}}}}}}}}"#,
+        datum(0, 10),
+        datum(1, 11),
+        datum(2, 12),
+        datum(2, 20),
+        datum(3, 21)
+    );
+    fn walk(items: &[Prim], out: &mut Vec<String>) {
+        for item in items {
+            match item {
+                Prim::StyledText(text) if text.content.starts_with("x: ") => {
+                    let c = text.content.rsplit("c: ").next().unwrap().to_string();
+                    out.push(c);
+                }
+                Prim::Group { children, .. } => walk(children, out),
+                _ => {}
+            }
+        }
+    }
+    let mut painted = Vec::new();
+    walk(&scene(&json).items, &mut painted);
+    assert_eq!(painted, ["12", "21", "11", "20", "10"]);
+}

@@ -500,10 +500,18 @@ pub(crate) fn draw(
             .and_then(|series| series.data_label.as_deref())
             .map_or(target.series, |style| style.dataset_index)
     };
+    // The plugin orders by each element's index in its own dataset.
+    let data_index = |target: &LabelTarget| {
+        spec.series
+            .get(target.series)
+            .and_then(|series| series.data_label.as_deref())
+            .and_then(|style| style.draw_order.get(target.index).copied())
+            .unwrap_or(target.index)
+    };
     let mut order: Vec<&LabelTarget> = targets.iter().collect();
     order.sort_by(|a, b| {
-        b.index
-            .cmp(&a.index)
+        data_index(b)
+            .cmp(&data_index(a))
             .then(dataset(b).cmp(&dataset(a)))
             .then(b.series.cmp(&a.series))
     });
