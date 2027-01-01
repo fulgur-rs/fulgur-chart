@@ -440,6 +440,9 @@ fn data_labels(root: &mut Map<String, Value>, xs: &[f64]) {
     }
 }
 
+/// One option scope: an options object.
+type Scope = Map<String, Value>;
+
 /// Takes the element options out of `options.datasets.<type>` and its
 /// `elements.<type>`: `(datasets.<type>.elements.<type>, datasets.<type>)`. Other keys stay
 /// where they are, for the bar chart's own handling of `options.datasets`.
@@ -447,7 +450,7 @@ fn take_dataset_type_scope(
     options: &mut Map<String, Value>,
     type_name: &str,
     strict: bool,
-) -> Result<(Map<String, Value>, Map<String, Value>), String> {
+) -> Result<(Scope, Scope), String> {
     let path = format!("options.datasets.{type_name}");
     let Some(datasets) = options.get_mut("datasets").and_then(Value::as_object_mut) else {
         return Ok((Map::new(), Map::new()));
