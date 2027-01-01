@@ -7520,18 +7520,23 @@ fn build_outlabel_config(raw: &Option<RawOutlabels>) -> crate::ir::OutlabelConfi
     cfg
 }
 
-/// Chart.js の tension は 0.0〜1.0 の範囲で扱い、巨大な有限値で
-/// SVG パスのコントロールポイントが膨張しないよう正規化する。
+/// The largest `tension` magnitude kept. Chart.js curves with any truthy tension, above 1
+/// and below 0 too (`capBezierPoints` then keeps the control points in the chart area);
+/// the bound only keeps control points of absurd tensions finite.
+const MAX_TENSION: f64 = 1e6;
+
+/// A Chart.js `tension`: a non-finite value draws straight, others are kept (bounded by
+/// [`MAX_TENSION`]).
 fn normalize_tension(tension: f64) -> f64 {
-    if !tension.is_finite() || tension <= 0.0 {
-        0.0
+    if tension.is_finite() {
+        tension.clamp(-MAX_TENSION, MAX_TENSION)
     } else {
-        tension.min(1.0)
+        0.0
     }
 }
 
 fn line_interpolation(tension: f64) -> LineInterpolation {
-    if tension <= 0.0 {
+    if tension == 0.0 {
         LineInterpolation::Linear
     } else {
         LineInterpolation::CatmullRom { tension }
@@ -11828,7 +11833,7 @@ mod tests {
     }
 
     #[test]
-    fn tension_is_normalized_to_chartjs_range() {
+    fn tension_keeps_chartjs_values_and_bounds_absurd_ones() {
         let spec = parse(
             r#"{"type":"sparkline","data":{"datasets":[{"data":[1,2,3],"tension":1e308}]}}"#,
             false,
@@ -11836,15 +11841,30 @@ mod tests {
         .unwrap();
         assert_eq!(
             spec.series[0].interpolation,
-            LineInterpolation::CatmullRom { tension: 1.0 }
+            LineInterpolation::CatmullRom {
+                tension: MAX_TENSION
+            }
         );
 
+        // Chart.js curves with any truthy tension, negative ones too.
         let spec = parse(
             r#"{"type":"sparkline","data":{"datasets":[{"data":[1,2,3],"tension":-2}]}}"#,
             false,
         )
         .unwrap();
-        assert_eq!(spec.series[0].interpolation, LineInterpolation::Linear);
+        assert_eq!(
+            spec.series[0].interpolation,
+            LineInterpolation::CatmullRom { tension: -2.0 }
+        );
+        let spec = parse(
+            r#"{"type":"sparkline","data":{"datasets":[{"data":[1,2,3],"tension":1.5}]}}"#,
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            spec.series[0].interpolation,
+            LineInterpolation::CatmullRom { tension: 1.5 }
+        );
     }
 
     #[test]
@@ -11942,8 +11962,10 @@ mod tests {
     fn normalize_tension_edge_cases() {
         assert_eq!(normalize_tension(0.5), 0.5);
         assert_eq!(normalize_tension(0.0), 0.0);
-        assert_eq!(normalize_tension(-0.5), 0.0);
-        assert_eq!(normalize_tension(1.5), 1.0);
+        // Chart.js curves with negative and above-one tensions too.
+        assert_eq!(normalize_tension(-0.5), -0.5);
+        assert_eq!(normalize_tension(1.5), 1.5);
+        assert_eq!(normalize_tension(1e308), MAX_TENSION);
         assert_eq!(normalize_tension(f64::NAN), 0.0);
         assert_eq!(normalize_tension(f64::INFINITY), 0.0);
         assert_eq!(normalize_tension(f64::NEG_INFINITY), 0.0);
