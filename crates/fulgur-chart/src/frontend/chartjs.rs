@@ -2616,6 +2616,35 @@ pub(super) fn time_scale_bounds(
     ))
 }
 
+/// The time scale's `suggestedMin` / `suggestedMax` in epoch milliseconds, parsed as its
+/// `min` / `max` are ([`time_scale_bounds`]).
+pub(super) fn time_scale_suggested_bounds(
+    scale: &serde_json::Map<String, serde_json::Value>,
+    path: &str,
+    strict: bool,
+) -> Result<(Option<f64>, Option<f64>), String> {
+    let Ok(options) =
+        serde_json::from_value::<AxisOptions>(serde_json::Value::Object(scale.clone()))
+    else {
+        return Ok((None, None));
+    };
+    let time = axis_time_options(Some(&options));
+    Ok((
+        scale_bound(
+            options.suggested_min.as_ref(),
+            time.as_ref(),
+            &format!("{path}.suggestedMin"),
+            strict,
+        )?,
+        scale_bound(
+            options.suggested_max.as_ref(),
+            time.as_ref(),
+            &format!("{path}.suggestedMax"),
+            strict,
+        )?,
+    ))
+}
+
 /// Each label's only index, or `None` when the label is duplicated.
 type CategoryLabelLookup = std::collections::HashMap<String, Option<usize>>;
 
