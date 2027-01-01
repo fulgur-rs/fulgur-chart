@@ -600,6 +600,7 @@ mod tests {
         let selected = super::super::parse_with_limits(source, strict, limits);
         // Some IR fields contain NaN sentinels, for which PartialEq is not reflexive.
         assert_eq!(format!("{selected:?}"), format!("{baseline:?}"));
+        #[cfg(feature = "default-font")]
         if let (Ok(chart), Ok(baseline)) = (selected, baseline) {
             assert_eq!(
                 crate::render::render_chart(&chart),
