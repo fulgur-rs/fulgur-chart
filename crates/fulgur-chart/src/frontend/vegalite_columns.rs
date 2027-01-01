@@ -20,6 +20,26 @@ const MAX_DEPTH: usize = 64;
 /// The columns of a GeoJSON feature are in here, and scales look for them.
 const PROPERTIES: &str = "properties";
 
+/// Names mentioned outside an inline table, when the spec cannot read columns dynamically.
+pub(super) fn reference_text(spec: &Value) -> Option<String> {
+    let mut text = Text::default();
+    text.read(spec, 0).then_some(text.names)
+}
+
+/// Keep the same derived-name collision and nested-field rules as [`drop_unread_columns`].
+pub(super) fn name_is_read(text: &str, name: &str) -> bool {
+    let source = name
+        .strip_suffix(')')
+        .and_then(|name| name.rsplit_once(" ("))
+        .map_or(name, |(source, _)| source);
+    name == PROPERTIES
+        || if source.contains('\\') {
+            text.contains(&source.replace('\\', ""))
+        } else {
+            text.contains(source)
+        }
+}
+
 /// Takes the columns out that no text of `spec` names. Transforms have to be applied before.
 pub(super) fn drop_unread_columns(spec: &mut Value) {
     let mut text = Text::default();
@@ -184,17 +204,7 @@ fn find_reads<'a>(views: &[&'a [Value]], text: &str) -> Option<HashMap<&'a str, 
                 }
                 // `a (binned)` or `a (year)` in the data collides with what `bin` and `timeUnit`
                 // derive from `a`, which is an error.
-                let source = name
-                    .strip_suffix(')')
-                    .and_then(|name| name.rsplit_once(" ("))
-                    .map_or(name.as_str(), |(source, _)| source);
-                let is_read = name == PROPERTIES || {
-                    if source.contains('\\') {
-                        text.contains(&source.replace('\\', ""))
-                    } else {
-                        text.contains(source)
-                    }
-                };
+                let is_read = name_is_read(text, name);
                 reads.insert(name, is_read);
             }
         }
@@ -314,6 +324,42 @@ mod tests {
         let mut spec = unit(json!({"field": "low", "bin": true}));
         spec["data"]["values"] = json!([{"low": 1, "low (binned)": 2, "unread (binned)": 3}]);
         assert_eq!(columns_left(spec), ["low", "low (binned)"]);
+    }
+
+    #[test]
+    fn binned_aggregate_units_ignore_unencoded_columns() {
+        let charts = [
+            (
+                "bar",
+                json!({"x": {"field": "x", "bin": true}, "y": {"aggregate": "count"}}),
+            ),
+            (
+                "circle",
+                json!({"x": {"field": "x", "bin": true}, "y": {"field": "y", "bin": true}, "size": {"aggregate": "count"}}),
+            ),
+            (
+                "rect",
+                json!({"x": {"field": "x", "bin": true}, "y": {"field": "y", "bin": true}, "color": {"aggregate": "count", "type": "quantitative"}}),
+            ),
+        ];
+        for (mark, encoding) in charts {
+            let lean = json!({
+                "mark": mark,
+                "data": {"values": [{"x": 1, "y": 2}, {"x": 2, "y": 3}, {"x": 4, "y": 5}]},
+                "encoding": encoding,
+            });
+            let mut wide = lean.clone();
+            wide["data"]["values"] = json!([
+                {"x": 1, "y": 2, "unused": "a", "extra": 10},
+                {"x": 2, "y": 3, "unused": "b", "extra": 20},
+                {"x": 4, "y": 5, "unused": "c", "extra": 30}
+            ]);
+            for strict in [false, true] {
+                let expected = super::super::parse(&lean.to_string(), strict).unwrap();
+                let actual = super::super::parse(&wide.to_string(), strict).unwrap();
+                assert_eq!(actual, expected, "{mark} strict={strict}");
+            }
+        }
     }
 
     #[test]

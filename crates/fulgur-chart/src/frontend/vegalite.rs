@@ -141,6 +141,8 @@ pub(super) mod scale;
 mod scale_binding;
 #[path = "vegalite_scale_config.rs"]
 pub(super) mod scale_config;
+#[path = "vegalite_selected_json.rs"]
+mod selected_json;
 #[path = "vegalite_shape.rs"]
 pub(super) mod shape;
 pub(crate) use shape::named_symbol;
@@ -220,7 +222,10 @@ pub fn parse_with_limits(
     strict: bool,
     limits: &crate::guard::InputLimits,
 ) -> Result<ChartSpec, String> {
-    let value: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    let value = match selected_json::try_parse(json) {
+        Some(value) => value,
+        None => serde_json::from_str(json).map_err(|e| e.to_string())?,
+    };
     parse_value_with_limits(value, strict, limits)
 }
 
@@ -275,8 +280,54 @@ fn parse_prepared_value(
     sources::drop_names(&mut value, 0);
     // Places on a map become pixels (vegalite_geo.rs).
     geo::place_marks(&mut value, strict, limits)?;
-    // Columns that nothing reads are not copied from here on (vegalite_columns.rs).
-    columns::drop_unread_columns(&mut value);
+    // These count aggregates replace valid raw rows with summaries. Pruning a wide table
+    // first would rebuild every row only to discard it immediately.
+    let summarizes_raw_rows = value.as_object().is_some_and(|top| {
+        if ["layer", "hconcat", "vconcat", "concat", "facet", "repeat"]
+            .iter()
+            .any(|key| top.contains_key(*key))
+        {
+            return false;
+        }
+        let Some(encoding) = top.get("encoding").and_then(Value::as_object) else {
+            return false;
+        };
+        let Some(rows) = top
+            .get("data")
+            .and_then(|data| data.get("values"))
+            .and_then(Value::as_array)
+        else {
+            return false;
+        };
+        if !rows.iter().all(Value::is_object) {
+            return false;
+        }
+        let mark = read_mark_name(top);
+        let mut found = false;
+        for (name, channel) in encoding {
+            if channel.get("sort").is_some() {
+                return false;
+            }
+            let Some(operation) = channel.get("aggregate") else {
+                continue;
+            };
+            let supported = match mark {
+                Some("bar") => matches!(name.as_str(), "x" | "y"),
+                Some("circle") => name == "size",
+                Some("rect") => name == "color",
+                _ => false,
+            };
+            if found || !supported || operation.as_str() != Some("count") {
+                return false;
+            }
+            found = true;
+        }
+        found
+    });
+    if !summarizes_raw_rows {
+        // Compositions may copy their raw records into multiple views.
+        columns::drop_unread_columns(&mut value);
+    }
     // A `fill` or `stroke` field that colors the mark is its `color` (vegalite_channels.rs).
     channels::merge_paint_fields(&mut value)?;
     // Bars without a category axis get the band of one (vegalite_lone_bars.rs).

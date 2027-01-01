@@ -25,6 +25,8 @@ mod chartjs_floating_bars;
 mod chartjs_layout_padding;
 mod chartjs_legend_layout;
 mod chartjs_line_cap_join;
+mod chartjs_log_x_rotation;
+mod chartjs_log_zero;
 mod chartjs_miter_limit;
 mod chartjs_mixed_log_scale;
 mod chartjs_null_options;

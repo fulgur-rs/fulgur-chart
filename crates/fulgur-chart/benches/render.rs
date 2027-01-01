@@ -6,6 +6,7 @@ use std::time::Duration;
 use criterion::{Criterion, criterion_group, criterion_main};
 
 use fulgur_chart::frontend::chartjs;
+use fulgur_chart::frontend::vegalite;
 use fulgur_chart::raster_direct::render_chart_to_png_default;
 use fulgur_chart::render::render_chart;
 
@@ -67,5 +68,66 @@ fn bench_frontend(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench_e2e, bench_frontend);
+/// Wide shared data is representative of gallery layers that read only two columns.
+fn vegalite_wide_layer() -> String {
+    let rows: Vec<_> = (0..3_201)
+        .map(|i| {
+            let genre = ["Action", "Comedy", "Drama", "Sci-Fi"][i % 4];
+            serde_json::json!({
+                "Major Genre": genre,
+                "IMDB Rating": (i % 91) as f64 / 10.0,
+                "unused_01": i,
+                "unused_02": "an unencoded field",
+                "unused_03": i + 1,
+                "unused_04": "another unencoded field",
+                "unused_05": i + 2,
+                "unused_06": "a third unencoded field",
+                "unused_07": i + 3,
+                "unused_08": "a fourth unencoded field",
+                "unused_09": i + 4,
+                "unused_10": "a fifth unencoded field",
+                "unused_11": i + 5,
+                "unused_12": "a sixth unencoded field"
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "data": {"values": rows},
+        "width": 200,
+        "height": {"step": 16},
+        "encoding": {"y": {"field": "Major Genre", "type": "nominal", "axis": null}},
+        "layer": [
+            {"mark": {"type": "bar", "color": "#ddd"}, "encoding": {
+                "x": {"field": "IMDB Rating", "aggregate": "mean", "scale": {"domain": [0, 10]}}
+            }},
+            {"mark": {"type": "text", "align": "left", "x": 5}, "encoding": {
+                "text": {"field": "Major Genre"}, "detail": {"aggregate": "count"}
+            }}
+        ]
+    })
+    .to_string()
+}
+
+fn bench_vegalite_wide(c: &mut Criterion) {
+    let json = vegalite_wide_layer();
+    let mut group = c.benchmark_group("vegalite_wide");
+    group
+        .sample_size(20)
+        .measurement_time(Duration::from_secs(3));
+    group.bench_function("layer_labels_svg", |b| {
+        b.iter(|| {
+            let spec = vegalite::parse(black_box(&json), false).unwrap();
+            black_box(render_chart(&spec));
+        });
+    });
+    group.bench_function("layer_labels_frontend", |b| {
+        b.iter(|| black_box(vegalite::parse(black_box(&json), false).unwrap()));
+    });
+    group.bench_function("json_value", |b| {
+        b.iter(|| black_box(serde_json::from_str::<serde_json::Value>(&json).unwrap()));
+    });
+    group.finish();
+}
+
+criterion_group!(benches, bench_e2e, bench_frontend, bench_vegalite_wide);
 criterion_main!(benches);

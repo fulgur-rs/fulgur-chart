@@ -7984,10 +7984,10 @@ mod horizontal_log_scale_tests {
         );
         assert_eq!(
             value_labels_by_x(&sub_one_scene),
-            // V8's `Math.pow(10, -4)` is 0.00009999999999999999, so Chart.js doesn't
-            // treat the first tick (0.0001) as a power of ten and blanks its label.
+            // Chromium's `Math.pow(10, -4)` is 0.0001, so Chart.js labels the first tick.
             [
-                "0.00011", "0.00012", "0.00013", "0.00015", "0.00020", "0.00025", "0.00030"
+                "0.00010", "0.00011", "0.00012", "0.00013", "0.00015", "0.00020", "0.00025",
+                "0.00030"
             ]
         );
     }
