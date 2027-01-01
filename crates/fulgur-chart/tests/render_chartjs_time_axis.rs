@@ -688,3 +688,36 @@ fn reversed_scatter_time_axes_skip_labels_from_the_left() {
     let labels: Vec<&str> = labels.iter().map(|(_, text)| text.as_str()).collect();
     assert_eq!(labels, ["Feb 9", "Jan 26", "Jan 12"]);
 }
+
+#[test]
+fn reversed_scatter_time_y_axes_skip_labels_from_the_top() {
+    // Chart.js 4.6.2: 40 days from Jan 1 on a reversed y axis keep every other day from
+    // Feb 9 down, so Jan 2 is the last.
+    let data: Vec<String> = (0..40)
+        .map(|day| {
+            format!(
+                r#"{{"y":{},"x":{}}}"#,
+                1_704_067_200_000_i64 + day * 86_400_000,
+                day % 5
+            )
+        })
+        .collect();
+    let json = format!(
+        r#"{{"type":"scatter","width":800,"height":400,
+            "data":{{"datasets":[{{"label":"a","data":[{}]}}]}},
+            "options":{{"plugins":{{"legend":{{"display":false}}}},
+                "scales":{{"y":{{"type":"time","reverse":true,"time":{{"unit":"day"}}}}}}}}}}"#,
+        data.join(",")
+    );
+    let spec = chartjs::parse(&json, true).unwrap();
+    let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let layout = fulgur_chart::layout::scatter::compute_scatter_layout(&spec, &m);
+    let labels: Vec<&str> = layout
+        .y_temporal_ticks
+        .iter()
+        .map(|tick| tick.label.as_str())
+        .collect();
+    assert_eq!(labels.len(), 20, "{labels:?}");
+    assert_eq!(labels.first(), Some(&"Jan 2"));
+    assert_eq!(labels.last(), Some(&"Feb 9"));
+}

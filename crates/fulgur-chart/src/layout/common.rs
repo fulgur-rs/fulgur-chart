@@ -1203,6 +1203,8 @@ fn chartjs_time_y_axis(
         false,
     );
     let count = time_axis.ticks.len();
+    let reverse = axis.ticks.reverse;
+    let tick_index = |visual: usize| if reverse { count - 1 - visual } else { visual };
     let layout = axis.ticks.label_layout.unwrap_or_default();
     // A time axis whose ticks come from the unit steps is always thinned out.
     let auto_skip = layout.auto_skip || axis.ticks.time_source == crate::ir::TimeTickSource::Auto;
@@ -1232,8 +1234,16 @@ fn chartjs_time_y_axis(
             .ticks
             .auto_skip_limit
             .map_or(max_ticks, |limit| max_ticks.min(limit as f64));
-        let majors: Vec<bool> = time_axis.ticks.iter().map(|tick| tick.major).collect();
-        chartjs_auto_skip(count, Some(&majors), max_ticks)
+        // `TimeScale.buildTicks` reverses a reversed scale's ticks before auto-skip.
+        let majors: Vec<bool> = (0..count)
+            .map(|visual| time_axis.ticks[tick_index(visual)].major)
+            .collect();
+        let mut kept: Vec<usize> = chartjs_auto_skip(count, Some(&majors), max_ticks)
+            .into_iter()
+            .map(tick_index)
+            .collect();
+        kept.sort_unstable();
+        kept
     } else {
         (0..count).collect()
     };
