@@ -320,13 +320,16 @@ fn a_user_bound_clips_the_marks_to_the_chart_area() {
 
 #[test]
 fn datasets_with_different_days_share_one_time_axis() {
+    // (A dataset needs two data: with fewer the plugin spans the scales 0..1.)
     let json = format!(
         r#"{{"type":"candlestick","width":800,"height":400,
             "data":{{"datasets":[
               {{"label":"A","data":{}}},
-              {{"label":"B","data":[{{"x":{},"o":90,"h":92,"l":89,"c":91}}]}}]}},
+              {{"label":"B","data":[{{"x":{},"o":90,"h":92,"l":89,"c":91}},
+                {{"x":{},"o":91,"h":93,"l":90,"c":92}}]}}]}},
             "options":{{"plugins":{{"legend":{{"display":false}}}}}}}}"#,
         data(),
+        MAR_1 + 4 * DAY,
         MAR_1 + 5 * DAY
     );
     let scene = scene(&json);
@@ -336,7 +339,7 @@ fn datasets_with_different_days_share_one_time_axis() {
         Some("Mar 6"),
         "{labels:?}"
     );
-    assert_eq!(paths(&scene).len(), 12);
+    assert_eq!(paths(&scene).len(), 14);
 }
 
 #[test]
@@ -779,4 +782,108 @@ fn an_element_scope_zero_border_leaves_the_legend_box_unoutlined() {
     assert!(spec.series[0].legend_stroke.is_none());
     // Canvas ignores lineWidth 0, so the candles still draw 1 px.
     assert_eq!(spec.series[0].financial.as_ref().unwrap().border_width, 1.0);
+}
+
+#[test]
+fn a_dataset_with_fewer_than_two_data_spans_both_scales_zero_to_one() {
+    // Checked in Chromium: one candle alone gives x 0..1 ms and y 0..1, the candle
+    // lying past the time scale.
+    let one = r#"{"type":"candlestick","width":800,"height":400,
+        "data":{"datasets":[{"label":"a","data":[{"x":1704067200000,"o":10,"h":14,"l":8,"c":12}]}]},
+        "options":{"plugins":{"legend":{"display":false}}}}"#;
+    let drawn = scene(one);
+    assert_eq!(
+        texts_on_bottom_row(&drawn),
+        ["12:00:00 a.m.", "12:00:00.001 a.m."]
+    );
+    assert_eq!(y_labels(&drawn).first().map(String::as_str), Some("1.0"));
+    assert_eq!(y_labels(&drawn).last().map(String::as_str), Some("0"));
+    assert!(paths(&drawn).is_empty());
+
+    // Next to a full dataset, the short one still adds 0..1 and leaves its own datum out
+    // of the value range: x from 1970 with the full dataset's days, y 0..16.
+    let two = r#"{"type":"candlestick","width":800,"height":400,
+        "data":{"datasets":[
+          {"label":"a","data":[{"x":1704067200000,"o":10,"h":14,"l":8,"c":12},
+            {"x":1704153600000,"o":12,"h":15,"l":11,"c":13},
+            {"x":1704240000000,"o":13,"h":16,"l":9,"c":10}]},
+          {"label":"b","data":[{"x":1704153600000,"o":20,"h":22,"l":18,"c":21}]}]},
+        "options":{"plugins":{"legend":{"display":false}}}}"#;
+    let drawn = scene(two);
+    assert_eq!(
+        texts_on_bottom_row(&drawn),
+        ["1970", "2024", "2024", "2024"]
+    );
+    let y = y_labels(&drawn);
+    assert_eq!(
+        (y.first().map(String::as_str), y.last().map(String::as_str)),
+        (Some("16"), Some("0"))
+    );
+
+    // The short dataset's candle is still drawn, clipped above the chart area.
+    let marks = paths(&drawn);
+    assert_eq!(marks.len(), 8);
+    assert!(marks[6].clipped && marks[7].clipped);
+
+    // A `time` scale keeps its data ticks on real timestamps: no 1970 tick.
+    let time = two.replace(
+        r#""options":{"#,
+        r#""options":{"scales":{"x":{"type":"time"}},"#,
+    );
+    assert!(!texts_on_bottom_row(&scene(&time)).contains(&"1970".to_string()));
+
+    // A hidden short dataset takes no part.
+    let hidden = two.replace(r#""label":"b","#, r#""label":"b","hidden":true,"#);
+    let drawn = scene(&hidden);
+    assert_eq!(
+        texts_on_bottom_row(&drawn).first().map(String::as_str),
+        Some("Jan 1")
+    );
+}
+
+#[test]
+fn a_short_dataset_on_log_y_and_under_a_suggested_x_bound() {
+    // Checked in Chromium. On a log scale the placeholder's `min: 0` puts the minimum a
+    // decade below the maximum's: 0.1..1 alone, 100..2000 next to data up to 2000.
+    let one = r#"{"type":"candlestick","width":800,"height":400,
+        "data":{"datasets":[{"label":"a","data":[{"x":1704067200000,"o":10,"h":14,"l":8,"c":12}]}]},
+        "options":{"plugins":{"legend":{"display":false}},"scales":{"y":{"type":"logarithmic"}}}}"#;
+    let y = y_labels(&scene(one));
+    assert_eq!(
+        (y.first().map(String::as_str), y.last().map(String::as_str)),
+        (Some("1.00"), Some("0.10"))
+    );
+    let wide = r#"{"type":"candlestick","width":800,"height":400,
+        "data":{"datasets":[
+          {"label":"a","data":[{"x":1704067200000,"o":10,"h":2000,"l":5,"c":12},
+            {"x":1704153600000,"o":12,"h":15,"l":11,"c":11}]},
+          {"label":"b","data":[]}]},
+        "options":{"plugins":{"legend":{"display":false}},"scales":{"y":{"type":"logarithmic"}}}}"#;
+    let y = y_labels(&scene(wide));
+    assert_eq!(
+        (y.first().map(String::as_str), y.last().map(String::as_str)),
+        (Some("2,000"), Some("100"))
+    );
+
+    // `suggestedMax` widens the time scale past 1, so the candle at 2 ms stays drawn.
+    let suggested = r#"{"type":"candlestick","width":800,"height":400,
+        "data":{"datasets":[{"label":"a","data":[{"x":2,"o":0.3,"h":0.8,"l":0.2,"c":0.6}]}]},
+        "options":{"plugins":{"legend":{"display":false}},"scales":{"x":{"suggestedMax":4}}}}"#;
+    let drawn = scene(suggested);
+    assert_eq!(texts_on_bottom_row(&drawn).len(), 3);
+    assert_eq!(paths(&drawn).len(), 2);
+    // A user `min` past the placeholder's end pulls the end to it, then the scale keeps
+    // 1 ms each side (Chromium: 3..5 with the candle drawn at 4).
+    let crossed = suggested
+        .replace(r#""x":2,"#, r#""x":4,"#)
+        .replace(r#""suggestedMax":4"#, r#""min":4"#);
+    let drawn = scene(&crossed);
+    assert_eq!(texts_on_bottom_row(&drawn).len(), 3);
+    assert_eq!(paths(&drawn).len(), 2);
+    // A datum at -0 sits on the 0 end.
+    let zero = suggested.replace(r#""x":2,"#, r#""x":-0.0,"#);
+    assert_eq!(paths(&scene(&zero)).len(), 2);
+    // A `suggestedMin` only lowers the start: past 1 it changes nothing.
+    let low_only = suggested.replace(r#""suggestedMax":4"#, r#""suggestedMin":5"#);
+    assert!(paths(&scene(&low_only)).is_empty());
 }

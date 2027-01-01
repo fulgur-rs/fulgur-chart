@@ -674,6 +674,9 @@ pub struct FinancialSeries {
     /// Per category, whether the datum lies outside the x scale's user `[min, max)`: the
     /// plugin leaves those out of the value range (they are still drawn, clipped).
     pub outside_x_bounds: Vec<bool>,
+    /// Whether the dataset has fewer than two data: the plugin's `getMinMax` then gives
+    /// both scales the range `0..1` in place of its data.
+    pub placeholder_range: bool,
     /// `borderColors`: the wick and body outline (candlestick) or the whole mark (OHLC).
     pub border: FinancialColors,
     /// `backgroundColors`: the candlestick body. The plugin always fills an unchanged body
@@ -1206,12 +1209,21 @@ impl Series {
     /// datum outside the x scale's user bounds does not.
     pub fn in_value_domain(&self, index: usize) -> bool {
         self.financial.as_deref().is_none_or(|financial| {
-            !financial
-                .outside_x_bounds
-                .get(index)
-                .copied()
-                .unwrap_or(false)
+            !financial.placeholder_range
+                && !financial
+                    .outside_x_bounds
+                    .get(index)
+                    .copied()
+                    .unwrap_or(false)
         })
+    }
+
+    /// Whether a financial dataset with fewer than two data widens its value scale to
+    /// `0..1` (`FinancialController.getMinMax`).
+    pub fn financial_placeholder_range(&self) -> bool {
+        self.financial
+            .as_deref()
+            .is_some_and(|financial| financial.placeholder_range)
     }
 
     /// The start value of the floating bar at category `index`, if that datum is a range.

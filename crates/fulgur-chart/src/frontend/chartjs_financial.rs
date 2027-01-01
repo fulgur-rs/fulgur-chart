@@ -176,6 +176,20 @@ pub(super) fn rewrite(
         ));
     }
     let x_bounds = apply_scale_overrides(options, type_name, strict)?;
+    let x_suggested = match options
+        .get("scales")
+        .and_then(|scales| scales.get("x"))
+        .and_then(Value::as_object)
+    {
+        Some(x) => super::time_scale_suggested_bounds(x, "options.scales.x", strict)?,
+        None => (None, None),
+    };
+    let timeseries = options
+        .get("scales")
+        .and_then(|scales| scales.get("x"))
+        .and_then(|x| x.get("type"))
+        .and_then(Value::as_str)
+        == Some("timeseries");
 
     let data = object_entry(root, "data", "data")?;
     if data.get("labels").is_some_and(|labels| !labels.is_null()) {
@@ -284,6 +298,60 @@ pub(super) fn rewrite(
         .collect();
     xs.sort_by(f64::total_cmp);
     xs.dedup();
+    // `FinancialController.getMinMax` gives a visible dataset with fewer than two data the
+    // range `0..1` on the time scale too. The timeseries table then runs from the lowest
+    // to the highest end (`buildLookupTable` adds both ends and drops the timestamps past
+    // them); a user bound replaces the end on its side. (A `time` scale snaps its data
+    // ticks to real timestamps instead; only the value range is widened there.)
+    // A hidden dataset takes no part (`getMatchingVisibleMetas`).
+    let short: Vec<bool> = series_data
+        .iter()
+        .zip(&hidden)
+        .map(|(data, hidden)| data.len() < 2 && !hidden)
+        .collect();
+    let mut placeholder_bounds = None;
+    if timeseries && short.contains(&true) {
+        let long = series_data
+            .iter()
+            .zip(&short)
+            .zip(&hidden)
+            .filter(|((_, short), hidden)| !**short && !**hidden)
+            .flat_map(|((data, _), _)| data.iter().flatten())
+            .map(|datum| datum.x)
+            .filter(|x| x.is_finite());
+        // `determineDataLimits` starts from the suggested bounds, each on its own side.
+        let (low, high) = long.fold((0.0_f64, 1.0_f64), |(low, high), x| {
+            (low.min(x), high.max(x))
+        });
+        let low = x_suggested
+            .0
+            .filter(|x| x.is_finite())
+            .map_or(low, |x| low.min(x));
+        let high = x_suggested
+            .1
+            .filter(|x| x.is_finite())
+            .map_or(high, |x| high.max(x));
+        let (mut low, mut high) = (x_bounds.0.unwrap_or(low), x_bounds.1.unwrap_or(high));
+        // `Scale.getMinMax`: a user bound the data range crosses pulls the other end to it.
+        // (With both bounds set it reads no data.)
+        let one_bound = x_bounds.0.is_some() != x_bounds.1.is_some();
+        if one_bound && x_bounds.1.is_some() && low > high {
+            low = high;
+        }
+        if one_bound && x_bounds.0.is_some() && low > high {
+            high = low;
+        }
+        // `TimeScale.determineDataLimits` keeps the scale at least 1 ms wide.
+        let (low, high) = (low.min(high - 1.0), (low + 1.0).max(high));
+        xs.retain(|&x| x >= low && x <= high);
+        xs.insert(0, low);
+        xs.push(high);
+        xs.dedup();
+        // The scale's own bounds move with them (both ends are on the table already).
+        if x_bounds.0.is_some() || x_bounds.1.is_some() {
+            placeholder_bounds = Some((low, high));
+        }
+    }
     // Every dataset gets a slot per timestamp, so bound the grid before building it.
     if datasets.len().saturating_mul(xs.len()) > MAX_GRID_CELLS {
         return Err(format!(
@@ -295,8 +363,8 @@ pub(super) fn rewrite(
     let position = |x: f64| xs.binary_search_by(|probe| probe.total_cmp(&x)).ok();
 
     let mut table = Vec::with_capacity(series_data.len());
-    for ((dataset, data), (border, fill, border_width)) in
-        datasets.iter_mut().zip(series_data).zip(styles)
+    for (((dataset, data), (border, fill, border_width)), placeholder_range) in
+        datasets.iter_mut().zip(series_data).zip(styles).zip(short)
     {
         let mut bars = vec![Value::Null; xs.len()];
         let mut open = vec![f64::NAN; xs.len()];
@@ -322,12 +390,23 @@ pub(super) fn rewrite(
             open,
             close,
             outside_x_bounds,
+            placeholder_range,
             border,
             fill,
             border_width,
         }));
     }
     data_labels(root, &xs);
+    if let Some((low, high)) = placeholder_bounds
+        && let Some(x) = root
+            .get_mut("options")
+            .and_then(|options| options.get_mut("scales"))
+            .and_then(|scales| scales.get_mut("x"))
+            .and_then(Value::as_object_mut)
+    {
+        x.insert("min".to_string(), Value::from(low));
+        x.insert("max".to_string(), Value::from(high));
+    }
     Ok(FinancialTable(table))
 }
 
@@ -511,7 +590,8 @@ fn read_data(data: Option<&Value>, path: &str, strict: bool) -> Result<Vec<Optio
                 number("c"),
             ) {
                 (Some(x), Some(open), Some(high), Some(low), Some(close)) => Ok(Some(Datum {
-                    x,
+                    // -0 is the same timestamp as 0 (`total_cmp` would tell them apart).
+                    x: x + 0.0,
                     open,
                     high,
                     low,
