@@ -497,3 +497,61 @@ fn faded_ticks_have_a_legend() {
         assert!(svg.contains(label), "{label}: {svg}");
     }
 }
+
+#[test]
+fn ticks_without_an_orientation_end_at_zero() {
+    let red = serde_json::json!({"type": "tick", "color": "red", "opacity": 1, "size": 9});
+    let bins = |scale: serde_json::Value| {
+        serde_json::json!({
+            "field": "w", "type": "quantitative", "bin": {"step": 10}, "scale": scale
+        })
+    };
+    let draw = |scale| lengths(&drawn(red.clone(), serde_json::json!({"y": bins(scale)})));
+    // From the middle of the bins, 5 and 15, to zero, on a scale up to 20.
+    let expected = [(1.0, 75.0), (1.0, 75.0), (1.0, 225.0), (1.0, 225.0)];
+    assert_eq!(draw(serde_json::json!({})), expected);
+    assert_eq!(draw(serde_json::json!({"reverse": true})), expected);
+}
+
+#[test]
+fn bins_that_ticks_cannot_draw_are_errors() {
+    let data =
+        serde_json::json!({"values": [{"a": 0, "b": 10, "v": 3}, {"a": 10, "b": 20, "v": 4}]});
+    let binned = serde_json::json!({"field": "a", "type": "quantitative", "bin": "binned"});
+    let number = serde_json::json!({"field": "v", "type": "quantitative"});
+    let end = serde_json::json!({"field": "b"});
+    let error = |mark: serde_json::Value, encoding: serde_json::Value| {
+        let spec = serde_json::json!({"data": data, "mark": mark, "encoding": encoding});
+        let parsed = vegalite::parse(&spec.to_string(), false);
+        parsed.err().unwrap_or_else(|| panic!("{spec} is drawn"))
+    };
+    let sized = serde_json::json!({"type": "tick", "size": 9});
+    let tick = serde_json::json!("tick");
+    for (mark, encoding, named) in [
+        (
+            &tick,
+            serde_json::json!({"x": binned, "y": number}),
+            "encoding.x2",
+        ),
+        (
+            &tick,
+            serde_json::json!({"x": binned, "x2": {"datum": 50}, "y": number}),
+            "encoding.x2.datum",
+        ),
+        (
+            &sized,
+            serde_json::json!({"x": binned, "x2": end, "y": number}),
+            "size along encoding.x",
+        ),
+        (
+            &tick,
+            serde_json::json!({
+                "x": {"field": "v", "bin": true, "type": "quantitative"}, "size": number
+            }),
+            "encoding.size.field",
+        ),
+    ] {
+        let message = error(mark.clone(), encoding);
+        assert!(message.contains(named), "{message}");
+    }
+}

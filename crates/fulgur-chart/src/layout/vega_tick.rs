@@ -2,10 +2,10 @@
 
 use crate::guard::{InputLimits, validate_vega_tick};
 use crate::ir::{
-    ChartKind, ChartSpec, ErrorPosition, VegaTickData, VegaTickMark, VegaTickOrient,
-    VegaTickPosition, VegaTickSize,
+    ChartKind, ChartSpec, ErrorPosition, VegaRulePosition, VegaTickData, VegaTickMark,
+    VegaTickOrient, VegaTickPosition, VegaTickSize,
 };
-use crate::layout::error_mark::{self, ErrorAxis, ErrorMarkFrame};
+use crate::layout::error_mark::{self, ErrorAxis, ErrorAxisKind, ErrorMarkFrame};
 use crate::scene::{Prim, Scene};
 use crate::text::TextMeasurer;
 
@@ -91,9 +91,13 @@ fn default_length(
                 .on_scale()
                 .filter_map(|end| frame.map_position(axis, end).ok());
             let length = ends.next().zip(ends.next());
-            length
-                .map_or(0.0, |(start, end)| (end - start).abs())
-                .max(MIN_BAND_LENGTH)
+            let length = length.map_or(0.0, |(start, end)| (end - start).abs());
+            // The ends of a bin in the data can be the same.
+            if length == 0.0 {
+                0.0
+            } else {
+                length.max(MIN_BAND_LENGTH)
+            }
         }
         VegaTickPosition::Quantitative(_) | VegaTickPosition::Temporal(_) => CONTINUOUS_LENGTH,
     }
@@ -111,6 +115,20 @@ pub(super) fn band_tick_length(spec: &ChartSpec, axis: ErrorAxis, frame: &ErrorM
         .or_else(|| frame.band_width(axis))
         .unwrap_or_default()
         .max(MIN_BAND_LENGTH)
+}
+
+/// Where ticks without a length of their own end: at zero, or where the scale of y starts.
+fn scale_base(frame: &ErrorMarkFrame) -> Result<f64, String> {
+    let ticks = &frame.y.nice_ticks;
+    let is_numeric = frame.y.kind == ErrorAxisKind::Linear;
+    frame.map_rule_position(
+        ErrorAxis::Y,
+        if is_numeric && ticks.min <= 0.0 && ticks.max >= 0.0 {
+            VegaRulePosition::Quantitative(0.0)
+        } else {
+            VegaRulePosition::DomainStart
+        },
+    )
 }
 
 fn tick_length(size: VegaTickSize, default: f64) -> f64 {
@@ -170,13 +188,19 @@ fn build_with_frame(
             _ => {}
         }
         let length = if data.spans_view {
-            // From a constant place to the bottom, else over the whole height.
+            // From the tick to where its scale starts, else over the whole height.
             let top = match mark.y {
                 VegaTickPosition::Center | VegaTickPosition::Category(_) => frame.plot_top,
                 _ => y,
             };
-            y = top / 2.0 + frame.plot_bottom / 2.0;
-            (frame.plot_bottom - top).abs()
+            let base = match mark.y {
+                VegaTickPosition::Center
+                | VegaTickPosition::Category(_)
+                | VegaTickPosition::Fixed(_) => frame.plot_bottom,
+                _ => scale_base(frame)?,
+            };
+            y = top / 2.0 + base / 2.0;
+            (base - top).abs()
         } else {
             tick_length(mark.size, default_length(spec, data, mark, frame))
         };

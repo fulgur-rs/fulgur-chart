@@ -431,7 +431,8 @@ the top, or `"width"` or `"height"`. Mark and encoding color, size, and opacity 
 Quantitative size fields map to the tick size range, and opacity fields map to 0.3–0.8 by default.
 The length is 3/4 of the oriented discrete step unless `size` is given, whatever `config.tick.bandSize`
 says, as in Vega-Lite. Along a `timeUnit` or `bin` a tick is as long as the unit or the bin, and it stands
-in the middle of them. `thickness` defaults to 1 px. Each position, `color`, `size` and `opacity` may
+in the middle of them. Sizes from a field on bins, and sizes along bins that the data lists
+(`bin: "binned"`), are errors. `thickness` defaults to 1 px. Each position, `color`, `size` and `opacity` may
 `aggregate`; the other fields and `detail` then tell the ticks apart, and the ticks are opaque by default.
 Inline values are required; URL data and unsupported channels are rejected. Tick marks use the shared Scene in native and WASM
 rendering. See the [tick mark example](examples/specs/vegalite-tick.json).

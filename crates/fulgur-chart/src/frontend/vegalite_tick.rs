@@ -78,6 +78,8 @@ struct PositionChannel {
     /// The column with the ends of the time units or the bins of `field`.
     end: Option<String>,
     bins: Option<Bins>,
+    /// `bin` cut the bins here, rather than the data itself.
+    derived: bool,
     kind: PositionKind,
 }
 
@@ -131,6 +133,27 @@ pub(super) fn parse_tick_spec(
     let is_unsized = |channel: &PositionChannel| {
         channel.kind != PositionKind::Category && (channel.end.is_none() || is_sized)
     };
+    // Vega-Lite draws these from the middle of the bin to its end, whatever the size.
+    for (name, channel, along) in [
+        ("x", &x_channel, orient == VegaTickOrient::Horizontal),
+        ("y", &y_channel, orient == VegaTickOrient::Vertical),
+    ] {
+        let Some(channel) = channel.as_ref().filter(|channel| channel.bins.is_some()) else {
+            continue;
+        };
+        if along && is_sized && !channel.derived {
+            return Err(format!(
+                "a size along encoding.{name} with bin \"binned\" is not supported on tick marks"
+            ));
+        }
+        // The largest size would depend on the drawn bins.
+        let size = encoding.get("size");
+        if size.is_some_and(|size| size.get("field").is_some()) {
+            return Err(format!(
+                "encoding.size.field is not supported on tick marks with encoding.{name}.bin"
+            ));
+        }
+    }
     let spans_view = explicit_orient.is_none()
         && default_orient.is_none()
         && y_channel.as_ref().is_none_or(is_unsized);
@@ -660,6 +683,7 @@ fn position_channel(
         .ok_or_else(|| format!("encoding.{channel}.field must be a string"))?;
     let kind = position_kind(records, object.get("type"), field, channel)?;
     let second = encoding.get(&format!("{channel}2"));
+    let mut derived = false;
     let mut end = None;
     let mut bins = None;
     if super::time_bars::covers_units(encoding, channel) {
@@ -672,16 +696,30 @@ fn position_channel(
                 "encoding.{channel}.bin is only supported on numbers"
             ));
         }
+        if super::fields::is_constant(stop) {
+            return Err(format!(
+                "encoding.{channel}2.datum is not supported at the end of bins"
+            ));
+        }
         end = Some(stop);
+        let second = second.and_then(Value::as_object);
+        derived = second.is_some_and(|second| super::bin::is_derived_end(object, second));
         bins = second
-            .and_then(Value::as_object)
             .and_then(Bins::derived)
             .or_else(|| Bins::of(records.iter(), start, stop));
+    } else if object
+        .get("bin")
+        .is_some_and(|bin| !matches!(bin, Value::Null | Value::Bool(false)))
+    {
+        return Err(format!(
+            "encoding.{channel}.bin \"binned\" needs the ends of the bins in encoding.{channel}2"
+        ));
     }
     Ok(Some(PositionChannel {
         field: field.to_owned(),
         end: end.map(str::to_owned),
         bins,
+        derived,
         kind,
     }))
 }
@@ -1042,7 +1080,10 @@ fn make_axis(channel: Option<&PositionChannel>, grid: AxisGrid) -> AxisSpec {
         },
         time: temporal.then(crate::ir::TimeOptions::default),
         ticks: crate::ir::AxisTickOptions {
-            step_size: bins.and_then(|bins| bins.step),
+            // The size of bins that came with the data is not known for sure.
+            step_size: bins
+                .filter(|_| channel.is_some_and(|channel| channel.derived))
+                .and_then(|bins| bins.step),
             ..Default::default()
         },
         top: false,
