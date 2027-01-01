@@ -170,7 +170,7 @@ pub enum FinancialIndexAxis {
     X,
 }
 
-/// The plugins of a financial chart. Data labels are not supported (only `false`).
+/// The plugins of a financial chart.
 #[derive(Serialize, Deserialize, JsonSchema, Default)]
 #[serde(deny_unknown_fields)]
 pub struct FinancialPlugins {
@@ -180,8 +180,10 @@ pub struct FinancialPlugins {
     pub subtitle: Option<PluginOption<TitlePlugin>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub legend: Option<PluginOption<LegendPlugin>>,
+    /// chartjs-plugin-datalabels. The default formatter writes each datum object as
+    /// `x: …, o: …, h: …, l: …, c: …`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub datalabels: Option<FalseOnly>,
+    pub datalabels: Option<PluginOption<DataLabelsOptions>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub decimation: Option<PluginOption<DecimationPlugin>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -303,6 +305,9 @@ pub struct FinancialData {
 pub struct FinancialDataset {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// chartjs-plugin-datalabels options for this dataset: `false` hides its labels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub datalabels: Option<DatasetDataLabels>,
     /// The chart's own type, if given (it must match the chart's `type`).
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub dataset_type: Option<FinancialDatasetType>,

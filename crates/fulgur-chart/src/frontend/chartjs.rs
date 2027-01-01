@@ -6747,11 +6747,15 @@ fn parse_chart(
                     bar_starts: bar_starts
                         .filter(|starts| starts.iter().any(|start| !start.is_nan()))
                         .map(Box::new),
-                    financial: financial
-                        .as_mut()
-                        .and_then(|table| table.take(i))
-                        .map(Box::new),
+                    financial: None,
                 };
+                if let Some((financial, texts)) = financial.as_mut().and_then(|table| table.take(i))
+                {
+                    series.financial = Some(Box::new(financial));
+                    if let Some(label) = series.data_label.as_mut() {
+                        label.texts = texts;
+                    }
+                }
                 if value_scales.off_plot.get(i).copied().unwrap_or(false) {
                     series.values.fill(f64::NAN);
                     for point in &mut series.points {

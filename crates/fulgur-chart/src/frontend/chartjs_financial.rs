@@ -77,11 +77,11 @@ const FINANCIAL_KEYS: &[&str] = &[
 const ELEMENT_KEYS: &[&str] = &["borderColors", "backgroundColors", "borderWidth"];
 
 /// The open / close values of each financial dataset, by dataset index.
-pub(super) struct FinancialTable(Vec<Option<FinancialSeries>>);
+pub(super) struct FinancialTable(Vec<Option<(FinancialSeries, Vec<Option<String>>)>>);
 
 impl FinancialTable {
-    /// The financial data of dataset `index`, once.
-    pub(super) fn take(&mut self, index: usize) -> Option<FinancialSeries> {
+    /// The financial data of dataset `index` and its data label texts by slot, once.
+    pub(super) fn take(&mut self, index: usize) -> Option<(FinancialSeries, Vec<Option<String>>)> {
         self.0.get_mut(index).and_then(Option::take)
     }
 }
@@ -97,6 +97,8 @@ pub(super) fn kind_of(chart_type: Option<&str>) -> Option<FinancialKind> {
 
 /// One datum read with parsing off.
 struct Datum {
+    /// The datalabels default formatter's text of the datum object.
+    text: Option<String>,
     x: f64,
     open: f64,
     high: f64,
@@ -195,17 +197,6 @@ pub(super) fn rewrite(
     // The plugin turns parsing off and the data are read here, so the bar parser must not
     // see the flag.
     take_parsing_flag(options, "options.parsing", type_name, strict)?;
-    // Data labels would read the rewritten bars, not the plugin's data objects.
-    if let Some(plugins) = options.get_mut("plugins").and_then(Value::as_object_mut)
-        && let Some(labels) = plugins.remove("datalabels")
-        && strict
-        && !labels.is_null()
-        && labels != Value::Bool(false)
-    {
-        return Err(format!(
-            "options.plugins.datalabels is not supported for {type_name} charts"
-        ));
-    }
     let x_bounds = apply_scale_overrides(options, type_name, strict)?;
     let x_suggested = match options
         .get("scales")
@@ -271,15 +262,6 @@ pub(super) fn rewrite(
             }
         }
         take_parsing_flag(dataset, &format!("{path}.parsing"), type_name, strict)?;
-        if let Some(labels) = dataset.remove("datalabels")
-            && strict
-            && !labels.is_null()
-            && labels != Value::Bool(false)
-        {
-            return Err(format!(
-                "{path}.datalabels is not supported for {type_name} charts"
-            ));
-        }
         series_data.push(read_data(dataset.get("data"), &path, strict)?);
         styles.push(read_style(dataset, &path, &option_scopes, kind, strict)?);
         hidden.push(dataset.get("hidden").is_some_and(super::json_truthy));
@@ -398,10 +380,13 @@ pub(super) fn rewrite(
         let mut open = vec![f64::NAN; xs.len()];
         let mut close = vec![f64::NAN; xs.len()];
         let mut outside_x_bounds = vec![false; xs.len()];
+        // chartjs-plugin-datalabels formats the plugin's datum objects, not the bars.
+        let mut texts = vec![None; xs.len()];
         for datum in data.into_iter().flatten() {
             let Some(at) = position(datum.x) else {
                 continue;
             };
+            texts[at] = datum.text;
             bars[at] = Value::Array(vec![Value::from(datum.low), Value::from(datum.high)]);
             open[at] = datum.open;
             close[at] = datum.close;
@@ -413,16 +398,19 @@ pub(super) fn rewrite(
         if let Some(dataset) = dataset.as_object_mut() {
             dataset.insert("data".to_string(), Value::Array(bars));
         }
-        table.push(Some(FinancialSeries {
-            kind,
-            open,
-            close,
-            outside_x_bounds,
-            placeholder_range,
-            border,
-            fill,
-            border_width,
-        }));
+        table.push(Some((
+            FinancialSeries {
+                kind,
+                open,
+                close,
+                outside_x_bounds,
+                placeholder_range,
+                border,
+                fill,
+                border_width,
+            },
+            texts,
+        )));
     }
     data_labels(root, &xs);
     if let Some((low, high)) = placeholder_bounds
@@ -773,6 +761,7 @@ fn read_data(data: Option<&Value>, path: &str, strict: bool) -> Result<Vec<Optio
                 number("c"),
             ) {
                 (Some(x), Some(open), Some(high), Some(low), Some(close)) => Ok(Some(Datum {
+                    text: super::chartjs_parsing::datum_label_text(item),
                     // -0 is the same timestamp as 0 (`total_cmp` would tell them apart).
                     x: x + 0.0,
                     open,

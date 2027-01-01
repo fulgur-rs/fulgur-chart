@@ -10961,6 +10961,17 @@
             "null"
           ]
         },
+        "datalabels": {
+          "description": "chartjs-plugin-datalabels options for this dataset: `false` hides its labels.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DatasetDataLabels"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "type": {
           "description": "The chart's own type, if given (it must match the chart's `type`).",
           "anyOf": [
@@ -11362,7 +11373,7 @@
       ]
     },
     "FinancialPlugins": {
-      "description": "The plugins of a financial chart. Data labels are not supported (only `false`).",
+      "description": "The plugins of a financial chart.",
       "type": "object",
       "properties": {
         "title": {
@@ -11396,9 +11407,10 @@
           ]
         },
         "datalabels": {
+          "description": "chartjs-plugin-datalabels. The default formatter writes each datum object as\n`x: …, o: …, h: …, l: …, c: …`.",
           "anyOf": [
             {
-              "$ref": "#/$defs/FalseOnly"
+              "$ref": "#/$defs/PluginOption3"
             },
             {
               "type": "null"
@@ -11439,10 +11451,6 @@
       },
       "additionalProperties": false
     },
-    "FalseOnly": {
-      "type": "boolean",
-      "const": false
-    },
     "FinancialScales": {
       "description": "The `x` (time / timeseries) and `y` (value) scales; no other scales.",
       "type": "object",
@@ -11470,6 +11478,10 @@
         }
       },
       "additionalProperties": false
+    },
+    "FalseOnly": {
+      "type": "boolean",
+      "const": false
     },
     "FinancialElements": {
       "type": "object",

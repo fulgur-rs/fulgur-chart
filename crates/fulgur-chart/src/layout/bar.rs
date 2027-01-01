@@ -1985,6 +1985,16 @@ fn build_vertical(spec: &ChartSpec, m: &TextMeasurer) -> Scene {
             items.extend(super::chartjs_financial::primitives(
                 financial, ser, b, &frame,
             ));
+            if ser.data_label.is_some()
+                && let Some(geometry) =
+                    super::chartjs_financial::label_geometry(financial, ser, b, &frame)
+            {
+                label_targets.push(super::datalabels::LabelTarget {
+                    series: b.series,
+                    index: b.index,
+                    geometry,
+                });
+            }
             return;
         }
         let (value_ticks, value_scale) = frame.value_axis_scale(ser.value_axis);
