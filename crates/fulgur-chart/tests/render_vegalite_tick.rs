@@ -388,6 +388,11 @@ fn drawn(mark: serde_json::Value, encoding: serde_json::Value) -> Vec<(f64, f64,
         "mark": mark,
         "encoding": encoding,
     });
+    red_places(spec)
+}
+
+/// The same for a whole `spec`.
+fn red_places(spec: serde_json::Value) -> Vec<(f64, f64, f64, f64)> {
     let chart =
         vegalite::parse(&spec.to_string(), true).unwrap_or_else(|error| panic!("{spec}: {error}"));
     let _: fulgur_chart::schema::VegaLiteSpec = serde_json::from_value(spec).unwrap();
@@ -511,6 +516,28 @@ fn ticks_without_an_orientation_end_at_zero() {
     let expected = [(1.0, 75.0), (1.0, 75.0), (1.0, 225.0), (1.0, 225.0)];
     assert_eq!(draw(serde_json::json!({})), expected);
     assert_eq!(draw(serde_json::json!({"reverse": true})), expected);
+    // A domain that is listed downwards starts at its first number, 20, with
+    // 10 px for each number.
+    let down = draw(serde_json::json!({"domain": [20, -10]}));
+    assert_eq!(down, [(1.0, 150.0), (1.0, 150.0), (1.0, 50.0), (1.0, 50.0)]);
+}
+
+#[test]
+fn short_bins_need_a_named_end_to_stay_visible() {
+    let length = |end: &str| {
+        let spec = serde_json::json!({
+            "data": {"values": [{"lo": 0, end: 0, "v": 1}, {"lo": 0, end: 10, "v": 2}]},
+            "mark": {"type": "tick", "color": "red", "opacity": 1},
+            "encoding": {
+                "x": {"field": "lo", "type": "quantitative", "bin": "binned"},
+                "x2": {"field": end},
+                "y": {"field": "v", "type": "quantitative"}
+            }
+        });
+        lengths(&red_places(spec))[0].0
+    };
+    assert_eq!(length("lo_end"), 0.25);
+    assert_eq!(length("hi"), 0.0);
 }
 
 #[test]

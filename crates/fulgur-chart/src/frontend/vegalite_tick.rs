@@ -154,6 +154,19 @@ pub(super) fn parse_tick_spec(
             ));
         }
     }
+    // Vega-Lite looks for the end of a short bin in the column `<field>_end`.
+    let along = match orient {
+        VegaTickOrient::Horizontal => x_channel.as_ref(),
+        VegaTickOrient::Vertical => y_channel.as_ref(),
+    };
+    let keeps_short_bins = along.is_some_and(|channel| {
+        channel.kind == PositionKind::Quantitative
+            && !channel.derived
+            && channel
+                .end
+                .as_ref()
+                .is_some_and(|end| *end != format!("{}_end", channel.field))
+    });
     let spans_view = explicit_orient.is_none()
         && default_orient.is_none()
         && y_channel.as_ref().is_none_or(is_unsized);
@@ -369,6 +382,7 @@ pub(super) fn parse_tick_spec(
             marks,
             orient,
             spans_view,
+            keeps_short_bins,
             view_share: 1.0 - crate::ir::BandPadding::TICK.inner,
             thickness,
         })),

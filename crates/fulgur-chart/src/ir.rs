@@ -4118,6 +4118,8 @@ pub struct VegaTickData {
     /// Vega-Lite finds no orientation for a single discrete channel: the ticks then run
     /// across the whole view.
     pub spans_view: bool,
+    /// Whether ticks along bins that the data lists can be shorter than the shortest band.
+    pub keeps_short_bins: bool,
     /// The share of the view that ticks without a channel along them take.
     pub view_share: f64,
     pub thickness: f64,
