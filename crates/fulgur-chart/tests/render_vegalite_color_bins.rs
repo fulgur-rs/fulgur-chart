@@ -520,6 +520,48 @@ fn a_number_format_tells_bins_of_large_numbers_apart() {
     }
 }
 
+/// Bins that start off the steps keep their exact numbers.
+#[test]
+fn a_number_format_shows_where_bins_start() {
+    for (bin, numbers, format, name) in [
+        (
+            json!({"nice": false, "step": 100_000}),
+            [3.0, 123_456.0, 456_789.0, 888_888.0, 999_999.0],
+            ",.0f",
+            "100,003 – 200,003",
+        ),
+        (
+            json!({"nice": false, "step": 100_000}),
+            [0.37, 123_456.0, 456_789.0, 888_888.0, 999_999.0],
+            ".2f",
+            "100000.37 – 200000.37",
+        ),
+        (
+            json!({"step": 1, "extent": [0.123_456, 9], "nice": false}),
+            [0.5, 1.5, 2.5, 3.5, 4.5],
+            ".6f",
+            "1.123456 – 2.123456",
+        ),
+    ] {
+        let mut spec = circles(bin, json!({"type": "ordinal"}));
+        let records = spec["data"]["values"].as_array_mut().unwrap();
+        for (record, number) in records.iter_mut().zip(numbers) {
+            record["n"] = json!(number);
+        }
+        spec["config"] = json!({"numberFormat": format});
+        assert_eq!(texts(&spec)[1], name);
+
+        // Another table can count the same bins from elsewhere.
+        spec.as_object_mut().unwrap().remove("config");
+        let mut far = spec.clone();
+        far["data"]["values"].as_array_mut().unwrap().truncate(4);
+        let views = json!({"hconcat": [spec, far], "config": {"numberFormat": format}});
+        let texts = texts(&views);
+        let names = texts.iter().filter(|text| text.contains(" – "));
+        assert_eq!(names.count(), 5, "{texts:?}");
+    }
+}
+
 /// Vega orders the bins by name where the views do not agree on what orders them.
 #[test]
 fn views_share_only_the_same_categories_of_bins() {
