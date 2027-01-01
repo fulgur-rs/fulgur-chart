@@ -354,7 +354,14 @@ are not supported there.
 The CLI loads `data.url` from local JSON files, in `render` and `inspect`:
 
 ```json
-{ "mark": "bar", "data": { "url": "data/sales.json", "format": { "property": "rows" } } }
+{
+  "mark": "bar",
+  "data": { "url": "data/sales.json", "format": { "property": "rows" } },
+  "encoding": {
+    "x": { "field": "month", "type": "nominal" },
+    "y": { "field": "sales", "type": "quantitative" }
+  }
+}
 ```
 
 - Relative URLs start at the spec's directory, and only regular files below that directory are read,
@@ -368,6 +375,8 @@ The CLI loads `data.url` from local JSON files, in `render` and `inspect`:
 
 A spec can draw the content of any JSON file below that directory. Before rendering a spec you do not
 trust, make sure the directory holds nothing private, or point `--data-root` at one that does not.
+A Jsonnet spec can also read regular files below its own directory with `import` and `importstr`, and
+`--data-root` does not limit those, so keep an untrusted one in a directory that holds nothing private.
 
 The language bindings and the server do not load `data.url`, and the published JSON Schema does not
 describe it for every mark. In Rust, `frontend::vegalite::data` lists the URLs of a spec and checks and
