@@ -333,10 +333,12 @@ pub(super) fn rewrite(
             .map_or(high, |x| high.max(x));
         let (mut low, mut high) = (x_bounds.0.unwrap_or(low), x_bounds.1.unwrap_or(high));
         // `Scale.getMinMax`: a user bound the data range crosses pulls the other end to it.
-        if x_bounds.1.is_some() && low > high {
+        // (With both bounds set it reads no data.)
+        let one_bound = x_bounds.0.is_some() != x_bounds.1.is_some();
+        if one_bound && x_bounds.1.is_some() && low > high {
             low = high;
         }
-        if x_bounds.0.is_some() && low > high {
+        if one_bound && x_bounds.0.is_some() && low > high {
             high = low;
         }
         // `TimeScale.determineDataLimits` keeps the scale at least 1 ms wide.
