@@ -246,6 +246,8 @@ pub(in crate::frontend) struct EntryOptions {
     /// The two formats of dates (vegalite_color_dates.rs).
     pub(super) time_format: Option<String>,
     pub(super) default_time_format: Option<String>,
+    /// The length of the bins, for categories that are bins.
+    pub(super) bin_step: Option<f64>,
 }
 
 impl VegaLegendGradient {
@@ -272,6 +274,7 @@ impl EntryOptions {
             default_format: self.default_format.or(other.default_format),
             time_format: self.time_format.or(other.time_format),
             default_time_format: self.default_time_format.or(other.default_time_format),
+            bin_step: self.bin_step.or(other.bin_step),
         }
     }
 
@@ -293,6 +296,12 @@ impl EntryOptions {
 
     /// The label of a category. Like in Vega, a format takes it for a number.
     fn category_label(&self, label: String) -> String {
+        if let Some(step) = self.bin_step {
+            let Ok(start) = label.parse() else {
+                return label;
+            };
+            return super::color_bins::category_label(start, step, self.default_format.as_ref());
+        }
         let Some(format) = &self.format else {
             return label;
         };
@@ -1223,9 +1232,10 @@ pub(super) fn apply_legends(
         orient,
         style,
         symbols,
-        entries: options,
+        entries: mut options,
         ..
     } = properties;
+    options.bin_step = context.color_range.bin_step();
     let mut legends = Vec::new();
     // Charts without a color or dash field have one series without a name.
     let named = |(label, _): &(String, Color)| context.color_field || !label.is_empty();
@@ -1422,7 +1432,10 @@ pub(in crate::frontend) fn take_composed_legends(
             title_is_explicit: explicit.title || context.title_is_explicit,
             style: properties.style,
             symbols: properties.symbols,
-            options: properties.entries,
+            options: EntryOptions {
+                bin_step: context.color_range.bin_step(),
+                ..properties.entries
+            },
             entries: match ramp {
                 _ if context.color_range.is_unscaled() => Entries::Unscaled(SymbolStyle {
                     fills: false,
