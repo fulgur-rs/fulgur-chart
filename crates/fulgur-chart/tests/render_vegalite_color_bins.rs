@@ -502,6 +502,22 @@ fn a_number_format_tells_bins_of_large_numbers_apart() {
         .filter(|text| text.contains(" – "))
         .collect();
     assert_eq!(names.len(), 6, "{names:?}");
+
+    for base in [1e5, 1e7, 1e8] {
+        let mut near = circles(json!({"step": 0.01}), json!({"type": "ordinal"}));
+        for (hundredths, record) in [3.5, 7.5, 11.5, 15.5, 19.5]
+            .into_iter()
+            .zip(near["data"]["values"].as_array_mut().unwrap())
+        {
+            record["n"] = json!(base + hundredths / 100.0);
+        }
+        let mut far = near.clone();
+        far["data"]["values"][0]["n"] = json!(base - 0.615);
+        let views = json!({"hconcat": [near, far], "config": {"numberFormat": ".2f"}});
+        let texts = texts(&views);
+        let names = texts.iter().filter(|text| text.contains(" – "));
+        assert_eq!(names.count(), 6, "{base}: {texts:?}");
+    }
 }
 
 /// Vega orders the bins by name where the views do not agree on what orders them.

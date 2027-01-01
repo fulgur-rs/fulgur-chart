@@ -405,7 +405,8 @@ fn check_categories(
 /// between tables. It is as precise as the name of the bin: a plain name has 12 digits, and
 /// a `config.numberFormat` can show any number of them.
 fn round_start(start: f64, step: f64, format: Option<&NumberFormat>) -> f64 {
-    const PARTS: f64 = 1e9;
+    // Coarse enough for the noise at numbers of 1e11 steps.
+    const PARTS: f64 = 1e4;
     if format.is_none() {
         return format!("{start:.11e}").parse().unwrap_or(start);
     }
