@@ -1499,6 +1499,7 @@ pub(in crate::frontend) fn take_composed_legends(
             is_listed: context.color_is_listed,
             view: 0,
             own_side: None,
+            takes_config_side: false,
             disabled: explicit.hidden.unwrap_or(config.hidden),
             hidden: explicit.hidden,
             orient: properties.orient,
@@ -1549,6 +1550,7 @@ pub(in crate::frontend) fn take_composed_legends(
             is_listed: false,
             view: 0,
             own_side: None,
+            takes_config_side: false,
             disabled: channel
                 .legend
                 .as_ref()
@@ -1577,6 +1579,7 @@ pub(in crate::frontend) fn take_composed_legends(
                 .is_some_and(|shapes| shapes.is_listed()),
             view: 0,
             own_side: None,
+            takes_config_side: false,
             disabled: channel
                 .legend
                 .as_ref()

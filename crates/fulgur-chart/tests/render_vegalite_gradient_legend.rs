@@ -579,10 +579,14 @@ fn a_shared_bar_is_as_long_as_the_first_view_with_its_colors() {
     assert_eq!(concat(&[own, low.clone()]), [(16.0, 150.0)]);
     // A bar that `config.legend` lays down stays so on the side from another view.
     let right = r#","color":{"field":"q","type":"quantitative","legend":{"orient":"right"}}"#;
-    let config = bars(&format!(
-        r#"{{"data":{{"values":[{CELLS}]}},"hconcat":[{low},{}],
-            "config":{{"legend":{{"orient":"bottom"}}}}}}"#,
-        view(90, 120, right)
-    ));
-    assert_eq!(config, [(100.0, 16.0)]);
+    let moved = |first: &str, second: &str| {
+        bars(&format!(
+            r#"{{"data":{{"values":[{CELLS}]}},"hconcat":[{},{}],
+                "config":{{"legend":{{"orient":"bottom"}}}}}}"#,
+            view(90, 80, first),
+            view(90, 120, second)
+        ))
+    };
+    assert_eq!(moved(color, right), [(100.0, 16.0)]);
+    assert_eq!(moved(right, color), [(80.0, 16.0)]);
 }

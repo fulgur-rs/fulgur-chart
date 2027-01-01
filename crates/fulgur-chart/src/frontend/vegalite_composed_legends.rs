@@ -69,6 +69,9 @@ pub(in crate::frontend) struct ComposedLegend {
     pub(super) view: usize,
     /// The side and the direction of that legend before others joined it.
     pub(super) own_side: Option<OwnSide>,
+    /// Whether a legend that joined this one, or this one before, leaves its side to
+    /// `config.legend`.
+    pub(super) takes_config_side: bool,
 }
 
 /// An explicit side, and whether the legend runs horizontally.
@@ -201,6 +204,8 @@ impl ComposedLegend {
 
     /// Take the options that only `other` sets.
     fn merge_options(&mut self, other: &mut Self) {
+        self.takes_config_side |=
+            other.takes_config_side || self.orient.is_none() || other.orient.is_none();
         let mut title = (self.title.take(), self.title_is_explicit);
         merge_titles(&mut title, (other.title.take(), other.title_is_explicit));
         (self.title, self.title_is_explicit) = title;
@@ -436,15 +441,16 @@ impl ComposedLegend {
         });
         // A legend that runs horizontally on the side from `config.legend` still does so where
         // another view moves it.
-        let lies_down = own_side.is_some_and(|(orient, _)| match orient {
-            VegaLegendOrient::Top | VegaLegendOrient::Bottom => true,
-            orient => {
-                let bar = matches!(
-                    &self.entries, Entries::Gradient { ramp, .. } if ramp.classes.is_none()
-                );
-                orient.is_corner() && bar
-            }
-        });
+        let lies_down = self.takes_config_side
+            && match config.orient.unwrap_or_default() {
+                VegaLegendOrient::Top | VegaLegendOrient::Bottom => true,
+                orient => {
+                    let bar = matches!(
+                        &self.entries, Entries::Gradient { ramp, .. } if ramp.classes.is_none()
+                    );
+                    orient.is_corner() && bar
+                }
+            };
         if lies_down {
             properties.style.horizontal.get_or_insert(true);
         }
