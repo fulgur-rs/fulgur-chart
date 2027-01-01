@@ -840,3 +840,36 @@ fn a_dataset_with_fewer_than_two_data_spans_both_scales_zero_to_one() {
         Some("Jan 1")
     );
 }
+
+#[test]
+fn a_short_dataset_on_log_y_and_under_a_suggested_x_bound() {
+    // Checked in Chromium. On a log scale the placeholder's `min: 0` puts the minimum a
+    // decade below the maximum's: 0.1..1 alone, 100..2000 next to data up to 2000.
+    let one = r#"{"type":"candlestick","width":800,"height":400,
+        "data":{"datasets":[{"label":"a","data":[{"x":1704067200000,"o":10,"h":14,"l":8,"c":12}]}]},
+        "options":{"plugins":{"legend":{"display":false}},"scales":{"y":{"type":"logarithmic"}}}}"#;
+    let y = y_labels(&scene(one));
+    assert_eq!(
+        (y.first().map(String::as_str), y.last().map(String::as_str)),
+        (Some("1.00"), Some("0.10"))
+    );
+    let wide = r#"{"type":"candlestick","width":800,"height":400,
+        "data":{"datasets":[
+          {"label":"a","data":[{"x":1704067200000,"o":10,"h":2000,"l":5,"c":12},
+            {"x":1704153600000,"o":12,"h":15,"l":11,"c":11}]},
+          {"label":"b","data":[]}]},
+        "options":{"plugins":{"legend":{"display":false}},"scales":{"y":{"type":"logarithmic"}}}}"#;
+    let y = y_labels(&scene(wide));
+    assert_eq!(
+        (y.first().map(String::as_str), y.last().map(String::as_str)),
+        (Some("2,000"), Some("100"))
+    );
+
+    // `suggestedMax` widens the time scale past 1, so the candle at 2 ms stays drawn.
+    let suggested = r#"{"type":"candlestick","width":800,"height":400,
+        "data":{"datasets":[{"label":"a","data":[{"x":2,"o":0.3,"h":0.8,"l":0.2,"c":0.6}]}]},
+        "options":{"plugins":{"legend":{"display":false}},"scales":{"x":{"suggestedMax":4}}}}"#;
+    let drawn = scene(suggested);
+    assert_eq!(texts_on_bottom_row(&drawn).len(), 3);
+    assert_eq!(paths(&drawn).len(), 2);
+}

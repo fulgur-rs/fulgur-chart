@@ -3441,8 +3441,10 @@ fn log_value_domain(spec: &ChartSpec, axis: &AxisSpec, value_axis: usize) -> (f6
         .iter()
         .any(|s| s.value_axis == value_axis && s.financial_placeholder_range())
     {
-        has_zero = true;
+        // Its `min: 0` skips `LogarithmicScale.parse`, so `_zero` stays unset and
+        // `handleTickRangeOptions` puts the minimum a decade below the maximum's.
         max_positive = max_positive.max(1.0);
+        min_positive = 10f64.powf(max_positive.log10().floor() - 1.0);
     }
     if is_stacked {
         for sums in positive_stack_sums {

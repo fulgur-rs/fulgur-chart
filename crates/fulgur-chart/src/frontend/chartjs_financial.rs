@@ -176,6 +176,14 @@ pub(super) fn rewrite(
         ));
     }
     let x_bounds = apply_scale_overrides(options, type_name, strict)?;
+    let x_suggested = match options
+        .get("scales")
+        .and_then(|scales| scales.get("x"))
+        .and_then(Value::as_object)
+    {
+        Some(x) => super::time_scale_suggested_bounds(x, "options.scales.x", strict)?,
+        None => (None, None),
+    };
     let timeseries = options
         .get("scales")
         .and_then(|scales| scales.get("x"))
@@ -310,9 +318,14 @@ pub(super) fn rewrite(
             .flat_map(|((data, _), _)| data.iter().flatten())
             .map(|datum| datum.x)
             .filter(|x| x.is_finite());
-        let (low, high) = long.fold((0.0_f64, 1.0_f64), |(low, high), x| {
-            (low.min(x), high.max(x))
-        });
+        // `determineDataLimits` starts from the suggested bounds.
+        let (low, high) = long
+            .chain(x_suggested.0)
+            .chain(x_suggested.1)
+            .filter(|x| x.is_finite())
+            .fold((0.0_f64, 1.0_f64), |(low, high), x| {
+                (low.min(x), high.max(x))
+            });
         if x_bounds.0.is_none() {
             xs.retain(|&x| x >= low);
             xs.insert(0, low);
