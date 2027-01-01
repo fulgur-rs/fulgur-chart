@@ -414,3 +414,29 @@ fn matrix_model_reports_the_color_of_each_cell() {
     assert_eq!(model.series[0].fill, ["rgba(255,0,0,1)", "rgba(0,0,255,1)"]);
     assert_eq!(model.series[0].stroke, ["rgba(0,255,0,1)", "rgba(0,0,0,1)"]);
 }
+
+#[test]
+fn matrix_model_colors_follow_the_data_index() {
+    // The middle datum has no position, so it draws no cell and its color is clear; the
+    // color lists still line up with `elements[].index`.
+    let json = r##"{"type":"matrix","data":{"datasets":[{"label":"m","width":10,"height":10,
+        "backgroundColor":["#ff0000","#00ff00","#0000ff"],
+        "data":[{"x":1,"y":1},{"x":null,"y":2},{"x":3,"y":3}]}]},
+        "options":{"scales":{"x":{"type":"linear"},"y":{"type":"linear"}}}}"##;
+    let spec = chartjs::parse(json, false).unwrap();
+    let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let model = build_model(&spec, &m);
+    assert_eq!(
+        model.series[0].fill,
+        ["rgba(255,0,0,1)", "rgba(0,0,0,0)", "rgba(0,0,255,1)"]
+    );
+    let indices: Vec<usize> = model
+        .geometry
+        .as_ref()
+        .unwrap()
+        .elements
+        .iter()
+        .map(|element| element.index)
+        .collect();
+    assert_eq!(indices, [0, 2]);
+}

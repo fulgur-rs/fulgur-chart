@@ -258,3 +258,18 @@ fn strict_matrix_checks_the_types_of_sizes_and_anchors() {
         "anchorX":["left","end"],"anchorY":"top","width":[10,12],"height":null}]}}"#;
     assert!(chartjs::parse(json, true).is_ok());
 }
+
+#[test]
+fn matrix_category_y_axes_keep_at_most_max_ticks_limit_labels() {
+    // chartjs-chart-matrix 3.1.0 on Chart.js 4.6.2: 12 rows with `maxTicksLimit: 3`
+    // keep r0, r4 and r8.
+    let svg = render(
+        r#"{"type": "matrix", "width": 800, "height": 400, "data": {"datasets": [{"label": "m", "data": [{"x": "a", "y": "r0", "v": 0}, {"x": "a", "y": "r1", "v": 1}, {"x": "a", "y": "r2", "v": 2}, {"x": "a", "y": "r3", "v": 3}, {"x": "a", "y": "r4", "v": 4}, {"x": "a", "y": "r5", "v": 5}, {"x": "a", "y": "r6", "v": 6}, {"x": "a", "y": "r7", "v": 7}, {"x": "a", "y": "r8", "v": 8}, {"x": "a", "y": "r9", "v": 9}, {"x": "a", "y": "r10", "v": 10}, {"x": "a", "y": "r11", "v": 11}, {"x": "b", "y": "r0", "v": 0}, {"x": "b", "y": "r1", "v": 1}, {"x": "b", "y": "r2", "v": 2}, {"x": "b", "y": "r3", "v": 3}, {"x": "b", "y": "r4", "v": 4}, {"x": "b", "y": "r5", "v": 5}, {"x": "b", "y": "r6", "v": 6}, {"x": "b", "y": "r7", "v": 7}, {"x": "b", "y": "r8", "v": 8}, {"x": "b", "y": "r9", "v": 9}, {"x": "b", "y": "r10", "v": 10}, {"x": "b", "y": "r11", "v": 11}], "width": 20, "height": 10}]}, "options": {"plugins": {"legend": {"display": false}}, "scales": {"x": {"type": "category", "labels": ["a", "b"]}, "y": {"type": "category", "labels": ["r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11"], "ticks": {"maxTicksLimit": 3}}}}}"#,
+    );
+    let rows: Vec<&str> = svg
+        .split("</text>")
+        .filter_map(|part| part.rsplit('>').next())
+        .filter(|text| text.starts_with('r') && text[1..].parse::<u8>().is_ok())
+        .collect();
+    assert_eq!(rows, ["r0", "r4", "r8"]);
+}
