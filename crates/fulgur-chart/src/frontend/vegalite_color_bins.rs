@@ -3,18 +3,26 @@
 //! Vega-Lite gives each bin one color, also those without a record. The starts of the bins
 //! become a column, and the channel one of numbers with a scale of classes, before anything
 //! else reads them. The name of the column says that it holds bins, and which ones.
+//!
+//! With a discrete type, the bins with a record are categories. The starts stay the values of
+//! the field, which sort as numbers, and only the legend writes the names of the bins.
 
 use super::bin::{BinParams, Bins};
 use super::expr::{JSON_FIELD_BYTES, Meter, Record, V};
 use super::transform::{access_path, split_access_path};
 use super::transform_table::to_number;
+use crate::d3format::NumberFormat;
 use crate::temporal::bounded_error_fragment;
 use serde_json::{Map, Value};
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 /// Starts the name of a column of bins. What tells them apart follows, up to a colon.
 const PREFIX: &str = "\u{1}bin:";
+
+/// Follows [`PREFIX`] in the name of a column whose bins are categories.
+const NAMES: &str = "names/";
 
 /// The key of a color scale for the numbers where its bins begin, and the end of the last one.
 pub(super) const EDGES_KEY: &str = "\u{0}bins";
@@ -48,6 +56,45 @@ pub(super) fn source(name: &str) -> Option<&str> {
 /// Whether `field` is a column of bins.
 pub(in crate::frontend) fn is_bins(field: &str) -> bool {
     source(field).is_some()
+}
+
+/// The bins that are the categories of a discrete scale.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Categories {
+    /// The length of each.
+    pub(super) step: f64,
+    /// What else has to be the same for Vega to keep their order in a scale that views share:
+    /// the parameters of the bins, the field and the sort.
+    order: (String, String, Option<Value>),
+}
+
+impl Categories {
+    /// The bins behind a color `channel`, if they are categories.
+    pub(super) fn of(channel: &Value) -> Option<Self> {
+        let name = channel.get("field")?.as_str()?.strip_prefix(PREFIX)?;
+        let (bins, field) = name.split_once(':')?;
+        let bins = bins.strip_prefix(NAMES)?;
+        let sort = channel.get("sort").filter(|sort| *sort != "ascending");
+        Some(Self {
+            step: bins.rsplit('/').next()?.parse().ok()?,
+            order: (
+                bins.split('/').next()?.to_owned(),
+                field.to_owned(),
+                sort.cloned(),
+            ),
+        })
+    }
+}
+
+/// Vega's name of the bin that begins at `start`.
+pub(super) fn category_label(start: f64, step: f64, format: Option<&NumberFormat>) -> String {
+    let plain = NumberFormat::parse("").ok();
+    let write = |number: f64| match format.or(plain.as_ref()) {
+        Some(format) => format.format(number),
+        None => number.to_string(),
+    };
+    let (start, end) = (write(start), write(start + step));
+    format!("{start} \u{2013} {end}")
 }
 
 /// Write the fields of the data in an error, in place of the columns of bins.
@@ -158,17 +205,18 @@ fn write_view(
             return Err(format!("{PATH}.bin with {key} is not supported yet"));
         }
     }
-    match color.get("type").and_then(Value::as_str) {
-        None | Some("quantitative") => {}
+    let is_discrete = match color.get("type").and_then(Value::as_str) {
+        None | Some("quantitative") => false,
+        Some("ordinal" | "nominal") => true,
         Some(other) => {
             return Err(format!(
                 "{PATH}.type {} with bin is not supported yet",
                 bounded_error_fragment(other)
             ));
         }
-    }
+    };
     let Some(params) = params else {
-        if color.contains_key("field") {
+        if color.contains_key("field") && !is_discrete {
             color.insert("type".to_owned(), "quantitative".into());
         }
         write_color(spec, path, color);
@@ -191,12 +239,36 @@ fn write_view(
         None => params.over_extent(None, &field, PATH)?,
     };
     let edges = edges(bins).ok_or_else(|| format!("{PATH}.bin makes more than {MAX_BINS} bins"))?;
-    let name = format!("{PREFIX}{}/{}/{}:{field}", bins.start, bins.stop, bins.step);
-    write_scale(&mut color, edges, PATH)?;
+    let kind = if is_discrete {
+        let mut hasher = DefaultHasher::new();
+        format!("{params:?}").hash(&mut hasher);
+        format!("{NAMES}{:x}/", hasher.finish())
+    } else {
+        String::new()
+    };
+    let name = format!(
+        "{PREFIX}{kind}{}/{}/{}:{field}",
+        bins.start, bins.stop, bins.step
+    );
+    if is_discrete {
+        check_categories(spec, path, &color)?;
+        // Vega-Lite orders the bins also without a sort.
+        if color.get("sort").is_some_and(Value::is_null) {
+            color.remove("sort");
+        }
+        if sources.iter().any(|(_, own, _)| own.step != bins.step) {
+            return Err(format!(
+                "{PATH}.bin makes bins of different lengths in layers with other data: give it \
+                 a step"
+            ));
+        }
+    } else {
+        write_scale(&mut color, edges, PATH)?;
+        color.insert("type".to_owned(), "quantitative".into());
+        // The colors of bins do not turn around with it.
+        color.remove("sort");
+    }
     color.insert("field".to_owned(), name.clone().into());
-    color.insert("type".to_owned(), "quantitative".into());
-    // The colors of bins do not turn around with it.
-    color.remove("sort");
 
     for (owner, own, numbers) in sources {
         // Vega has no color for what is below the bins or is missing, but keeps the records.
@@ -233,6 +305,11 @@ fn write_view(
                 if has_field {
                     let value = super::bin::bin_value(record, &numbers)?;
                     let start = match value {
+                        _ if is_discrete => {
+                            let start = value.map(|value| category(own, value));
+                            record.insert(name.clone(), start.transpose()?.into());
+                            continue;
+                        }
                         Some(value) => match own.bin_start(value) {
                             Some(start) => start,
                             None if value < own.start => below,
@@ -252,6 +329,63 @@ fn write_view(
     }
     write_color(spec, path, color);
     Ok(())
+}
+
+/// Reject what Vega-Lite takes for the names of the bins, and the marks that do not color by
+/// them: areas have a color for no bin at all, and those of several parts one for numbers.
+fn check_categories(
+    spec: &mut Value,
+    path: &[String],
+    color: &Map<String, Value>,
+) -> Result<(), String> {
+    if color.get("sort").is_some_and(Value::is_array) {
+        return Err(format!("{PATH}.sort must not be an array on bins"));
+    }
+    match color.get("scale") {
+        None => {}
+        Some(Value::Object(scale)) => {
+            if scale.get("domain").is_some_and(|domain| !domain.is_null()) {
+                return Err(format!("{PATH}.scale.domain is not supported on bins yet"));
+            }
+            let kind = scale.get("type").filter(|kind| !kind.is_null());
+            if kind.is_some_and(|kind| kind != "ordinal") {
+                return Err(format!(
+                    "{PATH}.scale.type must be \"ordinal\" on bins of a discrete type"
+                ));
+            }
+        }
+        Some(_) => return Err(format!("{PATH}.scale must be an object on bins")),
+    }
+    for key in ["values", "format"] {
+        let legend = color.get("legend").and_then(|legend| legend.get(key));
+        if legend.is_some_and(|value| !value.is_null()) {
+            return Err(format!(
+                "{PATH}.legend.{key} is not supported yet on dates and bins"
+            ));
+        }
+    }
+    let mut leaves = Vec::new();
+    if let Some(view) = super::bin::value_at_path(spec, path) {
+        super::bin::inheriting_leaves(view, "color", &mut path.to_vec(), &mut leaves);
+    }
+    let mut marks = leaves.iter().filter_map(|leaf| {
+        let view = super::bin::value_at_path(spec, leaf)?.as_object()?;
+        super::read_mark_name(view)
+    });
+    match marks.find(|mark| ["area", "boxplot", "errorbar", "errorband"].contains(mark)) {
+        Some(mark) => Err(format!(
+            "{PATH}.bin of a discrete type is not supported on {mark} marks yet"
+        )),
+        None => Ok(()),
+    }
+}
+
+/// The bin of `value` as a category. Bins are as precise as their names.
+fn category(bins: Bins, value: f64) -> Result<f64, String> {
+    let start = bins.bin_start(value).ok_or_else(|| {
+        format!("{PATH}.bin of a discrete type needs an extent that holds every number")
+    })?;
+    Ok(format!("{start:.11e}").parse().unwrap_or(start))
 }
 
 fn write_color(spec: &mut Value, path: &[String], color: Map<String, Value>) {

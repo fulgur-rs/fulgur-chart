@@ -51,26 +51,33 @@ fn error(spec: &Value) -> String {
     strict
 }
 
-/// The colors of the circles, `none` for those without one.
-fn marks(spec: &Value) -> Vec<String> {
+/// The place of each circle from the left and its color, `none` for those without one.
+fn placed_marks(spec: &Value) -> Vec<(f64, String)> {
     let mut spec = spec.clone();
     spec["encoding"]["color"]["legend"] = Value::Null;
-    let svg = render(&spec);
-    let fill = |element: &str| {
-        Some(
-            element
-                .split("fill=\"")
-                .nth(1)?
-                .split('"')
-                .next()?
-                .to_owned(),
-        )
+    let read = |element: &str, key: &str| {
+        let value = element.split(&format!("{key}=\"")).nth(1)?;
+        Some(value.split('"').next()?.trim_start_matches('#').to_owned())
     };
-    svg.split("<circle ")
+    let circle = |element: &str| Some((read(element, "cx")?.parse().ok()?, read(element, "fill")?));
+    render(&spec)
+        .split("<circle ")
         .skip(1)
-        .filter_map(fill)
-        .map(|fill| fill.trim_start_matches('#').to_owned())
+        .filter_map(circle)
         .collect()
+}
+
+/// The colors of the circles in the order they are drawn.
+fn marks(spec: &Value) -> Vec<String> {
+    let marks = placed_marks(spec).into_iter();
+    marks.map(|(_, fill)| fill).collect()
+}
+
+/// The colors of the circles from left to right.
+fn marks_by_place(spec: &Value) -> Vec<String> {
+    let mut marks = placed_marks(spec);
+    marks.sort_by(|one, other| one.0.total_cmp(&other.0));
+    marks.into_iter().map(|(_, fill)| fill).collect()
 }
 
 fn texts(spec: &Value) -> Vec<String> {
@@ -163,17 +170,13 @@ fn views_share_the_scale_of_the_same_bins() {
 #[test]
 fn what_bins_do_not_take_is_an_error() {
     for (extra, name) in [
-        (json!({"type": "ordinal"}), "encoding.color.type"),
+        (json!({"type": "temporal"}), "encoding.color.type"),
         (json!({"scale": {"domain": [0, 100]}}), "scale.domain"),
         (json!({"scale": {"type": "linear"}}), "scale.type"),
         (json!({"aggregate": "mean"}), "aggregate"),
         (
             json!({"bin": {"binned": true, "step": 10}}),
             "encoding.color.bin.step",
-        ),
-        (
-            json!({"bin": "binned", "type": "nominal"}),
-            "encoding.color.type",
         ),
     ] {
         let error = error(&circles(json!(true), extra));
@@ -209,7 +212,7 @@ fn missing_numbers_stay_without_a_color() {
     assert!(labels.contains(&"b".to_owned()) && labels.contains(&"2.0".to_owned()));
 }
 
-/// Numbers that come in bins have a continuous scale, whatever their type.
+/// Numbers that come in bins have a continuous scale, unless their type is a discrete one.
 #[test]
 fn binned_data_has_a_gradient() {
     let number = render(&circles(json!(null), json!({})));
@@ -219,6 +222,11 @@ fn binned_data_has_a_gradient() {
         let color = spec["encoding"]["color"].as_object_mut().unwrap();
         color.remove("type");
         assert_eq!(render(&spec), number);
+        for kind in ["ordinal", "nominal"] {
+            spec["encoding"]["color"]["type"] = kind.into();
+            let names = circles(json!(null), json!({"type": kind}));
+            assert_eq!(render(&spec), render(&names));
+        }
     }
 }
 
@@ -345,4 +353,136 @@ fn texts_are_numbers_and_null_options_are_left_out() {
     assert_eq!(not_nice(Value::Null), not_nice(json!(false)));
     let error = error(&circles(json!({"anchor": null}), json!({})));
     assert!(error.contains("encoding.color.bin.anchor"), "{error}");
+}
+
+/// With a discrete type, the bins that hold a record are categories in the order of their starts.
+#[test]
+fn bins_of_a_discrete_type_are_categories() {
+    let spec = circles(json!(true), json!({"type": "ordinal"}));
+    assert_eq!(marks_by_place(&spec), BLUES);
+    let names = ["0 – 10", "10 – 20", "20 – 30", "30 – 40", "40 – 50"];
+    assert_eq!(texts(&spec)[..5], names);
+    assert_eq!(texts(&spec)[5], "n (binned)");
+    let unsorted = circles(json!(true), json!({"type": "ordinal", "sort": null}));
+    assert_eq!(render(&unsorted), render(&spec));
+
+    let nominal = circles(json!(true), json!({"type": "nominal"}));
+    let palette = ["4c78a8", "f58518", "e45756", "72b7b2", "54a24b"];
+    assert_eq!(marks_by_place(&nominal), palette);
+
+    let descending = circles(
+        json!(true),
+        json!({"type": "ordinal", "sort": "descending"}),
+    );
+    let (mut colors, mut labels) = (marks_by_place(&descending), texts(&descending));
+    colors.reverse();
+    labels[..5].reverse();
+    assert_eq!(colors, BLUES);
+    assert_eq!(labels[..5], names);
+
+    let mut formatted = spec;
+    formatted["config"] = json!({"numberFormat": ".1f"});
+    assert_eq!(texts(&formatted)[0], "0.0 – 10.0");
+}
+
+#[test]
+fn only_bins_with_a_record_are_categories() {
+    let mut spec = circles(json!({"step": 10}), json!({"type": "ordinal"}));
+    spec["data"]["values"][2]["n"] = json!(104);
+    let colors = [BLUES[0], BLUES[1], BLUES[4], BLUES[2], BLUES[3]];
+    assert_eq!(marks_by_place(&spec), colors);
+    let names = ["0 – 10", "10 – 20", "30 – 40", "40 – 50", "100 – 110"];
+    assert_eq!(texts(&spec)[..5], names);
+
+    // A missing number is a category of its own, the first one.
+    let mut spec = circles(json!(true), json!({"type": "ordinal"}));
+    spec["data"]["values"][3]["n"] = Value::Null;
+    let colors = [BLUES[1], BLUES[2], BLUES[3], BLUES[0], BLUES[4]];
+    assert_eq!(marks_by_place(&spec), colors);
+    assert_eq!(texts(&spec)[..2], ["null", "0 – 10"]);
+}
+
+/// Bins that begin at inexact numbers have exact names, and are the same in all views.
+#[test]
+fn names_of_bins_are_short() {
+    let mut spec = circles(json!({"step": 0.1}), json!({"type": "ordinal"}));
+    let numbers = [0.05, 0.15, 0.35, 0.65, 0.75];
+    for (record, number) in spec["data"]["values"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .zip(numbers)
+    {
+        record["n"] = number.into();
+    }
+    let names = [
+        "0 – 0.1",
+        "0.1 – 0.2",
+        "0.3 – 0.4",
+        "0.6 – 0.7",
+        "0.7 – 0.8",
+    ];
+    assert_eq!(texts(&spec)[..5], names);
+    let mut other = spec.clone();
+    for record in other["data"]["values"].as_array_mut().unwrap() {
+        record["n"] = (record["n"].as_f64().unwrap() - 0.3).into();
+    }
+    let views = texts(&json!({"hconcat": [spec, other]}));
+    let count = |name: &str| views.iter().filter(|text| *text == name).count();
+    assert_eq!(count("0.3 – 0.4"), 1, "{views:?}");
+    assert_eq!(count("-0.3 – -0.2") + count("\u{2212}0.3 – \u{2212}0.2"), 1);
+}
+
+#[test]
+fn what_categories_of_bins_do_not_take_is_an_error() {
+    for (extra, name) in [
+        (json!({"sort": ["a"]}), "encoding.color.sort"),
+        (json!({"scale": {"domain": ["0 – 10"]}}), "scale.domain"),
+        (json!({"scale": {"type": "bin-ordinal"}}), "scale.type"),
+        (json!({"scale": null}), "encoding.color.scale"),
+        (json!({"legend": {"values": [10]}}), "legend.values"),
+        (json!({"legend": {"format": ".1f"}}), "legend.format"),
+        (json!({"bin": {"extent": [10, 40]}}), "encoding.color.bin"),
+    ] {
+        for kind in ["ordinal", "nominal"] {
+            let mut spec = circles(json!(true), extra.clone());
+            spec["encoding"]["color"]["type"] = kind.into();
+            let error = error(&spec);
+            assert!(error.contains(name), "{error}");
+        }
+    }
+    for mark in ["area", "boxplot", "errorbar", "errorband"] {
+        let error = error(&chart(json!(mark), json!(true), json!({"type": "ordinal"})));
+        let named = format!("discrete type is not supported on {mark} marks");
+        assert!(error.contains(&named), "{error}");
+    }
+}
+
+/// Vega orders the bins by name where the views do not agree on what orders them.
+#[test]
+fn views_share_only_the_same_categories_of_bins() {
+    let view = |color: Value| {
+        let mut view = circles(json!(true), json!({"type": "ordinal"}));
+        for (key, value) in color.as_object().unwrap() {
+            view["encoding"]["color"][key] = value.clone();
+        }
+        view
+    };
+    let both = |color: Value| json!({"hconcat": [view(json!({})), view(color)]});
+    assert_eq!(texts(&both(json!({}))).len(), 6);
+    assert_eq!(texts(&both(json!({"sort": "ascending"}))).len(), 6);
+    for color in [
+        json!({"bin": {"step": 20}}),
+        json!({"bin": {"extent": [0, 50]}}),
+        json!({"sort": "descending"}),
+        json!({"field": "x"}),
+        json!({"bin": null}),
+        json!({"type": "quantitative"}),
+    ] {
+        let mut spec = both(color);
+        let error = error(&spec);
+        assert!(error.contains("cannot share its scale"), "{error}");
+        spec["resolve"] = json!({"scale": {"color": "independent"}});
+        assert!(texts(&spec).len() > 6);
+    }
 }

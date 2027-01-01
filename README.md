@@ -457,8 +457,13 @@ Their legend is a bar of blocks with the numbers between them.
 
 `encoding.color.bin` gives each bin of a field of numbers one color, with the options of `x.bin` and
 `maxbins` 6 by default. Its scale takes `scheme`, `range` and `reverse`; a `range` that is too short
-starts over, as in Vega-Lite. Views with different bins cannot share the scale, and a `type` other than
-`"quantitative"` is an error for now.
+starts over, as in Vega-Lite. Views with different bins cannot share the scale.
+
+With a `type` of `"ordinal"` or `"nominal"`, the bins that hold a record are categories, as in
+Vega-Lite: they take the colors of such a scale and the legend names them (`0 – 10`), with `null` for
+missing numbers. An `extent` has to hold every number, and `scale.domain`, an array as `sort`,
+`legend.values`, `legend.format`, and areas, box plots and error bars are errors for now. Views that
+share such a scale need the same field, sort and bins.
 
 Views that share a color scale share these settings. `unionWith` is an error for now.
 
@@ -491,7 +496,7 @@ baseline with a 1px gap (`binSpacing`), the bin axis spans the bins exactly with
 boundaries, and its default title is `v (binned)`. Data that is already binned uses
 `"bin": "binned"` with `x2` / `y2` on the bin end, or `{"binned": true, "step": 5}` for a tick at
 every bin of that size. Records without a value are left out. `anchor`
-and binning other channels (`color`, `size`, ...) are not supported yet. See the
+and binning other channels than these and `color` (`size`, ...) are not supported yet. See the
 [histogram example](examples/specs/vegalite-histogram.json).
 
 ### Position scales

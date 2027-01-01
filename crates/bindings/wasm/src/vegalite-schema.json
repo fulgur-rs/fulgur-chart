@@ -4368,6 +4368,17 @@
         "field": {
           "type": "string"
         },
+        "bin": {
+          "description": "Only `\"binned\"`, for data that comes in bins.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBin"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "timeUnit": {
           "description": "Time unit that truncates a temporal field (see [`VlTimeUnit`]).",
           "anyOf": [
@@ -4461,6 +4472,29 @@
       "allOf": [
         {
           "properties": {
+            "bin": {
+              "anyOf": [
+                {
+                  "enum": [
+                    null,
+                    false,
+                    "binned"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "binned": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "binned"
+                  ],
+                  "maxProperties": 1
+                }
+              ]
+            },
             "scale": {
               "properties": {
                 "type": {
@@ -4473,6 +4507,112 @@
           }
         }
       ]
+    },
+    "VlBin": {
+      "description": "`encoding.<x|y|color>.bin`: `true` (Vega-Lite defaults: `maxbins` 10, or 6 for colors), `\"binned\"` /\n`{\"binned\": true}` for data that is already binned (with `x2` / `y2`), or bin\nparameters.",
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/VlBinnedLiteral"
+        },
+        {
+          "$ref": "#/$defs/VlBinParams"
+        }
+      ]
+    },
+    "VlBinnedLiteral": {
+      "type": "string",
+      "enum": [
+        "binned"
+      ]
+    },
+    "VlBinParams": {
+      "description": "Parameters of Vega's bin transform.",
+      "type": "object",
+      "properties": {
+        "maxbins": {
+          "description": "Upper bound on the number of bins (default 10, or 6 for colors).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "step": {
+          "description": "Exact bin width.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "steps": {
+          "description": "Allowed bin widths; the smallest that fits `maxbins` is used.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "minstep": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "base": {
+          "description": "Number base of the step search (default 10).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "divide": {
+          "description": "Step divisors tried when shrinking the step (default `[5, 2]`).",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "extent": {
+          "description": "`[min, max]` to bin instead of the data extent.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "nice": {
+          "description": "Snap the bin boundaries to multiples of the step (default true).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "binned": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
     },
     "VlCategoricalType": {
       "type": "string",
@@ -9862,6 +10002,8 @@
               "type": {
                 "enum": [
                   "quantitative",
+                  "ordinal",
+                  "nominal",
                   null
                 ]
               },
@@ -9926,12 +10068,6 @@
               "scale": {
                 "type": "object",
                 "properties": {
-                  "type": {
-                    "enum": [
-                      "bin-ordinal",
-                      null
-                    ]
-                  },
                   "domain": {
                     "type": "null"
                   },
@@ -9953,6 +10089,55 @@
                 }
               }
             }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "type": {
+                "enum": [
+                  "quantitative",
+                  null
+                ]
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "scale": {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "bin-ordinal",
+                      null
+                    ]
+                  }
+                }
+              }
+            }
           },
           "else": {
             "properties": {
@@ -9967,114 +10152,73 @@
               }
             }
           }
-        }
-      ]
-    },
-    "VlBin": {
-      "description": "`encoding.<x|y|color>.bin`: `true` (Vega-Lite defaults: `maxbins` 10, or 6 for colors), `\"binned\"` /\n`{\"binned\": true}` for data that is already binned (with `x2` / `y2`), or bin\nparameters.",
-      "anyOf": [
-        {
-          "type": "boolean"
         },
         {
-          "$ref": "#/$defs/VlBinnedLiteral"
-        },
-        {
-          "$ref": "#/$defs/VlBinParams"
-        }
-      ]
-    },
-    "VlBinnedLiteral": {
-      "type": "string",
-      "enum": [
-        "binned"
-      ]
-    },
-    "VlBinParams": {
-      "description": "Parameters of Vega's bin transform.",
-      "type": "object",
-      "properties": {
-        "maxbins": {
-          "description": "Upper bound on the number of bins (default 10, or 6 for colors).",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "step": {
-          "description": "Exact bin width.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "steps": {
-          "description": "Allowed bin widths; the smallest that fits `maxbins` is used.",
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "number",
-            "format": "double"
-          }
-        },
-        "minstep": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "base": {
-          "description": "Number base of the step search (default 10).",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "divide": {
-          "description": "Step divisors tried when shrinking the step (default `[5, 2]`).",
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "number",
-            "format": "double"
-          }
-        },
-        "extent": {
-          "description": "`[min, max]` to bin instead of the data extent.",
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "number",
-            "format": "double"
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "type": {
+                "enum": [
+                  "ordinal",
+                  "nominal"
+                ]
+              }
+            },
+            "required": [
+              "bin",
+              "type"
+            ]
           },
-          "minItems": 2,
-          "maxItems": 2
-        },
-        "nice": {
-          "description": "Snap the bin boundaries to multiples of the step (default true).",
-          "type": [
-            "boolean",
-            "null"
-          ]
-        },
-        "binned": {
-          "type": [
-            "boolean",
-            "null"
-          ]
+          "then": {
+            "properties": {
+              "sort": {
+                "not": {
+                  "type": "array"
+                }
+              },
+              "scale": {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "ordinal",
+                      null
+                    ]
+                  }
+                }
+              },
+              "legend": {
+                "properties": {
+                  "values": {
+                    "type": "null"
+                  },
+                  "format": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          }
         }
-      },
-      "additionalProperties": false
+      ]
     },
     "VlTickStyleChannel": {
       "type": "object",
@@ -10918,6 +11062,8 @@
               "type": {
                 "enum": [
                   "quantitative",
+                  "ordinal",
+                  "nominal",
                   null
                 ]
               },
@@ -10982,12 +11128,6 @@
               "scale": {
                 "type": "object",
                 "properties": {
-                  "type": {
-                    "enum": [
-                      "bin-ordinal",
-                      null
-                    ]
-                  },
                   "domain": {
                     "type": "null"
                   },
@@ -11009,6 +11149,55 @@
                 }
               }
             }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "type": {
+                "enum": [
+                  "quantitative",
+                  null
+                ]
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "scale": {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "bin-ordinal",
+                      null
+                    ]
+                  }
+                }
+              }
+            }
           },
           "else": {
             "properties": {
@@ -11018,6 +11207,71 @@
                     "not": {
                       "const": "bin-ordinal"
                     }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "type": {
+                "enum": [
+                  "ordinal",
+                  "nominal"
+                ]
+              }
+            },
+            "required": [
+              "bin",
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "sort": {
+                "not": {
+                  "type": "array"
+                }
+              },
+              "scale": {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "ordinal",
+                      null
+                    ]
+                  }
+                }
+              },
+              "legend": {
+                "properties": {
+                  "values": {
+                    "type": "null"
+                  },
+                  "format": {
+                    "type": "null"
                   }
                 }
               }
@@ -11183,6 +11437,8 @@
               "type": {
                 "enum": [
                   "quantitative",
+                  "ordinal",
+                  "nominal",
                   null
                 ]
               },
@@ -11247,12 +11503,6 @@
               "scale": {
                 "type": "object",
                 "properties": {
-                  "type": {
-                    "enum": [
-                      "bin-ordinal",
-                      null
-                    ]
-                  },
                   "domain": {
                     "type": "null"
                   },
@@ -11274,6 +11524,55 @@
                 }
               }
             }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "type": {
+                "enum": [
+                  "quantitative",
+                  null
+                ]
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "scale": {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "bin-ordinal",
+                      null
+                    ]
+                  }
+                }
+              }
+            }
           },
           "else": {
             "properties": {
@@ -11283,6 +11582,71 @@
                     "not": {
                       "const": "bin-ordinal"
                     }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "type": {
+                "enum": [
+                  "ordinal",
+                  "nominal"
+                ]
+              }
+            },
+            "required": [
+              "bin",
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "sort": {
+                "not": {
+                  "type": "array"
+                }
+              },
+              "scale": {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "ordinal",
+                      null
+                    ]
+                  }
+                }
+              },
+              "legend": {
+                "properties": {
+                  "values": {
+                    "type": "null"
+                  },
+                  "format": {
+                    "type": "null"
                   }
                 }
               }
@@ -11431,6 +11795,8 @@
               "type": {
                 "enum": [
                   "quantitative",
+                  "ordinal",
+                  "nominal",
                   null
                 ]
               },
@@ -11495,12 +11861,6 @@
               "scale": {
                 "type": "object",
                 "properties": {
-                  "type": {
-                    "enum": [
-                      "bin-ordinal",
-                      null
-                    ]
-                  },
                   "domain": {
                     "type": "null"
                   },
@@ -11522,6 +11882,55 @@
                 }
               }
             }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "type": {
+                "enum": [
+                  "quantitative",
+                  null
+                ]
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "scale": {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "bin-ordinal",
+                      null
+                    ]
+                  }
+                }
+              }
+            }
           },
           "else": {
             "properties": {
@@ -11531,6 +11940,71 @@
                     "not": {
                       "const": "bin-ordinal"
                     }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "type": {
+                "enum": [
+                  "ordinal",
+                  "nominal"
+                ]
+              }
+            },
+            "required": [
+              "bin",
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "sort": {
+                "not": {
+                  "type": "array"
+                }
+              },
+              "scale": {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "ordinal",
+                      null
+                    ]
+                  }
+                }
+              },
+              "legend": {
+                "properties": {
+                  "values": {
+                    "type": "null"
+                  },
+                  "format": {
+                    "type": "null"
                   }
                 }
               }
@@ -12362,6 +12836,17 @@
         "field": {
           "type": "string"
         },
+        "bin": {
+          "description": "Only `\"binned\"`, for data that comes in bins.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBin"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "timeUnit": {
           "description": "Time unit that truncates a temporal field (see [`VlTimeUnit`]).",
           "anyOf": [
@@ -12455,6 +12940,29 @@
       "allOf": [
         {
           "properties": {
+            "bin": {
+              "anyOf": [
+                {
+                  "enum": [
+                    null,
+                    false,
+                    "binned"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "binned": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "binned"
+                  ],
+                  "maxProperties": 1
+                }
+              ]
+            },
             "scale": {
               "properties": {
                 "type": {
@@ -15118,6 +15626,17 @@
         "field": {
           "type": "string"
         },
+        "bin": {
+          "description": "One color for each bin of the numbers that has a record (see [`VlBin`]; `maxbins` is 6 by\ndefault).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBin"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "timeUnit": {
           "description": "Time unit that truncates a temporal field (see [`VlTimeUnit`]).",
           "anyOf": [
@@ -15209,12 +15728,236 @@
       },
       "allOf": [
         {
-          "properties": {
-            "scale": {
-              "properties": {
-                "type": {
-                  "not": {
-                    "const": "bin-ordinal"
+          "if": {
+            "properties": {
+              "bin": {
+                "not": {
+                  "enum": [
+                    null,
+                    false
+                  ]
+                }
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "quantitative",
+                  "ordinal",
+                  "nominal",
+                  null
+                ]
+              },
+              "timeUnit": {
+                "type": "null"
+              },
+              "aggregate": {
+                "type": "null"
+              },
+              "bin": {
+                "if": {
+                  "type": "object",
+                  "properties": {
+                    "binned": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "binned"
+                  ]
+                },
+                "then": {
+                  "maxProperties": 1
+                }
+              }
+            },
+            "required": [
+              "field"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "scale": {
+                "type": "object",
+                "properties": {
+                  "domain": {
+                    "type": "null"
+                  },
+                  "domainMin": {
+                    "type": "null"
+                  },
+                  "domainMax": {
+                    "type": "null"
+                  },
+                  "domainMid": {
+                    "type": "null"
+                  },
+                  "zero": {
+                    "type": "null"
+                  },
+                  "clamp": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "type": {
+                "enum": [
+                  "quantitative",
+                  null
+                ]
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "scale": {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "bin-ordinal",
+                      null
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "scale": {
+                "properties": {
+                  "type": {
+                    "not": {
+                      "const": "bin-ordinal"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "type": {
+                "enum": [
+                  "ordinal",
+                  "nominal"
+                ]
+              }
+            },
+            "required": [
+              "bin",
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "sort": {
+                "not": {
+                  "type": "array"
+                }
+              },
+              "scale": {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "ordinal",
+                      null
+                    ]
+                  }
+                }
+              },
+              "legend": {
+                "properties": {
+                  "values": {
+                    "type": "null"
+                  },
+                  "format": {
+                    "type": "null"
                   }
                 }
               }
@@ -15355,6 +16098,8 @@
               "type": {
                 "enum": [
                   "quantitative",
+                  "ordinal",
+                  "nominal",
                   null
                 ]
               },
@@ -15419,12 +16164,6 @@
               "scale": {
                 "type": "object",
                 "properties": {
-                  "type": {
-                    "enum": [
-                      "bin-ordinal",
-                      null
-                    ]
-                  },
                   "domain": {
                     "type": "null"
                   },
@@ -15446,6 +16185,55 @@
                 }
               }
             }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "type": {
+                "enum": [
+                  "quantitative",
+                  null
+                ]
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "scale": {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "bin-ordinal",
+                      null
+                    ]
+                  }
+                }
+              }
+            }
           },
           "else": {
             "properties": {
@@ -15455,6 +16243,71 @@
                     "not": {
                       "const": "bin-ordinal"
                     }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "type": {
+                "enum": [
+                  "ordinal",
+                  "nominal"
+                ]
+              }
+            },
+            "required": [
+              "bin",
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "sort": {
+                "not": {
+                  "type": "array"
+                }
+              },
+              "scale": {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "ordinal",
+                      null
+                    ]
+                  }
+                }
+              },
+              "legend": {
+                "properties": {
+                  "values": {
+                    "type": "null"
+                  },
+                  "format": {
+                    "type": "null"
                   }
                 }
               }
@@ -16255,6 +17108,17 @@
         "field": {
           "type": "string"
         },
+        "bin": {
+          "description": "One color for each bin of the numbers that has a record (see [`VlBin`]; `maxbins` is 6 by\ndefault).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBin"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "timeUnit": {
           "description": "Time unit that truncates a temporal field (see [`VlTimeUnit`]).",
           "anyOf": [
@@ -16347,12 +17211,236 @@
       },
       "allOf": [
         {
-          "properties": {
-            "scale": {
-              "properties": {
-                "type": {
-                  "not": {
-                    "const": "bin-ordinal"
+          "if": {
+            "properties": {
+              "bin": {
+                "not": {
+                  "enum": [
+                    null,
+                    false
+                  ]
+                }
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "quantitative",
+                  "ordinal",
+                  "nominal",
+                  null
+                ]
+              },
+              "timeUnit": {
+                "type": "null"
+              },
+              "aggregate": {
+                "type": "null"
+              },
+              "bin": {
+                "if": {
+                  "type": "object",
+                  "properties": {
+                    "binned": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "binned"
+                  ]
+                },
+                "then": {
+                  "maxProperties": 1
+                }
+              }
+            },
+            "required": [
+              "field"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "scale": {
+                "type": "object",
+                "properties": {
+                  "domain": {
+                    "type": "null"
+                  },
+                  "domainMin": {
+                    "type": "null"
+                  },
+                  "domainMax": {
+                    "type": "null"
+                  },
+                  "domainMid": {
+                    "type": "null"
+                  },
+                  "zero": {
+                    "type": "null"
+                  },
+                  "clamp": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "type": {
+                "enum": [
+                  "quantitative",
+                  null
+                ]
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "scale": {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "bin-ordinal",
+                      null
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "scale": {
+                "properties": {
+                  "type": {
+                    "not": {
+                      "const": "bin-ordinal"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "type": {
+                "enum": [
+                  "ordinal",
+                  "nominal"
+                ]
+              }
+            },
+            "required": [
+              "bin",
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "sort": {
+                "not": {
+                  "type": "array"
+                }
+              },
+              "scale": {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "ordinal",
+                      null
+                    ]
+                  }
+                }
+              },
+              "legend": {
+                "properties": {
+                  "values": {
+                    "type": "null"
+                  },
+                  "format": {
+                    "type": "null"
                   }
                 }
               }
@@ -18422,6 +19510,86 @@
       "required": [
         "x",
         "y"
+      ],
+      "allOf": [
+        {
+          "properties": {
+            "color": {
+              "not": {
+                "type": "object",
+                "properties": {
+                  "bin": {
+                    "anyOf": [
+                      {
+                        "const": true
+                      },
+                      {
+                        "type": "object",
+                        "not": {
+                          "properties": {
+                            "binned": {
+                              "const": true
+                            }
+                          },
+                          "required": [
+                            "binned"
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  "type": {
+                    "enum": [
+                      "ordinal",
+                      "nominal"
+                    ]
+                  }
+                },
+                "required": [
+                  "bin",
+                  "type"
+                ]
+              }
+            },
+            "fill": {
+              "not": {
+                "type": "object",
+                "properties": {
+                  "bin": {
+                    "anyOf": [
+                      {
+                        "const": true
+                      },
+                      {
+                        "type": "object",
+                        "not": {
+                          "properties": {
+                            "binned": {
+                              "const": true
+                            }
+                          },
+                          "required": [
+                            "binned"
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  "type": {
+                    "enum": [
+                      "ordinal",
+                      "nominal"
+                    ]
+                  }
+                },
+                "required": [
+                  "bin",
+                  "type"
+                ]
+              }
+            }
+          }
+        }
       ]
     },
     "VlMeasure5": {
@@ -18823,6 +19991,86 @@
       "required": [
         "x",
         "y"
+      ],
+      "allOf": [
+        {
+          "properties": {
+            "color": {
+              "not": {
+                "type": "object",
+                "properties": {
+                  "bin": {
+                    "anyOf": [
+                      {
+                        "const": true
+                      },
+                      {
+                        "type": "object",
+                        "not": {
+                          "properties": {
+                            "binned": {
+                              "const": true
+                            }
+                          },
+                          "required": [
+                            "binned"
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  "type": {
+                    "enum": [
+                      "ordinal",
+                      "nominal"
+                    ]
+                  }
+                },
+                "required": [
+                  "bin",
+                  "type"
+                ]
+              }
+            },
+            "fill": {
+              "not": {
+                "type": "object",
+                "properties": {
+                  "bin": {
+                    "anyOf": [
+                      {
+                        "const": true
+                      },
+                      {
+                        "type": "object",
+                        "not": {
+                          "properties": {
+                            "binned": {
+                              "const": true
+                            }
+                          },
+                          "required": [
+                            "binned"
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  "type": {
+                    "enum": [
+                      "ordinal",
+                      "nominal"
+                    ]
+                  }
+                },
+                "required": [
+                  "bin",
+                  "type"
+                ]
+              }
+            }
+          }
+        }
       ]
     },
     "VlMeasure6": {
@@ -19936,6 +21184,8 @@
               "type": {
                 "enum": [
                   "quantitative",
+                  "ordinal",
+                  "nominal",
                   null
                 ]
               },
@@ -20000,12 +21250,6 @@
               "scale": {
                 "type": "object",
                 "properties": {
-                  "type": {
-                    "enum": [
-                      "bin-ordinal",
-                      null
-                    ]
-                  },
                   "domain": {
                     "type": "null"
                   },
@@ -20027,6 +21271,55 @@
                 }
               }
             }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "type": {
+                "enum": [
+                  "quantitative",
+                  null
+                ]
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "scale": {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "bin-ordinal",
+                      null
+                    ]
+                  }
+                }
+              }
+            }
           },
           "else": {
             "properties": {
@@ -20036,6 +21329,71 @@
                     "not": {
                       "const": "bin-ordinal"
                     }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "type": {
+                "enum": [
+                  "ordinal",
+                  "nominal"
+                ]
+              }
+            },
+            "required": [
+              "bin",
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "sort": {
+                "not": {
+                  "type": "array"
+                }
+              },
+              "scale": {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "ordinal",
+                      null
+                    ]
+                  }
+                }
+              },
+              "legend": {
+                "properties": {
+                  "values": {
+                    "type": "null"
+                  },
+                  "format": {
+                    "type": "null"
                   }
                 }
               }
@@ -23869,6 +25227,8 @@
               "type": {
                 "enum": [
                   "quantitative",
+                  "ordinal",
+                  "nominal",
                   null
                 ]
               },
@@ -23933,12 +25293,6 @@
               "scale": {
                 "type": "object",
                 "properties": {
-                  "type": {
-                    "enum": [
-                      "bin-ordinal",
-                      null
-                    ]
-                  },
                   "domain": {
                     "type": "null"
                   },
@@ -23960,6 +25314,55 @@
                 }
               }
             }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "type": {
+                "enum": [
+                  "quantitative",
+                  null
+                ]
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "scale": {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "bin-ordinal",
+                      null
+                    ]
+                  }
+                }
+              }
+            }
           },
           "else": {
             "properties": {
@@ -23974,6 +25377,71 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "type": {
+                "enum": [
+                  "ordinal",
+                  "nominal"
+                ]
+              }
+            },
+            "required": [
+              "bin",
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "sort": {
+                "not": {
+                  "type": "array"
+                }
+              },
+              "scale": {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "ordinal",
+                      null
+                    ]
+                  }
+                }
+              },
+              "legend": {
+                "properties": {
+                  "values": {
+                    "type": "null"
+                  },
+                  "format": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          }
         }
       ]
     },
@@ -23983,6 +25451,17 @@
       "properties": {
         "field": {
           "type": "string"
+        },
+        "bin": {
+          "description": "One color for each bin of the numbers that has a record (see [`VlBin`]; `maxbins` is 6 by\ndefault).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBin"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "timeUnit": {
           "description": "Time unit that truncates a temporal field (see [`VlTimeUnit`]).",
@@ -24057,12 +25536,236 @@
       ],
       "allOf": [
         {
-          "properties": {
-            "scale": {
-              "properties": {
-                "type": {
-                  "not": {
-                    "const": "bin-ordinal"
+          "if": {
+            "properties": {
+              "bin": {
+                "not": {
+                  "enum": [
+                    null,
+                    false
+                  ]
+                }
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "quantitative",
+                  "ordinal",
+                  "nominal",
+                  null
+                ]
+              },
+              "timeUnit": {
+                "type": "null"
+              },
+              "aggregate": {
+                "type": "null"
+              },
+              "bin": {
+                "if": {
+                  "type": "object",
+                  "properties": {
+                    "binned": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "binned"
+                  ]
+                },
+                "then": {
+                  "maxProperties": 1
+                }
+              }
+            },
+            "required": [
+              "field"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "scale": {
+                "type": "object",
+                "properties": {
+                  "domain": {
+                    "type": "null"
+                  },
+                  "domainMin": {
+                    "type": "null"
+                  },
+                  "domainMax": {
+                    "type": "null"
+                  },
+                  "domainMid": {
+                    "type": "null"
+                  },
+                  "zero": {
+                    "type": "null"
+                  },
+                  "clamp": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "type": {
+                "enum": [
+                  "quantitative",
+                  null
+                ]
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "scale": {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "bin-ordinal",
+                      null
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "scale": {
+                "properties": {
+                  "type": {
+                    "not": {
+                      "const": "bin-ordinal"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "type": {
+                "enum": [
+                  "ordinal",
+                  "nominal"
+                ]
+              }
+            },
+            "required": [
+              "bin",
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "sort": {
+                "not": {
+                  "type": "array"
+                }
+              },
+              "scale": {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "ordinal",
+                      null
+                    ]
+                  }
+                }
+              },
+              "legend": {
+                "properties": {
+                  "values": {
+                    "type": "null"
+                  },
+                  "format": {
+                    "type": "null"
                   }
                 }
               }
@@ -24682,6 +26385,17 @@
         "field": {
           "type": "string"
         },
+        "bin": {
+          "description": "One color for each bin of the numbers that has a record (see [`VlBin`]; `maxbins` is 6 by\ndefault).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBin"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "timeUnit": {
           "description": "Only `null` (no time unit); a time unit goes to [`VlRangedTimeUnitColorFieldChannel`].",
           "type": "null",
@@ -24744,12 +26458,236 @@
       ],
       "allOf": [
         {
-          "properties": {
-            "scale": {
-              "properties": {
-                "type": {
-                  "not": {
-                    "const": "bin-ordinal"
+          "if": {
+            "properties": {
+              "bin": {
+                "not": {
+                  "enum": [
+                    null,
+                    false
+                  ]
+                }
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "quantitative",
+                  "ordinal",
+                  "nominal",
+                  null
+                ]
+              },
+              "timeUnit": {
+                "type": "null"
+              },
+              "aggregate": {
+                "type": "null"
+              },
+              "bin": {
+                "if": {
+                  "type": "object",
+                  "properties": {
+                    "binned": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "binned"
+                  ]
+                },
+                "then": {
+                  "maxProperties": 1
+                }
+              }
+            },
+            "required": [
+              "field"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "scale": {
+                "type": "object",
+                "properties": {
+                  "domain": {
+                    "type": "null"
+                  },
+                  "domainMin": {
+                    "type": "null"
+                  },
+                  "domainMax": {
+                    "type": "null"
+                  },
+                  "domainMid": {
+                    "type": "null"
+                  },
+                  "zero": {
+                    "type": "null"
+                  },
+                  "clamp": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "type": {
+                "enum": [
+                  "quantitative",
+                  null
+                ]
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "scale": {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "bin-ordinal",
+                      null
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "scale": {
+                "properties": {
+                  "type": {
+                    "not": {
+                      "const": "bin-ordinal"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "type": {
+                "enum": [
+                  "ordinal",
+                  "nominal"
+                ]
+              }
+            },
+            "required": [
+              "bin",
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "sort": {
+                "not": {
+                  "type": "array"
+                }
+              },
+              "scale": {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "ordinal",
+                      null
+                    ]
+                  }
+                }
+              },
+              "legend": {
+                "properties": {
+                  "values": {
+                    "type": "null"
+                  },
+                  "format": {
+                    "type": "null"
                   }
                 }
               }
@@ -25925,6 +27863,8 @@
               "type": {
                 "enum": [
                   "quantitative",
+                  "ordinal",
+                  "nominal",
                   null
                 ]
               },
@@ -25989,12 +27929,6 @@
               "scale": {
                 "type": "object",
                 "properties": {
-                  "type": {
-                    "enum": [
-                      "bin-ordinal",
-                      null
-                    ]
-                  },
                   "domain": {
                     "type": "null"
                   },
@@ -26016,6 +27950,55 @@
                 }
               }
             }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "type": {
+                "enum": [
+                  "quantitative",
+                  null
+                ]
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "scale": {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "bin-ordinal",
+                      null
+                    ]
+                  }
+                }
+              }
+            }
           },
           "else": {
             "properties": {
@@ -26025,6 +28008,71 @@
                     "not": {
                       "const": "bin-ordinal"
                     }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "type": {
+                "enum": [
+                  "ordinal",
+                  "nominal"
+                ]
+              }
+            },
+            "required": [
+              "bin",
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "sort": {
+                "not": {
+                  "type": "array"
+                }
+              },
+              "scale": {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "ordinal",
+                      null
+                    ]
+                  }
+                }
+              },
+              "legend": {
+                "properties": {
+                  "values": {
+                    "type": "null"
+                  },
+                  "format": {
+                    "type": "null"
                   }
                 }
               }
@@ -26624,6 +28672,86 @@
         "x",
         "y",
         "y2"
+      ],
+      "allOf": [
+        {
+          "properties": {
+            "color": {
+              "not": {
+                "type": "object",
+                "properties": {
+                  "bin": {
+                    "anyOf": [
+                      {
+                        "const": true
+                      },
+                      {
+                        "type": "object",
+                        "not": {
+                          "properties": {
+                            "binned": {
+                              "const": true
+                            }
+                          },
+                          "required": [
+                            "binned"
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  "type": {
+                    "enum": [
+                      "ordinal",
+                      "nominal"
+                    ]
+                  }
+                },
+                "required": [
+                  "bin",
+                  "type"
+                ]
+              }
+            },
+            "fill": {
+              "not": {
+                "type": "object",
+                "properties": {
+                  "bin": {
+                    "anyOf": [
+                      {
+                        "const": true
+                      },
+                      {
+                        "type": "object",
+                        "not": {
+                          "properties": {
+                            "binned": {
+                              "const": true
+                            }
+                          },
+                          "required": [
+                            "binned"
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  "type": {
+                    "enum": [
+                      "ordinal",
+                      "nominal"
+                    ]
+                  }
+                },
+                "required": [
+                  "bin",
+                  "type"
+                ]
+              }
+            }
+          }
+        }
       ]
     },
     "VlRangedAreaEnd": {
