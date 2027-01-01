@@ -832,9 +832,13 @@ fn channel_title(
     keys: Option<&ColorTimeKeys>,
 ) -> Option<String> {
     match channel.get("title") {
-        Some(Value::String(title)) => return Some(title.clone()),
         Some(Value::Null) => return None,
-        _ => {}
+        Some(title) => {
+            if let Some(text) = super::axis_titles::title_text(title) {
+                return Some(text);
+            }
+        }
+        None => {}
     }
     titles.title(channel.as_object()?, keys)
 }

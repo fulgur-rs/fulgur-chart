@@ -4435,9 +4435,13 @@
         },
         "title": {
           "description": "Legend title, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -5299,9 +5303,13 @@
         },
         "title": {
           "description": "Legend title, or `null` for none. A constant has none by default.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "legend": {
@@ -10508,9 +10516,13 @@
           ]
         },
         "title": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "sort": {
@@ -10885,9 +10897,13 @@
         },
         "title": {
           "description": "Legend title, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -12391,9 +12407,13 @@
         },
         "title": {
           "description": "Legend title, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -13239,9 +13259,13 @@
         },
         "title": {
           "description": "Legend title, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -14332,9 +14356,13 @@
         },
         "title": {
           "description": "Legend title, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -15762,9 +15790,13 @@
         },
         "title": {
           "description": "Legend title, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -17278,9 +17310,13 @@
         },
         "title": {
           "description": "Legend title: a string, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "value": {
@@ -18658,9 +18694,13 @@
           ]
         },
         "title": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "scale": {
@@ -18794,9 +18834,13 @@
           ]
         },
         "title": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "scale": {
@@ -18880,9 +18924,13 @@
           ]
         },
         "title": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "scale": {
@@ -18996,9 +19044,13 @@
           ]
         },
         "title": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "legend": {
@@ -19858,9 +19910,13 @@
         },
         "title": {
           "description": "Legend title: a string, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -20715,9 +20771,13 @@
         },
         "title": {
           "description": "Legend title: a string, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -20791,9 +20851,13 @@
         },
         "title": {
           "description": "Legend title: a string, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -21479,9 +21543,13 @@
         },
         "title": {
           "description": "Legend title, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -24438,9 +24506,13 @@
           ]
         },
         "title": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "stack": {
@@ -24535,9 +24607,13 @@
           ]
         },
         "title": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "stack": {
@@ -25944,9 +26020,13 @@
         },
         "title": {
           "description": "Legend title, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -27927,9 +28007,13 @@
         },
         "title": {
           "description": "Legend title: a string, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "value": {
@@ -28433,9 +28517,13 @@
         },
         "title": {
           "description": "Legend title: a string, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "value": {
@@ -28905,9 +28993,13 @@
         },
         "title": {
           "description": "Legend title, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "value": {
@@ -31411,9 +31503,13 @@
         },
         "title": {
           "description": "Legend title, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -32232,9 +32328,13 @@
         },
         "title": {
           "description": "Legend title, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -33662,9 +33762,13 @@
         },
         "title": {
           "description": "Legend title, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -34454,9 +34558,13 @@
         },
         "title": {
           "description": "Legend title, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -36001,9 +36109,13 @@
         },
         "title": {
           "description": "Legend title, or `null` for none. The default names the field.",
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlAxisTitleText"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },

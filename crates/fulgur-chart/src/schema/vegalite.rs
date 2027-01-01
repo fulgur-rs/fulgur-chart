@@ -2131,7 +2131,7 @@ pub struct VlTemporalCountChannel {
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlQuantitativeType>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
+    pub title: Option<VlAxisTitleText>,
     /// Quantitative position scale (see [`VlPositionScale`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<VlPositionScale>,
@@ -2155,7 +2155,7 @@ pub struct VlTemporalAreaCountChannel {
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlQuantitativeType>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
+    pub title: Option<VlAxisTitleText>,
     /// "zero"/true (default for areas with a color), "normalize", "center", or
     /// null/false to overlay.
     #[serde(
@@ -3029,7 +3029,7 @@ pub struct VlLegendColorChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
 }
 
 /// The `legend` of a color or size channel: where it goes (`orient: "none"` puts it at
@@ -6237,7 +6237,7 @@ pub struct VlTickPositionChannel {
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub field_type: Option<VlTickChannelType>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
+    pub title: Option<VlAxisTitleText>,
     /// Discrete sort: "ascending" (default) / "descending", null (data order), an
     /// array of values, "x" / "-y" (by another channel) or `{field, op, order}`.
     #[serde(
@@ -6322,7 +6322,7 @@ pub struct VlTickColorChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -6470,7 +6470,7 @@ pub struct VlErrorColorFieldChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -6577,7 +6577,7 @@ pub struct VlRangedColorNumberChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
 }
 
 /// A ranged bar / rect color on a time unit. The color stays categorical, so `type`
@@ -6619,7 +6619,7 @@ pub struct VlRangedTimeUnitColorFieldChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -6663,7 +6663,7 @@ pub struct VlRangedColorFieldChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -6997,7 +6997,7 @@ pub struct VlBoxPlotColorFieldChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -7600,7 +7600,7 @@ pub struct VlTemporalXChannel {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bin: Option<VlBin>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
+    pub title: Option<VlAxisTitleText>,
     /// Position scale (see [`VlContinuousScale`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<VlContinuousScale>,
@@ -7634,7 +7634,7 @@ pub struct VlTemporalYChannel {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub aggregate: Option<VlAggregate>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
+    pub title: Option<VlAxisTitleText>,
     /// Quantitative position scale (see [`VlPositionScale`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<VlPositionScale>,
@@ -8003,7 +8003,7 @@ pub struct VlTemporalColorChannel {
     )]
     pub sort: Option<VlSort>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
+    pub title: Option<VlAxisTitleText>,
     /// Color legend: `null` hides it (see [`VlLegend`]).
     #[serde(
         default,
@@ -8429,6 +8429,7 @@ pub struct VlFreeTrailEncoding {
 /// The color of a line, an area or a trail. The records of one color make one path, also for numbers and dates.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
+#[allow(clippy::large_enum_variant)] // Schema-only type: never built at runtime.
 pub enum VlPathColorChannel<C> {
     Category(C),
     Number(VlPathNumericColorChannel),
@@ -8476,7 +8477,7 @@ pub struct VlPathNumericColorChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
 }
 
 /// `encoding.size` of a trail: its width, from 1 to 4 px for the numbers of a field.
@@ -8523,7 +8524,7 @@ pub struct VlTrailSizeCount {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
 }
 
 /// Quantitative trail size channel. Unlike point/square size, this maps to path width.
@@ -8564,7 +8565,7 @@ pub struct VlTrailSizeChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -8696,7 +8697,7 @@ pub struct VlCategoricalColorChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
 }
 
 // ────────────────────────────────────────────────
@@ -8783,7 +8784,7 @@ pub struct VlTemporalAreaYChannel {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub aggregate: Option<VlAggregate>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
+    pub title: Option<VlAxisTitleText>,
     /// "zero"/true (default for areas with a color), "normalize", "center", or
     /// null/false to overlay.
     #[serde(
@@ -9845,7 +9846,7 @@ pub struct VlTextColorChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -9965,7 +9966,7 @@ pub struct VlShapeChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value: Option<VlSymbol>,
     /// Symbols for the records that pass a test.
@@ -10058,7 +10059,7 @@ pub struct VlDatumColor {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
     #[serde(
         default,
         deserialize_with = "deserialize_explicit_null",
@@ -10114,7 +10115,7 @@ pub struct VlAggregateColor {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
 }
 
 /// A color with a `condition`, over a field, a constant or the color of the mark.
@@ -10169,7 +10170,7 @@ pub struct VlConditionalColor {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
 }
 
 /// An opacity with an optional `condition`.
@@ -10342,7 +10343,7 @@ pub struct VlNumberChannel<V> {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value: Option<V>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -11381,7 +11382,7 @@ pub struct VlRectColorQuantitativeChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
 }
 
 /// rect の color チャネル (categorical variant)。
@@ -11431,7 +11432,7 @@ pub struct VlRectColorCategoricalChannel {
         deserialize_with = "deserialize_explicit_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub title: Option<Option<String>>,
+    pub title: Option<Option<VlAxisTitleText>>,
 }
 
 /// rect の color チャネル。

@@ -385,7 +385,7 @@ a pair without data stays empty; the `row`, `column` and `facet` channels of a u
 A definition takes `field`, `type`, `bin`, `timeUnit`, `title`, `sort` (a direction, the values in
 order, or a field with an `op`) and `header`. The views share their scales and axes unless `resolve`
 makes them independent. `header`, `config.header`, `headerRow`, `headerColumn` and `headerFacet` set the
-texts, formats, sides and looks of titles and labels, and `config.facet` the default `spacing` and
+texts, formats, sides and looks of titles and labels (a `title` can be an array of lines), and `config.facet` the default `spacing` and
 `columns`. Transforms that read several records read those of one part, which is an error for a facet by
 `bin` or `timeUnit`. A facet of a facet, concatenation or `repeat`, and `data` in the `spec` of a facet,
 are errors, and so are several facets in one spec that hold more than 1,000,000 JSON values of data together.
@@ -919,7 +919,7 @@ its `sort` (`"ascending"` by default). An `order` on another field is rejected f
 ### Legends
 
 A chart draws a legend for each `color` or `size` field, as in Vega-Lite: right of the plot, at
-its top, under the title of the field. Fields without a legend title of their own use the channel
+its top, under the title of the field (a string, or an array of lines). Fields without a legend title of their own use the channel
 or field title. A chart without a `color` field has no color legend.
 
 On the `color` field channel of any mark but `image` and on `size`, `legend: null` hides

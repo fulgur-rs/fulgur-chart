@@ -975,7 +975,7 @@ fn temporal_line_rejects_invalid_channel_titles_in_both_modes() {
             ("42", "number"),
             ("true", "boolean"),
             ("{}", "object"),
-            ("[]", "array"),
+            ("[1]", "array"),
         ] {
             let json = DOGFOOD_SHAPE.replace(original, &format!(r#""title":{replacement}"#));
             let expected = format!("encoding.{channel}.title must be a string, got {value_type}");

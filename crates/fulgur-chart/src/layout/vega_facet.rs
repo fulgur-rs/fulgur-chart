@@ -4,7 +4,7 @@
 //! This follows Vega's `trellisLayout` (headers and footers along the grid of the views, then
 //! the titles) and `titleLayout` (a text beside what it belongs to).
 
-use super::vega_axes::{self, PlacedText};
+use super::vega_axes;
 use super::vega_composition::PlotRect;
 use super::vega_frame::{self, Bounds, Strokes};
 use super::{vega_composition, vega_text};
@@ -96,7 +96,10 @@ fn place(
     m: &TextMeasurer,
 ) -> Option<Drawn> {
     let content = text.texts.get(index).filter(|text| !text.is_empty())?;
-    let content = vega_text::truncate_to(content, text.limit, None, text.font_size, m);
+    let lines: Vec<String> = content
+        .split('\n')
+        .map(|line| vega_text::truncate_to(line.trim(), text.limit, None, text.font_size, m))
+        .collect();
     let beside = stands_beside(side);
     // Vega-Lite's `defaultHeaderGuideAlign` and `defaultHeaderGuideBaseline`, which take a
     // header for one on the top or on the left, and Vega's own defaults.
@@ -119,16 +122,24 @@ fn place(
         VegaHeaderOrient::Top | VegaHeaderOrient::Bottom => 0.0,
     });
     let weight = text.font_weight.as_deref();
-    let width = vega_frame::styled_width(&content, text.font_size, weight, m);
-    let mut placed = PlacedText {
-        x: 0.0,
-        y: 0.0,
-        anchor: vega_axes::anchor_of(align),
+    let width = lines
+        .iter()
+        .map(|line| vega_frame::styled_width(line, text.font_size, weight, m))
+        .fold(0.0, f64::max);
+    let line_height = text
+        .line_height
+        .unwrap_or(text.font_size + vega_axes::TITLE_LINE_GAP);
+    let height = text.font_size + (lines.len() - 1) as f64 * line_height;
+    let anchor = vega_axes::anchor_of(align);
+    let angle = angle.rem_euclid(360.0);
+    let size = vega_frame::text_block_bounds(
+        (0.0, 0.0),
+        text.font_size,
+        anchor,
         baseline,
-        angle: angle.rem_euclid(360.0),
-        content,
-    };
-    let size = placed.bounds(text.font_size, width);
+        (width, height),
+        angle,
+    );
     let (start, end) = match side {
         VegaHeaderOrient::Left => (frame.1, 0.0),
         VegaHeaderOrient::Right => (0.0, frame.1),
@@ -140,30 +151,38 @@ fn place(
         ChartJsTitleAlign::End => end,
     };
     let (width, height) = (size.right - size.left, size.bottom - size.top);
-    (placed.x, placed.y) = match side {
+    let (x, y) = match side {
         VegaHeaderOrient::Top => (along, around.top - height - text.padding),
         VegaHeaderOrient::Bottom => (along, around.bottom + text.padding),
         VegaHeaderOrient::Left => (around.left - width - text.padding, along),
         VegaHeaderOrient::Right => (around.right + width + text.padding, along),
     };
-    let bounds = size.translated(placed.x, placed.y);
-    let (x, y) = placed.baseline_point(text.font_size);
+    let bounds = size.translated(x, y);
+    let (sin, cos) = vega_frame::sin_cos(angle);
+    let shift = vega_frame::baseline_shift(baseline, text.font_size);
+    let drawn = lines.into_iter().enumerate();
+    let items = drawn
+        .filter(|(_, line)| !line.is_empty())
+        .map(|(index, content)| {
+            let down = shift + index as f64 * line_height;
+            Prim::StyledText(Box::new(StyledText {
+                x: x - down * sin,
+                y: y + down * cos,
+                size: text.font_size,
+                anchor,
+                fill: text.color,
+                content,
+                rotate_deg: vega_axes::rotation(angle),
+                baseline: TextBaseline::Alphabetic,
+                font_family: text.font_family.clone(),
+                font_weight: text.font_weight.clone(),
+                font_style: text.font_style.clone(),
+                stroke: None,
+                shadow: None,
+            }))
+        });
     Some(Drawn {
-        items: vec![Prim::StyledText(Box::new(StyledText {
-            x,
-            y,
-            size: text.font_size,
-            anchor: placed.anchor,
-            fill: text.color,
-            content: placed.content,
-            rotate_deg: vega_axes::rotation(placed.angle),
-            baseline: TextBaseline::Alphabetic,
-            font_family: text.font_family.clone(),
-            font_weight: text.font_weight.clone(),
-            font_style: text.font_style.clone(),
-            stroke: None,
-            shadow: None,
-        }))],
+        items: items.collect(),
         bounds,
     })
 }

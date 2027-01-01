@@ -169,8 +169,8 @@ fn merge_titles(a: &mut (Option<String>, bool), b: (Option<String>, bool)) {
         match (&mut a.0, b.0) {
             (Some(title), Some(other)) if title.is_empty() => *title = other,
             (Some(title), Some(other)) if !other.is_empty() && *title != other => {
-                title.push_str(", ");
-                title.push_str(&other);
+                // Joined titles take one line.
+                *title = format!("{title}, {other}").replace('\n', ", ");
             }
             (Some(_), Some(_)) => {}
             // A view that removes the title removes it for all.

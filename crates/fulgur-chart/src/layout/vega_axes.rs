@@ -8,7 +8,7 @@
 
 use super::common;
 use super::vega_composition::PlotRect;
-use super::vega_frame::{Bounds, text_bounds};
+use super::vega_frame::Bounds;
 use crate::frontend::vegalite::label_text::{LabelWriter, TickValue};
 use crate::ir::{
     AxisSpec, AxisTitle, AxisTitleAlign, ChartKind, ChartSpec, ScaleKind, TextBaseline,
@@ -27,7 +27,7 @@ pub(super) const PIXEL_SHIFT: f64 = 0.5;
 /// `config.axisBand.tickOffset`: undoes that shift on band scales.
 const BAND_TICK_OFFSET: f64 = -0.5;
 /// Vega's line height is the font size and this much more.
-const TITLE_LINE_GAP: f64 = 2.0;
+pub(super) const TITLE_LINE_GAP: f64 = 2.0;
 /// `labelFlush: true`.
 const DEFAULT_FLUSH: f64 = 1.0;
 
@@ -1487,17 +1487,6 @@ impl PlacedText {
         let shift = super::vega_frame::baseline_shift(self.baseline, size);
         let (sin, cos) = super::vega_frame::sin_cos(self.angle);
         (self.x - shift * sin, self.y + shift * cos)
-    }
-
-    pub(super) fn bounds(&self, size: f64, width: f64) -> Bounds {
-        text_bounds(
-            (self.x, self.y),
-            size,
-            self.anchor,
-            self.baseline,
-            width,
-            self.angle,
-        )
     }
 }
 

@@ -564,3 +564,91 @@ fn a_free_legend_stands_where_it_is_told_to() {
         );
     }
 }
+
+/// The height of the text `line` in the chart, and its distance from the left.
+fn place(json: &str, line: &str) -> (f64, f64) {
+    let svg = render_chart(&parse(json));
+    let end = svg
+        .find(&format!(">{line}</text>"))
+        .unwrap_or_else(|| panic!("no {line} in {svg}"));
+    let text = &svg[svg[..end].rfind("<text").unwrap()..end];
+    let number = |name: &str| -> f64 {
+        let value = text.split(&format!(" {name}=\"")).nth(1).unwrap();
+        value.split('"').next().unwrap().parse().unwrap()
+    };
+    (number("y"), number("x"))
+}
+
+#[test]
+fn a_title_can_have_several_lines() {
+    let lines = r#","title":["One","Two"]"#;
+    for channels in [color(lines), ramp(lines), size(lines)] {
+        let json = chart("point", &channels, "{}");
+        let ((first, left), (second, below)) = (place(&json, "One"), place(&json, "Two"));
+        // The font size and 2 more pixels.
+        assert_eq!((second - first, below - left), (13.0, 0.0), "{json}");
+        if channels.contains(r#""c""#) {
+            // The entries stand as far below the last line as below a single one.
+            let single = channels.replace(r#"["One","Two"]"#, r#""Two""#);
+            let gap = |json: &str| place(json, "x").0 - place(json, "Two").0;
+            assert_eq!(gap(&json), gap(&chart("point", &single, "{}")));
+        }
+    }
+    let legend = r#","legend":{"title":["One","Two"],"titleFontSize":20}"#;
+    let json = chart("point", &color(legend), "{}");
+    assert_eq!(place(&json, "Two").0 - place(&json, "One").0, 22.0);
+    // Beside a bar, the lines run with the turned text.
+    let turned = r#","title":["One","Two"],"legend":{"titleOrient":"left"}"#;
+    let json = chart("point", &ramp(turned), "{}");
+    assert_eq!(place(&json, "Two").1 - place(&json, "One").1, 13.0);
+    // A line break in a string starts no line.
+    let json = chart("point", &color(r#","title":"One\nTwo""#), "{}");
+    assert!(place(&json, "One Two").0 > 0.0);
+    // Nor does one in a default title.
+    let count = r#""size":{"aggregate":"count"}"#;
+    let json = chart("point", count, r#"{"countTitle":"One\nTwo"}"#);
+    assert!(place(&json, "One Two").0 > 0.0);
+    let json = r#"{"data":{"values":[{"One\nTwo":"p","b":1}]},"mark":"point","encoding":{"x":{"field":"b","type":"quantitative"},"row":{"field":"One\nTwo"},"color":{"field":"One\nTwo","type":"nominal"}}}"#;
+    let svg = render_chart(&parse(json));
+    assert_eq!(svg.matches(">One Two</text>").count(), 2, "{svg}");
+}
+
+#[test]
+fn different_titles_of_a_shared_legend_take_one_line() {
+    let view = |title: &str| {
+        format!(
+            r#"{{"mark":"point","encoding":{{"x":{{"field":"a","type":"quantitative"}},{}}}}}"#,
+            color(&format!(r#","title":{title}"#))
+        )
+    };
+    let title = |first: &str, second: &str| {
+        let json = format!(
+            r#"{{"data":{DATA},"hconcat":[{},{}]}}"#,
+            view(first),
+            view(second)
+        );
+        only_legend(&json).title.unwrap()
+    };
+    assert_eq!(title(r#"["A","B"]"#, r#"["A","B"]"#), "A\nB");
+    assert_eq!(title(r#"["A","B"]"#, r#""C""#), "A, B, C");
+}
+
+#[test]
+fn titles_of_facets_can_have_several_lines() {
+    let facet = |channel: &str, header: &str| {
+        chart(
+            "point",
+            &format!(r#""{channel}":{{"field":"c","title":["One","Two"]{header}}}"#),
+            "{}",
+        )
+    };
+    let json = facet("column", "");
+    let ((first, left), (second, below)) = (place(&json, "One"), place(&json, "Two"));
+    assert_eq!((second - first, below - left), (13.0, 0.0));
+    let json = facet("column", r#","header":{"titleLineHeight":30}"#);
+    assert_eq!(place(&json, "Two").0 - place(&json, "One").0, 30.0);
+    // The title of the rows runs up, with its lines from left to right.
+    let json = facet("row", "");
+    let ((first, left), (second, below)) = (place(&json, "One"), place(&json, "Two"));
+    assert_eq!((second - first, below - left), (0.0, 13.0));
+}

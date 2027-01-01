@@ -74,11 +74,13 @@ impl FieldTitles {
         {
             return Some(String::new());
         }
-        match self.style {
+        let title = match self.style {
             Style::Verbal => self.verbal(definition, &source),
             Style::Functional => source.functional(definition),
             Style::Plain => source.field.map(Cow::into_owned),
-        }
+        };
+        // A line break in a name starts no line: only the titles of a spec have lines.
+        title.map(|title| title.replace('\n', " "))
     }
 
     fn verbal(&self, definition: &Map<String, Value>, source: &Source<'_>) -> Option<String> {

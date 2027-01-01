@@ -4613,8 +4613,10 @@ pub struct VegaFacetHeader {
 /// The texts of a facet header and how they look.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VegaHeaderText {
-    /// The title, or one label for each row, column or view.
+    /// The title, or one label for each row, column or view. Line breaks start new lines.
     pub texts: Vec<String>,
+    /// From one line to the next. `None` is 2 pixels more than the font size.
+    pub line_height: Option<f64>,
     pub orient: Option<VegaHeaderOrient>,
     pub anchor: ChartJsTitleAlign,
     /// In degrees. `None` runs the text along the views.
