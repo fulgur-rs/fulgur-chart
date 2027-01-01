@@ -128,6 +128,25 @@ impl Named {
             space: Space::Hcl,
         }
     }
+
+    fn parts(&self) -> Vec<[f64; 4]> {
+        let colors = self.colors.iter();
+        colors.map(|color| self.space.parts(*color)).collect()
+    }
+
+    /// `count` colors out of a ramp.
+    fn steps(&self, count: usize) -> Vec<Color> {
+        if !self.is_listed {
+            return steps(&self.colors, count, self.extent);
+        }
+        let parts = self.parts();
+        let (from, to) = self.extent;
+        let spaces = count as f64 + 1.0;
+        (1..=count.max(1))
+            .map(|index| from + (to - from) * index as f64 / spaces)
+            .map(|place| mix(&parts, self.space, place))
+            .collect()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -846,22 +865,17 @@ impl ColorRange {
 
     /// The colors of the classes of `rule`.
     fn class_colors(&self, rule: &ClassRule) -> Vec<Color> {
-        let (colors, count, extent) = match &self.scheme() {
-            Scheme::Continuous(named) if !named.is_ramp => (named.colors.clone(), None, None),
-            Scheme::Continuous(named) => {
-                (named.colors.clone(), Some(named.count), Some(named.extent))
-            }
-            Scheme::Heatmap => (YELLOW_GREEN_BLUE.to_vec(), Some(None), Some((0.0, 1.0))),
+        let count = || rule.color_count(None);
+        let mut colors = match &self.scheme() {
+            Scheme::Continuous(named) if !named.is_ramp => named.colors.clone(),
+            Scheme::Continuous(named) => named.steps(rule.color_count(named.count)),
+            Scheme::Heatmap => steps(&YELLOW_GREEN_BLUE, count(), (0.0, 1.0)),
             Scheme::Diverging => {
                 let named = parse_scheme(&"blueorange".into());
                 let colors = named.map(|named| named.colors).unwrap_or_default();
-                (colors, Some(None), Some((1.0, 0.0)))
+                steps(&colors, count(), (1.0, 0.0))
             }
-            _ => (BLUES.to_vec(), Some(None), Some((0.0, 1.0))),
-        };
-        let mut colors = match (count, extent) {
-            (Some(count), Some(extent)) => steps(&colors, rule.color_count(count), extent),
-            _ => colors,
+            _ => steps(&BLUES, count(), (0.0, 1.0)),
         };
         if self.reverse.unwrap_or(self.descending) {
             colors.reverse();
@@ -904,13 +918,16 @@ impl ColorRange {
                 let named = parse_scheme(&"blueorange".into()).ok()?;
                 (ramp(&named.colors), (1.0, 0.0))
             }
-            Scheme::Continuous(named) if named.is_ramp => (ramp(&named.colors), named.extent),
-            Scheme::Continuous(named) => {
-                let parts = named.colors.iter().map(|color| named.space.parts(*color));
-                (Colors::Listed(parts.collect(), named.space), (0.0, 1.0))
+            Scheme::Continuous(named) if named.is_ramp && !named.is_listed => {
+                (ramp(&named.colors), named.extent)
             }
+            Scheme::Continuous(named) => (Colors::Listed(named.parts(), named.space), named.extent),
         };
         let is_reversed = self.reverse.unwrap_or(self.descending);
+        let listed_ramp = match &scheme {
+            Scheme::Continuous(named) if named.is_ramp && named.is_listed => Some(named),
+            _ => None,
+        };
         if dates.is_some() {
             // Vega does not take the colors of a time scale from a whole ramp: it has two of
             // them, which leave out the ends of a scheme, and what lies between.
@@ -918,7 +935,16 @@ impl ColorRange {
                 Scheme::Continuous(named) => named.space,
                 _ => Space::Hcl,
             };
+            let of_ramp = |mut ends: Vec<Color>| {
+                if is_reversed {
+                    ends.reverse();
+                }
+                ends.into_iter().map(|color| space.parts(color)).collect()
+            };
             let mut pair = match &colors {
+                _ if listed_ramp.is_some() => {
+                    listed_ramp.map_or_else(Vec::new, |named| of_ramp(named.steps(2)))
+                }
                 Colors::Listed(listed, _) => {
                     let mut listed = listed.clone();
                     if is_reversed {
@@ -926,13 +952,7 @@ impl ColorRange {
                     }
                     listed
                 }
-                Colors::Even(ramp) | Colors::Classes(_, ramp) => {
-                    let mut ends = steps(ramp, 2, extent);
-                    if is_reversed {
-                        ends.reverse();
-                    }
-                    ends.into_iter().map(|color| space.parts(color)).collect()
-                }
+                Colors::Even(ramp) | Colors::Classes(_, ramp) => of_ramp(steps(ramp, 2, extent)),
             };
             pair.truncate(2);
             colors = Colors::Listed(pair, space);
@@ -940,6 +960,7 @@ impl ColorRange {
         } else if is_reversed {
             match &mut colors {
                 Colors::Even(_) => extent = (extent.1, extent.0),
+                Colors::Listed(..) if listed_ramp.is_some() => extent = (extent.1, extent.0),
                 // Which of two colors gives what a grey between them lacks changes too.
                 Colors::Listed(colors, _) => colors.reverse(),
                 Colors::Classes(_, colors) => colors.reverse(),
@@ -994,9 +1015,7 @@ impl ColorRange {
     fn discrete(&self, count: usize) -> Vec<Color> {
         let mut colors = match &self.scheme() {
             Scheme::Discrete(named) if !named.is_ramp => named.colors.clone(),
-            Scheme::Discrete(named) => {
-                steps(&named.colors, named.count.unwrap_or(count), named.extent)
-            }
+            Scheme::Discrete(named) => named.steps(named.count.unwrap_or(count)),
             Scheme::Ordinal => steps(&BLUES, count, (0.0, 1.0)),
             _ => VEGALITE_PALETTE.to_vec(),
         };
@@ -1103,6 +1122,32 @@ fn steps(colors: &[Color], count: usize, (from, to): (f64, f64)) -> Vec<Color> {
         .collect()
 }
 
+/// The color at `place`, 0 to 1, of the way through `colors`, which are parts of `space`.
+fn mix(colors: &[[f64; 4]], space: Space, place: f64) -> Color {
+    let last = colors.len() - 1;
+    let place = place * last as f64;
+    let index = (place.floor() as usize).min(last.saturating_sub(1));
+    let (from, to) = (colors[index], colors[(index + 1).min(last)]);
+    let t = place - index as f64;
+    space.color(std::array::from_fn(|part| {
+        let (from, to) = (from[part], to[part]);
+        let change = if part == 0 && space == Space::Hcl {
+            // The shorter way around the hue circle.
+            (to - from + 180.0).rem_euclid(360.0) - 180.0
+        } else {
+            to - from
+        };
+        if from.is_nan() {
+            // What one side lacks is that of the other.
+            to
+        } else if to.is_nan() || change == 0.0 {
+            from
+        } else {
+            from + change * t
+        }
+    }))
+}
+
 /// The number that names a series.
 fn number(name: &str) -> Option<f64> {
     super::numbers::number(name)?.as_f64()
@@ -1183,30 +1228,7 @@ impl ColorScale {
         let place = self.extent.0 + (self.extent.1 - self.extent.0) * place;
         match &self.colors {
             Colors::Even(colors) | Colors::Classes(_, colors) => sample(colors, place),
-            Colors::Listed(colors, space) => {
-                let last = colors.len() - 1;
-                let place = place * last as f64;
-                let index = (place.floor() as usize).min(last.saturating_sub(1));
-                let (from, to) = (colors[index], colors[(index + 1).min(last)]);
-                let t = place - index as f64;
-                space.color(std::array::from_fn(|part| {
-                    let (from, to) = (from[part], to[part]);
-                    let change = if part == 0 && *space == Space::Hcl {
-                        // The shorter way around the hue circle.
-                        (to - from + 180.0).rem_euclid(360.0) - 180.0
-                    } else {
-                        to - from
-                    };
-                    if from.is_nan() {
-                        // What one side lacks is that of the other.
-                        to
-                    } else if to.is_nan() || change == 0.0 {
-                        from
-                    } else {
-                        from + change * t
-                    }
-                }))
-            }
+            Colors::Listed(colors, space) => mix(colors, *space, place),
         }
     }
 
@@ -1324,14 +1346,29 @@ fn parse_default(name: &str, value: &Value) -> Result<Named, String> {
         error.replace("encoding.color.scale.scheme", &format!("{path}.scheme"))
     })?;
     Ok(match listed {
-        Some(colors) => Named { colors, ..named },
+        Some(colors) => Named {
+            colors,
+            is_listed: true,
+            ..named
+        },
         None => named,
     })
 }
 
-/// Check a member of `config.range`.
-pub(super) fn check_default(name: &str, value: &Value) -> Result<(), String> {
-    parse_default(name, value).map(drop)
+/// Check a member of `config.range`, and write its listed colors in a short way.
+pub(super) fn tidy_default(name: &str, value: &mut Value) -> Result<(), String> {
+    let named = parse_default(name, value)?;
+    let listed = match value {
+        Value::Object(scheme) => scheme.get_mut("scheme"),
+        listed => Some(listed),
+    };
+    if let Some(Value::Array(listed)) = listed {
+        let colors = named.colors.iter();
+        *listed = colors
+            .map(|Color { r, g, b, a }| Value::from(format!("rgba({r},{g},{b},{a})")))
+            .collect();
+    }
+    Ok(())
 }
 
 /// The colors of `config.range` that came with the channel.

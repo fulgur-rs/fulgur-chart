@@ -741,4 +741,9 @@ fn independent_colors_stand_beside_a_fill() {
     assert!(error.contains("the same channel"), "{error}");
     spec["resolve"] = json!({"scale": {"color": "independent"}});
     vegalite::parse(&spec.to_string(), true).unwrap();
+    // The legend of a `fill` within a layer would be missing.
+    let circle = spec["hconcat"][2].clone();
+    spec["hconcat"] = json!([{"layer": [heatmap, circle]}, heatmap]);
+    let error = vegalite::parse(&spec.to_string(), true).unwrap_err();
+    assert!(error.contains("the same channel"), "{error}");
 }

@@ -76,6 +76,20 @@ fn defaults_reach_the_scales_of_their_kind() {
             vec!["#e83a2d", "#d22321", "#b81419"],
         ),
         (
+            "ordinal",
+            json!({"scheme": ["#ff0000", "#0000ff"]}),
+            "bar",
+            &ordinal,
+            vec!["#ff0048", "#f50086", "#bb00c8"],
+        ),
+        (
+            "ramp",
+            json!({"scheme": ["#ff0000", "#0000ff"]}),
+            "bar",
+            &numbers,
+            vec!["#ff002a", "#ff004f", "#db00ab"],
+        ),
+        (
             "ramp",
             json!(["#ffffff", "#ff0000"]),
             "bar",
@@ -232,6 +246,7 @@ fn unusable_ranges_are_errors() {
             "config.range.heatmap.scheme",
         ),
         (json!({"symbol": []}), "config.range.symbol"),
+        (json!({"symbol": [1]}), "config.range.symbol[0]"),
         (json!([]), "config.range must be an object"),
     ] {
         let spec = with_data(plain.clone(), Some(range));
@@ -258,4 +273,35 @@ fn many_views_cannot_multiply_the_colors_without_limit() {
     let spec = with_data(json!({"hconcat": views}), Some(json!({"ramp": colors})));
     let error = vegalite::parse_with_limits(&spec.to_string(), false, &limits).unwrap_err();
     assert!(error.contains("config.range"), "{error}");
+}
+
+#[test]
+fn constant_colors_have_no_default_range() {
+    let red = json!({"value": "#ff0000"});
+    let conditional = json!({
+        "condition": {"test": "datum.v > 10", "value": "#ff0000"},
+        "value": "#00ff00",
+    });
+    let range = json!({"category": ["#111111"], "ramp": ["#111111", "#222222"]});
+    for mark in [
+        "bar", "line", "area", "point", "circle", "square", "tick", "rule", "trail", "text",
+    ] {
+        for channel in ["color", "fill", "stroke"] {
+            for definition in [&red, &conditional] {
+                let spec = view(mark, channel, definition);
+                let [plain, themed] = [None, Some(range.clone())].map(|range| {
+                    let spec = with_data(spec.clone(), range).to_string();
+                    let chart = vegalite::parse(&spec, true)?;
+                    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+                    Ok::<_, String>(render_svg(
+                        &layout::build_scene(&chart, &measurer),
+                        "Noto Sans",
+                    ))
+                });
+                assert_eq!(plain, themed, "{spec}");
+            }
+        }
+    }
+    let svg = svg(&with_data(view("bar", "color", &red), Some(range)));
+    assert!(svg.contains("#ff0000"), "{svg}");
 }

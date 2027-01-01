@@ -350,6 +350,8 @@ struct PaintUse {
     children: [usize; Paint::ALL.len()],
     /// The distinct definitions, each with its data.
     definitions: HashSet<u64>,
+    /// Whether views below one of the children differ in their channels.
+    is_mixed: bool,
 }
 
 /// Whether numbers take their colors from the default range, which differs between heatmaps
@@ -390,6 +392,8 @@ fn split_paint_scales(
                 *count += usize::from(below > 0);
             }
             used.definitions.extend(below.definitions);
+            let channels = below.children.iter().filter(|count| **count > 0);
+            used.is_mixed |= below.is_mixed || channels.count() > 1;
         }
     }
     if is_leaf {
@@ -443,7 +447,8 @@ fn split_paint_scales(
         .and_then(|resolve| resolve.get("scale")?.get("color"))
         .is_some_and(|mode| mode == "independent");
     let shares = |paint: &Paint| {
-        used.children[*paint as usize] > 1 && !(is_split && matches!(paint, Paint::Color))
+        let is_apart = is_split && !used.is_mixed && matches!(paint, Paint::Color);
+        used.children[*paint as usize] > 1 && !is_apart
     };
     if Paint::ALL.iter().any(shares) {
         return Err(
@@ -468,7 +473,7 @@ fn split_paint_scales(
 }
 
 /// Whether a channel definition reads the data or a constant of its scale.
-fn reads_field(definition: &Value) -> bool {
+pub(super) fn reads_field(definition: &Value) -> bool {
     ["field", "aggregate", "datum"]
         .iter()
         .any(|key| definition.get(*key).is_some_and(|value| !value.is_null()))

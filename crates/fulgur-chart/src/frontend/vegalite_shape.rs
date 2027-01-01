@@ -94,6 +94,16 @@ impl Shapes {
     }
 }
 
+/// Check a list of names and SVG paths of symbols.
+pub(super) fn check_symbols(symbols: &[Value], path: &str) -> Result<(), String> {
+    let mut commands = 0;
+    for (index, raw) in symbols.iter().enumerate() {
+        commands += crate::guard::path_commands(&symbol(raw, &format!("{path}[{index}]"))?);
+        crate::guard::check_symbol_path_commands(commands)?;
+    }
+    Ok(())
+}
+
 /// The records of a unit.
 fn records(view: &Map<String, Value>) -> impl Iterator<Item = &Value> {
     let values = view.get("data").and_then(|data| data.get("values"));

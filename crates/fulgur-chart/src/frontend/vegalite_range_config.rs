@@ -30,24 +30,24 @@ pub(super) fn write_defaults(
         return Err("config.range must be an object".into());
     };
     let symbols = range.remove("symbol").filter(|symbols| !symbols.is_null());
-    if let Some(symbols) = &symbols
-        && !symbols
-            .as_array()
-            .is_some_and(|symbols| !symbols.is_empty())
-    {
-        return Err("config.range.symbol must be an array of symbols".into());
+    if let Some(symbols) = &symbols {
+        let listed = symbols.as_array().filter(|symbols| !symbols.is_empty());
+        let listed = listed.ok_or("config.range.symbol must be an array of symbols")?;
+        super::shape::check_symbols(listed, "config.range.symbol")?;
     }
     if strict {
         super::check_object(&range, &DEFAULT_RANGES, "config.range")?;
     }
     // Vega knows other names, which no scale of a Vega-Lite spec reads.
     range.retain(|name, colors| DEFAULT_RANGES.contains(&name.as_str()) && !colors.is_null());
-    for (name, colors) in &range {
-        super::color_range::check_default(name, colors)?;
+    for (name, colors) in &mut range {
+        super::color_range::tidy_default(name, colors)?;
     }
+    // How many there are, and more for long ones.
     let size = |values: &Value| {
-        let scheme = values.get("scheme").unwrap_or(values);
-        scheme.as_array().map_or(1, Vec::len)
+        let listed = values.get("scheme").unwrap_or(values).as_array();
+        let size = |value: &Value| 1 + value.as_str().map_or(0, str::len) / 64;
+        listed.map_or(1, |listed| listed.iter().map(size).sum())
     };
     let mut writer = Writer {
         colors_size: range.values().map(size).sum(),
@@ -104,7 +104,12 @@ impl Writer {
 
     fn write_channels(&mut self, encoding: &mut Map<String, Value>) -> Result<(), String> {
         for channel in ["color", "fill", "stroke"] {
-            if let Some(Value::Object(channel)) = encoding.get_mut(channel)
+            // A constant color has no scale.
+            let has_scale = encoding
+                .get(channel)
+                .is_some_and(super::channels::reads_field);
+            if has_scale
+                && let Some(Value::Object(channel)) = encoding.get_mut(channel)
                 && let Some(colors) = self.colors.clone()
             {
                 self.charge(self.colors_size)?;
