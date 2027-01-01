@@ -872,6 +872,9 @@ fn a_short_dataset_on_log_y_and_under_a_suggested_x_bound() {
     let drawn = scene(suggested);
     assert_eq!(texts_on_bottom_row(&drawn).len(), 3);
     assert_eq!(paths(&drawn).len(), 2);
+    // A datum at -0 sits on the 0 end.
+    let zero = suggested.replace(r#""x":2,"#, r#""x":-0.0,"#);
+    assert_eq!(paths(&scene(&zero)).len(), 2);
     // A `suggestedMin` only lowers the start: past 1 it changes nothing.
     let low_only = suggested.replace(r#""suggestedMax":4"#, r#""suggestedMin":5"#);
     assert!(paths(&scene(&low_only)).is_empty());

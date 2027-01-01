@@ -568,7 +568,8 @@ fn read_data(data: Option<&Value>, path: &str, strict: bool) -> Result<Vec<Optio
                 number("c"),
             ) {
                 (Some(x), Some(open), Some(high), Some(low), Some(close)) => Ok(Some(Datum {
-                    x,
+                    // -0 is the same timestamp as 0 (`total_cmp` would tell them apart).
+                    x: x + 0.0,
                     open,
                     high,
                     low,
