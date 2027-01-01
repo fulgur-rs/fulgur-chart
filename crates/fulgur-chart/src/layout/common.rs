@@ -4929,21 +4929,6 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
             dash: border.dash.clone(),
         });
     }
-    // 3b'. The y axis lines. Chart.js draws each value scale's border at its edge, from the
-    // top of the chart area to the bottom.
-    if frame.value_axes.is_empty() {
-        items.extend(y_axis_border(spec, &spec.y_axis, frame, frame.plot_left));
-    } else {
-        for (index, placed) in frame.value_axes.iter().enumerate() {
-            let x = if placed.side == crate::ir::AxisSide::Right {
-                frame.plot_right + placed.offset
-            } else {
-                frame.plot_left - placed.offset
-            };
-            items.extend(y_axis_border(spec, spec.value_axis(index), frame, x));
-        }
-    }
-
     // 3b. y 軸目盛(tick 刻み)。draw_ticks=true のとき、plot_left から外側へ短線を描く。
     // 色と線幅は tick 専用値があれば優先し、未指定なら grid 値を継承する。
     let ticks_cfg = &spec.y_axis.grid;
@@ -5193,6 +5178,21 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
     {
         let view = index_axis_view(spec, extra);
         draw_extra_index_axis(items, &view, frame, placed);
+    }
+
+    // 4d. The y axis lines, over every x grid line as Chart.js draws its scales: each value
+    // scale's border at its edge, from the top of the chart area to the bottom.
+    if frame.value_axes.is_empty() {
+        items.extend(y_axis_border(spec, &spec.y_axis, frame, frame.plot_left));
+    } else {
+        for (index, placed) in frame.value_axes.iter().enumerate() {
+            let x = if placed.side == crate::ir::AxisSide::Right {
+                frame.plot_right + placed.offset
+            } else {
+                frame.plot_left - placed.offset
+            };
+            items.extend(y_axis_border(spec, spec.value_axis(index), frame, x));
+        }
     }
 
     // 5. Chart.js 凡例。

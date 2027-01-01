@@ -135,6 +135,21 @@ fn every_vertical_value_scale_draws_its_border_at_its_edge() {
 }
 
 #[test]
+fn the_y_axis_line_paints_over_the_x_grid_lines_of_a_continuous_x_scale() {
+    // Chart.js draws the x scale (grid and border) before the y scale, so a y border keeps
+    // its look over an x grid line on the same edge (here the linear x scale's `min`).
+    let svg = render(
+        r##"{"type":"line","data":{"datasets":[{"label":"A","data":[{"x":0,"y":1},{"x":10,"y":2}]}]},
+          "options":{"scales":{"x":{"type":"linear","min":0,"max":10,
+              "grid":{"color":"#0000ff","lineWidth":3}},
+            "y":{"border":{"color":"#ff0000","width":2}}}}}"##,
+    );
+    let border = svg.find(r##"stroke="#ff0000""##).expect("y border");
+    let last_x_grid = svg.rfind(r##"stroke="#0000ff""##).expect("x grid");
+    assert!(last_x_grid < border, "{svg}");
+}
+
+#[test]
 fn linear_axis_step_size_generates_fixed_ticks() {
     let json = r#"{"type":"line","data":{"labels":["A","B"],"datasets":[{"data":[0,10]}]},
       "options":{"scales":{"y":{"min":0,"max":10,"ticks":{"stepSize":5}}}}}"#;
