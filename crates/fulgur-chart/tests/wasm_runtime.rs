@@ -265,12 +265,12 @@ const SVG_HASH: u64 = 0x7d64_33a3_5fce_c4b7;
     target_arch = "wasm32",
     all(target_os = "linux", target_arch = "x86_64")
 ))]
-const PNG_LEN_LINUX_X86: usize = 44382;
+const PNG_LEN_LINUX_X86: usize = 44302;
 #[cfg(any(
     target_arch = "wasm32",
     all(target_os = "linux", target_arch = "x86_64")
 ))]
-const PNG_HASH_LINUX_X86: u64 = 0x76e5_9180_247d_301f;
+const PNG_HASH_LINUX_X86: u64 = 0xed14_549a_03e3_d3af;
 
 /// SVG: 全プラットフォーム共通で exact byte 一致を検証(cross-platform 決定的)。
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
@@ -646,9 +646,9 @@ fn stamp_png_renders_validly_and_deterministically() {
 // stamp 経路 PNG の linux-x86 native 期待値(既存 PNG_*_LINUX_X86 と同じ理由で wasm 限定)。
 // linux-x86_64 native で生成。既定圧縮 Balanced。圧縮設定や stamp 既定(B/閾値)を変えたら再生成。
 #[cfg(target_arch = "wasm32")]
-const STAMP_PNG_LEN_LINUX_X86: usize = 134213;
+const STAMP_PNG_LEN_LINUX_X86: usize = 134205;
 #[cfg(target_arch = "wasm32")]
-const STAMP_PNG_HASH_LINUX_X86: u64 = 0x588e_8366_b281_8ffe;
+const STAMP_PNG_HASH_LINUX_X86: u64 = 0x144e_8a84_16c0_03ae;
 
 /// stamp 経路の PNG が linux-x86 native と byte 一致(wasm=ubuntu と native の決定論)。
 /// stamp build(fill_path) + 整数 blit が wasm でも native と同一ビットを生むことを担保する。
