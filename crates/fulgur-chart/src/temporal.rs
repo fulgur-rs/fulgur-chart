@@ -1719,31 +1719,81 @@ pub(crate) mod date_fns {
         if let Some(size) = fixed {
             return (span / i128::from(size)) as f64;
         }
-        let (Some(late), Some(early)) = (datetime(max), datetime(min)) else {
+        if unit == TimeUnit::Year {
+            let (Some(late), Some(early)) = (datetime(max), datetime(min)) else {
+                return 0.0;
+            };
+            // `differenceInYears`: calendar years, less one when the later moment has not
+            // reached the earlier one's month, day and time (both moved to a leap year).
+            let sign: i64 = if span < 0 { -1 } else { 1 };
+            let calendar = (i64::from(late.year()) - i64::from(early.year())).abs();
+            let rest =
+                |moment: time::OffsetDateTime| (moment.month() as u8, moment.day(), moment.time());
+            let not_full = match rest(late).cmp(&rest(early)) {
+                std::cmp::Ordering::Less => sign == 1,
+                std::cmp::Ordering::Greater => sign == -1,
+                std::cmp::Ordering::Equal => false,
+            };
+            return (sign * (calendar - i64::from(not_full))) as f64;
+        }
+        let Some(months) = difference_in_months(max, min) else {
             return 0.0;
         };
-        let sign: i64 = if span < 0 { -1 } else { 1 };
-        let (late, early) = if span < 0 {
-            (early, late)
+        // `differenceInQuarters` truncates the months toward zero.
+        let whole = if unit == TimeUnit::Quarter {
+            months / 3
         } else {
-            (late, early)
+            months
         };
-        let mut months = (i64::from(late.year()) - i64::from(early.year())) * 12
-            + i64::from(u8::from(late.month()))
-            - i64::from(u8::from(early.month()));
-        // The last month only counts once the later moment reaches the earlier one's day
-        // and time of the month.
-        let late_rest = (late.day(), late.time());
-        let early_rest = (early.day(), early.time());
-        if months > 0 && late_rest < early_rest {
-            months -= 1;
+        whole as f64
+    }
+
+    /// date-fns `differenceInMonths(left, right)` in UTC: calendar months, less one when
+    /// `left`, moved back by them, has not reached `right`. The end of February counts as
+    /// the 30th, and a month-end `left` one calendar month after `right` is a full month.
+    fn difference_in_months(left: i64, right: i64) -> Option<i64> {
+        let (late, early) = (datetime(left)?, datetime(right)?);
+        let sign: i64 = match left.cmp(&right) {
+            std::cmp::Ordering::Less => -1,
+            std::cmp::Ordering::Equal => 0,
+            std::cmp::Ordering::Greater => 1,
+        };
+        let month_index = |moment: time::OffsetDateTime| {
+            i64::from(moment.year()) * 12 + i64::from(moment.month() as u8) - 1
+        };
+        let difference = (month_index(late) - month_index(early)).abs();
+        if difference < 1 {
+            return Some(0);
         }
-        let whole = match unit {
-            TimeUnit::Quarter => months / 3,
-            TimeUnit::Year => months / 12,
-            _ => months,
+        // JavaScript `setDate` / `setMonth`: a day past the month's end rolls over, so
+        // the 30th of February is already in March when the month moves back.
+        let start = if late.month() == Month::February && late.day() > 27 {
+            datetime(js_date(month_index(late), 30, late.time())?)?
+        } else {
+            late
         };
-        (sign * whole) as f64
+        let moved = js_date(
+            month_index(start) - sign * difference,
+            i64::from(start.day()),
+            start.time(),
+        )?;
+        let mut not_full = moved.cmp(&right) == sign.cmp(&0).reverse();
+        let last_day = late.day() == late.month().length(late.year());
+        if last_day && difference == 1 && left > right {
+            not_full = false;
+        }
+        Some(sign * (difference - i64::from(not_full)))
+    }
+
+    /// The UTC time of `day` (1-based, may run past the month) in the month `index`
+    /// (`year * 12 + month - 1`), as JavaScript `Date` rolls it over.
+    fn js_date(index: i64, day: i64, time: time::Time) -> Option<i64> {
+        let year = i32::try_from(index.div_euclid(12)).ok()?;
+        let month = Month::try_from(u8::try_from(index.rem_euclid(12) + 1).ok()?).ok()?;
+        let first = Date::from_calendar_date(year, month, 1).ok()?;
+        let date = first.checked_add(time::Duration::days(day - 1))?;
+        let moment = date.with_time(time).assume_utc();
+        i64::try_from(moment.unix_timestamp_nanos() / 1_000_000).ok()
     }
 
     /// The adapter's default display format for `unit`, applied to `unix_millis`:
@@ -1775,15 +1825,22 @@ pub(crate) mod date_fns {
             TimeUnit::Minute => format!("{hour}:{:02} {meridiem}", moment.minute()),
             TimeUnit::Hour => format!("{hour}{}", if pm { "PM" } else { "AM" }),
             TimeUnit::Day => format!("{month} {}", moment.day()),
-            TimeUnit::Week => format!("{month} {}, {}", moment.day(), moment.year()),
-            TimeUnit::Month => format!("{month} {}", moment.year()),
+            TimeUnit::Week => format!("{month} {}, {}", moment.day(), era_year(moment.year())),
+            TimeUnit::Month => format!("{month} {:04}", era_year(moment.year())),
             TimeUnit::Quarter => format!(
-                "Q{} - {}",
+                "Q{} - {:04}",
                 (u8::from(moment.month()) - 1) / 3 + 1,
-                moment.year()
+                era_year(moment.year())
             ),
-            TimeUnit::Year => moment.year().to_string(),
+            TimeUnit::Year => format!("{:04}", era_year(moment.year())),
         }
+    }
+
+    /// date-fns `y`: the year of the era, so 1 BC (year 0) is 1; `yyyy` pads it to four
+    /// digits.
+    fn era_year(year: i32) -> i64 {
+        let year = i64::from(year);
+        if year > 0 { year } else { 1 - year }
     }
 }
 
@@ -1794,6 +1851,53 @@ mod tests {
 
     fn millis(raw: &str) -> i64 {
         parse_rfc3339_millis("x", raw).unwrap()
+    }
+
+    #[test]
+    fn date_fns_month_differences_follow_its_end_of_month_rules() {
+        // chartjs-adapter-date-fns 3.0.0 `diff`, run in UTC.
+        let day = |date: &str| millis(&format!("{date}T00:00:00Z"));
+        let cases = [
+            ("2024-03-31", "2024-02-29", TimeUnit::Month, 1.0),
+            ("2024-02-29", "2024-01-31", TimeUnit::Month, 1.0),
+            ("2024-02-28", "2024-01-31", TimeUnit::Month, 1.0),
+            ("2024-03-30", "2024-02-29", TimeUnit::Month, 1.0),
+            ("2023-02-28", "2023-01-29", TimeUnit::Month, 1.0),
+            ("2024-04-30", "2024-03-31", TimeUnit::Month, 1.0),
+            ("2024-05-31", "2024-03-31", TimeUnit::Month, 2.0),
+            ("2024-01-31", "2024-03-31", TimeUnit::Month, -2.0),
+            ("2024-03-01", "2024-01-31", TimeUnit::Month, 1.0),
+            ("2024-02-29", "2023-11-30", TimeUnit::Quarter, 1.0),
+            ("2025-02-28", "2024-02-29", TimeUnit::Year, 0.0),
+        ];
+        for (max, min, unit, expected) in cases {
+            assert_eq!(
+                date_fns::diff(day(max), day(min), unit),
+                expected,
+                "{max} - {min} in {unit:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn date_fns_default_labels_write_years_of_the_era() {
+        let june_50 = millis("0050-06-01T00:00:00Z");
+        assert_eq!(date_fns::default_label(june_50, TimeUnit::Year), "0050");
+        assert_eq!(
+            date_fns::default_label(june_50, TimeUnit::Month),
+            "Jun 0050"
+        );
+        assert_eq!(
+            date_fns::default_label(june_50, TimeUnit::Week),
+            "Jun 1, 50"
+        );
+        assert_eq!(
+            date_fns::default_label(june_50, TimeUnit::Quarter),
+            "Q2 - 0050"
+        );
+        // 1 BC is JavaScript's year 0.
+        let bc = -62_154_086_400_000; // 0000-06-01
+        assert_eq!(date_fns::default_label(bc, TimeUnit::Year), "0001");
     }
 
     #[test]

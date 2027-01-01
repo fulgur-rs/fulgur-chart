@@ -2697,6 +2697,10 @@ fn lay_out_horizontal(
     let y_ink = crate::layout::common::tick_label_ink(spec, &spec.y_axis);
     let y_labels_shown = !spec.y_axis.ticks.hide_labels;
     match spec.y_axis.ticks.label_layout {
+        // A Chart.js time axis measures its kept labels, or a sample of them.
+        _ if chartjs_y_time.is_some() => {
+            max_cat_w = chartjs_y_time.as_ref().map_or(0.0, |time| time.label_width);
+        }
         // Chart.js `_getLabelSizes` measures a sample of the labels (`sampleSize`,
         // `maxTicksLimit`).
         Some(layout)

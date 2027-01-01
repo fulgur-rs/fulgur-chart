@@ -134,24 +134,23 @@ fn scatter_layout(
     let y_font = super::common::tick_label_font(spec, &spec.y_axis) as f32;
     let x_font = super::common::tick_label_font(spec, &spec.x_axis) as f32;
     let mut max_y_w = 0.0_f32;
-    for (index, &t) in y_ticks.ticks.iter().enumerate() {
-        // Chart.js fits a time axis to the labels auto-skip keeps.
-        if chartjs_y_time
-            .as_ref()
-            .is_some_and(|time| time.kept.binary_search(&index).is_err())
-        {
-            continue;
-        }
-        let label = super::common::axis_temporal_tick_label(
-            &spec.y_axis,
-            &y_ticks,
-            &y_temporal_ticks,
-            index,
-            t,
-        );
-        let w = m.width(&label, y_font);
-        if w > max_y_w {
-            max_y_w = w;
+    if let Some(time) = &chartjs_y_time {
+        // Chart.js fits a time axis to the labels auto-skip keeps, or a sample of them
+        // (`ticks.sampleSize`).
+        max_y_w = time.label_width as f32;
+    } else {
+        for (index, &t) in y_ticks.ticks.iter().enumerate() {
+            let label = super::common::axis_temporal_tick_label(
+                &spec.y_axis,
+                &y_ticks,
+                &y_temporal_ticks,
+                index,
+                t,
+            );
+            let w = m.width(&label, y_font);
+            if w > max_y_w {
+                max_y_w = w;
+            }
         }
     }
     // Y 軸タイトル(回転テキスト)の帯幅。text 幅(font_size)+ ベースラインギャップ(6px)。
