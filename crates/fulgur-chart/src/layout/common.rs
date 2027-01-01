@@ -1011,6 +1011,29 @@ pub(crate) fn chartjs_x_time(
     let XPositions::Temporal { unix_millis } = &spec.x_positions else {
         return None;
     };
+    let data_count = data_timestamp_count(spec, unix_millis);
+    chartjs_time_x_axis(spec, m, max_width, unix_millis, &unix_millis[..data_count])
+}
+
+/// The Chart.js time x axis of a chart whose x values are data, not labels (a scatter
+/// chart), laid out over `max_width`; `None` when the x axis is not a Chart.js time axis.
+pub(crate) fn chartjs_value_x_time(
+    spec: &ChartSpec,
+    m: &TextMeasurer,
+    max_width: f64,
+    data: &[i64],
+) -> Option<ChartjsXTime> {
+    chartjs_time_x_axis(spec, m, max_width, &spec.x_axis.ticks.time_labels, data)
+}
+
+/// [`chartjs_x_time`] over the label timestamps (`labels`) and the data timestamps.
+fn chartjs_time_x_axis(
+    spec: &ChartSpec,
+    m: &TextMeasurer,
+    max_width: f64,
+    labels: &[i64],
+    data: &[i64],
+) -> Option<ChartjsXTime> {
     let axis = &spec.x_axis;
     if !is_temporal_scale(axis)
         || axis.ticks.vega.is_some()
@@ -1020,22 +1043,25 @@ pub(crate) fn chartjs_x_time(
         return None;
     }
     let font = tick_label_font(spec, axis);
-    let data_count = data_timestamp_count(spec, unix_millis);
-    let time_axis = super::chartjs_time::build(
-        axis,
-        unix_millis,
-        &unix_millis[..data_count],
-        max_width.max(0.0),
-        m,
-        font as f32,
-    );
-    let labels: Vec<String> = time_axis
-        .ticks
-        .iter()
-        .map(|tick| tick.label.clone())
+    let time_axis =
+        super::chartjs_time::build(axis, labels, data, max_width.max(0.0), m, font as f32);
+    // `TimeScale.buildTicks` reverses a reversed scale's ticks, so the label layout and
+    // auto-skip run over them left to right.
+    let count = time_axis.ticks.len();
+    let reverse = axis.ticks.reverse;
+    let tick_index = |visual: usize| if reverse { count - 1 - visual } else { visual };
+    let labels: Vec<String> = (0..count)
+        .map(|visual| time_axis.ticks[tick_index(visual)].label.clone())
         .collect();
-    let majors: Vec<bool> = time_axis.ticks.iter().map(|tick| tick.major).collect();
-    let fraction = |index: usize| time_axis.map.fraction(time_axis.ticks[index].value as f64);
+    let majors: Vec<bool> = (0..count)
+        .map(|visual| time_axis.ticks[tick_index(visual)].major)
+        .collect();
+    let fraction = |visual: usize| {
+        let fraction = time_axis
+            .map
+            .fraction(time_axis.ticks[tick_index(visual)].value as f64);
+        if reverse { 1.0 - fraction } else { fraction }
+    };
     let layout = axis.ticks.label_layout.unwrap_or_default();
     let input = XLabelTicks {
         labels: &labels,
@@ -1046,6 +1072,8 @@ pub(crate) fn chartjs_x_time(
         auto_skip: layout.auto_skip || axis.ticks.time_source == crate::ir::TimeTickSource::Auto,
     };
     let (labels, kept) = chartjs_x_label_layout(spec, m, max_width, &input);
+    let mut kept: Vec<usize> = kept.into_iter().map(tick_index).collect();
+    kept.sort_unstable();
     Some(ChartjsXTime {
         axis: time_axis,
         labels,
@@ -1107,13 +1135,6 @@ pub(crate) fn chartjs_y_time(
     let XPositions::Temporal { unix_millis } = &spec.y_positions else {
         return None;
     };
-    if !is_temporal_scale(&spec.y_axis)
-        || spec.y_axis.ticks.vega.is_some()
-        || spec.y_axis.ticks.label_layout.is_none()
-        || spec.y_axis.ticks.label_padding.is_none()
-    {
-        return None;
-    }
     // A horizontal bar chart's index scale is offset whatever the IR's `offset` says.
     let offset_axis;
     let axis = if super::bar::horizontal_index_offset(spec) == spec.y_axis.offset {
@@ -1125,18 +1146,65 @@ pub(crate) fn chartjs_y_time(
         };
         &offset_axis
     };
-    let font = tick_label_font(spec, axis);
     let data_count = data_timestamp_count(spec, unix_millis);
-    let time_axis = super::chartjs_time::build_oriented(
+    chartjs_time_y_axis(
+        spec,
         axis,
+        m,
+        height,
         unix_millis,
         &unix_millis[..data_count],
+    )
+}
+
+/// The Chart.js time y axis of a chart whose y values are data (a scatter chart), laid
+/// out over `height`; `None` when the y axis is not a Chart.js time axis.
+pub(crate) fn chartjs_value_y_time(
+    spec: &ChartSpec,
+    m: &TextMeasurer,
+    height: f64,
+    data: &[i64],
+) -> Option<ChartjsYTime> {
+    chartjs_time_y_axis(
+        spec,
+        &spec.y_axis,
+        m,
+        height,
+        &spec.y_axis.ticks.time_labels,
+        data,
+    )
+}
+
+/// [`chartjs_y_time`] on `axis` over the label timestamps (`labels`) and the data
+/// timestamps.
+fn chartjs_time_y_axis(
+    spec: &ChartSpec,
+    axis: &AxisSpec,
+    m: &TextMeasurer,
+    height: f64,
+    labels: &[i64],
+    data: &[i64],
+) -> Option<ChartjsYTime> {
+    if !is_temporal_scale(axis)
+        || axis.ticks.vega.is_some()
+        || axis.ticks.label_layout.is_none()
+        || axis.ticks.label_padding.is_none()
+    {
+        return None;
+    }
+    let font = tick_label_font(spec, axis);
+    let time_axis = super::chartjs_time::build_oriented(
+        axis,
+        labels,
+        data,
         height.max(0.0),
         m,
         font as f32,
         false,
     );
     let count = time_axis.ticks.len();
+    let reverse = axis.ticks.reverse;
+    let tick_index = |visual: usize| if reverse { count - 1 - visual } else { visual };
     let layout = axis.ticks.label_layout.unwrap_or_default();
     // A time axis whose ticks come from the unit steps is always thinned out.
     let auto_skip = layout.auto_skip || axis.ticks.time_source == crate::ir::TimeTickSource::Auto;
@@ -1166,8 +1234,16 @@ pub(crate) fn chartjs_y_time(
             .ticks
             .auto_skip_limit
             .map_or(max_ticks, |limit| max_ticks.min(limit as f64));
-        let majors: Vec<bool> = time_axis.ticks.iter().map(|tick| tick.major).collect();
-        chartjs_auto_skip(count, Some(&majors), max_ticks)
+        // `TimeScale.buildTicks` reverses a reversed scale's ticks before auto-skip.
+        let majors: Vec<bool> = (0..count)
+            .map(|visual| time_axis.ticks[tick_index(visual)].major)
+            .collect();
+        let mut kept: Vec<usize> = chartjs_auto_skip(count, Some(&majors), max_ticks)
+            .into_iter()
+            .map(tick_index)
+            .collect();
+        kept.sort_unstable();
+        kept
     } else {
         (0..count).collect()
     };
