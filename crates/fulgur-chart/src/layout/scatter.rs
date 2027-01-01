@@ -138,7 +138,7 @@ fn scatter_layout(
         // Chart.js fits a time axis to the labels auto-skip keeps.
         if chartjs_y_time
             .as_ref()
-            .is_some_and(|time| !time.kept.contains(&index))
+            .is_some_and(|time| time.kept.binary_search(&index).is_err())
         {
             continue;
         }
