@@ -19,8 +19,7 @@ const MAX_SPEC_DEPTH: usize = 32;
 /// handle the input, including its exact syntax or validation error.
 pub(super) fn try_parse(json: &str) -> Option<Value> {
     // Reject common dynamic specs before the RawValue prepass scans their large table.
-    const DYNAMIC_KEYS: [&str; 12] = [
-        "\"transform\"",
+    const DYNAMIC_KEYS: [&str; 11] = [
         "\"datasets\"",
         "\"params\"",
         "\"selection\"",
@@ -35,7 +34,7 @@ pub(super) fn try_parse(json: &str) -> Option<Value> {
     ];
     if !(MIN_INPUT_BYTES..=MAX_INPUT_BYTES).contains(&json.len())
         || DYNAMIC_KEYS.iter().any(|key| json.contains(key))
-        || !["\"bar\"", "\"text\"", "\"circle\""]
+        || !["\"bar\"", "\"text\"", "\"circle\"", "\"rect\"", "\"area\""]
             .iter()
             .any(|mark| json.contains(mark))
     {
@@ -82,6 +81,102 @@ pub(super) fn try_parse(json: &str) -> Option<Value> {
     Some(value)
 }
 
+/// Only transforms whose input fields are named literally in the spec can use the projected
+/// source rows. Other transform operations retain the ordinary input decoder.
+fn static_transforms(value: &Value) -> bool {
+    let Some(steps) = value.as_array() else {
+        return false;
+    };
+    steps.iter().all(|step| {
+        let Some(step) = step.as_object() else {
+            return false;
+        };
+        if let Some(filter) = step.get("filter") {
+            if step.len() != 1 {
+                return false;
+            }
+            return match filter {
+                Value::Object(filter) => {
+                    let Some(tests) = filter.get("and").and_then(Value::as_array) else {
+                        return false;
+                    };
+                    filter.len() == 1
+                        && !tests.is_empty()
+                        && tests.iter().all(|test| {
+                            test.as_object().is_some_and(|test| {
+                                test.len() == 2
+                                    && test.get("field").is_some_and(Value::is_string)
+                                    && test.get("valid") == Some(&Value::Bool(true))
+                            })
+                        })
+                }
+                Value::String(filter) => filter
+                    .strip_prefix("datum.")
+                    .and_then(|field| field.strip_suffix(" !== null"))
+                    .is_some_and(|field| {
+                        !field.is_empty()
+                            && field
+                                .bytes()
+                                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+                    }),
+                _ => false,
+            };
+        }
+        if let Some(aggregate) = step.get("aggregate") {
+            let Some(measures) = aggregate.as_array() else {
+                return false;
+            };
+            let Some(groupby) = step.get("groupby").and_then(Value::as_array) else {
+                return false;
+            };
+            return step.len() == 2
+                && !measures.is_empty()
+                && groupby.iter().all(Value::is_string)
+                && measures.iter().all(|measure| {
+                    measure.as_object().is_some_and(|measure| {
+                        (measure.len() == 2 || measure.len() == 3)
+                            && measure.get("op").and_then(Value::as_str) == Some("count")
+                            && measure.get("as").is_some_and(Value::is_string)
+                            && measure
+                                .get("field")
+                                .is_none_or(|field| field.as_str() == Some("*"))
+                    })
+                });
+        }
+        if step.contains_key("bin") {
+            return step.len() == 3
+                && step.get("bin") == Some(&Value::Bool(true))
+                && step.get("field").is_some_and(Value::is_string)
+                && step.get("as").is_some_and(Value::is_string);
+        }
+        if let Some(window) = step.get("window") {
+            let Some(window) = window.as_array() else {
+                return false;
+            };
+            let Some(sort) = step.get("sort").and_then(Value::as_array) else {
+                return false;
+            };
+            let Some(frame) = step.get("frame").and_then(Value::as_array) else {
+                return false;
+            };
+            return step.len() == 3
+                && sort.len() == 1
+                && sort[0].as_object().is_some_and(|sort| {
+                    sort.len() == 1 && sort.get("field").is_some_and(Value::is_string)
+                })
+                && window.len() == 1
+                && window[0].as_object().is_some_and(|measure| {
+                    measure.len() == 3
+                        && measure.get("op").and_then(Value::as_str) == Some("sum")
+                        && measure.get("field").is_some_and(Value::is_string)
+                        && measure.get("as").is_some_and(Value::is_string)
+                })
+                && frame.as_slice() == [Value::Null, Value::from(0)];
+        }
+        false
+    })
+}
+
 fn static_views(node: &Value, depth: usize, marks: &mut usize) -> bool {
     if depth > MAX_SPEC_DEPTH {
         return false;
@@ -95,7 +190,6 @@ fn static_views(node: &Value, depth: usize, marks: &mut usize) -> bool {
                 key.as_str(),
                 "data"
                     | "datasets"
-                    | "transform"
                     | "params"
                     | "selection"
                     | "facet"
@@ -108,6 +202,9 @@ fn static_views(node: &Value, depth: usize, marks: &mut usize) -> bool {
                     | "url"
             ) {
                 return false;
+            }
+            if key == "transform" {
+                return depth == 0 && static_transforms(value);
             }
             if key == "mark" {
                 let mark = match value {
@@ -126,7 +223,7 @@ fn static_views(node: &Value, depth: usize, marks: &mut usize) -> bool {
                     _ => return false,
                 };
                 if let Some(mark) = mark {
-                    if !matches!(mark, "bar" | "text" | "circle") {
+                    if !matches!(mark, "bar" | "text" | "circle" | "rect" | "area") {
                         return false;
                     }
                     *marks += 1;
@@ -448,7 +545,7 @@ mod tests {
             .replace("\"unused_one\"", "\"\\u0075nused_one\"");
         assert!(try_parse(&escaped).is_none());
         let mut unsupported_mark = wide_layer();
-        unsupported_mark["layer"][1]["mark"] = json!("area");
+        unsupported_mark["layer"][1]["mark"] = json!("line");
         assert!(try_parse(&unsupported_mark.to_string()).is_none());
     }
 
@@ -568,6 +665,84 @@ mod tests {
         let selected = try_parse(&source).expect("static binned circle uses selective decoding");
         assert_eq!(selected["data"]["values"][0].as_object().unwrap().len(), 2);
         compare_paths(&source, false, &InputLimits::default());
+    }
+
+    #[test]
+    fn static_filter_aggregate_bin_and_window_keep_source_fields() {
+        let data = wide_layer()["data"].clone();
+        let rect = json!({
+            "data": data,
+            "transform": [{"filter": {"and": [
+                {"field": "rating", "valid": true},
+                {"field": "unused_one", "valid": true}
+            ]}}],
+            "mark": "rect",
+            "encoding": {
+                "x": {"field": "rating", "bin": true},
+                "y": {"field": "unused_one", "bin": true},
+                "color": {"aggregate": "count"}
+            }
+        });
+        let data = wide_layer()["data"].clone();
+        let area = json!({
+            "data": data,
+            "transform": [
+                {"aggregate": [{"op": "count", "field": "*", "as": "count"}], "groupby": ["rating"]},
+                {"sort": [{"field": "rating"}], "window": [{"op": "sum", "field": "count", "as": "Cumulative Count"}], "frame": [null, 0]}
+            ],
+            "mark": "area",
+            "encoding": {
+                "x": {"field": "rating", "type": "quantitative"},
+                "y": {"field": "Cumulative Count", "type": "quantitative"}
+            }
+        });
+        let data = wide_layer()["data"].clone();
+        let layered = json!({
+            "data": data,
+            "transform": [
+                {"bin": true, "field": "rating", "as": "bin_rating"},
+                {"aggregate": [{"op": "count", "as": "count"}], "groupby": ["bin_rating", "bin_rating_end"]},
+                {"filter": "datum.bin_rating !== null"},
+                {"sort": [{"field": "bin_rating"}], "window": [{"op": "sum", "field": "count", "as": "Cumulative Count"}], "frame": [null, 0]}
+            ],
+            "encoding": {
+                "x": {"field": "bin_rating", "type": "quantitative", "bin": "binned", "scale": {"zero": false}},
+                "x2": {"field": "bin_rating_end"}
+            },
+            "layer": [
+                {"mark": "bar", "encoding": {"y": {"field": "Cumulative Count", "type": "quantitative"}}},
+                {"mark": "bar", "encoding": {"y": {"field": "count", "type": "quantitative"}}}
+            ]
+        });
+        for spec in [rect, area, layered] {
+            let source = spec.to_string();
+            assert!(
+                try_parse(&source).is_some(),
+                "static transform should select columns"
+            );
+            compare_paths(&source, false, &InputLimits::default());
+            compare_paths(&source, true, &InputLimits::default());
+        }
+    }
+
+    #[test]
+    fn other_transform_shapes_use_the_normal_decoder() {
+        let transforms = [
+            json!([{"calculate": "datum.rating * 2", "as": "twice"}]),
+            json!([{"filter": {"or": [{"field": "rating", "valid": true}]}}]),
+            json!([{"aggregate": [{"op": "sum", "field": "rating", "as": "total"}], "groupby": ["genre"]}]),
+            json!([{"bin": {"maxbins": 10}, "field": "rating", "as": "bin_rating"}]),
+            json!([{"sort": [{"field": "rating"}], "window": [{"op": "rank", "as": "rank"}], "frame": [null, 0]}]),
+        ];
+        for transform in transforms {
+            let mut spec = wide_layer();
+            spec["transform"] = transform;
+            assert!(try_parse(&spec.to_string()).is_none());
+        }
+        let mut child_transform = wide_layer();
+        child_transform["layer"][0]["transform"] =
+            json!([{"filter": {"and": [{"field": "rating", "valid": true}]}}]);
+        assert!(try_parse(&child_transform.to_string()).is_none());
     }
 
     #[test]
