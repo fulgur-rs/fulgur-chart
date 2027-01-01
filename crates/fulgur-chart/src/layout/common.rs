@@ -5093,8 +5093,7 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
                         temporal_x(frame, min, max, tick.unix_millis)
                     })
             };
-            for (tick_index, tick) in frame.temporal_ticks.iter().enumerate() {
-                let x = tick_x(tick);
+            let grid_line = |items: &mut Vec<Prim>, x: f64| {
                 if x_grid.display {
                     items.push(Prim::Line {
                         x1: x,
@@ -5118,6 +5117,21 @@ pub fn draw_frame(items: &mut Vec<Prim>, spec: &ChartSpec, frame: &Frame, m: &Te
                         stroke_width: tick_width,
                         dash: Vec::new(),
                     });
+                }
+            };
+            // Chart.js `grid.offset` (on by default for a bar chart's index scale) moves the
+            // grid lines and tick marks half way between the shown ticks.
+            let offset_grid = x_grid.offset && is_chartjs(spec);
+            if offset_grid {
+                let tick_xs: Vec<f64> = frame.temporal_ticks.iter().map(tick_x).collect();
+                for x in chartjs_offset_grid_lines(&tick_xs, frame.plot_left, frame.plot_right) {
+                    grid_line(items, x);
+                }
+            }
+            for (tick_index, tick) in frame.temporal_ticks.iter().enumerate() {
+                let x = tick_x(tick);
+                if !offset_grid {
+                    grid_line(items, x);
                 }
                 if let Some(labels) = frame.chartjs_x_labels {
                     // A Chart.js time axis: auto-skip already chose the ticks.
