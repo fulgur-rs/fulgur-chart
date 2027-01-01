@@ -955,12 +955,12 @@ fn compute_axes(spec: &ChartSpec, m: &TextMeasurer) -> Option<(AxisModel, AxisMo
             };
             Some((x, y, layout.y_ticks.ticks.len()))
         }
-        // boxplot: カテゴリ x、線形 y。ドメインは layout::boxplot と共有。
+        // boxplot: カテゴリ x、線形または対数の y。ドメインは layout::boxplot と共有。
         ChartKind::BoxPlot => {
             let t = crate::layout::boxplot::compute_frame(spec, m).ticks;
             Some((
                 category_axis(&spec.categories),
-                linear_axis(&t),
+                value_axis_model(&spec.y_axis, &t, &[]),
                 t.ticks.len(),
             ))
         }
@@ -1773,7 +1773,7 @@ mod tests {
     }
 
     #[test]
-    fn scatter_and_bubble_report_logarithmic_axes_but_boxplot_does_not() {
+    fn scatter_bubble_and_boxplot_report_logarithmic_axes() {
         let m = TextMeasurer::new(DEFAULT_FONT).unwrap();
 
         let scatter_json = r#"{"type":"scatter","data":{"datasets":[{"data":[
@@ -1804,10 +1804,11 @@ mod tests {
           "datasets":[{"data":[[1,2,3,4,5]]}]},
           "options":{"scales":{"y":{"type":"logarithmic"}}}}"#;
         let spec = chartjs::parse(boxplot_json, false).unwrap();
-        assert_eq!(spec.y_axis.scale_kind, crate::ir::ScaleKind::Linear);
+        // chartjs-chart-boxplot draws on a logarithmic value scale too.
+        assert_eq!(spec.y_axis.scale_kind, crate::ir::ScaleKind::Logarithmic);
         let model = build_model(&spec, &m);
         let axes = model.axes.expect("boxplot には軸があるべき");
-        assert_eq!(axes.y.kind, "linear");
+        assert_eq!(axes.y.kind, "logarithmic");
     }
 
     #[test]
