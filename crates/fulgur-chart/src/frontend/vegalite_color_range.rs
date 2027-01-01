@@ -921,7 +921,14 @@ impl ColorRange {
             Scheme::Continuous(named) if named.is_ramp && !named.is_listed => {
                 (ramp(&named.colors), named.extent)
             }
-            Scheme::Continuous(named) => (Colors::Listed(named.parts(), named.space), named.extent),
+            Scheme::Continuous(named) => {
+                // Vega ignores the extent of palettes here.
+                let extent = match named.is_ramp {
+                    true => named.extent,
+                    false => (0.0, 1.0),
+                };
+                (Colors::Listed(named.parts(), named.space), extent)
+            }
         };
         let is_reversed = self.reverse.unwrap_or(self.descending);
         let listed_ramp = match &scheme {

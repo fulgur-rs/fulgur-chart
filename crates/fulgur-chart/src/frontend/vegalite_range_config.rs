@@ -57,7 +57,7 @@ pub(super) fn write_defaults(
         written: 0,
         most: limits.max_total_data_points,
     };
-    writer.write(spec, 0)
+    writer.write(spec, 0).map(drop)
 }
 
 struct Writer {
@@ -83,26 +83,34 @@ impl Writer {
         Ok(())
     }
 
-    fn write(&mut self, node: &mut Value, depth: usize) -> Result<(), String> {
+    /// Returns how many units there are in `node`.
+    fn write(&mut self, node: &mut Value, depth: usize) -> Result<usize, String> {
         let Some(node) = node.as_object_mut().filter(|_| depth <= MAX_DEPTH) else {
-            return Ok(());
+            return Ok(1);
         };
-        if let Some(Value::Object(encoding)) = node.get_mut("encoding") {
-            self.write_channels(encoding)?;
-        }
+        let mut units = 0;
         for operator in ["layer", "hconcat", "vconcat", "concat"] {
             let views = node.get_mut(operator).and_then(Value::as_array_mut);
             for view in views.into_iter().flatten() {
-                self.write(view, depth + 1)?;
+                units += self.write(view, depth + 1)?;
             }
         }
-        match node.get_mut("spec") {
-            Some(view) => self.write(view, depth + 1),
-            None => Ok(()),
+        if let Some(view) = node.get_mut("spec") {
+            units += self.write(view, depth + 1)?;
         }
+        let units = units.max(1);
+        // Each unit below gets a copy of what it inherits.
+        if let Some(Value::Object(encoding)) = node.get_mut("encoding") {
+            self.write_channels(encoding, units)?;
+        }
+        Ok(units)
     }
 
-    fn write_channels(&mut self, encoding: &mut Map<String, Value>) -> Result<(), String> {
+    fn write_channels(
+        &mut self,
+        encoding: &mut Map<String, Value>,
+        units: usize,
+    ) -> Result<(), String> {
         for channel in ["color", "fill", "stroke"] {
             // A constant color has no scale.
             let has_scale = encoding
@@ -112,7 +120,7 @@ impl Writer {
                 && let Some(Value::Object(channel)) = encoding.get_mut(channel)
                 && let Some(colors) = self.colors.clone()
             {
-                self.charge(self.colors_size)?;
+                self.charge(self.colors_size.saturating_mul(units))?;
                 channel.insert(COLORS_KEY.to_owned(), colors);
             }
         }
@@ -130,7 +138,7 @@ impl Writer {
         if let Value::Object(scale) = scale
             && scale.get("range").is_none_or(Value::is_null)
         {
-            self.charge(self.symbols_size)?;
+            self.charge(self.symbols_size.saturating_mul(units))?;
             scale.insert("range".to_owned(), symbols);
         }
         Ok(())

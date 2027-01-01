@@ -273,6 +273,14 @@ fn many_views_cannot_multiply_the_colors_without_limit() {
     let spec = with_data(json!({"hconcat": views}), Some(json!({"ramp": colors})));
     let error = vegalite::parse_with_limits(&spec.to_string(), false, &limits).unwrap_err();
     assert!(error.contains("config.range"), "{error}");
+
+    // Units get copies of the encoding of their layer.
+    let mut layer = view("bar", "color", &numbers);
+    layer.as_object_mut().unwrap().remove("mark");
+    layer["layer"] = json!(vec![json!({"mark": "point"}); 11]);
+    let spec = with_data(layer, Some(json!({"ramp": colors})));
+    let error = vegalite::parse_with_limits(&spec.to_string(), false, &limits).unwrap_err();
+    assert!(error.contains("config.range"), "{error}");
 }
 
 #[test]
@@ -304,4 +312,24 @@ fn constant_colors_have_no_default_range() {
     }
     let svg = svg(&with_data(view("bar", "color", &red), Some(range)));
     assert!(svg.contains("#ff0000"), "{svg}");
+}
+
+/// Vega leaves out the extent of a palette on numbers.
+#[test]
+fn palettes_on_numbers_ignore_their_extent() {
+    let data = json!({"values": [
+        {"g": "x", "v": 2}, {"g": "y", "v": 5}, {"g": "z", "v": 9},
+    ]});
+    let numbers = json!({"field": "v", "type": "quantitative"});
+    let mut named = numbers.clone();
+    named["scale"] = json!({"scheme": {"name": "set1", "extent": [0.1, 0.5]}});
+    let range = json!({"ramp": {"scheme": "set1", "extent": [0.1, 0.5]}});
+    for (definition, range) in [(named, None), (numbers, Some(range))] {
+        let mut spec = with_data(view("bar", "color", &definition), range);
+        spec["data"] = data.clone();
+        let svg = svg(&spec);
+        for color in ["#e41a1c", "#e73f81", "#999999"] {
+            assert!(svg.contains(color), "{color}: {spec}");
+        }
+    }
 }
