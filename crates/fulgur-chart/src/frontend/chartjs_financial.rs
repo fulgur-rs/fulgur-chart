@@ -175,7 +175,7 @@ pub(super) fn rewrite(
     for key in ELEMENT_KEYS.iter().chain(FINANCIAL_KEYS) {
         options.remove(*key);
     }
-    let option_scopes: Vec<(&Map<String, Value>, String)> = vec![
+    let option_scopes: Vec<(&Scope, String)> = vec![
         (
             &type_elements_scope,
             format!("options.datasets.{type_name}.elements.{type_name}"),
@@ -694,7 +694,7 @@ fn read_data(data: Option<&Value>, path: &str, strict: bool) -> Result<Vec<Optio
 fn read_style(
     dataset: &Map<String, Value>,
     path: &str,
-    option_scopes: &[(&Map<String, Value>, String)],
+    option_scopes: &[(&Scope, String)],
     kind: FinancialKind,
     strict: bool,
 ) -> Result<(FinancialColors, FinancialColors, f64), String> {

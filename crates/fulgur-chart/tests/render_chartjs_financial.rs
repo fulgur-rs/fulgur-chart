@@ -886,7 +886,9 @@ fn a_short_dataset_on_log_y_and_under_a_suggested_x_bound() {
     // A `suggestedMin` only lowers the start: past 1 it changes nothing.
     let low_only = suggested.replace(r#""suggestedMax":4"#, r#""suggestedMin":5"#);
     assert!(paths(&scene(&low_only)).is_empty());
+}
 
+#[test]
 fn element_options_resolve_through_the_chart_option_scopes() {
     // Checked in Chromium: `datasets.<type>`, then `elements.<type>`, then the options
     // themselves; object members layer scope by scope.
@@ -906,6 +908,7 @@ fn element_options_resolve_through_the_chart_option_scopes() {
     );
     let marks = paths(&scene(&financial("candlestick", "", &nearest)));
     assert_eq!(marks[0].stroke.as_deref(), Some("#00aa00/1"));
+    assert_eq!(marks[2].stroke.as_deref(), Some("#0000ff/1"));
 
     // The options themselves, below everything else.
     let marks = paths(&scene(&financial(
