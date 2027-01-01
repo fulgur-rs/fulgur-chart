@@ -266,6 +266,21 @@ impl Plan {
         let mut plan = Self::default();
         plan.visit(spec, "", "", None, 1, 0, limits)?;
         for (index, reference) in plan.references.iter_mut().enumerate() {
+            // The dataset would replace the loaded rows, which the parser refuses for a `url`.
+            let name = spec
+                .pointer(&reference.pointer)
+                .and_then(|data| data.get("name")?.as_str())
+                .filter(|name| !name.is_empty());
+            let datasets = spec.get("datasets").and_then(Value::as_object);
+            if let Some(name) = name
+                && datasets.is_some_and(|datasets| datasets.contains_key(name))
+            {
+                let name = bounded_error_fragment(name);
+                return Err(DataError::InvalidSpec {
+                    path: reference.path.clone(),
+                    reason: format!("cannot have the name of datasets.{name}"),
+                });
+            }
             // Data that every child overrides is still loaded and stored once.
             reference.views = reference.views.max(1);
             let source = &mut plan.sources[reference.source];

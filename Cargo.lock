@@ -1051,6 +1051,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "url",
  "windows-sys",
 ]
 

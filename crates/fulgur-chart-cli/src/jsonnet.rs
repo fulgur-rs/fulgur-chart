@@ -245,19 +245,21 @@ fn jsonnet_runtime_error(message: impl Into<IStr>) -> jrsonnet_evaluator::Error 
     jrsonnet_evaluator::Error::new(jrsonnet_evaluator::RuntimeError(message.into()))
 }
 
-struct BoundedFileRead {
-    bytes: Vec<u8>,
-    too_large: bool,
-    observed_len: u64,
+pub(crate) struct BoundedFileRead {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) too_large: bool,
+    pub(crate) observed_len: u64,
 }
 
-fn read_bounded_file(path: &Path, limit: usize) -> io::Result<BoundedFileRead> {
+/// Read a regular file of at most `limit` bytes, without following a symlink at `path` or
+/// waiting for a FIFO.
+pub(crate) fn read_bounded_file(path: &Path, limit: usize) -> io::Result<BoundedFileRead> {
     let file = open_jsonnet_file(path)?;
     let metadata = file.metadata()?;
     if !metadata.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "Jsonnet source is not a regular file",
+            "not a regular file",
         ));
     }
     if metadata.len() > limit as u64 {

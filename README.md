@@ -92,6 +92,7 @@ Key options:
 - `--out-dir <dir>` — Output directory for batch generation (see below).
 - `--dsl chartjs|vegalite` — Input DSL. Auto-detected when omitted: a top-level `mark` key selects Vega-Lite; a top-level `type` key selects chart.js.
 - `--strict` — Treat unknown / unsupported keys as errors (ignored by default, except Vega-Lite definitions that would change the drawn data, which are always errors).
+- `--data-root <dir>` — Directory that Vega-Lite `data.url` files are loaded from (default: the spec's directory; see [Data from local files](#data-from-local-files)).
 
 ```sh
 # Override dimensions and detect unknown keys with --strict
@@ -218,7 +219,7 @@ fulgur-chart render chart.vl.json -o chart.svg
 
 Supported subset: `mark` (`bar` / `line` / `area` / `trail` / `point` → scatter / `circle` → scatter /
 `square` → square scatter / `arc` → pie / `rect` → heatmap / `text` / `tick` / `image` / `geoshape` / `rule` / `errorbar` / `errorband`),
-inline `data.values`, and `encoding` fields `x` / `y` / `color` / `theta` / `shape` / `size` / `opacity` / `url` / `text`;
+inline `data.values` (or a [local JSON file](#data-from-local-files) in the CLI), and `encoding` fields `x` / `y` / `color` / `theta` / `shape` / `size` / `opacity` / `url` / `text`;
 `point`, `circle` and `square` take their size, opacity, stroke width and angle from the data (see
 [Looks from the data](#looks-from-the-data)), while `trail` uses quantitative `size`
 for a variable line width (1–4 px by default, 2 px when omitted, see [Width of trails](#width-of-trails)). `area` stacks by default when `color` is present
@@ -232,7 +233,7 @@ bars; its field must match `color.field` when both are set, and without `color` 
 single Feature/FeatureCollection values directly; ordinary records put a GeoJSON Geometry,
 Feature, or FeatureCollection in `encoding.shape.field`. It supports all 16 Vega-Lite v6
 projections with automatic fitting, and other marks can stand on the same map (see [Maps](#maps)).
-URL data and TopoJSON are not supported for geoshape.
+TopoJSON is not supported for geoshape.
 Maps need the optional `geo` Cargo feature (`cargo install fulgur-chart-cli --features geo`,
 or `features = ["geo"]` on the `fulgur-chart` dependency); without it, specs with maps return an error. The Tableau10 color
 palette is applied automatically to categorical Vega-Lite encodings without a [color scale](#color-scales). Input is converted to a
@@ -348,6 +349,39 @@ Values that are not objects, as in `"values": [3, 1, 2]`, are records with the f
 on it. The directives `%U`, `%V`, `%W`, `%c`, `%x` and `%X`
 are not supported there.
 
+### Data from local files
+
+The CLI loads `data.url` from local JSON files, in `render` and `inspect`:
+
+```json
+{
+  "mark": "bar",
+  "data": { "url": "data/sales.json", "format": { "property": "rows" } },
+  "encoding": {
+    "x": { "field": "month", "type": "nominal" },
+    "y": { "field": "sales", "type": "quantitative" }
+  }
+}
+```
+
+- Relative URLs start at the spec's directory, and only regular files below that directory are read,
+  after `..` and symlinks are followed. `--data-root <dir>` uses another directory instead, and is
+  required for `data.url` in a spec from stdin.
+- The file must hold an array of row objects. `format.property` selects one inside the document
+  (`a.b` for nested keys). `geoshape` also accepts one GeoJSON object.
+- CSV, TSV, TopoJSON, `format.parse` and remote URLs are errors.
+- One file may have up to 32 MiB. All files of a spec together may have up to 64 MiB, 1,000,000 rows
+  and 2,000,000 JSON values, counted once for every view that uses them.
+
+A spec can draw the content of any JSON file below that directory. Before rendering a spec you do not
+trust, make sure the directory holds nothing private, or point `--data-root` at one that does not.
+A Jsonnet spec can also read regular files below its own directory with `import` and `importstr`, and
+`--data-root` does not limit those, so keep an untrusted one in a directory that holds nothing private.
+
+The language bindings and the server do not load `data.url`, and the published JSON Schema does not
+describe it for every mark. In Rust, `frontend::vegalite::data` lists the URLs of a spec and checks and
+inserts data that you load yourself.
+
 ### Layer and concat composition
 
 `layer`, `hconcat`, and `vconcat` can combine nested views while keeping the order of marks in
@@ -434,7 +468,7 @@ says, as in Vega-Lite. Along a `timeUnit` or `bin` a tick is as long as the unit
 in the middle of them. Sizes from a field on bins, and sizes along bins that the data lists
 (`bin: "binned"`), are errors. `thickness` defaults to 1 px. Each position, `color`, `size` and `opacity` may
 `aggregate`; the other fields and `detail` then tell the ticks apart, and the ticks are opaque by default.
-Inline values are required; URL data and unsupported channels are rejected. Tick marks use the shared Scene in native and WASM
+Unsupported channels are rejected. Tick marks use the shared Scene in native and WASM
 rendering. See the [tick mark example](examples/specs/vegalite-tick.json).
 
 ### Color scales
@@ -1065,7 +1099,7 @@ Examples: [raw errorbar](examples/specs/vegalite-errorbar-raw.json),
 [pre-aggregated errorbar](examples/specs/vegalite-errorbar-preaggregated.json),
 [raw errorband](examples/specs/vegalite-errorband-raw.json), and
 [pre-aggregated errorband](examples/specs/vegalite-errorband-preaggregated.json).
-URL data and interactive tooltips or selections are not supported.
+Interactive tooltips or selections are not supported.
 
 For example, a quantitative choropleth can provide GeoJSON features directly in `data.values`:
 
@@ -1183,7 +1217,7 @@ The following are not yet implemented (candidates for future support):
 
 - Data labels on scatter / radar
 - Mixing scatter / bubble datasets into bar / line charts
-- Vega-Lite URL data and the transform `extent`
+- Vega-Lite remote or CSV URL data, and the transform `extent`
 - Font subsetting (binary size reduction)
 
 ## License
