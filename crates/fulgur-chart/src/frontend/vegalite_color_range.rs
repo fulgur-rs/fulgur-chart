@@ -5,6 +5,7 @@
 //! numbers a continuous ramp, `yellowgreenblue` on heatmaps and maps and `blues` elsewhere.
 
 use super::classes::ClassRule;
+use super::color_bins::Categories;
 use super::color_dates::ColorDates;
 use super::color_schemes::{CONTINUOUS, DISCRETE};
 use crate::ir::{ChartKind, ChartSpec, Color, VegaClasses, VegaColorRamp, VegaRampDates};
@@ -69,6 +70,8 @@ pub(in crate::frontend) struct ColorRange {
     classes: Option<ClassRule>,
     /// Set for a scale of dates.
     dates: Option<ColorDates>,
+    /// Set when the categories are bins.
+    bins: Option<Categories>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -434,6 +437,7 @@ impl ColorRange {
                 None | Some("nominal")
             ) && !holds_numbers(channel),
             dates: ColorDates::of(channel),
+            bins: Categories::of(channel),
             ..Self::default()
         };
         if channel.get("scale").is_some_and(Value::is_null) {
@@ -636,9 +640,18 @@ impl ColorRange {
     /// Whether Vega-Lite gives the two fields scales of the same kind, which views can share.
     pub(in crate::frontend) fn is_like(&self, other: &Self) -> bool {
         let has_bins = |range: &Self| range.classes.as_ref().is_some_and(ClassRule::is_binned);
+        // Vega-Lite makes one scale of these, which has no color for some of them.
+        if self.bins.is_some() && has_bins(other) || has_bins(self) && other.bins.is_some() {
+            return true;
+        }
         self.is_continuous() == other.is_continuous()
             && self.has_dates() == other.has_dates()
             && has_bins(self) == has_bins(other)
+    }
+
+    /// The length of the bins that are the categories.
+    pub(super) fn bin_step(&self) -> Option<f64> {
+        self.bins.as_ref().map(|bins| bins.step)
     }
 
     /// The numbers from which the scale starts and at which it ends, over those of the data.
@@ -665,6 +678,13 @@ impl ColorRange {
     pub(in crate::frontend) fn check_shared(ranges: &[Self]) -> Result<(), String> {
         let numbers = ranges.iter().filter(|range| range.is_continuous());
         ClassRule::check_shared(numbers.map(|range| range.classes.as_ref()))?;
+        if ranges.windows(2).any(|pair| pair[0].bins != pair[1].bins) {
+            return Err(
+                "encoding.color.bin of a discrete type cannot share its scale with other \
+                 categories or bins yet: give them the same field, sort and bins with one step"
+                    .into(),
+            );
+        }
         // Different domains are joined without their middle.
         let domain = Self::shared(ranges).map(|range| range.domain);
         if domain.is_some_and(|domain| domain.mid.is_some() && domain.between.is_some()) {
@@ -735,6 +755,7 @@ impl ColorRange {
             },
             is_nominal: ranges.iter().all(|range| range.is_nominal),
             classes: ranges.iter().find_map(|range| range.classes.clone()),
+            bins: first.bins.clone(),
             dates: ColorDates::joined(ranges.iter().filter_map(|range| range.dates.as_ref())),
         })
     }

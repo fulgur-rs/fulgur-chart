@@ -515,6 +515,8 @@ fn resolve_field_sorts(
         .transpose()?
         .flatten();
     let encoding = ranked.as_ref().unwrap_or(encoding);
+    let unbinned = super::sort::sorts_by_binned_field(encoding);
+    let encoding = unbinned.as_ref().unwrap_or(encoding);
     let by_field = |channel: &Value| {
         channel
             .as_object()

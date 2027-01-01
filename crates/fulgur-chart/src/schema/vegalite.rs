@@ -6041,6 +6041,7 @@ pub struct VlRangedAreaSpec {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("allOf" = area_color_rules()))]
 pub struct VlRangedAreaEncoding {
     pub x: VlSortedAxisChannel,
     pub y: VlRangedAreaEnd,
@@ -6378,9 +6379,12 @@ pub struct VlErrorRangeChannel {
     "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
     "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
 ))]
-#[schemars(extend("allOf" = no_bin_scale()))]
+#[schemars(extend("allOf" = made_bin_rules()))]
 pub struct VlErrorColorFieldChannel {
     pub field: String,
+    /// Only `"binned"`, for data that comes in bins.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bin: Option<Box<VlBin>>,
     /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
     #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
     pub time_unit: Option<VlTimeUnit>,
@@ -6566,9 +6570,13 @@ pub struct VlRangedTimeUnitColorFieldChannel {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[schemars(extend("allOf" = no_bin_scale()))]
+#[schemars(extend("allOf" = color_bin_rules()))]
 pub struct VlRangedColorFieldChannel {
     pub field: String,
+    /// One color for each bin of the numbers that has a record (see [`VlBin`]; `maxbins` is 6 by
+    /// default).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bin: Option<Box<VlBin>>,
     /// Only `null` (no time unit); a time unit goes to [`VlRangedTimeUnitColorFieldChannel`].
     #[serde(rename = "timeUnit", default, skip_serializing)]
     pub time_unit: Option<()>,
@@ -6896,9 +6904,12 @@ pub struct VlBoxPlotCategoricalChannel {
     "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
     "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
 ))]
-#[schemars(extend("allOf" = no_bin_scale()))]
+#[schemars(extend("allOf" = made_bin_rules()))]
 pub struct VlBoxPlotColorFieldChannel {
     pub field: String,
+    /// Only `"binned"`, for data that comes in bins.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bin: Option<Box<VlBin>>,
     /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
     #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
     pub time_unit: Option<VlTimeUnit>,
@@ -7605,7 +7616,7 @@ pub enum VlColorScaleType {
 }
 
 /// What a color channel with a `bin` takes: a field of numbers without another transform, and
-/// for bins to make a scale without a domain.
+/// for bins to make a scale without a domain. Bins are numbers, or categories with names.
 fn color_bin_rules() -> serde_json::Value {
     let nothing = || serde_json::json!({"type": "null"});
     serde_json::json!([
@@ -7614,7 +7625,7 @@ fn color_bin_rules() -> serde_json::Value {
             "then": {
                 "required": ["field"],
                 "properties": {
-                    "type": {"enum": ["quantitative", null]},
+                    "type": {"enum": ["quantitative", "ordinal", "nominal", null]},
                     "timeUnit": nothing(),
                     "aggregate": nothing(),
                     "bin": {
@@ -7633,7 +7644,6 @@ fn color_bin_rules() -> serde_json::Value {
             "then": {"properties": {"scale": {
                 "type": "object",
                 "properties": {
-                    "type": {"enum": ["bin-ordinal", null]},
                     "domain": nothing(),
                     "domainMin": nothing(),
                     "domainMax": nothing(),
@@ -7641,12 +7651,44 @@ fn color_bin_rules() -> serde_json::Value {
                     "zero": nothing(),
                     "clamp": nothing()
                 }
-            }}},
+            }}}
+        },
+        {
+            "if": {
+                "required": ["bin"],
+                "properties": {"bin": is_binning(), "type": {"enum": ["quantitative", null]}}
+            },
+            "then": {"properties": {"scale": {"properties": {
+                "type": {"enum": ["bin-ordinal", null]}
+            }}}},
             "else": {
                 "properties": {"scale": {"properties": {"type": {"not": {"const": "bin-ordinal"}}}}}
             }
+        },
+        {
+            "if": {
+                "required": ["bin", "type"],
+                "properties": {"bin": is_binning(), "type": {"enum": ["ordinal", "nominal"]}}
+            },
+            "then": {"properties": {
+                "sort": {"not": {"type": "array"}},
+                "scale": {"properties": {"type": {"enum": ["ordinal", null]}}},
+                "legend": {"properties": {"values": nothing(), "format": nothing()}}
+            }}
         }
     ])
+}
+
+/// The bins that color areas are numbers.
+fn area_color_rules() -> serde_json::Value {
+    let color = || {
+        serde_json::json!({"not": {
+            "type": "object",
+            "required": ["bin", "type"],
+            "properties": {"bin": is_binning(), "type": {"enum": ["ordinal", "nominal"]}}
+        }})
+    };
+    serde_json::json!([{"properties": {"color": color(), "fill": color()}}])
 }
 
 /// A `bin` other than `null` and `false`.
@@ -7669,6 +7711,32 @@ fn no_bin_scale() -> serde_json::Value {
     serde_json::json!([{
         "properties": {"scale": {"properties": {"type": {"not": {"const": "bin-ordinal"}}}}}
     }])
+}
+
+/// A color channel with no bins to make. Data may come in bins.
+fn made_bin_rules() -> serde_json::Value {
+    serde_json::json!([
+        {"properties": {
+            "bin": {"anyOf": [
+                {"enum": [null, false, "binned"]},
+                {
+                    "type": "object",
+                    "required": ["binned"],
+                    "properties": {"binned": {"const": true}},
+                    "maxProperties": 1
+                }
+            ]},
+            "scale": {"properties": {"type": {"not": {"const": "bin-ordinal"}}}}
+        }},
+        {
+            // Without a type, these are numbers.
+            "if": {"required": ["bin"], "properties": {"bin": has_bins()}},
+            "then": {
+                "required": ["type"],
+                "properties": {"type": {"enum": ["ordinal", "nominal"]}}
+            }
+        }
+    ])
 }
 
 /// A condition of a channel of numbers takes numbers, and no field in bins.
@@ -7768,9 +7836,13 @@ pub struct VlColorScale {
     "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
     "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
 ))]
-#[schemars(extend("allOf" = no_bin_scale()))]
+#[schemars(extend("allOf" = color_bin_rules()))]
 pub struct VlTemporalColorChannel {
     pub field: String,
+    /// One color for each bin of the numbers that has a record (see [`VlBin`]; `maxbins` is 6 by
+    /// default).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bin: Option<Box<VlBin>>,
     /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
     #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
     pub time_unit: Option<VlTimeUnit>,
@@ -8438,9 +8510,13 @@ pub struct VlCategoricalYChannel {
     "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
     "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
 ))]
-#[schemars(extend("allOf" = no_bin_scale()))]
+#[schemars(extend("allOf" = color_bin_rules()))]
 pub struct VlCategoricalColorChannel {
     pub field: String,
+    /// One color for each bin of the numbers that has a record (see [`VlBin`]; `maxbins` is 6 by
+    /// default).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bin: Option<Box<VlBin>>,
     /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
     #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
     pub time_unit: Option<VlTimeUnit>,
@@ -8520,6 +8596,7 @@ pub struct VlTemporalAreaSpec {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("allOf" = area_color_rules()))]
 pub struct VlTemporalAreaEncoding {
     pub x: VlTemporalXChannel,
     /// The ends of the bins of `x` with `bin: "binned"`.
@@ -8632,6 +8709,7 @@ pub struct VlCategoricalAreaSpec {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("allOf" = area_color_rules()))]
 pub struct VlCategoricalAreaEncoding {
     pub x: VlCategoricalXChannel,
     pub y: VlMeasure<VlCategoricalAreaYChannel, VlCategoricalAreaCountChannel>,
@@ -11096,9 +11174,13 @@ pub struct VlRectColorQuantitativeChannel {
 /// `type` は必須 (`nominal` / `ordinal`)。
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[schemars(extend("allOf" = no_bin_scale()))]
+#[schemars(extend("allOf" = color_bin_rules()))]
 pub struct VlRectColorCategoricalChannel {
     pub field: String,
+    /// One color for each bin of the numbers that has a record (see [`VlBin`]; `maxbins` is 6 by
+    /// default).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bin: Option<Box<VlBin>>,
     /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
     #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
     pub time_unit: Option<VlTimeUnit>,

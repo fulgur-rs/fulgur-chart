@@ -638,6 +638,35 @@ fn parse_sort(
     }
 }
 
+/// `encoding` with the sorts by a channel of bins as those by the field of the numbers, which
+/// Vega-Lite means. Aggregated records have only the bins. `None` without such a sort.
+pub(super) fn sorts_by_binned_field(encoding: &Map<String, Value>) -> Option<Map<String, Value>> {
+    let mut changed: Option<Map<String, Value>> = None;
+    for (name, channel) in encoding {
+        let (by, order) = match channel.get("sort") {
+            Some(Value::String(sort)) => match sort.strip_prefix('-') {
+                Some(by) => (by, Value::from("descending")),
+                None => (sort.as_str(), Value::from("ascending")),
+            },
+            Some(Value::Object(sort)) => match sort.get("encoding").and_then(Value::as_str) {
+                Some(by) => (by, sort.get("order").cloned().unwrap_or_default()),
+                None => continue,
+            },
+            _ => continue,
+        };
+        let binned = encoding.get(by).and_then(|by| by.get("field")?.as_str());
+        let Some(field) = binned.and_then(super::color_bins::source) else {
+            continue;
+        };
+        let sort = serde_json::json!({"field": field, "order": order});
+        let changed = changed.get_or_insert_with(|| encoding.clone());
+        if let Some(channel) = changed.get_mut(name).and_then(Value::as_object_mut) {
+            channel.insert("sort".to_owned(), sort);
+        }
+    }
+    changed
+}
+
 fn sort_by_encoding(
     encoding: &Map<String, Value>,
     channel: &str,
@@ -667,6 +696,8 @@ fn sort_by_encoding(
         .and_then(|binding| binding.get("field"))
         .and_then(Value::as_str)
         .ok_or_else(|| format!("{at} sorts by encoding.{by}, which has no field"))?;
+    // Vega-Lite sorts by the numbers and not by their bins.
+    let field = super::color_bins::source(field).unwrap_or(field);
     Ok(CategorySort::Measure {
         field: Some(field.to_owned()),
         op: default_op(Some(field), encoding, channel, stacked),
@@ -687,11 +718,19 @@ fn default_op(
     let (Some(field), Some(stacked)) = (field, stacked.filter(|channel| *channel != sorted)) else {
         return SortOp::Min;
     };
+    let source = |name| {
+        let bins = super::color_bins::source(name);
+        bins.or_else(|| Some(super::color_dates::source(name)?.0))
+            .unwrap_or(name)
+    };
     let splits_stacks = encoding.iter().any(|(channel, binding)| {
         channel != stacked
             && channel != "tooltip"
             && binding.get("aggregate").is_none_or(Value::is_null)
-            && binding.get("field").and_then(Value::as_str) == Some(field)
+            && binding
+                .get("field")
+                .and_then(Value::as_str)
+                .is_some_and(|name| source(name) == source(field))
     });
     if splits_stacks {
         SortOp::Min

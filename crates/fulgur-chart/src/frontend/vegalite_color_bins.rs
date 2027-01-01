@@ -3,18 +3,26 @@
 //! Vega-Lite gives each bin one color, also those without a record. The starts of the bins
 //! become a column, and the channel one of numbers with a scale of classes, before anything
 //! else reads them. The name of the column says that it holds bins, and which ones.
+//!
+//! With a discrete type, the bins with a record are categories. The starts stay the values of
+//! the field, which sort as numbers, and only the legend writes the names of the bins.
 
 use super::bin::{BinParams, Bins};
 use super::expr::{JSON_FIELD_BYTES, Meter, Record, V};
 use super::transform::{access_path, split_access_path};
 use super::transform_table::to_number;
+use crate::d3format::NumberFormat;
 use crate::temporal::bounded_error_fragment;
 use serde_json::{Map, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 /// Starts the name of a column of bins. What tells them apart follows, up to a colon.
 const PREFIX: &str = "\u{1}bin:";
+
+/// Follows [`PREFIX`] in the name of a column whose bins are categories.
+const NAMES: &str = "names/";
 
 /// The key of a color scale for the numbers where its bins begin, and the end of the last one.
 pub(super) const EDGES_KEY: &str = "\u{0}bins";
@@ -38,7 +46,7 @@ const MAX_DEPTH: usize = 64;
 const RECORD_WORK: usize = 4;
 
 /// Longer than what tells bins apart.
-const MAX_BINS_NAME: usize = 128;
+const MAX_BINS_NAME: usize = 1_200;
 
 /// The field of the data behind a column of bins.
 pub(super) fn source(name: &str) -> Option<&str> {
@@ -48,6 +56,45 @@ pub(super) fn source(name: &str) -> Option<&str> {
 /// Whether `field` is a column of bins.
 pub(in crate::frontend) fn is_bins(field: &str) -> bool {
     source(field).is_some()
+}
+
+/// The bins that are the categories of a discrete scale.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Categories {
+    /// The length of each.
+    pub(super) step: f64,
+    /// What else has to be the same for Vega to keep their order in a scale that views share:
+    /// the parameters of the bins, the field and the sort.
+    order: (String, String, Option<Value>),
+}
+
+impl Categories {
+    /// The bins behind a color `channel`, if they are categories.
+    pub(super) fn of(channel: &Value) -> Option<Self> {
+        let name = channel.get("field")?.as_str()?.strip_prefix(PREFIX)?;
+        let (bins, field) = name.split_once(':')?;
+        let bins = bins.strip_prefix(NAMES)?;
+        let sort = channel.get("sort").filter(|sort| *sort != "ascending");
+        Some(Self {
+            step: bins.rsplit('/').next()?.parse().ok()?,
+            order: (
+                bins.split('/').next()?.to_owned(),
+                field.to_owned(),
+                sort.cloned(),
+            ),
+        })
+    }
+}
+
+/// Vega's name of the bin that begins at `start`.
+pub(super) fn category_label(start: f64, step: f64, format: Option<&NumberFormat>) -> String {
+    let plain = NumberFormat::parse("").ok();
+    let write = |number: f64| match format.or(plain.as_ref()) {
+        Some(format) => format.format(number),
+        None => number.to_string(),
+    };
+    let (start, end) = (write(start), write(start + step));
+    format!("{start} \u{2013} {end}")
 }
 
 /// Write the fields of the data in an error, in place of the columns of bins.
@@ -64,14 +111,21 @@ pub(super) fn name_fields(error: String) -> String {
     named
 }
 
-/// Turn the bins that color marks into columns of numbers.
-pub(super) fn write_color_bins(spec: &mut Value) -> Result<(), String> {
+/// Turn the bins that color marks into columns of numbers. `format` is `config.numberFormat`.
+pub(super) fn write_color_bins(
+    spec: &mut Value,
+    format: Option<&NumberFormat>,
+) -> Result<(), String> {
     let mut paths = Vec::new();
     collect(spec, &mut Vec::new(), &mut paths);
     let meter = Meter::new();
     let mut written = HashMap::new();
+    let mut names = Names {
+        format,
+        starts: HashMap::new(),
+    };
     for path in paths {
-        write_view(spec, &path, &mut written, &meter)?;
+        write_view(spec, &path, &mut names, &mut written, &meter)?;
     }
     unmark(spec, 0);
     Ok(())
@@ -129,11 +183,13 @@ fn read_params(bin: &Value, path: &str) -> Result<Option<BinParams>, String> {
     }
 }
 
-/// `written` holds the columns that the tables have already, and their bins.
+/// `written` holds the columns that the tables have already, and their bins and whether some
+/// of these have one name.
 fn write_view(
     spec: &mut Value,
     path: &[String],
-    written: &mut HashMap<(Vec<String>, String), Bins>,
+    names: &mut Names<'_>,
+    written: &mut HashMap<(Vec<String>, String), (Bins, bool)>,
     meter: &Meter,
 ) -> Result<(), String> {
     let is_map = super::bin::value_at_path(spec, path)
@@ -158,17 +214,18 @@ fn write_view(
             return Err(format!("{PATH}.bin with {key} is not supported yet"));
         }
     }
-    match color.get("type").and_then(Value::as_str) {
-        None | Some("quantitative") => {}
+    let is_discrete = match color.get("type").and_then(Value::as_str) {
+        None | Some("quantitative") => false,
+        Some("ordinal" | "nominal") => true,
         Some(other) => {
             return Err(format!(
                 "{PATH}.type {} with bin is not supported yet",
                 bounded_error_fragment(other)
             ));
         }
-    }
+    };
     let Some(params) = params else {
-        if color.contains_key("field") {
+        if color.contains_key("field") && !is_discrete {
             color.insert("type".to_owned(), "quantitative".into());
         }
         write_color(spec, path, color);
@@ -191,12 +248,34 @@ fn write_view(
         None => params.over_extent(None, &field, PATH)?,
     };
     let edges = edges(bins).ok_or_else(|| format!("{PATH}.bin makes more than {MAX_BINS} bins"))?;
-    let name = format!("{PREFIX}{}/{}/{}:{field}", bins.start, bins.stop, bins.step);
-    write_scale(&mut color, edges, PATH)?;
+    let name = if is_discrete {
+        // Views whose bins have other ends can still share their categories.
+        let mut hasher = DefaultHasher::new();
+        format!("{params:?}").hash(&mut hasher);
+        sorted_by(spec, path, &color).hash(&mut hasher);
+        format!("{PREFIX}{NAMES}{:x}/{}:{field}", hasher.finish(), bins.step)
+    } else {
+        format!("{PREFIX}{}/{}/{}:{field}", bins.start, bins.stop, bins.step)
+    };
+    if is_discrete {
+        check_categories(spec, path, &color)?;
+        // Vega-Lite orders the bins also without a sort.
+        if color.get("sort").is_some_and(Value::is_null) {
+            color.remove("sort");
+        }
+        if sources.iter().any(|(_, own, _)| own.step != bins.step) {
+            return Err(format!(
+                "{PATH}.bin makes bins of different lengths in layers with other data: give it \
+                 a step"
+            ));
+        }
+    } else {
+        write_scale(&mut color, edges, PATH)?;
+        color.insert("type".to_owned(), "quantitative".into());
+        // The colors of bins do not turn around with it.
+        color.remove("sort");
+    }
     color.insert("field".to_owned(), name.clone().into());
-    color.insert("type".to_owned(), "quantitative".into());
-    // The colors of bins do not turn around with it.
-    color.remove("sort");
 
     for (owner, own, numbers) in sources {
         // Vega has no color for what is below the bins or is missing, but keeps the records.
@@ -208,15 +287,19 @@ fn write_view(
             return Err(format!("{PATH}.bin is too close to the smallest number"));
         }
         let column = (owner, name.clone());
-        if let Some(known) = written.get(&column) {
+        if let Some((known, is_joined)) = written.get(&column) {
             if *known != own {
                 return Err(format!(
                     "{PATH}.bin makes different bins in layers that share their data: give it \
                      a step and an extent"
                 ));
             }
+            if *is_joined {
+                check_joined(spec, path)?;
+            }
             continue;
         }
+        let mut known = HashMap::new();
         if let Some(records) = super::bin::table_at(spec, &column.0) {
             meter.charge(records.len().saturating_mul(RECORD_WORK + name.len() / 16))?;
             meter.allocate(records.len().saturating_mul(JSON_FIELD_BYTES + name.len()))?;
@@ -233,6 +316,12 @@ fn write_view(
                 if has_field {
                     let value = super::bin::bin_value(record, &numbers)?;
                     let start = match value {
+                        _ if is_discrete => {
+                            let start =
+                                value.map(|value| names.category(own, value, &mut known, meter));
+                            record.insert(name.clone(), start.transpose()?.into());
+                            continue;
+                        }
                         Some(value) => match own.bin_start(value) {
                             Some(start) => start,
                             None if value < own.start => below,
@@ -248,10 +337,150 @@ fn write_view(
                 }
             }
         }
-        written.insert(column, own);
+        let mut categories = HashSet::with_capacity(known.len());
+        let is_joined = !known
+            .into_values()
+            .all(|category: f64| categories.insert(category.to_bits()));
+        if is_joined {
+            check_joined(spec, path)?;
+        }
+        written.insert(column, (own, is_joined));
     }
     write_color(spec, path, color);
     Ok(())
+}
+
+/// Reject what Vega-Lite takes for the names of the bins, and the marks that do not color by
+/// them: areas have a color for no bin at all, and those of several parts one for numbers.
+fn check_categories(
+    spec: &mut Value,
+    path: &[String],
+    color: &Map<String, Value>,
+) -> Result<(), String> {
+    if color.get("sort").is_some_and(Value::is_array) {
+        return Err(format!("{PATH}.sort must not be an array on bins"));
+    }
+    match color.get("scale") {
+        None => {}
+        Some(Value::Object(scale)) => {
+            if scale.get("domain").is_some_and(|domain| !domain.is_null()) {
+                return Err(format!("{PATH}.scale.domain is not supported on bins yet"));
+            }
+            let kind = scale.get("type").filter(|kind| !kind.is_null());
+            if kind.is_some_and(|kind| kind != "ordinal") {
+                return Err(format!(
+                    "{PATH}.scale.type must be \"ordinal\" on bins of a discrete type"
+                ));
+            }
+        }
+        Some(_) => return Err(format!("{PATH}.scale must be an object on bins")),
+    }
+    for key in ["values", "format"] {
+        let legend = color.get("legend").and_then(|legend| legend.get(key));
+        if legend.is_some_and(|value| !value.is_null()) {
+            return Err(format!(
+                "{PATH}.legend.{key} is not supported yet on dates and bins"
+            ));
+        }
+    }
+    match has_mark(spec, path, &["area", "boxplot", "errorbar", "errorband"]) {
+        Some(mark) => Err(format!(
+            "{PATH}.bin of a discrete type is not supported on {mark} marks yet"
+        )),
+        None => Ok(()),
+    }
+}
+
+/// The field of the channel that a color of the view at `path` sorts by, and its aggregate.
+fn sorted_by(spec: &Value, path: &[String], color: &Map<String, Value>) -> [Option<String>; 2] {
+    let by = match color.get("sort") {
+        Some(Value::String(sort)) => Some(sort.strip_prefix('-').unwrap_or(sort)),
+        sort => sort.and_then(|sort| sort.get("encoding")?.as_str()),
+    };
+    // A layer inherits the channels that it does not have.
+    let channel = by.and_then(|by| {
+        (0..=path.len()).rev().find_map(|end| {
+            let view = super::bin::value_at_path(spec, &path[..end])?;
+            view.get("encoding")?.get(by)
+        })
+    });
+    ["field", "aggregate"].map(|key| Some(channel?.get(key)?.to_string()))
+}
+
+/// The first of `marks` that takes its color from the view at `path`.
+fn has_mark<'a>(spec: &'a Value, path: &[String], marks: &[&str]) -> Option<&'a str> {
+    let mut leaves = Vec::new();
+    let view = super::bin::value_at_path(spec, path)?;
+    super::bin::inheriting_leaves(view, "color", &mut path.to_vec(), &mut leaves);
+    leaves.iter().find_map(|leaf| {
+        let view = super::bin::value_at_path(spec, leaf)?.as_object()?;
+        super::read_mark_name(view).filter(|mark| marks.contains(mark))
+    })
+}
+
+/// Vega-Lite colors by the names of bins, but aggregates the records of each bin, and draws a
+/// line through them.
+fn check_joined(spec: &Value, path: &[String]) -> Result<(), String> {
+    if aggregates(spec, path) || has_mark(spec, path, &["line", "trail"]).is_some() {
+        return Err(format!(
+            "{PATH}.bin of a discrete type needs a config.numberFormat that tells its bins \
+             apart on lines, trails and aggregates"
+        ));
+    }
+    Ok(())
+}
+
+/// Whether a view at `path` or in it, or one around it, aggregates.
+fn aggregates(spec: &Value, path: &[String]) -> bool {
+    fn has_aggregate(view: &Value) -> bool {
+        let channels = view.get("encoding").and_then(Value::as_object);
+        channels.is_some_and(|channels| channels.values().any(super::is_aggregate))
+    }
+    fn holds_aggregate(view: &Value, depth: usize) -> bool {
+        let layers = view.get("layer").and_then(Value::as_array);
+        depth > MAX_DEPTH
+            || has_aggregate(view)
+            || layers
+                .is_some_and(|layers| layers.iter().any(|layer| holds_aggregate(layer, depth + 1)))
+    }
+    (0..path.len())
+        .filter_map(|end| super::bin::value_at_path(spec, &path[..end]))
+        .any(has_aggregate)
+        || super::bin::value_at_path(spec, path).is_some_and(|view| holds_aggregate(view, 0))
+}
+
+/// The names of bins that are categories. Vega-Lite makes one category of the bins with one
+/// name, which are also the same bins of tables that count them from elsewhere.
+struct Names<'a> {
+    format: Option<&'a NumberFormat>,
+    /// The start that stands for a name, with the bits of the step.
+    starts: HashMap<(u64, String), f64>,
+}
+
+impl Names<'_> {
+    /// The category of the bin of `value`. `known` has those of the bins of this table.
+    fn category(
+        &mut self,
+        bins: Bins,
+        value: f64,
+        known: &mut HashMap<u64, f64>,
+        meter: &Meter,
+    ) -> Result<f64, String> {
+        let start = bins.bin_start(value).ok_or_else(|| {
+            format!("{PATH}.bin of a discrete type needs an extent that holds every number")
+        })?;
+        if let Some(start) = known.get(&start.to_bits()) {
+            return Ok(*start);
+        }
+        meter.charge_digits(start)?;
+        meter.charge_digits(start + bins.step)?;
+        let name = category_label(start, bins.step, self.format);
+        meter.allocate(JSON_FIELD_BYTES + name.len())?;
+        let key = (bins.step.to_bits(), name);
+        let category = *self.starts.entry(key).or_insert(start);
+        known.insert(start.to_bits(), category);
+        Ok(category)
+    }
 }
 
 fn write_color(spec: &mut Value, path: &[String], color: Map<String, Value>) {
