@@ -2781,7 +2781,7 @@ fn validate_trail_options(
             ));
         };
         for key in channel.keys() {
-            if key != "field" && key != "type" {
+            if key != "field" && key != "type" && !is_internal_key(key) {
                 return Err(format!(
                     "encoding.size.{key} is not supported for trail charts"
                 ));
@@ -3264,6 +3264,18 @@ fn field_category(record: &Map<String, Value>, field: Option<&str>) -> String {
     }
 }
 
+/// Whether the channel of a value holds numbers. Vega-Lite stacks nothing else.
+fn measures_numbers(encoding: &Map<String, Value>, channel: &str) -> bool {
+    encoding.get(channel).is_none_or(|channel| {
+        !(sort::is_date(channel)
+            || sort::is_binned(channel)
+            || matches!(
+                channel.get("type").and_then(Value::as_str),
+                Some("nominal" | "ordinal")
+            ))
+    })
+}
+
 /// The measure channel a sort sums (Vega-Lite's stacked default), if any: a bar or an area
 /// stacks by default, with or without a color field, and bars that an offset field groups
 /// side by side still count as stacks. `stack: null` / `false` on the bar's value channel,
@@ -3277,6 +3289,7 @@ pub(super) fn stacked_measure(
     // Mirrors the unit parser, which reads only the value channel's `stack`.
     let value_channel = if horizontal { "x" } else { "y" };
     let stacked = match mark {
+        "bar" | "area" if !measures_numbers(encoding, value_channel) => false,
         "bar" => value_stack(encoding, value_channel).is_ok_and(|mode| mode != StackMode::Overlay),
         "area" => channel_field(encoding, "y2").is_none() && !y_stack_disabled(encoding),
         "arc" => return arc::stacked_channel(encoding),
@@ -3306,23 +3319,36 @@ fn stack_by_fields<'a>(
     encoding: &'a Map<String, Value>,
     measure: &str,
 ) -> impl Iterator<Item = &'a str> {
-    let field_of = |channel: &str| {
+    stack_by(encoding, measure).filter_map(|binding| binding.get("field")?.as_str())
+}
+
+/// The columns that the stacks of the `measure` channel are placed by.
+fn stack_places<'a>(
+    encoding: &'a Map<String, Value>,
+    measure: &str,
+) -> [Option<sort::Column<'a>>; 2] {
+    let column_of = |channel: &str| {
         let channel = encoding.get(channel)?;
         // The result of an aggregate is another field.
-        channel
-            .get("field")
-            .filter(|_| !is_aggregate(channel))?
-            .as_str()
+        sort::Column::of(channel).filter(|_| !is_aggregate(channel))
     };
-    let placed_by = if measure == "x" {
-        ["y", "yOffset"]
-    } else {
-        ["x", "xOffset"]
+    let placed_by = match measure {
+        "x" => ["y", "yOffset"],
+        "theta" => ["radius", ""],
+        "radius" => ["theta", ""],
+        _ => ["x", "xOffset"],
     };
     // The stacked field itself places no stack.
-    let measured = field_of(measure);
-    let placed_by =
-        placed_by.map(|channel| field_of(channel).filter(|_| field_of(channel) != measured));
+    let measured = column_of(measure);
+    placed_by.map(|channel| column_of(channel).filter(|column| Some(column) != measured.as_ref()))
+}
+
+/// The definitions whose fields split the stacks, see [`stack_by_fields`].
+fn stack_by<'a>(
+    encoding: &'a Map<String, Value>,
+    measure: &str,
+) -> impl Iterator<Item = &'a Value> {
+    let placed_by = stack_places(encoding, measure);
     // In the order of Vega-Lite, which sorts the stack by them.
     const CHANNELS: [&str; 18] = [
         "color",
@@ -3352,8 +3378,9 @@ fn stack_by_fields<'a>(
             binding => std::slice::from_ref(binding),
         })
         .filter(|binding| !is_aggregate(binding))
-        .filter_map(|binding| binding.get("field")?.as_str())
-        .filter(move |field| !placed_by.contains(&Some(field)))
+        .filter(move |binding| {
+            sort::Column::of(binding).is_some_and(|column| !placed_by.contains(&Some(column)))
+        })
 }
 
 /// Reorder a composition leaf's raw category domain (`raw_label` gives each value's
@@ -5128,7 +5155,7 @@ fn check_line_object(
     path: &str,
 ) -> Result<(), String> {
     for key in object.keys() {
-        if !allowed.contains(&key.as_str()) {
+        if !allowed.contains(&key.as_str()) && !is_internal_key(key) {
             return Err(format!(
                 "unknown key: {}.{}",
                 bounded_error_fragment(path),
@@ -5202,8 +5229,11 @@ pub(super) fn read_mark_name(top: &Map<String, Value>) -> Option<&str> {
 /// Whether an earlier step wrote this key, not the spec.
 fn is_internal_key(key: &str) -> bool {
     key == bin::RANGE_KEY
+        || key == bin::SOURCE_KEY
         || key == geo::VIEW_KEY
         || key == time_bars::UNIT_KEY
+        || key == timeunit::SOURCE_KEY
+        || key == sort::DATES_KEY
         || key == bar_rows::ROWS_KEY
         || key == bar_rows::STACK_KEY
         || key == point_stack::LISTED_KEY

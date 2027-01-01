@@ -361,6 +361,7 @@ pub(super) fn apply_bins(
             .and_then(Value::as_object_mut)
         {
             channel.insert("field".into(), Value::String(start_name(&bin.field)));
+            channel.insert(SOURCE_KEY.into(), Value::from(bin.field.as_str()));
             channel.insert("bin".into(), Value::String("binned".into()));
         }
         let secondary = format!("{}2", bin.channel);
@@ -402,6 +403,16 @@ fn block_inherited_endpoint(view: &mut Map<String, Value>, channel: &str, second
 /// the scale covers the bins without a record too.
 pub(super) const RANGE_KEY: &str = "\u{0}bins";
 
+/// Marks a channel that [`apply_bins`] rewrote. Holds the field of the numbers.
+pub(super) const SOURCE_KEY: &str = "\u{0}binOf";
+
+/// The field behind a channel that [`apply_bins`] rewrote.
+pub(super) fn source(channel: &Value) -> Option<&str> {
+    let source = channel.get(SOURCE_KEY)?.as_str()?;
+    // Another view may have replaced the field of the channel.
+    (binned_source(channel.get("field")?.as_str()?)? == source).then_some(source)
+}
+
 /// The range that [`apply_bins`] wrote into the end channel `end`, and the step.
 pub(super) fn derived_range(end: &Map<String, Value>) -> Option<((f64, f64), f64)> {
     let numbers = end.get(RANGE_KEY)?.as_array()?;
@@ -424,10 +435,10 @@ pub(in crate::frontend) fn forget_ranges(top: &mut Map<String, Value>) {
     encoding.retain(|_, definition| definition.get(super::time_bars::UNIT_KEY).is_none());
     for definition in encoding.values_mut() {
         if let Some(definition) = definition.as_object_mut() {
-            definition.remove(RANGE_KEY);
-            definition.remove(super::bar_rows::ROWS_KEY);
-            definition.remove(super::bar_rows::STACK_KEY);
-            definition.remove(super::point_stack::LISTED_KEY);
+            definition.retain(|key, _| !super::is_internal_key(key));
+            if let Some(Value::Object(sort)) = definition.get_mut("sort") {
+                sort.retain(|key, _| !super::is_internal_key(key));
+            }
         }
     }
 }
@@ -904,7 +915,7 @@ mod tests {
         assert_eq!(
             spec["encoding"],
             json!({
-                "x": {"field": "v (binned)", "bin": "binned", "type": "quantitative"},
+                "x": {"field": "v (binned)", "bin": "binned", "type": "quantitative", SOURCE_KEY: "v"},
                 "x2": {"field": "v (binned end)", RANGE_KEY: [0.0, 25.0, 5.0]},
                 "y": {"aggregate": "count"}
             })

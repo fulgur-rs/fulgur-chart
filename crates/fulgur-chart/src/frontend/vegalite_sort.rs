@@ -156,6 +156,8 @@ enum CategorySort {
     /// Rank by an aggregate of `field` (`None` for `op: "count"` without a field).
     Measure {
         field: Option<String>,
+        /// Whether the field holds dates, which Vega has as numbers.
+        dates: bool,
         op: SortOp,
         descending: bool,
     },
@@ -279,6 +281,7 @@ impl CategoryOrders {
         match self.union_sort(channel) {
             CategorySort::Measure {
                 field: measure,
+                dates,
                 op,
                 descending,
             } => {
@@ -290,6 +293,7 @@ impl CategoryOrders {
                     labels,
                     primary.chain(secondary),
                     measure.as_deref(),
+                    *dates,
                     *op,
                     *descending,
                 )
@@ -310,6 +314,7 @@ impl CategoryOrders {
         match self.channel_sort(channel) {
             CategorySort::Measure {
                 field: measure,
+                dates,
                 op,
                 descending,
             } => rank_labels(
@@ -320,6 +325,7 @@ impl CategoryOrders {
                     field,
                 }),
                 measure.as_deref(),
+                *dates,
                 *op,
                 *descending,
             ),
@@ -625,6 +631,10 @@ fn parse_sort(
                 return Ok(CategorySort::Unsorted);
             }
             Ok(CategorySort::Measure {
+                dates: object.contains_key(DATES_KEY)
+                    || field
+                        .as_deref()
+                        .is_some_and(|field| holds_dates(encoding, field)),
                 // `count` counts rows whatever the field, so drop it: two count sorts
                 // then compare equal.
                 field: if op == SortOp::Count { None } else { field },
@@ -638,20 +648,76 @@ fn parse_sort(
     }
 }
 
-/// The field of the data behind a column of bins or time units. Vega-Lite sorts by that field
-/// and not by what a channel makes of it.
-fn source_field(name: &str) -> Option<&str> {
-    super::color_bins::source(name)
-        .or_else(|| Some(super::color_dates::source(name)?.0))
-        .or_else(|| super::timeunit::derived_source(name))
+/// Marks a sort that reads its field as dates, as Vega does where a channel is temporal.
+pub(super) const DATES_KEY: &str = "\u{0}dates";
+
+/// What a channel reads: a field of the data and what the channel makes of it. Vega-Lite sorts
+/// by the former, and names its columns by both.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Column<'a> {
+    pub(super) field: &'a str,
+    made: Cow<'a, str>,
+}
+
+impl<'a> Column<'a> {
+    /// The column of a channel definition with a field.
+    pub(super) fn of(channel: &'a Value) -> Option<Self> {
+        let name = channel.get("field")?.as_str()?;
+        let (field, made) = if let Some(field) = super::color_bins::source(name) {
+            (field, "color bin".into())
+        } else if let Some((field, unit)) = super::color_dates::source(name) {
+            (field, unit.unwrap_or_default().into())
+        } else if let Some((field, unit)) = super::timeunit::source(channel) {
+            (field, unit.into())
+        } else if let Some(field) = super::bin::source(channel) {
+            (field, "bin".into())
+        } else if is_binned(channel) {
+            (name, "bin".into())
+        } else {
+            (name, "".into())
+        };
+        Some(Self { field, made })
+    }
+}
+
+/// Whether a channel divides its field into bins.
+pub(super) fn is_binned(channel: &Value) -> bool {
+    matches!(
+        channel.get("bin"),
+        Some(Value::Bool(true) | Value::Object(_))
+    )
+}
+
+/// Whether a channel reads its field as dates.
+pub(super) fn is_date(channel: &Value) -> bool {
+    channel.get("type").and_then(Value::as_str) == Some("temporal")
+        || super::timeunit::source(channel).is_some()
+        || channel
+            .get("field")
+            .and_then(Value::as_str)
+            .is_some_and(|name| super::color_dates::source(name).is_some())
+}
+
+/// Whether any channel reads `field` as dates, which Vega then parses for all.
+fn holds_dates(encoding: &Map<String, Value>, field: &str) -> bool {
+    encoding
+        .values()
+        .flat_map(|channel| match channel {
+            Value::Array(channels) => channels.as_slice(),
+            channel => std::slice::from_ref(channel),
+        })
+        .any(|channel| {
+            is_date(channel) && Column::of(channel).is_some_and(|column| column.field == field)
+        })
 }
 
 /// `encoding` with the sorts by a channel of bins or time units as those by their source.
 /// Aggregated records have only the former. `None` without such a sort.
 pub(super) fn sorts_by_source_field(encoding: &Map<String, Value>) -> Option<Map<String, Value>> {
     let sorts = sorts_by_channel(encoding, |by| {
-        let field = encoding.get(by)?.get("field")?.as_str()?;
-        source_field(field)
+        Column::of(encoding.get(by)?)
+            .filter(|column| !column.made.is_empty())
+            .map(|column| column.field)
     });
     if sorts.is_empty() {
         return None;
@@ -663,9 +729,20 @@ pub(super) fn sorts_by_source_field(encoding: &Map<String, Value>) -> Option<Map
 
 /// Turn the sorts by `channel`, which holds `field` until now, into those by this field.
 pub(super) fn keep_sorts_by(encoding: &mut Map<String, Value>, channel: &str, field: &str) {
-    let field = source_field(field).unwrap_or(field);
-    let sorts = sorts_by_channel(encoding, |by| (by == channel).then_some(field));
+    let column = encoding.get(channel).and_then(Column::of);
+    let field = column.map_or(field, |column| column.field).to_owned();
+    let sorts = sorts_by_channel(encoding, |by| (by == channel).then_some(field.as_str()));
     set_sorts(encoding, sorts);
+    if !encoding.get(channel).is_some_and(is_date) {
+        return;
+    }
+    for channel in encoding.values_mut() {
+        if let Some(Value::Object(sort)) = channel.get_mut("sort")
+            && sort.get("field").and_then(Value::as_str) == Some(&field)
+        {
+            sort.insert(DATES_KEY.to_owned(), Value::from(true));
+        }
+    }
 }
 
 /// The sorts by the encoding of another channel as sorts by the field that `field_of` names
@@ -686,7 +763,12 @@ fn sorts_by_channel<'a>(
             }
             _ => return None,
         };
-        Some(serde_json::json!({"field": field_of(by)?, "order": order}))
+        let field = field_of(by)?;
+        let mut sort = serde_json::json!({"field": field, "order": order});
+        if holds_dates(encoding, field) {
+            sort[DATES_KEY] = Value::from(true);
+        }
+        Some(sort)
     };
     encoding
         .iter()
@@ -727,12 +809,11 @@ fn sort_by_encoding(
     }
     let field = encoding
         .get(by)
-        .and_then(Value::as_object)
-        .and_then(|binding| binding.get("field"))
-        .and_then(Value::as_str)
-        .ok_or_else(|| format!("{at} sorts by encoding.{by}, which has no field"))?;
-    let field = source_field(field).unwrap_or(field);
+        .and_then(Column::of)
+        .ok_or_else(|| format!("{at} sorts by encoding.{by}, which has no field"))?
+        .field;
     Ok(CategorySort::Measure {
+        dates: holds_dates(encoding, field),
         field: Some(field.to_owned()),
         op: default_op(Some(field), encoding, channel, stacked),
         descending,
@@ -765,16 +846,14 @@ fn default_op(
     let (Some(field), Some(stacked)) = (field, stacked.filter(|channel| *channel != sorted)) else {
         return SortOp::Min;
     };
-    let source = |name| source_field(name).unwrap_or(name);
-    let splits_stacks = encoding.iter().any(|(channel, binding)| {
-        channel != stacked
-            && channel != "tooltip"
-            && binding.get("aggregate").is_none_or(Value::is_null)
-            && binding
-                .get("field")
-                .and_then(Value::as_str)
-                .is_some_and(|name| source(name) == source(field))
-    });
+    let places = |column: &Column| column.field == field && column.made.is_empty();
+    let splits_stacks = super::stack_places(encoding, stacked)
+        .iter()
+        .flatten()
+        .any(places)
+        || super::stack_by(encoding, stacked)
+            .filter_map(Column::of)
+            .any(|column| column.field == field);
     if splits_stacks {
         SortOp::Min
     } else {
@@ -826,6 +905,7 @@ fn order_labels<R: Borrow<Map<String, Value>>>(
         }
         CategorySort::Measure {
             field: measure,
+            dates,
             op,
             descending,
         } => {
@@ -834,7 +914,7 @@ fn order_labels<R: Borrow<Map<String, Value>>>(
                     .iter()
                     .map(|record| LabeledRow::new(record.borrow(), field))
             });
-            rank_labels(labels, rows, measure.as_deref(), *op, *descending)
+            rank_labels(labels, rows, measure.as_deref(), *dates, *op, *descending)
         }
     }
 }
@@ -892,7 +972,7 @@ pub(in crate::frontend) fn rank_groups(
             field: "",
         });
     let labels = (0..count).map(|group| group.to_string()).collect();
-    let ranked = rank_labels(labels, rows, measure, op, descending);
+    let ranked = rank_labels(labels, rows, measure, false, op, descending);
     Ok(ranked
         .iter()
         .filter_map(|group| group.parse().ok())
@@ -904,6 +984,7 @@ fn rank_labels<'a>(
     labels: Vec<String>,
     rows: impl Iterator<Item = LabeledRow<'a>>,
     measure: Option<&str>,
+    dates: bool,
     op: SortOp,
     descending: bool,
 ) -> Vec<String> {
@@ -956,6 +1037,11 @@ fn rank_labels<'a>(
             }
             Value::Bool(flag) => stats.numbers.push(f64::from(u8::from(*flag))),
             Value::String(text) if text.is_empty() => continue,
+            Value::String(_) if dates => {
+                if let Ok(millis) = crate::temporal::vega_millis(measure, value) {
+                    stats.numbers.push(millis as f64);
+                }
+            }
             Value::String(text) => stats.texts.push(text),
             _ => {}
         }

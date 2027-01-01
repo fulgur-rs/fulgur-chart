@@ -703,3 +703,23 @@ fn heatmaps_share_their_numbers_with_other_marks() {
     let first = json!({"hconcat": [missing, heatmap]});
     assert_near(*colors(&first).last().unwrap(), [10, 74, 144], "blues");
 }
+
+#[test]
+fn a_fill_beside_the_color_of_a_heatmap_has_its_own_colors() {
+    let place = json!({"field": "g", "type": "nominal"});
+    let numbers = json!({"field": "v", "type": "quantitative"});
+    let spec = json!({
+        "data": {"values": [{"g": "A", "v": 5}, {"g": "B", "v": 30}]},
+        "layer": [
+            {"mark": "rect", "encoding": {"x": place, "y": place, "color": numbers}},
+            {"mark": "circle", "encoding": {"x": place, "y": place, "fill": numbers}},
+        ]
+    });
+    let chart = vegalite::parse(&spec.to_string(), true).unwrap();
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let svg = fulgur_chart::svg::render_svg(&layout::build_scene(&chart, &measurer), "Noto Sans");
+    // The largest number in the colors of heatmaps, and in those of other marks.
+    for color in ["#1c3185", "#0a4a90"] {
+        assert!(svg.contains(color), "{color}: {svg}");
+    }
+}

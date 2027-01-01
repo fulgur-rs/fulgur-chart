@@ -502,7 +502,8 @@ fn quantitative_field(
     let Value::Object(channel) = channel else {
         return Err(format!("encoding.{name} must be an object"));
     };
-    if strict && let Some(key) = channel.keys().find(|key| !allowed.contains(&key.as_str())) {
+    let is_known = |key: &str| allowed.contains(&key) || super::is_internal_key(key);
+    if strict && let Some(key) = channel.keys().find(|key| !is_known(key)) {
         return Err(format!("unknown key: encoding.{name}.{key}"));
     }
     if !channel.get("field").is_some_and(Value::is_string) {

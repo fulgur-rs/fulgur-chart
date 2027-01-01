@@ -322,6 +322,7 @@ pub(super) fn parse_rule_spec(
     // A stacked histogram ranks categories by the summed measure, as stacked bars do.
     let value_channel = if y_baseline { "y" } else { "x" };
     let stacked = ((x_baseline || y_baseline)
+        && super::measures_numbers(encoding, value_channel)
         && super::value_stack(encoding, value_channel)? != super::StackMode::Overlay)
         .then_some(value_channel);
     let orders = super::sort::CategoryOrders::from_encoding(encoding, stacked)?;
@@ -1056,6 +1057,10 @@ pub(super) fn drop_unknown_keys(top: &mut Map<String, Value>) {
     for channel in [across, along] {
         if (channel == along || !is_category)
             && let Some(channel) = encoding.get_mut(channel).and_then(Value::as_object_mut)
+            && !matches!(
+                channel.get("type").and_then(Value::as_str),
+                Some("nominal" | "ordinal")
+            )
             && channel
                 .get("sort")
                 .is_some_and(|sort| sort != "ascending" && sort != "descending")
