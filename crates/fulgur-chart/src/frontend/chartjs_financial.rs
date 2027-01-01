@@ -180,7 +180,8 @@ pub(super) fn rewrite(
     let (type_elements_scope, type_scope) = take_dataset_type_scope(options, type_name, strict)?;
     let mut root_scope = Map::new();
     for key in ELEMENT_KEYS {
-        if let Some(value) = options.get(*key).filter(|value| !value.is_null()) {
+        // A `null` stops resolution here too.
+        if let Some(value) = options.get(*key) {
             root_scope.insert((*key).to_string(), value.clone());
         }
     }
@@ -269,6 +270,7 @@ pub(super) fn rewrite(
         styles.push(read_style(dataset, &path, &option_scopes, kind, strict)?);
         hidden.push(dataset.get("hidden").is_some_and(super::json_truthy));
         if !strict
+            && kind == FinancialKind::Ohlc
             && dataset
                 .get("borderWidth")
                 .is_some_and(|width| !width.is_null() && !width.is_number())
@@ -284,19 +286,19 @@ pub(super) fn rewrite(
         // dataset reads, so OHLC bars keep the bar controller's sizes.)
         // An element-scope 0 stays 0 there: the legend skips a 0 px outline, while the
         // candles draw 1 px.
-        if kind == FinancialKind::Candlestick
-            && let Some(&(_, _, width)) = styles.last()
-        {
-            let scoped_width = option_scopes
-                .iter()
-                .find_map(|(scope, _)| scope.get("borderWidth").filter(|value| !value.is_null()));
-            let width = match scoped_width.and_then(Value::as_f64) {
-                Some(0.0) => 0.0,
-                _ => width,
+        // The legend reads the resolved value through `toPadding` (`+value || 0`): `null`,
+        // `0` and text that is no number give no outline.
+        if kind == FinancialKind::Candlestick {
+            let nearest = std::iter::once(&*dataset)
+                .chain(option_scopes.iter().map(|(scope, _)| *scope))
+                .find_map(|scope| scope.get("borderWidth"));
+            let width = match nearest {
+                None => CANDLESTICK_BORDER_WIDTH,
+                Some(value) => Some(js_number(value))
+                    .filter(|w| w.is_finite())
+                    .unwrap_or(0.0),
             };
-            dataset
-                .entry("borderWidth")
-                .or_insert_with(|| Value::from(width));
+            dataset.insert("borderWidth".to_string(), Value::from(width));
         }
     }
 
@@ -787,6 +789,33 @@ fn read_data(data: Option<&Value>, path: &str, strict: bool) -> Result<Vec<Optio
         .collect()
 }
 
+/// JavaScript's `Number(value)` for the values a JSON option can hold (an array or object is
+/// read as `NaN`).
+fn js_number(value: &Value) -> f64 {
+    match value {
+        Value::Null => 0.0,
+        Value::Bool(flag) => f64::from(u8::from(*flag)),
+        Value::Number(number) => number.as_f64().unwrap_or(f64::NAN),
+        Value::String(text) => {
+            let text = text.trim();
+            match text {
+                "" => 0.0,
+                "Infinity" | "+Infinity" => f64::INFINITY,
+                "-Infinity" => f64::NEG_INFINITY,
+                // Rust also reads `inf` / `nan` spellings JavaScript does not.
+                _ if text
+                    .chars()
+                    .any(|c| c.is_ascii_alphabetic() && !matches!(c, 'e' | 'E')) =>
+                {
+                    f64::NAN
+                }
+                _ => text.parse().unwrap_or(f64::NAN),
+            }
+        }
+        Value::Array(_) | Value::Object(_) => f64::NAN,
+    }
+}
+
 /// A dataset's financial colors and candlestick border width.
 fn read_style(
     dataset: &Map<String, Value>,
@@ -803,14 +832,15 @@ fn read_style(
                 .map(|(scope, path)| (*scope, path.as_str())),
         )
         .collect();
-    // The nearest scope that sets `key`, with the path of the value.
+    // The nearest scope that sets `key`, with the path of the value. The Chart.js resolver
+    // passes over `undefined` only: a `null` stops it, and the element then draws its
+    // global defaults.
     let option = |key: &str| -> (Option<&Value>, String) {
         scopes
             .iter()
             .find_map(|(scope, path)| {
                 scope
                     .get(key)
-                    .filter(|value| !value.is_null())
                     .map(|value| (Some(value), format!("{path}.{key}")))
             })
             .unwrap_or((None, String::new()))
@@ -856,13 +886,14 @@ fn read_style(
     let (width, width_source) = option("borderWidth");
     let border_width = match width {
         None | Some(Value::Null) => CANDLESTICK_BORDER_WIDTH,
-        Some(value) => match value.as_f64().filter(|w| w.is_finite() && *w >= 0.0) {
-            // Canvas ignores `lineWidth = 0` and keeps drawing 1 px lines.
-            Some(0.0) => CANDLESTICK_BORDER_WIDTH,
-            Some(width) => width,
-            None if strict => return Err(format!("{width_source} must be a number")),
-            None => CANDLESTICK_BORDER_WIDTH,
-        },
+        Some(value) if strict && value.as_f64().is_none_or(|w| !w.is_finite() || w < 0.0) => {
+            return Err(format!("{width_source} must be a number"));
+        }
+        // `ctx.lineWidth = value` converts the value to a number and ignores anything but
+        // a positive finite one (`0` too), so the lines stay 1 px wide.
+        Some(value) => Some(js_number(value))
+            .filter(|w| w.is_finite() && *w > 0.0)
+            .unwrap_or(CANDLESTICK_BORDER_WIDTH),
     };
     Ok((border, fill, border_width))
 }
