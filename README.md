@@ -757,7 +757,9 @@ or `pow` with `exponent`), `domain`, `domainMin`, `domainMax`, `range`, `rangeMi
 and `threshold` sort the numbers into classes with one value of `range` each, as for
 [colors](#color-scales); their legend names the classes, such as `< 20` and `20 – 40`. `size`, `strokeWidth` and
 `opacity` have a legend, which channels on the same field share. In layered or concatenated views,
-the channels other than `size` and `opacity` need a `scale.domain`. Bars and rects with an end of their own
+the channels other than `size` and `opacity` need a `scale.domain`. `bin` scales the middle of each bin
+of the numbers, with the options of `x.bin` and `maxbins` 6 by default (10 for `angle`), and the legend
+lists the bins; the scale is `linear`, `sqrt` or `pow` then. `sort: "descending"` turns a scale around. Bars and rects with an end of their own
 (`x2` or `y2`) take `opacity` and `fillOpacity` in the same way, without `aggregate`.
 
 A `fill` field on filled marks and a `stroke` field on lines, rules and hollow points work like `color`, and

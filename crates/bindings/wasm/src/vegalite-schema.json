@@ -13931,7 +13931,44 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "not": {
+            "type": "object",
+            "anyOf": [
+              {
+                "required": [
+                  "sort"
+                ]
+              },
+              {
+                "properties": {
+                  "bin": {
+                    "anyOf": [
+                      {
+                        "const": true
+                      },
+                      {
+                        "type": "object",
+                        "not": {
+                          "properties": {
+                            "binned": {
+                              "const": true
+                            }
+                          },
+                          "required": [
+                            "binned"
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "bin"
+                ]
+              }
+            ]
+          }
         },
         "fillOpacity": {
           "anyOf": [
@@ -13941,7 +13978,44 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "not": {
+            "type": "object",
+            "anyOf": [
+              {
+                "required": [
+                  "sort"
+                ]
+              },
+              {
+                "properties": {
+                  "bin": {
+                    "anyOf": [
+                      {
+                        "const": true
+                      },
+                      {
+                        "type": "object",
+                        "not": {
+                          "properties": {
+                            "binned": {
+                              "const": true
+                            }
+                          },
+                          "required": [
+                            "binned"
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "bin"
+                ]
+              }
+            ]
+          }
         },
         "size": {
           "description": "Thickness of the bars in pixels.",
@@ -14367,6 +14441,28 @@
             }
           ]
         },
+        "bin": {
+          "description": "Scales the middle of each bin of the numbers (see [`VlBin`]; `maxbins` is 6 by default,\nand 10 for `angle`), on `point`, `circle` and `square` marks\nand on bars and rects between two ends.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBin"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sort": {
+          "description": "`\"descending\"` turns the scale around, on the same marks.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlNumberSort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "timeUnit": {
           "description": "Time unit that truncates a temporal field (see [`VlTimeUnit`]).",
           "anyOf": [
@@ -14483,6 +14579,16 @@
           },
           {
             "required": [
+              "bin"
+            ]
+          },
+          {
+            "required": [
+              "sort"
+            ]
+          },
+          {
+            "required": [
               "type"
             ]
           },
@@ -14562,6 +14668,81 @@
               ]
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "aggregate": {
+                "type": "null"
+              },
+              "timeUnit": {
+                "type": "null"
+              },
+              "scale": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "linear",
+                      "sqrt",
+                      "pow",
+                      null
+                    ]
+                  }
+                }
+              }
+            },
+            "required": [
+              "field"
+            ]
+          }
+        },
+        {
+          "properties": {
+            "bin": {
+              "if": {
+                "type": "object",
+                "properties": {
+                  "binned": {
+                    "const": true
+                  }
+                },
+                "required": [
+                  "binned"
+                ]
+              },
+              "then": {
+                "maxProperties": 1
+              }
+            }
+          }
         }
       ],
       "if": {
@@ -14588,6 +14769,14 @@
           "type"
         ]
       }
+    },
+    "VlNumberSort": {
+      "description": "The direction of a scale of numbers.",
+      "type": "string",
+      "enum": [
+        "ascending",
+        "descending"
+      ]
     },
     "VlUnitNumber": {
       "description": "A constant opacity.",
@@ -22439,6 +22628,28 @@
             }
           ]
         },
+        "bin": {
+          "description": "Scales the middle of each bin of the numbers (see [`VlBin`]; `maxbins` is 6 by default,\nand 10 for `angle`), on `point`, `circle` and `square` marks\nand on bars and rects between two ends.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBin"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sort": {
+          "description": "`\"descending\"` turns the scale around, on the same marks.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlNumberSort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "timeUnit": {
           "description": "Time unit that truncates a temporal field (see [`VlTimeUnit`]).",
           "anyOf": [
@@ -22552,6 +22763,16 @@
           },
           {
             "required": [
+              "bin"
+            ]
+          },
+          {
+            "required": [
+              "sort"
+            ]
+          },
+          {
+            "required": [
               "type"
             ]
           },
@@ -22631,6 +22852,81 @@
               ]
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "aggregate": {
+                "type": "null"
+              },
+              "timeUnit": {
+                "type": "null"
+              },
+              "scale": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "linear",
+                      "sqrt",
+                      "pow",
+                      null
+                    ]
+                  }
+                }
+              }
+            },
+            "required": [
+              "field"
+            ]
+          }
+        },
+        {
+          "properties": {
+            "bin": {
+              "if": {
+                "type": "object",
+                "properties": {
+                  "binned": {
+                    "const": true
+                  }
+                },
+                "required": [
+                  "binned"
+                ]
+              },
+              "then": {
+                "maxProperties": 1
+              }
+            }
+          }
         }
       ],
       "if": {
@@ -22672,6 +22968,28 @@
           "anyOf": [
             {
               "$ref": "#/$defs/VlAggregate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bin": {
+          "description": "Scales the middle of each bin of the numbers (see [`VlBin`]; `maxbins` is 6 by default,\nand 10 for `angle`), on `point`, `circle` and `square` marks\nand on bars and rects between two ends.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlBin"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sort": {
+          "description": "`\"descending\"` turns the scale around, on the same marks.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlNumberSort"
             },
             {
               "type": "null"
@@ -22794,6 +23112,16 @@
           },
           {
             "required": [
+              "bin"
+            ]
+          },
+          {
+            "required": [
+              "sort"
+            ]
+          },
+          {
+            "required": [
               "type"
             ]
           },
@@ -22871,6 +23199,81 @@
                   }
                 }
               ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "bin": {
+                "anyOf": [
+                  {
+                    "const": true
+                  },
+                  {
+                    "type": "object",
+                    "not": {
+                      "properties": {
+                        "binned": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "binned"
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "required": [
+              "bin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "aggregate": {
+                "type": "null"
+              },
+              "timeUnit": {
+                "type": "null"
+              },
+              "scale": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "linear",
+                      "sqrt",
+                      "pow",
+                      null
+                    ]
+                  }
+                }
+              }
+            },
+            "required": [
+              "field"
+            ]
+          }
+        },
+        {
+          "properties": {
+            "bin": {
+              "if": {
+                "type": "object",
+                "properties": {
+                  "binned": {
+                    "const": true
+                  }
+                },
+                "required": [
+                  "binned"
+                ]
+              },
+              "then": {
+                "maxProperties": 1
+              }
             }
           }
         }

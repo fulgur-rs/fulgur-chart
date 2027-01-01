@@ -7143,8 +7143,10 @@ pub struct VlBarEncoding {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fill: Option<VlMarkColor>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("not" = number_bins_or_sort()))]
     pub opacity: Option<VlNumberChannel<VlUnitNumber>>,
     #[serde(rename = "fillOpacity", skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("not" = number_bins_or_sort()))]
     pub fill_opacity: Option<VlNumberChannel<VlUnitNumber>>,
     /// Thickness of the bars in pixels.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -7705,6 +7707,46 @@ fn is_binning() -> serde_json::Value {
         {"type": "object", "not": {
             "required": ["binned"], "properties": {"binned": {"const": true}}
         }}
+    ]})
+}
+
+/// The rules of a channel of numbers with a condition or with bins.
+fn number_channel_rules() -> serde_json::Value {
+    let nothing = || serde_json::json!({"type": "null"});
+    let mut rules = number_condition_rules();
+    let bins = serde_json::json!({
+        "if": {"required": ["bin"], "properties": {"bin": is_binning()}},
+        "then": {
+            "required": ["field"],
+            "properties": {
+                "aggregate": nothing(),
+                "timeUnit": nothing(),
+                "scale": {
+                    "type": "object",
+                    "properties": {"type": {"enum": ["linear", "sqrt", "pow", null]}}
+                }
+            }
+        }
+    });
+    let made_bins = serde_json::json!({"properties": {"bin": {
+        "if": {
+            "type": "object",
+            "required": ["binned"],
+            "properties": {"binned": {"const": true}}
+        },
+        "then": {"maxProperties": 1}
+    }}});
+    if let Some(rules) = rules.as_array_mut() {
+        rules.extend([bins, made_bins]);
+    }
+    rules
+}
+
+/// What bars do not take: bins of numbers, and an order of them.
+fn number_bins_or_sort() -> serde_json::Value {
+    serde_json::json!({"type": "object", "anyOf": [
+        {"required": ["sort"]},
+        {"required": ["bin"], "properties": {"bin": is_binning()}}
     ]})
 }
 
@@ -10164,10 +10206,11 @@ pub struct VlCondition {
     // A constant stands alone or with a condition.
     "not" = {"required": ["value"], "anyOf": [
         {"required": ["field"]}, {"required": ["aggregate"]}, {"required": ["timeUnit"]},
+        {"required": ["bin"]}, {"required": ["sort"]},
         {"required": ["type"]}, {"required": ["scale"]}, {"required": ["legend"]},
         {"required": ["title"]}
     ]},
-    "allOf" = number_condition_rules(),
+    "allOf" = number_channel_rules(),
     "if" = {"required": ["timeUnit"], "properties": {"timeUnit": {"not": {"type": "null"}}}},
     "then" = {"required": ["type"], "properties": {"type": {"not": {"type": "null"}}}}
 ))]
@@ -10176,6 +10219,14 @@ pub struct VlNumberChannel<V> {
     pub field: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub aggregate: Option<VlAggregate>,
+    /// Scales the middle of each bin of the numbers (see [`VlBin`]; `maxbins` is 6 by default,
+    /// and 10 for `angle`), on `point`, `circle` and `square` marks
+    /// and on bars and rects between two ends.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bin: Option<Box<VlBin>>,
+    /// `"descending"` turns the scale around, on the same marks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<VlNumberSort>,
     /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
     #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
     pub time_unit: Option<VlTimeUnit>,
@@ -10206,6 +10257,14 @@ pub struct VlNumberChannel<V> {
     pub value: Option<V>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub condition: Option<VlConditions>,
+}
+
+/// The direction of a scale of numbers.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum VlNumberSort {
+    Ascending,
+    Descending,
 }
 
 /// A constant opacity.

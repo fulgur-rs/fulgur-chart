@@ -2931,6 +2931,8 @@ pub struct VegaNumberScale {
     pub clamp: bool,
     /// The classes that have one value of `range` each. `domain` is not in use then.
     pub classes: Option<VegaClasses>,
+    /// The bins that a legend lists, when the numbers are the middles of them.
+    pub bins: Option<VegaClasses>,
 }
 
 impl VegaNumberScale {
@@ -2941,6 +2943,7 @@ impl VegaNumberScale {
             kind: VegaNumberScaleKind::Linear,
             clamp: false,
             classes: None,
+            bins: None,
         }
     }
 

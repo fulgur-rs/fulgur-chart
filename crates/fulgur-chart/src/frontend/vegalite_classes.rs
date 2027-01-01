@@ -265,6 +265,16 @@ pub(super) fn number_classes(
     Ok(Some((classes, range)))
 }
 
+/// The bins between `edges` that a legend names: those within the domain of their scale.
+pub(super) fn bins_within(edges: &Value, (first, last): (f64, f64)) -> Option<VegaClasses> {
+    let mut edges = numbers_of(edges)?;
+    edges.retain(|edge| (first..=last).contains(edge));
+    if edges.len() < 2 {
+        return None;
+    }
+    Some(ClassRule::Bins(Rc::new(edges)).classes(0, (0.0, 1.0)))
+}
+
 /// How many sizes the classes of `rule` have by default.
 fn number_count(rule: &ClassRule) -> usize {
     match rule {

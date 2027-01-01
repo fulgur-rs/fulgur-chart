@@ -115,6 +115,8 @@ pub(super) mod mark_config;
 mod mark_expr;
 #[path = "vegalite_missing.rs"]
 pub(super) mod missing;
+#[path = "vegalite_number_bins.rs"]
+mod number_bins;
 #[path = "vegalite_numbers.rs"]
 mod numbers;
 #[path = "vegalite_path.rs"]
@@ -298,6 +300,8 @@ fn parse_prepared_value(
     // config.legend sets the defaults of every legend (vegalite_legend.rs).
     // The colors of dates are a scale of numbers (vegalite_color_dates.rs).
     color_dates::write_color_dates(&mut value)?;
+    // Sizes and the like take the middle of their bin (vegalite_number_bins.rs).
+    number_bins::write_number_bins(&mut value)?;
     // Those of bins are one of classes (vegalite_color_bins.rs).
     let number_format = facets.formats().number_format();
     color_bins::write_color_bins(&mut value, number_format.as_ref())?;

@@ -715,7 +715,7 @@ impl SizeScale {
             Some(color) if *channel != Channel::Size => {
                 ramp_labels(&color.ramp, &properties.entries, shown)
             }
-            _ => match &first.classes {
+            _ => match first.classes.as_ref().or(first.bins.as_ref()) {
                 Some(classes) => properties.entries.class_labels(classes, shown),
                 None => {
                     let (min, max) = first.extent();
