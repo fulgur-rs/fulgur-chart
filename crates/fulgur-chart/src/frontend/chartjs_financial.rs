@@ -318,14 +318,18 @@ pub(super) fn rewrite(
             .flat_map(|((data, _), _)| data.iter().flatten())
             .map(|datum| datum.x)
             .filter(|x| x.is_finite());
-        // `determineDataLimits` starts from the suggested bounds.
-        let (low, high) = long
-            .chain(x_suggested.0)
-            .chain(x_suggested.1)
+        // `determineDataLimits` starts from the suggested bounds, each on its own side.
+        let (low, high) = long.fold((0.0_f64, 1.0_f64), |(low, high), x| {
+            (low.min(x), high.max(x))
+        });
+        let low = x_suggested
+            .0
             .filter(|x| x.is_finite())
-            .fold((0.0_f64, 1.0_f64), |(low, high), x| {
-                (low.min(x), high.max(x))
-            });
+            .map_or(low, |x| low.min(x));
+        let high = x_suggested
+            .1
+            .filter(|x| x.is_finite())
+            .map_or(high, |x| high.max(x));
         if x_bounds.0.is_none() {
             xs.retain(|&x| x >= low);
             xs.insert(0, low);

@@ -872,4 +872,7 @@ fn a_short_dataset_on_log_y_and_under_a_suggested_x_bound() {
     let drawn = scene(suggested);
     assert_eq!(texts_on_bottom_row(&drawn).len(), 3);
     assert_eq!(paths(&drawn).len(), 2);
+    // A `suggestedMin` only lowers the start: past 1 it changes nothing.
+    let low_only = suggested.replace(r#""suggestedMax":4"#, r#""suggestedMin":5"#);
+    assert!(paths(&scene(&low_only)).is_empty());
 }
