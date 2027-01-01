@@ -5,7 +5,7 @@
 //! order. Over several domains only the `count`, `min` and `max` ops survive the union.
 
 use super::{
-    BoxplotLayers, CategoryOrders, CategorySort, SortOp, field_category, index_labels,
+    BoxplotLayers, CategoryOrders, CategorySort, SortOp, field_category, holds_dates, index_labels,
     natural_sort, order_labels, parse_sort,
 };
 use crate::frontend::vegalite::fields::{hash_data, is_constant, is_same_data};
@@ -64,6 +64,7 @@ enum UnionSort {
     Explicit(String),
     Measure {
         field: Option<String>,
+        dates: bool,
         op: SortOp,
         descending: bool,
     },
@@ -561,6 +562,7 @@ impl<'a> SharedDomain<'a> {
         let default = (Some(UnionSort::Ascending), Vec::new());
         let descending = || UnionSort::Measure {
             field: Some(self.field.to_owned()),
+            dates: false,
             op: SortOp::Min,
             descending: true,
         };
@@ -619,11 +621,13 @@ impl<'a> SharedDomain<'a> {
             }
             Ok(CategorySort::Measure {
                 field,
+                dates,
                 op,
                 descending,
             }) => (
                 Some(UnionSort::Measure {
                     field,
+                    dates,
                     op,
                     descending,
                 }),
@@ -650,6 +654,7 @@ impl<'a> SharedDomain<'a> {
         let field = binding.get("field").and_then(Value::as_str);
         Some(match aggregate.as_str().map(SortOp::parse) {
             Some(Ok(op)) => UnionSort::Measure {
+                dates: field.is_some_and(|field| holds_dates(encoding, field)),
                 field: field.filter(|_| op != SortOp::Count).map(str::to_owned),
                 op,
                 descending,
@@ -708,7 +713,8 @@ fn order_union(ends: &[End<'_>], sort: Option<&UnionSort>) -> Vec<String> {
     let labels = distinct_categories(&rows, Some(LABEL));
     // Without dates, a sort by the labels compares their values, of whatever type.
     let ranks_labels = |by: &str| !dated && ends.iter().all(|end| end.field == by);
-    let by_rank = |op, descending| CategorySort::Measure {
+    let by_rank = |op, dates, descending| CategorySort::Measure {
+        dates,
         field: (op != SortOp::Count).then(|| RANK.to_owned()),
         op,
         descending,
@@ -724,9 +730,15 @@ fn order_union(ends: &[End<'_>], sort: Option<&UnionSort>) -> Vec<String> {
             field: Some(by),
             op: SortOp::Min,
             descending: true,
+            ..
         }) if ranks_labels(by) => CategorySort::Descending,
-        Some(UnionSort::Measure { op, descending, .. }) => by_rank(*op, *descending),
-        Some(_) => by_rank(SortOp::Min, false),
+        Some(UnionSort::Measure {
+            op,
+            dates,
+            descending,
+            ..
+        }) => by_rank(*op, *dates, *descending),
+        Some(_) => by_rank(SortOp::Min, false, false),
     };
     order_labels(labels, &rows, &[LABEL], &sort)
 }

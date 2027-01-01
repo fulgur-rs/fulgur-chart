@@ -299,7 +299,11 @@ fn mixes_paints(node: &Value, depth: usize, seen: &mut [bool; Paint::ALL.len()])
 enum PaintSource {
     Constant,
     /// A definition with a scale, by its hash.
-    Scaled(u64),
+    Scaled {
+        definition: u64,
+        /// See [`has_default_ramp`].
+        has_default_ramp: bool,
+    },
 }
 
 /// What the encodings and the data around a view give it.
@@ -317,7 +321,10 @@ impl PaintContext {
         let own = Paint::ALL.map(|paint| {
             let definition = encoding?.get(paint.name())?;
             (!definition.is_null()).then(|| match reads_field(definition) {
-                true => PaintSource::Scaled(hash_of(definition)),
+                true => PaintSource::Scaled {
+                    definition: hash_of(definition),
+                    has_default_ramp: has_default_ramp(definition),
+                },
                 false => PaintSource::Constant,
             })
         });
@@ -343,6 +350,22 @@ struct PaintUse {
     children: [usize; Paint::ALL.len()],
     /// The distinct definitions, each with its data.
     definitions: HashSet<u64>,
+}
+
+/// Whether numbers take their colors from the default range, which differs between heatmaps
+/// and the other marks.
+fn has_default_ramp(definition: &Value) -> bool {
+    let has_numbers = match definition.get("type").and_then(Value::as_str) {
+        Some(kind) => matches!(kind, "quantitative" | "temporal"),
+        None => ["aggregate", "bin", "timeUnit"]
+            .iter()
+            .any(|key| definition.get(*key).is_some_and(|value| !value.is_null())),
+    };
+    let scale = definition.get("scale");
+    has_numbers
+        && ["scheme", "range"]
+            .iter()
+            .all(|key| scale.and_then(|scale| scale.get(*key)).is_none())
 }
 
 /// Make the color scales independent where the views below take them from different
@@ -376,10 +399,18 @@ fn split_paint_scales(
             ColoredSide::Stroke => Paint::Stroke,
         });
         let read = own.filter(|own| of(*own).is_some()).unwrap_or(Paint::Color);
-        if let Some(PaintSource::Scaled(definition)) = of(read) {
+        if let Some(PaintSource::Scaled {
+            definition,
+            has_default_ramp,
+        }) = of(read)
+        {
+            let is_heatmap = matches!(super::read_mark_name(object), Some("rect" | "geoshape"));
             used.children[read as usize] = 1;
-            used.definitions
-                .insert(hash_of(&(definition, context.data)));
+            used.definitions.insert(hash_of(&(
+                definition,
+                context.data,
+                has_default_ramp && is_heatmap,
+            )));
         }
         return Ok(used);
     }

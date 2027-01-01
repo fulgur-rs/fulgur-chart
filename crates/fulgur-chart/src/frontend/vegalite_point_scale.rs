@@ -354,7 +354,8 @@ pub(super) fn take_point_axes(
         }
     }
     if let Some(Value::Object(encoding)) = top.get_mut("encoding") {
-        for (channel, _, target, rewrite) in &rewrites {
+        for (channel, field, target, rewrite) in &rewrites {
+            super::sort::keep_sorts_by(encoding, channel, field);
             match rewrite {
                 Rewrite::Middle(_) => forget_bin(encoding, channel),
                 Rewrite::Nothing => {

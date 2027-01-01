@@ -291,28 +291,34 @@ fn resolve_raw_node(
             scales.color_range = unit.legends.color_range();
             if scales.color_range.is_unscaled() {
                 scales.domains.color = None;
+                scales.kinds.remove("color");
             }
             if scales.kinds.get("color") == Some(&RawScaleType::Numeric) {
                 // The channel may leave its type to the data.
                 let range = scales.color_range.for_numbers();
                 scales.color_range = range.map_err(|error| prefix_path(&unit.path, error))?;
             }
-            // The scale of dates may go farther than the numbers of the data.
-            match &mut scales.domains.color {
-                Some(crate::ir::VegaScaleDomain::Numeric { min, max }) => {
-                    (*min, *max) = scales.color_range.ends((*min, *max));
-                }
-                Some(crate::ir::VegaScaleDomain::Categories(values))
-                    if scales.color_range.has_dates() =>
-                {
-                    if let Some(data) = super::vegalite::color_range::numeric_extent(values) {
-                        let (min, max) = scales.color_range.ends(data);
-                        let ends = [(min, data.0), (max, data.1)].into_iter();
-                        let ends = ends.filter(|(end, value)| end != value);
-                        values.extend(ends.map(|(end, _)| end.to_string()));
+            // Marks other than heatmaps list the numbers of their colors.
+            if scales.color_range.is_continuous()
+                && scales.kinds.get("color") == Some(&RawScaleType::Categories)
+            {
+                let extent = match &scales.domains.color {
+                    Some(crate::ir::VegaScaleDomain::Categories(values)) => {
+                        super::vegalite::color_range::numeric_extent(values)
                     }
-                }
-                _ => {}
+                    _ => None,
+                };
+                scales.domains.color =
+                    extent.map(|(min, max)| crate::ir::VegaScaleDomain::Numeric { min, max });
+                scales.kinds.insert("color", RawScaleType::Numeric);
+                scales.category_values.remove("color");
+                scales.orders.remove("color");
+            }
+            // The scale of dates may go farther than the numbers of the data.
+            if let Some(crate::ir::VegaScaleDomain::Numeric { min, max }) =
+                &mut scales.domains.color
+            {
+                (*min, *max) = scales.color_range.ends((*min, *max));
             }
             Ok(ResolvedRawNode::Unit {
                 path: unit.path.clone(),
@@ -1549,7 +1555,9 @@ fn assign_leaf_domains(
 fn collect_color_ranges(node: &ResolvedRawNode, ranges: &mut Vec<ColorRange>) {
     match node {
         ResolvedRawNode::Unit { scales, .. } => {
-            if scales.domains.color.is_some() {
+            // A scale of numbers counts also where all of them are missing.
+            let has_numbers = scales.kinds.get("color") == Some(&RawScaleType::Numeric);
+            if scales.domains.color.is_some() || has_numbers {
                 ranges.push(scales.color_range.clone());
             }
         }

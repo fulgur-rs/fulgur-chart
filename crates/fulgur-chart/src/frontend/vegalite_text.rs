@@ -1290,7 +1290,8 @@ fn check_channel_keys(
     path: &str,
     allowed: &[&str],
 ) -> Result<(), String> {
-    if let Some(key) = object.keys().find(|key| !allowed.contains(&key.as_str())) {
+    let is_known = |key: &str| allowed.contains(&key) || super::is_internal_key(key);
+    if let Some(key) = object.keys().find(|key| !is_known(key)) {
         let path = if path.is_empty() {
             key.clone()
         } else {

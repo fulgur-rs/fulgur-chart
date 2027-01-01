@@ -510,12 +510,9 @@ fn resolve_field_sorts(
     records: &[&Map<String, Value>],
     aggregated: &[Value],
 ) -> Result<Vec<(String, Value)>, String> {
-    let ranked = matches!(mark, "line" | "trail")
-        .then(|| rank_by_whole_categories(encoding))
-        .transpose()?
-        .flatten();
+    let ranked = rank_by_whole_categories(encoding)?;
     let encoding = ranked.as_ref().unwrap_or(encoding);
-    let unbinned = super::sort::sorts_by_binned_field(encoding);
+    let unbinned = super::sort::sorts_by_source_field(encoding);
     let encoding = unbinned.as_ref().unwrap_or(encoding);
     let by_field = |channel: &Value| {
         channel

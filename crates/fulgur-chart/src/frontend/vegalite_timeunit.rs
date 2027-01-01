@@ -486,6 +486,17 @@ impl Derivation {
     }
 }
 
+/// Marks a channel that reads a column of time units. Holds the field of the dates.
+pub(super) const SOURCE_KEY: &str = "\u{0}timeUnitOf";
+
+/// The field of the dates behind a channel of time units, and the title of the unit.
+pub(super) fn source(channel: &Value) -> Option<(&str, &str)> {
+    let source = channel.get(SOURCE_KEY)?.as_str()?;
+    // Another view may have replaced the field of the channel.
+    let title = channel.get("field")?.as_str()?.strip_prefix(source)?;
+    Some((source, title.strip_prefix(" (")?.strip_suffix(')')?))
+}
+
 /// A `timeUnit` channel found in the spec, rewritten once its tables are known.
 struct PendingTimeUnit {
     /// Path of object keys from the spec root down to the view that owns the channel.
@@ -937,6 +948,7 @@ pub(super) fn apply_time_units(
             continue;
         };
         channel.insert("field".to_owned(), Value::String(item.derivation.name()));
+        channel.insert(SOURCE_KEY.to_owned(), Value::String(item.derivation.field));
         if item.drop_sort {
             channel.remove("sort");
         }
@@ -1419,11 +1431,11 @@ mod tests {
         apply_time_units(&mut spec, &InputLimits::default()).unwrap();
         assert_eq!(
             spec["encoding"]["x"],
-            json!({"field": "date (month)", "type": "ordinal", "sort": ["null", "Jan", "Mar"]})
+            json!({"field": "date (month)", SOURCE_KEY: "date", "type": "ordinal", "sort": ["null", "Jan", "Mar"]})
         );
         assert_eq!(
             spec["encoding"]["color"],
-            json!({"field": "date (year)", "type": "temporal"})
+            json!({"field": "date (year)", SOURCE_KEY: "date", "type": "temporal"})
         );
         let records = spec["data"]["values"].as_array().unwrap();
         assert_eq!(records[0]["date (month)"], "Mar");
@@ -1626,7 +1638,7 @@ mod tests {
         assert!(spec["encoding"]["x"].get("sort").is_none());
         assert_eq!(
             spec["layer"][0]["encoding"]["x"],
-            json!({"field": "d (month)", "type": "ordinal", "sort": ["Jan", "Mar", "Dec"]})
+            json!({"field": "d (month)", SOURCE_KEY: "d", "type": "ordinal", "sort": ["Jan", "Mar", "Dec"]})
         );
         assert!(spec["layer"][1].get("encoding").is_none());
 

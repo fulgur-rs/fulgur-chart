@@ -276,16 +276,20 @@ fn take_number(
     }
 }
 
-/// Rewrite category sorts by `encoding.radius` into field sorts before the radius
-/// channel is taken out of the encoding, so the category-sort parser still finds its
-/// field. Radius is not stacked across categories (one record each), so `min` is the
-/// value Vega-Lite sorts by.
-fn resolve_radius_sorts(encoding: &mut Map<String, Value>) {
-    let Some(field) = super::channel_field(encoding, "radius") else {
+/// Rewrite category sorts by `theta` or `radius` into field sorts before the options of these
+/// channels are taken out of the encoding, so that the category-sort parser still finds the
+/// field. An aggregate has its own `op` and stays.
+fn resolve_sorts_by(measure: &str, encoding: &mut Map<String, Value>) {
+    let is_aggregated = encoding.get(measure).is_some_and(|channel| {
+        let aggregate = channel.get("aggregate");
+        aggregate.is_some_and(|aggregate| !aggregate.is_null())
+    });
+    let Some(field) = super::channel_field(encoding, measure).filter(|_| !is_aggregated) else {
         return;
     };
+    let descending = format!("-{measure}");
     for (name, channel) in encoding.iter_mut() {
-        if name == "radius" {
+        if name == measure {
             continue;
         }
         let Some(sort) = channel
@@ -295,10 +299,10 @@ fn resolve_radius_sorts(encoding: &mut Map<String, Value>) {
             continue;
         };
         let order = match &*sort {
-            Value::String(by) if by == "radius" => Value::from("ascending"),
-            Value::String(by) if by == "-radius" => Value::from("descending"),
+            Value::String(by) if by == measure => Value::from("ascending"),
+            Value::String(by) if *by == descending => Value::from("descending"),
             Value::Object(object)
-                if object.get("encoding").and_then(Value::as_str) == Some("radius")
+                if object.get("encoding").and_then(Value::as_str) == Some(measure)
                     && object.keys().all(|key| key == "encoding" || key == "order") =>
             {
                 object
@@ -310,9 +314,41 @@ fn resolve_radius_sorts(encoding: &mut Map<String, Value>) {
         };
         let mut by_field = Map::new();
         by_field.insert("field".into(), Value::String(field.clone()));
-        by_field.insert("op".into(), Value::from("min"));
         by_field.insert("order".into(), order);
         *sort = Value::Object(by_field);
+    }
+}
+
+/// The channel whose values stack into slices or rings.
+pub(super) fn stacked_channel(encoding: &Map<String, Value>) -> Option<&'static str> {
+    let is_given = |channel: &str| encoding.get(channel).is_some_and(|value| !value.is_null());
+    if !is_given("theta") {
+        return is_given("radius").then_some("radius");
+    }
+    let is_stacked = match encoding["theta"].get("stack") {
+        None => !is_given("radius"),
+        Some(stack) => !matches!(stack, Value::Null | Value::Bool(false)),
+    };
+    (is_stacked && !is_given("theta2")).then_some("theta")
+}
+
+/// Write the default `op` of the sorts by a field, which follows from channels and options
+/// that this module takes out.
+fn write_sort_ops(encoding: &mut Map<String, Value>) {
+    let stacked = stacked_channel(encoding);
+    let sorts: Vec<_> = encoding
+        .iter()
+        .filter_map(|(name, channel)| {
+            let sort = channel.get("sort")?.as_object()?;
+            let field = sort.get("field")?.as_str()?;
+            let op = super::sort::default_op_name(field, encoding, name, stacked);
+            (!sort.contains_key("op")).then(|| (name.clone(), op))
+        })
+        .collect();
+    for (name, op) in sorts {
+        if let Some(sort) = encoding[&name]["sort"].as_object_mut() {
+            sort.insert("op".into(), op.into());
+        }
     }
 }
 
@@ -323,6 +359,10 @@ fn take_arc_encoding(
     let Some(Value::Object(encoding)) = top.get_mut("encoding") else {
         return Ok(None);
     };
+    for measure in ["radius", "theta"] {
+        resolve_sorts_by(measure, encoding);
+    }
+    write_sort_ops(encoding);
     let theta_normalized = encoding
         .get("theta")
         .and_then(|theta| theta.get("stack"))
@@ -355,7 +395,6 @@ fn take_arc_encoding(
         },
         _ => PolarScale::default(),
     };
-    resolve_radius_sorts(encoding);
     let radius = match encoding.remove("radius") {
         None | Some(Value::Null) => None,
         Some(channel) => Some(radius_channel(channel, strict)?),
@@ -463,7 +502,8 @@ fn quantitative_field(
     let Value::Object(channel) = channel else {
         return Err(format!("encoding.{name} must be an object"));
     };
-    if strict && let Some(key) = channel.keys().find(|key| !allowed.contains(&key.as_str())) {
+    let is_known = |key: &str| allowed.contains(&key) || super::is_internal_key(key);
+    if strict && let Some(key) = channel.keys().find(|key| !is_known(key)) {
         return Err(format!("unknown key: encoding.{name}.{key}"));
     }
     if !channel.get("field").is_some_and(Value::is_string) {

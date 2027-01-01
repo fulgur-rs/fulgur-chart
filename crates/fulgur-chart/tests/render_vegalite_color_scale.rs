@@ -635,3 +635,91 @@ fn a_shared_scale_has_one_middle() {
     let independent = json!({"color": "independent"});
     parse(&json!({"hconcat": views, "resolve": {"scale": independent}}));
 }
+
+/// A heatmap and another mark color by one scale over the numbers of both, with the colors of
+/// the first view.
+#[test]
+fn heatmaps_share_their_numbers_with_other_marks() {
+    let heatmap = heatmap(json!({"field": "v", "type": "quantitative"}));
+    let bars = |color: Value| {
+        json!({
+            "data": {"values": [{"i": 1, "v": 4}, {"i": 2, "v": 50}]},
+            "mark": "bar",
+            "encoding": {
+                "x": {"field": "i", "type": "ordinal"},
+                "y": {"field": "i", "type": "quantitative"},
+                "color": color,
+            }
+        })
+    };
+    let numbers = json!({"field": "v", "type": "quantitative"});
+    let colors = |spec: &Value| -> Vec<Color> {
+        let mut rects = rects(spec);
+        rects.sort_by(|one, other| one.0.total_cmp(&other.0));
+        rects.into_iter().map(|(_, _, color)| color).collect()
+    };
+    let near = |spec: Value, expected: &[[u8; 3]]| {
+        let colors = colors(&spec);
+        assert_eq!(colors.len(), expected.len(), "{spec}");
+        for (color, expected) in colors.into_iter().zip(expected) {
+            assert_near(color, *expected, &spec.to_string());
+        }
+        // One legend, from the numbers of both.
+        let texts = texts(&spec);
+        let ends = texts.iter().filter(|text| *text == "40");
+        assert_eq!(ends.count(), 1, "{texts:?}");
+    };
+    near(
+        json!({"hconcat": [&heatmap, bars(numbers.clone())]}),
+        &[
+            [239, 249, 189],
+            [221, 242, 181],
+            [217, 240, 180],
+            [195, 232, 181],
+            [161, 218, 184],
+            [82, 186, 193],
+            [195, 232, 181],
+            [28, 49, 133],
+        ],
+    );
+    near(
+        json!({"hconcat": [bars(numbers.clone()), &heatmap]}),
+        &[
+            [173, 208, 231],
+            [10, 74, 144],
+            [207, 225, 242],
+            [192, 217, 237],
+            [188, 215, 236],
+            [173, 208, 231],
+            [151, 197, 224],
+            [100, 168, 210],
+        ],
+    );
+    // The first view counts also where all of its numbers are missing.
+    let mut missing = bars(numbers);
+    for record in missing["data"]["values"].as_array_mut().unwrap() {
+        record["v"] = Value::Null;
+    }
+    let first = json!({"hconcat": [missing, heatmap]});
+    assert_near(*colors(&first).last().unwrap(), [10, 74, 144], "blues");
+}
+
+#[test]
+fn a_fill_beside_the_color_of_a_heatmap_has_its_own_colors() {
+    let place = json!({"field": "g", "type": "nominal"});
+    let numbers = json!({"field": "v", "type": "quantitative"});
+    let spec = json!({
+        "data": {"values": [{"g": "A", "v": 5}, {"g": "B", "v": 30}]},
+        "layer": [
+            {"mark": "rect", "encoding": {"x": place, "y": place, "color": numbers}},
+            {"mark": "circle", "encoding": {"x": place, "y": place, "fill": numbers}},
+        ]
+    });
+    let chart = vegalite::parse(&spec.to_string(), true).unwrap();
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let svg = fulgur_chart::svg::render_svg(&layout::build_scene(&chart, &measurer), "Noto Sans");
+    // The largest number in the colors of heatmaps, and in those of other marks.
+    for color in ["#1c3185", "#0a4a90"] {
+        assert!(svg.contains(color), "{color}: {svg}");
+    }
+}

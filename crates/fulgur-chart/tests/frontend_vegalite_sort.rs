@@ -362,9 +362,10 @@ fn field_sorts_honor_a_disabled_stack() {
       "encoding":{"x":{"field":"c","type":"nominal","sort":SORT},
         "y":{"field":"v","aggregate":"sum","type":"quantitative","stack":null},
         "color":{"field":"g","type":"nominal"}}}"#;
-    for sort in [r#"{"field":"v"}"#, r#""y""#] {
+    // By a field, Vega takes the smallest record; by the channel, its aggregate.
+    for (sort, expected) in [(r#"{"field":"v"}"#, ["A", "B"]), (r#""y""#, ["B", "A"])] {
         let spec = vegalite::parse(&json.replace("SORT", sort), true).unwrap();
-        assert_eq!(spec.categories, ["A", "B"], "{sort}");
+        assert_eq!(spec.categories, expected, "{sort}");
     }
 }
 

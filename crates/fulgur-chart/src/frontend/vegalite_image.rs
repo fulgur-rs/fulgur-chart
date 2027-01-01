@@ -422,13 +422,17 @@ fn check_unknown_keys(top: &Map<String, Value>) -> Result<(), String> {
             check_keys(channel, &["field", "value", "type"], "encoding.url")?;
         }
     }
-    serde_json::from_value::<crate::schema::vegalite::VegaLiteSpec>(Value::Object(top.clone()))
+    let mut top = top.clone();
+    crate::frontend::vegalite::bin::forget_ranges(&mut top);
+    serde_json::from_value::<crate::schema::vegalite::VegaLiteSpec>(Value::Object(top))
         .map_err(|error| format!("invalid Vega-Lite image spec: {error}"))?;
     Ok(())
 }
 
 fn check_keys(object: &Map<String, Value>, allowed: &[&str], path: &str) -> Result<(), String> {
-    if let Some(key) = object.keys().find(|key| !allowed.contains(&key.as_str())) {
+    let is_known =
+        |key: &str| allowed.contains(&key) || crate::frontend::vegalite::is_internal_key(key);
+    if let Some(key) = object.keys().find(|key| !is_known(key)) {
         let path = if path.is_empty() {
             key.clone()
         } else {
