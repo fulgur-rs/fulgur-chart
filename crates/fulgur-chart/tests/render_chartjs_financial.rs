@@ -600,31 +600,57 @@ fn time_round_leaves_the_timestamps_alone() {
 }
 
 #[test]
-fn data_labels_are_rejected_in_strict_mode_and_dropped_otherwise() {
-    let json = financial(
-        "candlestick",
-        "",
-        r#","plugins":{"datalabels":{"display":true}}"#,
-    );
-    assert!(chartjs::parse(&json, true).is_err());
-    let json = json.replace(r#""plugins":{"legend":{"display":false}},"#, "");
-    let spec = chartjs::parse(&json, false).unwrap();
-    assert!(spec.series.iter().all(|series| series.data_label.is_none()));
-    assert!(
-        chartjs::parse(
-            &financial("ohlc", r#","datalabels":{"display":true}"#, ""),
-            true
+fn data_labels_write_the_datum_objects_halfway_between_the_low_and_the_middle() {
+    // Checked in Chromium with chartjs-plugin-datalabels 2.2.0: the default formatter lists
+    // the datum's keys, and the `bar` positioner runs from the element's base (the low) to
+    // its y (halfway between the low and the high), so a label sits a quarter of the way up.
+    let json = |kind: &str, options: &str| {
+        format!(
+            r#"{{"type":"{kind}","width":800,"height":400,"data":{{"datasets":[{{"label":"A","data":[
+                {{"x":1709251200000,"o":10,"h":14,"l":8,"c":12}},
+                {{"x":1709337600000,"o":12,"h":13,"l":9,"c":10}},
+                {{"x":1709424000000,"o":10,"h":11.5,"l":7.25,"c":11}}]}}]}},
+                "options":{{"plugins":{{"legend":{{"display":false}},"datalabels":{options}}}}}}}"#
         )
-        .is_err()
-    );
-    // `false` turns the plugin off, which the financial charts allow.
-    let off = financial(
-        "ohlc",
-        r#","datalabels":false"#,
-        r#","plugins":{"datalabels":false}"#,
-    )
-    .replace(r#""plugins":{"legend":{"display":false}},"#, "");
-    assert!(chartjs::parse(&off, true).is_ok(), "{off}");
+    };
+    let labels = |json: &str| -> Vec<(String, f64)> {
+        fn walk(items: &[Prim], out: &mut Vec<(String, f64)>) {
+            for item in items {
+                match item {
+                    Prim::StyledText(text) if text.content.starts_with("x: ") => {
+                        out.push((text.content.clone(), text.y));
+                    }
+                    Prim::Group { children, .. } => walk(children, out),
+                    _ => {}
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(&scene(json).items, &mut out);
+        out
+    };
+    for kind in ["candlestick", "ohlc"] {
+        let mut drawn = labels(&json(kind, "{}"));
+        drawn.sort_by(|a, b| a.0.cmp(&b.0));
+        let expected = [
+            ("x: 1709251200000, o: 10, h: 14, l: 8, c: 12", 242.53),
+            ("x: 1709337600000, o: 12, h: 13, l: 9, c: 10", 216.71),
+            ("x: 1709424000000, o: 10, h: 11.5, l: 7.25, c: 11", 303.84),
+        ];
+        assert_eq!(drawn.len(), 3, "{kind}");
+        for ((text, y), (want, want_y)) in drawn.iter().zip(expected) {
+            assert_eq!(text, want);
+            assert!((y - want_y).abs() < 0.05, "{kind} {text}: {y}");
+        }
+        // `anchor: "end"` puts it at the middle of the element, not at the high.
+        let end = labels(&json(kind, r#"{"anchor":"end"}"#));
+        let first = end.iter().find(|(text, _)| text.contains("h: 14")).unwrap();
+        assert!((first.1 - 165.09).abs() < 0.05, "{kind}: {}", first.1);
+    }
+    // `false` turns the plugin off, on the chart or on a dataset.
+    assert!(labels(&json("ohlc", "false")).is_empty());
+    let off = json("candlestick", "{}").replace(r#""label":"A","#, r#""datalabels":false,"#);
+    assert!(labels(&off).is_empty());
 }
 
 fn one_candle(candle: &str, y: &str, dataset_extra: &str) -> String {
@@ -1014,7 +1040,41 @@ fn the_schema_and_the_strict_parser_take_the_same_financial_options() {
         "options":{"plugins":{"datalabels":false}}}"#;
     assert!(serde_json::from_str::<ChartJsSpec>(labels).is_ok());
     assert!(chartjs::parse(labels, true).is_ok());
-    let labels = labels.replace("false", "{}");
-    assert!(serde_json::from_str::<ChartJsSpec>(&labels).is_err());
-    assert!(chartjs::parse(&labels, true).is_err());
+    let labels = labels.replace("false", r#"{"anchor":"end"}"#);
+    assert!(serde_json::from_str::<ChartJsSpec>(&labels).is_ok());
+    assert!(chartjs::parse(&labels, true).is_ok());
+}
+
+#[test]
+fn data_labels_paint_in_the_order_of_each_datasets_own_data() {
+    // chartjs-plugin-datalabels `layout.prepare` sorts labels by their element's index in
+    // its own dataset (last first), then by dataset (last first): the time slot does not
+    // count.
+    let datum =
+        |day: i64, c: i64| format!(r#"{{"x":{},"o":1,"h":9,"l":0,"c":{c}}}"#, MAR_1 + day * DAY);
+    let json = format!(
+        r#"{{"type":"candlestick","width":800,"height":400,"data":{{"datasets":[
+            {{"data":[{},{},{}]}},{{"data":[{},{}]}}]}},
+            "options":{{"plugins":{{"legend":{{"display":false}},"datalabels":{{}}}}}}}}"#,
+        datum(0, 10),
+        datum(1, 11),
+        datum(2, 12),
+        datum(2, 20),
+        datum(3, 21)
+    );
+    fn walk(items: &[Prim], out: &mut Vec<String>) {
+        for item in items {
+            match item {
+                Prim::StyledText(text) if text.content.starts_with("x: ") => {
+                    let c = text.content.rsplit("c: ").next().unwrap().to_string();
+                    out.push(c);
+                }
+                Prim::Group { children, .. } => walk(children, out),
+                _ => {}
+            }
+        }
+    }
+    let mut painted = Vec::new();
+    walk(&scene(&json).items, &mut painted);
+    assert_eq!(painted, ["12", "21", "11", "20", "10"]);
 }

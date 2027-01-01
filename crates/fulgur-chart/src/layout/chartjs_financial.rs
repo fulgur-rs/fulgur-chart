@@ -7,11 +7,47 @@ use crate::scene::{ClipRect, Prim};
 
 use super::bar::BarBox;
 use super::common::Frame;
+use super::datalabels::LabelGeometry;
 
 /// `OhlcElement.defaults.lineWidth`: the element reads it from itself, not its options.
 const OHLC_LINE_WIDTH: f64 = 2.0;
 /// `OhlcElement.defaults.armLengthRatio`, read from the element like `lineWidth`.
 const OHLC_ARM_LENGTH_RATIO: f64 = 0.8;
+
+/// Where chartjs-plugin-datalabels places the label of the financial element at bar `b`.
+/// The element extends the bar element, so the plugin's `bar` positioner reads it: from
+/// its `base` (the low) to its `y`, which the controller sets halfway between the low and
+/// the high, not to the high.
+pub(crate) fn label_geometry(
+    financial: &FinancialSeries,
+    series: &Series,
+    b: &BarBox,
+    frame: &Frame,
+) -> Option<LabelGeometry> {
+    let (Some(&open), Some(&close), Some(start)) = (
+        financial.open.get(b.index),
+        financial.close.get(b.index),
+        series.bar_start(b.index),
+    ) else {
+        return None;
+    };
+    let (low, high) = (start.min(b.value), start.max(b.value));
+    if ![open, close, low, high].iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let axis = frame.for_value_axis(series.value_axis);
+    let px = |value: f64| axis.ys.map_unfloored(value);
+    let (low, high) = (px(low), px(high));
+    let middle = (low + high) / 2.0;
+    let x = b.x + b.w / 2.0;
+    Some(LabelGeometry::Bar {
+        left: x,
+        top: middle.min(low),
+        right: x,
+        bottom: middle.max(low),
+        horizontal: false,
+    })
+}
 
 /// The primitives of the financial element at bar `b`, clipped to the chart area like the
 /// plugin's `draw` (`clipArea`). Empty where the dataset has no datum.

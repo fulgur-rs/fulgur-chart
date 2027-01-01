@@ -6747,11 +6747,17 @@ fn parse_chart(
                     bar_starts: bar_starts
                         .filter(|starts| starts.iter().any(|start| !start.is_nan()))
                         .map(Box::new),
-                    financial: financial
-                        .as_mut()
-                        .and_then(|table| table.take(i))
-                        .map(Box::new),
+                    financial: None,
                 };
+                if let Some((financial, texts, draw_order)) =
+                    financial.as_mut().and_then(|table| table.take(i))
+                {
+                    series.financial = Some(Box::new(financial));
+                    if let Some(label) = series.data_label.as_mut() {
+                        label.texts = texts;
+                        label.draw_order = draw_order;
+                    }
+                }
                 if value_scales.off_plot.get(i).copied().unwrap_or(false) {
                     series.values.fill(f64::NAN);
                     for point in &mut series.points {
@@ -8158,6 +8164,7 @@ fn data_label_style(
         },
         text_shadow_blur: number("textShadowBlur").unwrap_or(0.0).clamp(0.0, maximum),
         texts: Vec::new(),
+        draw_order: Vec::new(),
         extra: Vec::new(),
     })
 }
