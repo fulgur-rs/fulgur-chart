@@ -5367,6 +5367,8 @@ pub struct VlRuleEndMeasure {
     /// Not needed to count records.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<VlQuantitativeType>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]

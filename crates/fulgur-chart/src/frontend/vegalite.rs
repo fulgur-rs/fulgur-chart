@@ -854,6 +854,7 @@ fn parse_unit_value_without_arc_geometry(
             sizes_are_widths: free_path.is_some(),
         };
         records = channels::take_channels(top, strict, &context)?;
+        bar_rows::reject_unread_looks(top)?;
         // The aggregates have read them by now, and some marks accept only what they draw.
         if !strict {
             ignored::drop_undrawn_channels(top)?;
@@ -5246,7 +5247,6 @@ fn is_internal_key(key: &str) -> bool {
         || key == bar_rows::ROWS_KEY
         || key == bar_rows::STACK_KEY
         || key == bar_rows::MEASURE_KEY
-        || key == bar_rows::UNSTACKED_KEY
         || key == point_stack::LISTED_KEY
         || mark_config::is_own_key(key)
 }

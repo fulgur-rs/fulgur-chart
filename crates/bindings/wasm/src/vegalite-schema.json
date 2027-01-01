@@ -12125,6 +12125,16 @@
             "string",
             "null"
           ]
+        },
+        "type": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VlQuantitativeType"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,

@@ -212,3 +212,113 @@ fn the_only_number_of_a_scale_has_six_digits() {
     spec["encoding"]["opacity"]["legend"] = json!({"format": ".1f"});
     assert!(svg(&spec).contains(">7.0<"));
 }
+
+/// Bars over the months of some dates.
+fn months(mut encoding: Value) -> Value {
+    encoding["x"] = json!({"field": "t", "type": "temporal", "timeUnit": "month"});
+    json!({
+        "data": {"values": [
+            {"t": "2024-01-01", "a": 2, "v": 1},
+            {"t": "2024-01-15", "a": 4, "v": 3},
+            {"t": "2024-02-10", "a": 3, "v": 5}
+        ]},
+        "mark": "bar",
+        "encoding": encoding,
+    })
+}
+
+#[test]
+fn the_values_of_a_month_stand_over_each_other() {
+    for channel in ["color", "opacity", "fillOpacity"] {
+        for stack in [None, Some("zero")] {
+            let mut encoding = json!({"y": {"field": "a", "type": "quantitative"}});
+            encoding[channel] = number("mean", "v");
+            if let Some(stack) = stack {
+                encoding["y"]["stack"] = json!(stack);
+            }
+            let heights: Vec<f64> = lengths(&svg(&months(encoding)), "height")
+                .into_iter()
+                .map(|(height, _)| height)
+                .collect();
+            assert_eq!(heights, [150.0, 300.0, 225.0], "{channel} {stack:?}");
+        }
+    }
+}
+
+#[test]
+fn types_are_those_of_aggregates_by_default() {
+    let untyped = |op: &str, field: &str| json!({"aggregate": op, "field": field});
+    // The last bar has no color, and no part in the scales.
+    let encoding = json!({"x": category(), "y": untyped("sum", "b"), "color": untyped("max", "v")});
+    let expected = [(283.33, "#cfe1f2"), (216.67, "#0a4a90")];
+    assert_bars(&lengths(&svg(&bars(encoding.clone())), "height"), &expected);
+    let mut spec = bars(encoding);
+    spec["encoding"]["detail"] = json!({"field": "g", "type": "nominal"});
+    let error = vegalite::parse(&spec.to_string(), true).unwrap_err();
+    assert!(error.contains("missing values in field max_v"), "{error}");
+    spec["encoding"].as_object_mut().unwrap().remove("detail");
+    // Categories in an order of their own keep the place of a bar without a color.
+    spec["encoding"]["x"]["sort"] = json!("descending");
+    let error = vegalite::parse(&spec.to_string(), true).unwrap_err();
+    assert!(error.contains("missing values in field max_v"), "{error}");
+}
+
+#[test]
+fn opacities_reach_bars_over_fields_without_a_type() {
+    let count = json!({"aggregate": "count"});
+    let mut spec = bars(json!({"x": {"field": "c"}, "y": number("sum", "a"), "opacity": count}));
+    assert!(svg(&spec).contains(">Count of Records<"));
+    spec["encoding"]["x"] = json!({"field": "b", "type": "quantitative"});
+    for strict in [false, true] {
+        let error = vegalite::parse(&spec.to_string(), strict).unwrap_err();
+        assert!(error.starts_with("encoding.opacity from data"), "{error}");
+    }
+    spec["encoding"]["color"] = number("mean", "v");
+    spec["encoding"].as_object_mut().unwrap().remove("opacity");
+    for strict in [false, true] {
+        let error = vegalite::parse(&spec.to_string(), strict).unwrap_err();
+        assert!(error.starts_with("encoding.color.aggregate"), "{error}");
+    }
+}
+
+#[test]
+fn an_end_from_the_data_does_not_rank_the_categories() {
+    let mut spec = bars(json!({
+        "x": {"field": "c", "type": "nominal", "sort": "-y"},
+        "y": number("sum", "a"),
+        "y2": {"field": "b"},
+    }));
+    // Sums of 6, 8 and 1, in two parts for the first two.
+    for mark in ["bar", "rule"] {
+        spec["mark"] = json!(mark);
+        let drawn = svg(&spec);
+        let place = |name: &str| drawn.find(&format!(">{name}<")).unwrap();
+        assert!(place("B") < place("A") && place("A") < place("C"), "{mark}");
+    }
+}
+
+#[test]
+fn the_orientation_of_a_lone_bar_fits_its_ends() {
+    let mut spec = bars(json!({
+        "y": number("min", "a"),
+        "y2": {"aggregate": "max", "field": "b"},
+    }));
+    spec["mark"] = json!({"type": "bar", "orient": "vertical"});
+    svg(&spec);
+    spec["mark"]["orient"] = json!("horizontal");
+    let error = vegalite::parse(&spec.to_string(), true).unwrap_err();
+    assert!(error.contains("mark.orient"), "{error}");
+}
+
+#[test]
+fn the_values_tell_where_bars_without_types_lie() {
+    let spec = bars(json!({
+        "x": {"field": "a"},
+        "y": {"field": "c"},
+        "color": number("mean", "v"),
+    }));
+    let widths = lengths(&svg(&spec), "width");
+    let colors: Vec<&str> = widths.iter().map(|(_, color)| color.as_str()).collect();
+    assert_eq!(colors, ["#cfe1f2", "#9cc8e2", "#5ba3cf", "#0a4a90"]);
+    assert!((widths[0].0 * 2.5 - widths[2].0).abs() < 0.03, "{widths:?}");
+}

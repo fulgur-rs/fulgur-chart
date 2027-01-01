@@ -418,11 +418,21 @@ pub(super) fn aggregate_rows(
 
     // The aggregated axis fixes a bar's orientation (`check_bar_orientation` rejects a
     // renderer that disagrees); the raw values may still hold nulls that hide it.
-    let horizontal = mark == "bar" && allowed[0] == "x";
+    let aggregates_length = ["x", "y", "x2", "y2"]
+        .iter()
+        .any(|channel| measures.iter().any(|measure| measure.channel == *channel));
+    let horizontal = mark == "bar"
+        && if aggregates_length {
+            allowed[0] == "x"
+        } else {
+            // With aggregates in the looks alone, the values tell.
+            super::bar_is_horizontal(top.get("mark"), encoding, records.iter().copied())?
+        };
     reject_unknown_fields(&records, &measures)?;
     let aggregated = aggregate_records(&records, &group_keys, &measures)?;
     let field_sorts = resolve_field_sorts(encoding, mark, horizontal, &records, &aggregated)?;
     let is_rect = mark == "rect";
+    let is_bar_or_rule = matches!(mark, "bar" | "rule");
     // Single values have nothing to stack on.
     let unstacked: Vec<&str> = ["x", "y"]
         .into_iter()
@@ -430,7 +440,7 @@ pub(super) fn aggregate_rows(
             matches!(mark, "bar" | "area") && super::draws_one_row_per_group(encoding, channel)
         })
         .collect();
-    let bar_aggregated_x = (mark == "bar").then_some(allowed[0] == "x");
+    let bar_aggregated_x = (mark == "bar" && aggregates_length).then_some(horizontal);
 
     if let Some(encoding) = top.get_mut("encoding").and_then(Value::as_object_mut) {
         for (channel, order) in field_sorts {
@@ -438,17 +448,22 @@ pub(super) fn aggregate_rows(
                 channel.insert("sort".into(), order);
             }
         }
-        for channel in unstacked {
-            if let Some(stack) = encoding.get_mut(channel).and_then(|c| c.get_mut("stack"))
-                && matches!(stack.as_str(), Some("normalize" | "center"))
-            {
-                *stack = Value::Null;
-            }
-        }
-        for channel in ["x", "y"] {
-            if let Some(channel) = encoding.get_mut(channel).and_then(Value::as_object_mut)
-                && channel.remove(super::bar_rows::UNSTACKED_KEY).is_some()
-            {
+        for name in unstacked {
+            let Some(channel) = encoding.get_mut(name).and_then(Value::as_object_mut) else {
+                continue;
+            };
+            let given = |key: &str| channel.get(key).filter(|value| !value.is_null());
+            let is_stacked = matches!(
+                given("stack").and_then(Value::as_str),
+                Some("normalize" | "center")
+            );
+            // Bars of several values of a place stand over each other then.
+            let has_values = mark == "bar"
+                && name == if horizontal { "x" } else { "y" }
+                && given("aggregate").is_none()
+                && given("bin").is_none()
+                && given("type").is_none_or(|kind| kind == "quantitative");
+            if is_stacked || has_values {
                 channel.insert("stack".into(), Value::Null);
             }
         }
@@ -471,7 +486,10 @@ pub(super) fn aggregate_rows(
                         channel.insert("type".into(), "nominal".into());
                     } else if measure.channel == "text" && picks_record {
                         channel.insert("type".into(), "nominal".into());
-                    } else if is_rect || measure.channel == "text" {
+                    } else if is_rect
+                        || measure.channel == "text"
+                        || is_bar_or_rule && !picks_record && !measure.channel.ends_with('2')
+                    {
                         // The parsers of cells tell a number from a category by the type.
                         channel.insert("type".into(), "quantitative".into());
                     }
@@ -599,7 +617,7 @@ fn rank_by_whole_categories(
             .get("aggregate")
             .is_some_and(|value| !value.is_null())
     };
-    let groups: Vec<&Value> = ["x", "y", "color", "size", "detail"]
+    let groups: Vec<&Value> = ["x", "y", "x2", "y2", "color", "size", "detail"]
         .into_iter()
         .filter_map(|channel| encoding.get(channel))
         .flat_map(definitions)

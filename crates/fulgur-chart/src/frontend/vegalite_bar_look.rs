@@ -152,9 +152,15 @@ pub(in crate::frontend) fn write_range_orientation(view: &mut Value, keeps_room:
             .and_then(Value::as_str)
             == Some("quantitative")
     };
-    let by_aggregate = if reads_field("x") && measures("y", "x") {
+    // A constant across the bar leaves the orientation to the mark.
+    let reads_records = |channel: &str| {
+        let field = encoding.get(channel).and_then(|all| all.get("field"));
+        let field = field.and_then(Value::as_str);
+        field.is_some_and(|field| !super::fields::is_constant(field))
+    };
+    let by_aggregate = if reads_records("x") && measures("y", "x") {
         Some("vertical")
-    } else if reads_field("y") && measures("x", "y") {
+    } else if reads_records("y") && measures("x", "y") {
         Some("horizontal")
     } else {
         None
