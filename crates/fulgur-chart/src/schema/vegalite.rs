@@ -6180,10 +6180,19 @@ pub struct VlTickSpec {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VlTickEncoding {
+    /// Fields that divide the records of aggregates without looks of their own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<VlDetails>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub x: Option<VlTickPosition<VlHorizontalPlace>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub y: Option<VlTickPosition<VlVerticalPlace>>,
+    /// The ends of the bins of `x` with `bin: "binned"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x2: Option<VlErrorAxisChannel>,
+    /// The ends of the bins of `y` with `bin: "binned"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y2: Option<VlErrorAxisChannel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<VlFieldOrValue<VlTickColorChannel, VlDatumColor>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -6212,8 +6221,16 @@ pub enum VlTickChannelType {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("anyOf" = [{"required": ["field"]}, {"required": ["aggregate"]}]))]
 pub struct VlTickPositionChannel {
-    pub field: String,
+    /// The name of the field. Only a `count` goes without.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    /// Draws the records in the middle of their bin.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bin: Option<VlBin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aggregate: Option<VlAggregate>,
     /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
     #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
     pub time_unit: Option<VlTimeUnit>,
@@ -6246,6 +6263,8 @@ pub struct VlTickPositionChannel {
 pub struct VlTickStyleChannel {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aggregate: Option<VlAggregate>,
     /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
     #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
     pub time_unit: Option<VlTimeUnit>,
@@ -6266,6 +6285,8 @@ pub struct VlTickColorChannel {
     /// One color for each bin of the numbers (see [`VlBin`]; `maxbins` is 6 by default).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bin: Option<Box<VlBin>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aggregate: Option<VlAggregate>,
     /// Time unit that truncates a temporal field (see [`VlTimeUnit`]).
     #[serde(rename = "timeUnit", default, skip_serializing_if = "Option::is_none")]
     pub time_unit: Option<VlTimeUnit>,

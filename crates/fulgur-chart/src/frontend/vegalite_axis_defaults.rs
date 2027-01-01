@@ -292,8 +292,12 @@ fn quantitative_axes(spec: &ChartSpec) -> (bool, bool) {
             )
         }
         ChartKind::VegaTick(data) => {
-            let quantitative =
-                |position: VegaTickPosition| matches!(position, VegaTickPosition::Quantitative(_));
+            let quantitative = |position: VegaTickPosition| {
+                matches!(
+                    position,
+                    VegaTickPosition::Quantitative(_) | VegaTickPosition::Bin(..)
+                )
+            };
             (
                 data.marks.iter().any(|mark| quantitative(mark.x)),
                 data.marks.iter().any(|mark| quantitative(mark.y)),

@@ -1,5 +1,6 @@
 //! Parser for Vega-Lite's bounded Cartesian `tick` mark subset.
 
+use super::point_scale::{Bins, bin_ends};
 use super::*;
 use serde_json::{Map, Value};
 use std::borrow::Cow;
@@ -74,6 +75,9 @@ enum ChannelSource {
 
 struct PositionChannel {
     field: String,
+    /// The column with the ends of the time units or the bins of `field`.
+    end: Option<String>,
+    bins: Option<Bins>,
     kind: PositionKind,
 }
 
@@ -82,6 +86,9 @@ pub(super) fn parse_tick_spec(
     limits: &crate::guard::InputLimits,
     scale_overrides: &super::super::vegalite_composition::VegaUnitScaleOverrides,
 ) -> Result<ChartSpec, String> {
+    let mut top = top.clone();
+    super::detail::forget_detail(&mut top)?;
+    let top = &top;
     check_unknown_keys(top)?;
     preflight_tick_limits(top, limits)?;
 
@@ -115,7 +122,18 @@ pub(super) fn parse_tick_spec(
     let orient = explicit_orient
         .or(default_orient)
         .unwrap_or(VegaTickOrient::Vertical);
-    let spans_view = explicit_orient.is_none() && default_orient.is_none() && y_channel.is_none();
+    // Only bands, units and bins without a size give a tick a length of its own then.
+    let given = |owner: Option<&Map<String, Value>>| {
+        let size = owner.and_then(|owner| owner.get("size"));
+        size.is_some_and(|size| !size.is_null())
+    };
+    let is_sized = given(mark) || given(Some(encoding));
+    let is_unsized = |channel: &PositionChannel| {
+        channel.kind != PositionKind::Category && (channel.end.is_none() || is_sized)
+    };
+    let spans_view = explicit_orient.is_none()
+        && default_orient.is_none()
+        && y_channel.as_ref().is_none_or(is_unsized);
     let mark_color = mark
         .and_then(|mark| mark.get("color"))
         .filter(|value| !value.is_null())
@@ -346,6 +364,9 @@ pub(super) fn parse_tick_spec(
             vega_size_scale: size_field
                 .is_some()
                 .then(|| crate::ir::VegaNumberScale::linear(size_domain, TICK_SIZE_RANGE)),
+            vega_opacity_scale: opacity_field
+                .is_some()
+                .then(|| crate::ir::VegaNumberScale::linear(opacity_domain, OPACITY_SCALE_RANGE)),
             ..Default::default()
         },
         legend_title,
@@ -422,15 +443,22 @@ fn check_unknown_keys(top: &Map<String, Value>) -> Result<(), String> {
         .get("encoding")
         .and_then(Value::as_object)
         .ok_or_else(|| "tick mark requires an encoding object".to_string())?;
-    super::check_object(
-        encoding,
-        &["x", "y", "color", "size", "opacity"],
-        "encoding",
-    )?;
+    let units = [("x", "x2"), ("y", "y2")]
+        .into_iter()
+        .filter(|(channel, _)| {
+            super::time_bars::covers_units(encoding, channel)
+                || bin_ends(encoding, channel).is_some()
+        })
+        .map(|(_, end)| end);
+    let channels: Vec<&str> = ["x", "y", "color", "size", "opacity"]
+        .into_iter()
+        .chain(units)
+        .collect();
+    super::check_object(encoding, &channels, "encoding")?;
     for key in ["x", "y"] {
         if let Some(channel) = encoding.get(key).and_then(Value::as_object) {
             let allowed: &[&str] = if channel.contains_key("field") {
-                &["field", "type", "sort"]
+                &["field", "type", "sort", "bin"]
             } else {
                 &["field", "type", "sort", "value"]
             };
@@ -631,8 +659,29 @@ fn position_channel(
         .and_then(Value::as_str)
         .ok_or_else(|| format!("encoding.{channel}.field must be a string"))?;
     let kind = position_kind(records, object.get("type"), field, channel)?;
+    let second = encoding.get(&format!("{channel}2"));
+    let mut end = None;
+    let mut bins = None;
+    if super::time_bars::covers_units(encoding, channel) {
+        end = second
+            .and_then(|second| second.get("field"))
+            .and_then(Value::as_str);
+    } else if let Some((start, stop)) = bin_ends(encoding, channel) {
+        if kind != PositionKind::Quantitative {
+            return Err(format!(
+                "encoding.{channel}.bin is only supported on numbers"
+            ));
+        }
+        end = Some(stop);
+        bins = second
+            .and_then(Value::as_object)
+            .and_then(Bins::derived)
+            .or_else(|| Bins::of(records.iter(), start, stop));
+    }
     Ok(Some(PositionChannel {
         field: field.to_owned(),
+        end: end.map(str::to_owned),
+        bins,
         kind,
     }))
 }
@@ -696,19 +745,32 @@ fn position(
             row,
             name,
         )?)),
-        PositionKind::Quantitative => value
-            .as_f64()
-            .filter(|value| value.is_finite())
-            .map(VegaTickPosition::Quantitative)
-            .ok_or_else(|| {
-                format!(
-                    "tick data.values[{row}].{} must be a finite number",
-                    channel.field
-                )
-            }),
-        PositionKind::Temporal => crate::temporal::vega_millis(&channel.field, value)
-            .map(VegaTickPosition::Temporal)
-            .map_err(|error| format!("tick data.values[{row}].{}: {error}", channel.field)),
+        PositionKind::Quantitative => {
+            let number = |field: &str, value: Option<&Value>| {
+                value
+                    .and_then(Value::as_f64)
+                    .filter(|value| value.is_finite())
+                    .ok_or_else(|| {
+                        format!("tick data.values[{row}].{field} must be a finite number")
+                    })
+            };
+            let start = number(&channel.field, Some(value))?;
+            Ok(match &channel.end {
+                Some(end) => VegaTickPosition::Bin(start, number(end, record.get(end))?),
+                None => VegaTickPosition::Quantitative(start),
+            })
+        }
+        PositionKind::Temporal => {
+            let start = crate::temporal::vega_millis(&channel.field, value)
+                .map_err(|error| format!("tick data.values[{row}].{}: {error}", channel.field))?;
+            let end = channel.end.as_ref().and_then(|end| record.get(end));
+            match end.filter(|end| !end.is_null()) {
+                Some(end) => crate::temporal::vega_millis(&channel.field, end)
+                    .map(|end| VegaTickPosition::Unit(start, end))
+                    .map_err(|error| format!("tick data.values[{row}].{}: {error}", channel.field)),
+                None => Ok(VegaTickPosition::Temporal(start)),
+            }
+        }
     }
 }
 
@@ -854,14 +916,17 @@ fn default_orient(
     y: Option<&PositionChannel>,
 ) -> Option<VegaTickOrient> {
     let is = |channel: Option<&PositionChannel>, kind: PositionKind| {
-        channel.is_some_and(|channel| channel.kind == kind)
+        // Bins count as dates without one.
+        channel.is_some_and(|channel| channel.kind == kind && channel.bins.is_none())
     };
     for kind in [PositionKind::Quantitative, PositionKind::Temporal] {
         match (is(x, kind), is(y, kind)) {
             (true, false) => return Some(VegaTickOrient::Vertical),
             (false, true) => return Some(VegaTickOrient::Horizontal),
-            (true, true) => return Some(VegaTickOrient::Vertical),
-            (false, false) => {}
+            (true, true) if kind == PositionKind::Quantitative => {
+                return Some(VegaTickOrient::Vertical);
+            }
+            _ => {}
         }
     }
     None
@@ -958,10 +1023,11 @@ fn make_series(name: String, color: Color) -> Series {
 
 fn make_axis(channel: Option<&PositionChannel>, grid: AxisGrid) -> AxisSpec {
     let temporal = channel.is_some_and(|channel| channel.kind == PositionKind::Temporal);
+    let bins = channel.and_then(|channel| channel.bins);
     AxisSpec {
         title: None,
-        min: None,
-        max: None,
+        min: bins.map(|bins| bins.extent.0),
+        max: bins.map(|bins| bins.extent.1),
         suggested_min: None,
         suggested_max: None,
         begin_at_zero: false,
@@ -975,7 +1041,10 @@ fn make_axis(channel: Option<&PositionChannel>, grid: AxisGrid) -> AxisSpec {
             ScaleKind::Linear
         },
         time: temporal.then(crate::ir::TimeOptions::default),
-        ticks: crate::ir::AxisTickOptions::default(),
+        ticks: crate::ir::AxisTickOptions {
+            step_size: bins.and_then(|bins| bins.step),
+            ..Default::default()
+        },
         top: false,
     }
 }
@@ -1021,8 +1090,9 @@ fn temporal_positions(
     }
     let mut values = marks
         .iter()
-        .filter_map(|mark| match if x_axis { mark.x } else { mark.y } {
-            VegaTickPosition::Temporal(value) => Some(value),
+        .flat_map(|mark| if x_axis { mark.x } else { mark.y }.on_scale())
+        .filter_map(|position| match position {
+            ErrorPosition::Temporal(value) => Some(value),
             _ => None,
         })
         .collect::<Vec<_>>();

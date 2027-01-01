@@ -53,7 +53,7 @@ fn filled_by_default(mark: &str) -> bool {
 pub(in crate::frontend) fn write_aggregate_opacity(top: &mut Map<String, Value>) {
     let is_symbol = matches!(
         super::read_mark_name(top),
-        Some("point" | "circle" | "square")
+        Some("point" | "circle" | "square" | "tick")
     );
     let aggregates = top
         .get("encoding")

@@ -3258,34 +3258,8 @@ fn drawn_leaf_domains(spec: &crate::ir::ChartSpec) -> crate::ir::VegaLeafScaleDo
             domains.y = rule_position_domain(y_values, &data.y_categories);
         }
         ChartKind::VegaTick(data) => {
-            let x_values = data.marks.iter().map(|mark| match mark.x {
-                crate::ir::VegaTickPosition::Center | crate::ir::VegaTickPosition::Fixed(_) => {
-                    crate::ir::ErrorPosition::FullAxis
-                }
-                crate::ir::VegaTickPosition::Category(index) => {
-                    crate::ir::ErrorPosition::Category(index)
-                }
-                crate::ir::VegaTickPosition::Quantitative(value) => {
-                    crate::ir::ErrorPosition::Quantitative(value)
-                }
-                crate::ir::VegaTickPosition::Temporal(value) => {
-                    crate::ir::ErrorPosition::Temporal(value)
-                }
-            });
-            let y_values = data.marks.iter().map(|mark| match mark.y {
-                crate::ir::VegaTickPosition::Center | crate::ir::VegaTickPosition::Fixed(_) => {
-                    crate::ir::ErrorPosition::FullAxis
-                }
-                crate::ir::VegaTickPosition::Category(index) => {
-                    crate::ir::ErrorPosition::Category(index)
-                }
-                crate::ir::VegaTickPosition::Quantitative(value) => {
-                    crate::ir::ErrorPosition::Quantitative(value)
-                }
-                crate::ir::VegaTickPosition::Temporal(value) => {
-                    crate::ir::ErrorPosition::Temporal(value)
-                }
-            });
+            let x_values = data.marks.iter().flat_map(|mark| mark.x.on_scale());
+            let y_values = data.marks.iter().flat_map(|mark| mark.y.on_scale());
             domains.x = error_position_domain(x_values, &data.x_categories);
             domains.y = error_position_domain(y_values, &data.y_categories);
         }

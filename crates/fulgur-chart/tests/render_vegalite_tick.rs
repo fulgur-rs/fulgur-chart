@@ -374,3 +374,126 @@ fn ticks_stand_at_constant_places() {
         assert!(error.contains(message), "{error}");
     }
 }
+
+/// The opaque red ticks of a chart of four records.
+fn drawn(mark: serde_json::Value, encoding: serde_json::Value) -> Vec<(f64, f64, f64, f64)> {
+    let spec = serde_json::json!({
+        "width": 300, "height": 300,
+        "data": {"values": [
+            {"c": "A", "g": "x", "t": "2020-01-15", "v": 2, "w": 1},
+            {"c": "A", "g": "y", "t": "2020-01-20", "v": 4, "w": 9},
+            {"c": "B", "g": "x", "t": "2020-02-10", "v": 9, "w": 12},
+            {"c": "B", "g": "x", "t": "2020-02-11", "v": 7, "w": 19}
+        ]},
+        "mark": mark,
+        "encoding": encoding,
+    });
+    let chart =
+        vegalite::parse(&spec.to_string(), true).unwrap_or_else(|error| panic!("{spec}: {error}"));
+    let _: fulgur_chart::schema::VegaLiteSpec = serde_json::from_value(spec).unwrap();
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let scene = fulgur_chart::layout::build_scene(&chart, &measurer);
+    let svg = fulgur_chart::svg::render_svg(&scene, "Noto Sans");
+    let number = |rect: &str, name: &str| -> f64 {
+        let value = rect.split(&format!(" {name}=\"")).nth(1).unwrap();
+        value.split('"').next().unwrap().parse().unwrap()
+    };
+    svg.split("<rect")
+        .skip(1)
+        .map(|rect| rect.split('>').next().unwrap())
+        .filter(|rect| rect.contains("fill=\"#ff0000\"") && !rect.contains("opacity"))
+        .map(|rect| {
+            ["x", "y", "width", "height"]
+                .map(|name| number(rect, name))
+                .into()
+        })
+        .collect()
+}
+
+fn lengths(ticks: &[(f64, f64, f64, f64)]) -> Vec<(f64, f64)> {
+    let round = |value: f64| (value * 100.0).round() / 100.0;
+    ticks
+        .iter()
+        .map(|tick| (round(tick.2), round(tick.3)))
+        .collect()
+}
+
+#[test]
+fn aggregates_give_one_opaque_tick_for_each_group() {
+    let red = serde_json::json!({"type": "tick", "color": "red"});
+    let mut encoding = serde_json::json!({
+        "x": {"field": "v", "aggregate": "mean", "type": "quantitative"},
+        "y": {"field": "c", "type": "nominal"}
+    });
+    // Opaque: `drawn` finds no others.
+    let ticks = drawn(red.clone(), encoding.clone());
+    assert_eq!(ticks.len(), 2);
+    // Means of 3 and 8 on a scale from 0 to 8.
+    assert!(
+        (ticks[1].0 - ticks[0].0 - 300.0 * 5.0 / 8.0).abs() < 0.01,
+        "{ticks:?}"
+    );
+    encoding["detail"] = serde_json::json!({"field": "g", "type": "nominal"});
+    assert_eq!(drawn(red, encoding).len(), 3);
+}
+
+#[test]
+fn ticks_along_units_and_bins_fill_them() {
+    let red = serde_json::json!({"type": "tick", "color": "red", "opacity": 1});
+    let months = serde_json::json!({"field": "t", "type": "temporal", "timeUnit": "yearmonth"});
+    let bins = serde_json::json!({"field": "w", "type": "quantitative", "bin": {"step": 10}});
+    let number = serde_json::json!({"field": "v", "type": "quantitative"});
+    // January and February of 60 days.
+    let ticks = drawn(red.clone(), serde_json::json!({"x": months, "y": number}));
+    assert_eq!(
+        lengths(&ticks),
+        [(155.0, 1.0), (155.0, 1.0), (145.0, 1.0), (145.0, 1.0)]
+    );
+    assert!((ticks[2].0 - ticks[0].0 - 155.0).abs() < 0.01, "{ticks:?}");
+    let ticks = drawn(red.clone(), serde_json::json!({"x": number, "y": bins}));
+    assert_eq!(lengths(&ticks), [(1.0, 150.0); 4]);
+    // A tick of its own size stands in the middle, half a pixel away from one that fills.
+    let sized = serde_json::json!({"type": "tick", "color": "red", "opacity": 1, "size": 9});
+    let small = drawn(sized, serde_json::json!({"x": number, "y": bins}));
+    assert_eq!(lengths(&small), [(1.0, 9.0); 4]);
+    let middle = |tick: &(f64, f64, f64, f64)| tick.1 + tick.3 / 2.0;
+    assert!((middle(&ticks[0]) - middle(&small[0]) - 0.5).abs() < 0.01);
+    // Across the bins a tick has the length of any other.
+    let across = drawn(red, serde_json::json!({"x": months}));
+    assert_eq!(across.len(), 4);
+    assert!(across.iter().all(|tick| tick.2 == 1.0));
+}
+
+#[test]
+fn ticks_without_an_orientation_reach_the_bottom() {
+    let red = serde_json::json!({"type": "tick", "color": "red", "opacity": 1});
+    let date = serde_json::json!({"field": "t", "type": "temporal"});
+    let ticks = drawn(red, serde_json::json!({"x": date, "y": date}));
+    let bottom = ticks[0].1 + ticks[0].3;
+    assert!(
+        ticks
+            .iter()
+            .all(|tick| (tick.1 + tick.3 - bottom).abs() < 0.01),
+        "{ticks:?}"
+    );
+    assert!(ticks[0].3 > ticks[3].3 || ticks[3].3 > ticks[0].3);
+}
+
+#[test]
+fn faded_ticks_have_a_legend() {
+    let spec = r#"{
+        "data": {"values": [{"v": 1, "w": 10}, {"v": 2, "w": 30}]},
+        "mark": "tick",
+        "encoding": {
+            "x": {"field": "v", "type": "quantitative"},
+            "opacity": {"field": "w", "type": "quantitative"}
+        }
+    }"#;
+    let chart = vegalite::parse(spec, true).unwrap();
+    let measurer = TextMeasurer::new(DEFAULT_FONT).unwrap();
+    let scene = fulgur_chart::layout::build_scene(&chart, &measurer);
+    let svg = fulgur_chart::svg::render_svg(&scene, "Noto Sans");
+    for label in [">w<", ">10<", ">30<"] {
+        assert!(svg.contains(label), "{label}: {svg}");
+    }
+}
