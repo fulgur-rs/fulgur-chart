@@ -2726,11 +2726,7 @@ pub(crate) fn bar_slot_indices<'a>(
                     None => slot,
                 };
             }
-            let shares = match mode {
-                BarSlotMode::Separate => false,
-                BarSlotMode::ExplicitIds => stack.is_some(),
-                BarSlotMode::AllIds => true,
-            };
+            let shares = mode == BarSlotMode::AllIds || stack.is_some();
             if shares {
                 if let Some(&slot) = known.get(&stack) {
                     return slot;
