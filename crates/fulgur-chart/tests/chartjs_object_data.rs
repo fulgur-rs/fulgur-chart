@@ -276,6 +276,41 @@ fn strict_mode_checks_point_keys_against_the_resolved_keys() {
 }
 
 #[test]
+fn object_data_expansion_uses_caller_limits_for_both_parsers() {
+    use fulgur_chart::guard::InputLimits;
+
+    for kind in ["bar", "line"] {
+        let value = serde_json::json!({
+            "type": kind,
+            "data": {"datasets": [
+                {"data": [{"x": "Jan", "y": 10}]},
+                {"data": [{"x": "Feb", "y": 20}]}
+            ]}
+        });
+        let json = value.to_string();
+        let mut limits = InputLimits {
+            max_categorical_primitives: 3,
+            ..Default::default()
+        };
+        for error in [
+            chartjs::parse_with_limits(&json, true, &limits).unwrap_err(),
+            chartjs::parse_value_with_limits(value.clone(), false, &limits).unwrap_err(),
+        ] {
+            assert!(error.contains("max_categorical_primitives"), "{error}");
+            assert!(error.contains('3'), "{error}");
+        }
+        limits.max_categorical_primitives = 4;
+        for spec in [
+            chartjs::parse_with_limits(&json, true, &limits).unwrap(),
+            chartjs::parse_value_with_limits(value, false, &limits).unwrap(),
+        ] {
+            assert_eq!(values(&spec, 0), [Some(10.0), None]);
+            assert_eq!(values(&spec, 1), [None, Some(20.0)]);
+        }
+    }
+}
+
+#[test]
 fn object_data_expanding_past_the_bound_are_rejected() {
     let labels: Vec<String> = (0..2_000).map(|i| format!("\"c{i}\"")).collect();
     let datasets: Vec<&str> = (0..600).map(|_| r#"{"data":[{"x":"c0","y":1}]}"#).collect();
