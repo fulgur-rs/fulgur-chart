@@ -30,13 +30,17 @@ shodo = { workspace = true }
 skrifa = { workspace = true }
 peniko = { workspace = true }
 
+# docs.rs builds the default features only; also document the Vega-Lite frontend.
+[package.metadata.docs.rs]
+features = ["vegalite", "geo"]
+
 [features]
-default = ["default-font", "vegalite"]
+default = ["default-font"]
 # Includes the Noto Sans JP font bytes in the binary. Disable this for
 # bindings that require callers to supply their own font.
 default-font = []
-# Parses Vega-Lite specs (`frontend::vegalite`, `schema::VegaLiteSpec`). Disable
-# it for a smaller chart.js-only build; Vega-Lite input then returns an error.
+# Parses Vega-Lite specs (`frontend::vegalite`, `schema::VegaLiteSpec`). Off by
+# default to keep the build small; without it, Vega-Lite input returns an error.
 vegalite = ["dep:ryu-js"]
 # Renders Vega-Lite `geoshape` marks (map projections via d3_geo_rs).
 # Without it, geoshape specs still parse but rendering returns an error.

@@ -1,6 +1,6 @@
 # @fulgur-rs/chart-wasm
 
-Deterministic chart.js v4 / Vega-Lite JSON → SVG/PNG renderer, compiled to WebAssembly.
+Deterministic chart.js v4 JSON → SVG/PNG renderer, compiled to WebAssembly.
 
 Built with `wasm-pack --target web`: **you must `await init()` once before any call.**
 
@@ -45,7 +45,7 @@ Errors: `FulgurParseError`, `FulgurStrictError` (`< FulgurParseError`), `FulgurR
 The JSON Schemas returned by `schema()` are embedded to keep schema generation code out
 of the WASM binary. After changing the Rust schema types, regenerate the JSON files with
 this command from the repository root:
-`cargo run --manifest-path crates/bindings/wasm/Cargo.toml --example regenerate_schemas`.
+`cargo run --manifest-path crates/bindings/wasm/Cargo.toml --features vegalite --example regenerate_schemas`.
 The WASM crate test checks that the embedded files match the Rust schema types.
 
 Behavior (DSL auto-detection, options, error classification, determinism, font asymmetry)
@@ -72,19 +72,18 @@ does not contain the bundled font bytes, and check that explicit fonts work for 
 and WebP. It also runs the full core unit suite without `default-font`; tests use a separate
 test-only font fixture where font bytes are needed.
 
-## chart.js-only build
+## Vega-Lite build
 
-The published package accepts chart.js and Vega-Lite. npm cannot switch Cargo features at
-install time, so to drop Vega-Lite and shrink the binary, build the package from this
-repository with:
+The published package accepts chart.js only; Vega-Lite input and `schema('vegalite')` raise
+`FulgurParseError`. npm cannot switch Cargo features at install time, so to accept Vega-Lite,
+build the package from this repository with:
 
 ```sh
-npm run build:chartjs-only
+npm run build:vegalite
 ```
 
-Vega-Lite input and `schema('vegalite')` then raise `FulgurParseError`. To leave out the
-bundled font as well, run `wasm-pack build --target web --release --locked
---no-default-features --features no-default-font`.
+To leave out the bundled font as well, run
+`npm run build:no-default-font -- --features vegalite`.
 
 ## npm Package Distribution
 

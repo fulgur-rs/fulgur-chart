@@ -3,6 +3,7 @@
 
 /// <reference types="node" />
 
+/** `'vegalite'` needs a build with the `vegalite` Cargo feature; others raise `FulgurParseError`. */
 export type Dsl = 'chartjs' | 'vegalite'
 export type Format = 'svg' | 'png' | 'webp'
 

@@ -54,10 +54,6 @@ test('webp format returns a RIFF/WEBP Uint8Array', () => {
   }
 })
 
-test('vegalite is auto-detected', () => {
-  assert.ok(build(VEGALITE_BAR).render('svg').startsWith('<svg'))
-})
-
 // --- format precedence: argument > .format() setter > default 'svg' ---
 
 test("default format is 'svg'", () => {
@@ -111,8 +107,18 @@ test('scale changes the png output', () => {
 })
 
 test('dsl override switches the parser', () => {
-  assert.ok(build(VEGALITE_BAR).render('svg').startsWith('<svg'))
-  assert.throws(() => build(VEGALITE_BAR).dsl('chartjs').render('svg'), FulgurParseError)
+  // VEGALITE_BAR auto-detects vegalite, which the default build refuses; forcing chartjs
+  // must reach the chart.js parser, which fails for another reason.
+  const disabled = /`vegalite` feature is disabled/
+  const isParseError = (error) => error instanceof FulgurParseError
+  assert.throws(
+    () => build(VEGALITE_BAR).render('svg'),
+    (error) => isParseError(error) && disabled.test(error.message),
+  )
+  assert.throws(
+    () => build(VEGALITE_BAR).dsl('chartjs').render('svg'),
+    (error) => isParseError(error) && !disabled.test(error.message),
+  )
 })
 
 // --- builder is reusable; setters chain; renders are deterministic ---
@@ -197,7 +203,6 @@ test('direct render equals builder render', () => {
 
 test('schema(dsl) returns JSON schema strings', () => {
   assert.ok(JSON.parse(schema('chartjs')))
-  assert.ok(JSON.parse(schema('vegalite')))
 })
 
 test('schema unknown dsl raises ParseError', () => {

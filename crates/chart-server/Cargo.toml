@@ -43,5 +43,7 @@ http-body-util = "0.1"
 tempfile = "3"
 
 [features]
+# Accepts Vega-Lite specs. Off by default; without it, Vega-Lite input returns an error.
+vegalite = ["fulgur-chart/vegalite"]
 # Renders Vega-Lite `geoshape` marks (see fulgur-chart's `geo` feature).
-geo = ["fulgur-chart/geo"]
+geo = ["vegalite", "fulgur-chart/geo"]

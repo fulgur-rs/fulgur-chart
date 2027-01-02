@@ -155,11 +155,12 @@ impl RenderError {
 ///
 /// # 引数
 /// - `json`: chart.js v4 互換 JSON またはVega-Lite JSON 文字列
-/// - `dsl`: `"vegalite"` で Vega-Lite、それ以外は chart.js として解釈
+/// - `dsl`: `"vegalite"` で Vega-Lite（`vegalite` feature が無効なら `Parse` エラー）、
+///   それ以外は chart.js として解釈
 /// - `strict`: strict モードで parse するか
 pub fn parse_and_validate(json: &str, dsl: &str, strict: bool) -> Result<ChartSpec, RenderError> {
     let spec = match dsl {
-        "vegalite" => frontend::vegalite::parse(json, strict),
+        "vegalite" => parse_vegalite_json(json, strict),
         _ => parse_quickchart_json(json, strict),
     }
     .map_err(RenderError::Parse)?;
@@ -174,11 +175,32 @@ pub fn parse_and_validate_value(
     strict: bool,
 ) -> Result<ChartSpec, RenderError> {
     let spec = match dsl {
-        "vegalite" => frontend::vegalite::parse_value(value, strict),
+        "vegalite" => parse_vegalite_value(value, strict),
         _ => parse_quickchart_value(value, strict),
     }
     .map_err(RenderError::Parse)?;
     validate_parsed_spec(spec)
+}
+
+#[cfg(feature = "vegalite")]
+fn parse_vegalite_json(json: &str, strict: bool) -> Result<ChartSpec, String> {
+    frontend::vegalite::parse(json, strict)
+}
+
+#[cfg(not(feature = "vegalite"))]
+fn parse_vegalite_json(_json: &str, _strict: bool) -> Result<ChartSpec, String> {
+    Err(frontend::VEGALITE_DISABLED.to_string())
+}
+
+/// [`parse_vegalite_json`] for a decoded spec.
+#[cfg(feature = "vegalite")]
+fn parse_vegalite_value(value: serde_json::Value, strict: bool) -> Result<ChartSpec, String> {
+    frontend::vegalite::parse_value(value, strict)
+}
+
+#[cfg(not(feature = "vegalite"))]
+fn parse_vegalite_value(_value: serde_json::Value, _strict: bool) -> Result<ChartSpec, String> {
+    Err(frontend::VEGALITE_DISABLED.to_string())
 }
 
 /// Parses a Chart.js config as QuickChart draws it ([`quickchart_canvas`]).
@@ -263,7 +285,7 @@ pub fn parse_and_validate_value_for_render_sized(
     }
     // Validate the image the request asks for, not the size it replaces.
     let mut spec = match dsl {
-        "vegalite" => frontend::vegalite::parse_value(value, strict),
+        "vegalite" => parse_vegalite_value(value, strict),
         _ => parse_quickchart_value(value, strict),
     }
     .map_err(RenderError::Parse)?;
@@ -384,6 +406,23 @@ mod tests {
         ));
     }
 
+    #[cfg(not(feature = "vegalite"))]
+    #[test]
+    fn vegalite_is_refused_without_the_feature() {
+        let json = r#"{"mark":"bar","data":{"values":[{"x":"a","y":2}]},"encoding":{"x":{"field":"x"},"y":{"field":"y"}}}"#;
+        let value: serde_json::Value = serde_json::from_str(json).unwrap();
+        for result in [
+            parse_and_validate(json, "vegalite", false),
+            parse_and_validate_value(value.clone(), "vegalite", false),
+            parse_and_validate_value_for_render_sized(value, "vegalite", false, Some(500), None),
+        ] {
+            let error = result.unwrap_err();
+            assert_eq!(error.code(), "PARSE_ERROR");
+            assert_eq!(error.message(), frontend::VEGALITE_DISABLED);
+        }
+    }
+
+    #[cfg(feature = "vegalite")]
     #[test]
     fn decoded_vegalite_specs_use_the_requested_frontend() {
         let value = serde_json::json!({"mark":"bar", "data":{"values":[{"x":"a","y":2}]},
@@ -496,7 +535,11 @@ mod tests {
         // Chart.js keeps one fraction digit for 999.9 (delta 0.9), so compact notation
         // prints it as is rather than rounding it up to "1K".
         assert!(compact_svg.contains(">999.9</text>"));
+    }
 
+    #[cfg(feature = "vegalite")]
+    #[test]
+    fn chartjs_render_budget_does_not_apply_to_vegalite() {
         let vegalite = parse_and_validate_for_render(
             r#"{"mark":"line","data":{"values":[{"category":"a","value":1},{"category":"b","value":2}]},
                 "encoding":{"x":{"field":"category","type":"nominal"},"y":{"field":"value","type":"quantitative"}}}"#,
@@ -586,6 +629,7 @@ mod tests {
         assert!(err.message().contains("server limit"));
     }
 
+    #[cfg(feature = "vegalite")]
     #[test]
     fn webp_plot_area_budget_uses_expanded_scene_dimensions() {
         let spec = parse_and_validate(

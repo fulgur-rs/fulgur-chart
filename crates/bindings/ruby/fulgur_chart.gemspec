@@ -12,7 +12,7 @@ Gem::Specification.new do |spec|
   spec.name = "fulgur_chart"
   spec.version = crate_version
   spec.authors = ["Fulgur"]
-  spec.summary = "Render chart.js / Vega-Lite specs to deterministic SVG/PNG (Rust core)"
+  spec.summary = "Render chart.js specs to deterministic SVG/PNG (Rust core)"
   spec.description = spec.summary
   spec.homepage = "https://github.com/fulgur-rs/fulgur-chart"
   spec.license = "MIT OR Apache-2.0"

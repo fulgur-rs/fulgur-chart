@@ -1,6 +1,12 @@
 import json
+import os
 
 import fulgur_chart
+import pytest
+
+# Set to 1 when the extension was built with `maturin develop --features vegalite`.
+VEGALITE = os.environ.get("FULGUR_CHART_TEST_VEGALITE") == "1"
+needs_vegalite = pytest.mark.skipif(not VEGALITE, reason="built without the vegalite feature")
 
 
 # ── version ──────────────────────────────────────────────────────────
@@ -25,6 +31,7 @@ def test_schema_chartjs_is_valid_json():
     assert isinstance(parsed, dict)
 
 
+@needs_vegalite
 def test_schema_vegalite_is_valid_json():
     s = fulgur_chart.schema("vegalite")
     parsed = json.loads(s)
@@ -66,9 +73,21 @@ def test_render_svg_chartjs_starts_with_svg_tag():
     assert svg.startswith("<svg"), svg[:80]
 
 
+@needs_vegalite
 def test_render_svg_vegalite_starts_with_svg_tag():
     svg = fulgur_chart.render_svg(VEGALITE_POINT)
     assert svg.startswith("<svg"), svg[:80]
+
+
+@pytest.mark.skipif(VEGALITE, reason="built with the vegalite feature")
+@pytest.mark.parametrize("call", [
+    lambda: fulgur_chart.render_svg(VEGALITE_POINT),
+    lambda: fulgur_chart.render_image(VEGALITE_POINT, "png", dsl="vegalite"),
+    lambda: fulgur_chart.schema("vegalite"),
+])
+def test_vegalite_is_refused_without_the_feature(call):
+    with pytest.raises(fulgur_chart.FulgurParseError, match="`vegalite` feature is disabled"):
+        call()
 
 
 def test_render_svg_is_deterministic():

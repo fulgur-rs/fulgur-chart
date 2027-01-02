@@ -207,12 +207,13 @@ Colors accept `#rgb` / `#rrggbb` / `rgb()` / `rgba()` / `hsl()` / `hsla()` / CSS
 
 ## Vega-Lite input (`--dsl vegalite`)
 
-Vega-Lite support is the `vegalite` Cargo feature, enabled by default. For a smaller
-chart.js-only build, turn default features off: `cargo install fulgur-chart-cli --no-default-features`, or
-`default-features = false, features = ["default-font"]` on the `fulgur-chart` dependency.
-Vega-Lite input then returns an error.
+Vega-Lite support is the `vegalite` Cargo feature, **off by default**; without it, Vega-Lite input
+returns an error. Turn it on with `cargo install fulgur-chart-cli --features vegalite`, or
+`features = ["vegalite"]` on the `fulgur-chart` dependency. The prebuilt packages (npm CLI, Node.js,
+WebAssembly, Ruby) and the chart-server image are built without it, and so is the Python binding by
+default; build them from source with the feature to use Vega-Lite.
 
-In addition to chart.js specs, a minimal Vega-Lite subset is accepted as input:
+With the feature, in addition to chart.js specs, a minimal Vega-Lite subset is accepted as input:
 
 ```sh
 # Explicit

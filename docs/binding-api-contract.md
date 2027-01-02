@@ -59,6 +59,7 @@ schema(dsl: 'chartjs' | 'vegalite') -> str
 
 - 指定 DSL の JSON Schema を JSON 文字列として返す。
 - `dsl` が `'chartjs'` または `'vegalite'` 以外の場合は Parse Error 系の例外（セクション3参照）を送出。
+- Vega-Lite は Cargo feature `vegalite`（既定で無効）が必要。無効なビルドでは `'vegalite'` の描画・`schema` とも Parse Error 系の例外を送出し、メッセージは `fulgur_chart::frontend::VEGALITE_DISABLED`。
 - 返す JSON Schema の内容はライブラリバージョンと紐付いており、バージョン間の互換性は保証しない。キャッシュする場合は `version()` の値と合わせて管理すること。
 
 ### 1.4 `version`

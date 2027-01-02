@@ -31,4 +31,5 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('rust-toolchain.toml', '**/Cargo.lock') }}
       - run: cargo check -p chart-server
       - run: cargo clippy -p chart-server -- -D warnings
+      - run: cargo clippy -p chart-server --features vegalite -- -D warnings
       - run: cargo build --release -p chart-server

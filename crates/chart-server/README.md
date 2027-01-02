@@ -57,6 +57,10 @@ curl -X POST http://localhost:3000/chart \
 }
 ```
 
+`dsl: "vegalite"` needs a server built with the `vegalite` Cargo feature
+(`cargo run -p chart-server --features vegalite`); it is off by default, and such requests
+then return `400` with the code `PARSE_ERROR`.
+
 ## Output Formats
 
 | Value | Content-Type | Description |

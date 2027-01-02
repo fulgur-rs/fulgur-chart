@@ -43,7 +43,7 @@ enum Command {
 #[command(after_long_help = "EXAMPLES:
   # Print JSON Schema for chart.js specs (default)
   fulgur-chart schema                                # print chartjs JSON Schema
-  fulgur-chart schema --dsl vegalite                 # print Vega-Lite JSON Schema
+  fulgur-chart schema --dsl vegalite                 # print Vega-Lite JSON Schema (`vegalite` feature)
   fulgur-chart schema | python3 -m json.tool         # pretty-print and validate
 
 EXIT CODES:

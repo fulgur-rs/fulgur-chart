@@ -15,7 +15,7 @@ with `cargo bench -p fulgur-chart --bench render -- frontend`.
 The `vegalite_wide` group measures a generated 3,201-row layered bar/text chart
 with twelve unencoded columns. It reports JSON-to-SVG, JSON-to-IR, and plain
 JSON decoding separately. Run it with
-`cargo bench -p fulgur-chart --bench render -- vegalite_wide`.
+`cargo bench -p fulgur-chart --bench render --features vegalite -- vegalite_wide`.
 
 ```bash
 cargo bench -p fulgur-chart --bench render            # full run

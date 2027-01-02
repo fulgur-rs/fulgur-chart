@@ -1,7 +1,7 @@
 # @fulgur-rs/chart-node
 
 Node.js binding for [fulgur-chart](https://github.com/fulgur-rs/fulgur-chart) — render
-chart.js v4 / Vega-Lite JSON specs to deterministic SVG/PNG via a Rust native addon
+chart.js v4 JSON specs to deterministic SVG/PNG via a Rust native addon
 ([napi-rs](https://napi.rs)).
 
 > For a zero-install command-line tool, see `@fulgur-rs/chart-cli` (`npx @fulgur-rs/chart-cli …`).
@@ -21,9 +21,9 @@ npm test             # node:test suite
 npm run typecheck    # tsc --noEmit against index.d.ts
 ```
 
-The published package accepts chart.js and Vega-Lite. npm cannot switch Cargo features at
-install time; for a smaller chart.js-only addon, build from source with
-`npm run build:chartjs-only`. Vega-Lite input then raises `FulgurParseError`.
+The published package accepts chart.js only; Vega-Lite input and `schema('vegalite')` raise
+`FulgurParseError`. npm cannot switch Cargo features at install time, so to accept Vega-Lite,
+build from source with `npm run build:vegalite`.
 
 ## Usage
 

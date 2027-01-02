@@ -55,13 +55,14 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked --features vegalite -- -D warnings
 
       - name: Clippy (geo feature)
-        run: cargo clippy --workspace --all-targets --locked --features fulgur-chart/geo -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked --features geo -- -D warnings
 
+      # Vega-Lite is off by default, so without the feature its tests are compiled out.
       - name: Test
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --features vegalite
 
       # Only the lib and the test files that branch on the `geo` feature; the step
       # above already runs the rest. The coverage job runs every test with geo on
@@ -77,18 +78,13 @@ jobs:
             frontend_vegalite:: frontend_vegalite_sort:: \
             frontend_vegalite_legend:: frontend_vegalite_stack_order::
 
-      # Built per package: a --workspace build unifies features and turns vegalite back on.
-      - name: Clippy (without the vegalite feature)
+      - name: Clippy (default features, without vegalite)
         if: matrix.os == 'ubuntu-latest'
-        run: |
-          cargo clippy -p fulgur-chart --all-targets --locked --no-default-features --features default-font -- -D warnings
-          cargo clippy -p fulgur-chart-cli --all-targets --locked --no-default-features -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-      - name: Test (without the vegalite feature)
+      - name: Test (default features, without vegalite)
         if: matrix.os == 'ubuntu-latest'
-        run: |
-          cargo test -p fulgur-chart --locked --no-default-features --features default-font
-          cargo test -p fulgur-chart-cli --locked --no-default-features
+        run: cargo test --workspace --locked
 
   coverage:
     name: Coverage
@@ -117,7 +113,7 @@ jobs:
       # Covers the root workspace only (crates/bindings is excluded from the
       # workspace); the thin native wrappers aren't worth the instrumentation cost.
       - name: Generate coverage (lcov)
-        run: cargo llvm-cov --workspace --locked --features fulgur-chart/geo --lcov --output-path lcov.info
+        run: cargo llvm-cov --workspace --locked --features geo --lcov --output-path lcov.info
 
       # No static CODECOV_TOKEN: authenticate the upload via GitHub OIDC instead
       # (codecov-action auto-skips OIDC on fork PRs, which can't mint id-tokens).
@@ -160,7 +156,7 @@ jobs:
         run: sudo apt-get install -y musl-tools
 
       - name: Test
-        run: cargo test --workspace --locked --target ${{ matrix.target }}
+        run: cargo test --workspace --locked --features vegalite --target ${{ matrix.target }}
 
   wasm:
     name: Check + runtime test (wasm32-unknown-unknown)
@@ -180,7 +176,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check
-        run: cargo check --workspace --locked --target wasm32-unknown-unknown --exclude chart-server --features fulgur-chart/geo
+        run: cargo check --workspace --locked --target wasm32-unknown-unknown --exclude chart-server --features geo
 
       # wasm32 でビルドが通るだけでなく、実際に SVG/PNG を生成して native と
       # byte 一致する(決定論が cross-platform で保たれる)ことを node 上で検証する。
@@ -221,7 +217,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check
-        run: cargo check --workspace --locked --features fulgur-chart/geo
+        run: cargo check --workspace --locked --features geo
 
   ruby-binding:
     name: Ruby binding (build + smoke)
@@ -255,13 +251,23 @@ jobs:
       - name: Clippy (ext)
         # No --locked: the ext crate's Cargo.lock is gitignored (the path-dependent core version
         # is bumped by release-plz each release), so let cargo resolve the lock here.
-        run: cargo clippy --manifest-path ext/fulgur_chart/Cargo.toml --all-targets -- -D warnings
+        run: |
+          cargo clippy --manifest-path ext/fulgur_chart/Cargo.toml --all-targets -- -D warnings
+          cargo clippy --manifest-path ext/fulgur_chart/Cargo.toml --all-targets --features vegalite -- -D warnings
 
       - name: Install gems
         run: bundle install
 
       - name: Compile + test
         run: bundle exec rake
+
+      # clobber: make does not notice that the configure option changed.
+      - name: Compile + test (vegalite feature)
+        env:
+          FULGUR_CHART_TEST_VEGALITE: "1"
+        run: |
+          bundle exec rake clobber
+          bundle exec rake -- --enable-vegalite
 
   python-binding:
     name: Python binding (build + smoke)
@@ -290,7 +296,9 @@ jobs:
         run: cargo fmt --manifest-path Cargo.toml -- --check
 
       - name: Clippy
-        run: cargo clippy --manifest-path Cargo.toml --all-targets -- -D warnings
+        run: |
+          cargo clippy --manifest-path Cargo.toml --all-targets -- -D warnings
+          cargo clippy --manifest-path Cargo.toml --all-targets --features vegalite -- -D warnings
 
       - name: Create venv + install maturin/pytest
         run: |
@@ -303,6 +311,13 @@ jobs:
 
       - name: Test
         run: .venv/bin/pytest tests/
+
+      - name: Build + test (vegalite feature)
+        env:
+          FULGUR_CHART_TEST_VEGALITE: "1"
+        run: |
+          .venv/bin/maturin develop --features vegalite
+          .venv/bin/pytest tests/
 
   node-binding:
     name: Node.js binding (build + smoke)
@@ -335,7 +350,9 @@ jobs:
         run: cargo fmt --manifest-path Cargo.toml -- --check
 
       - name: Clippy
-        run: cargo clippy --manifest-path Cargo.toml --all-targets -- -D warnings
+        run: |
+          cargo clippy --manifest-path Cargo.toml --all-targets -- -D warnings
+          cargo clippy --manifest-path Cargo.toml --all-targets --features vegalite -- -D warnings
 
       - name: Install npm deps
         run: npm install
@@ -349,8 +366,8 @@ jobs:
       - name: Test
         run: npm test
 
-      - name: Test chartjs-only build
-        run: npm run test:chartjs-only
+      - name: Test vegalite build
+        run: npm run test:vegalite
 
   chart-cli:
     name: Chart CLI launcher (build + smoke)
@@ -447,10 +464,12 @@ jobs:
         run: cargo fmt --manifest-path Cargo.toml -- --check
 
       - name: Clippy
-        run: cargo clippy --manifest-path Cargo.toml --target wasm32-unknown-unknown --all-targets --locked -- -D warnings
+        run: |
+          cargo clippy --manifest-path Cargo.toml --target wasm32-unknown-unknown --all-targets --locked -- -D warnings
+          cargo clippy --manifest-path Cargo.toml --target wasm32-unknown-unknown --all-targets --locked --features vegalite -- -D warnings
 
       - name: Rust unit tests (WASM binding)
-        run: cargo test --manifest-path Cargo.toml --locked
+        run: cargo test --manifest-path Cargo.toml --locked --features vegalite
 
       - name: Install npm deps
         run: npm install
@@ -516,8 +535,8 @@ jobs:
       - name: Test no-default-font build
         run: npm run test:no-default-font
 
-      - name: Test chartjs-only build
-        run: npm run test:chartjs-only
+      - name: Test vegalite build
+        run: npm run test:vegalite
 
   perf:
     name: Perf (memory gate + speed report)
@@ -555,7 +574,7 @@ jobs:
       - name: Render speed benchmark (report-only)
         if: github.ref == 'refs/heads/main'
         continue-on-error: true
-        run: cargo bench -p fulgur-chart --bench render --locked
+        run: cargo bench -p fulgur-chart --bench render --features vegalite --locked
 
       - name: Upload criterion report
         if: always() && github.ref == 'refs/heads/main'

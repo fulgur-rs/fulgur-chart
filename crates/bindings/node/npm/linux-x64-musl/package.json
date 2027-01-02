@@ -8,7 +8,7 @@
   "files": [
     "chart-node.linux-x64-musl.node"
   ],
-  "description": "Deterministic chart.js v4 / Vega-Lite JSON to SVG/PNG renderer (Node.js native binding)",
+  "description": "Deterministic chart.js v4 JSON to SVG/PNG renderer (Node.js native binding)",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/fulgur-rs/fulgur-chart.git",
