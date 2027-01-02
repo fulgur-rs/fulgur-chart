@@ -12,6 +12,9 @@
 //! - Prim::Path の d 文字列は M/L/C/A/Z コマンドのみを含む前提（レイアウト生成コードの不変条件）。
 //! - 未知コマンドのパスは無描画でスキップ（エラー伝播しない）。
 
+#[cfg(any(test, feature = "raster-metrics"))]
+mod metrics;
+
 use std::collections::HashMap;
 use std::f64::consts::PI;
 
@@ -627,6 +630,11 @@ fn scene_to_pixmap_with(
     validate_circle_device_bounds(scene, scale)?;
     validate_clipped_path_device_bounds(scene, scale)?;
 
+    #[cfg(feature = "raster-metrics")]
+    if std::env::var_os("FULGUR_RASTER_METRICS").is_some() {
+        metrics::measure(&scene.items, w, h, scale, min_run, miter_limit).report();
+    }
+
     let mut pixmap = Pixmap::new(w, h)
         .ok_or_else(|| format!("Pixmap allocation failed: invalid dimensions {w}x{h}"))?;
 
@@ -809,6 +817,30 @@ fn validate_raster_chart_kind(spec: &crate::ir::ChartSpec) -> Result<(), String>
     Ok(())
 }
 
+fn bold_weight(font_weight: Option<&str>) -> bool {
+    font_weight.is_some_and(|weight| {
+        weight.eq_ignore_ascii_case("bold")
+            || weight.eq_ignore_ascii_case("bolder")
+            || weight.parse::<f32>().is_ok_and(|weight| weight >= 600.0)
+    })
+}
+
+fn clip_mask_key(clip: &ClipRect, transform: Transform) -> ClipMaskKey {
+    (
+        clip.x.to_bits(),
+        clip.y.to_bits(),
+        clip.w.to_bits(),
+        clip.h.to_bits(),
+        transform.tx.to_bits(),
+        transform.ty.to_bits(),
+    )
+}
+
+fn stampable_circle(item: &Prim, transform: Transform) -> bool {
+    matches!(item, Prim::Circle {r,stroke_width,..} if *r > 0.0
+        && (*r + stroke_width.max(0.0) / 2.0) * f64::from(transform.get_scale().0) <= STAMP_MAX_DEVICE_R)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_items(
     pixmap: &mut Pixmap,
@@ -914,14 +946,7 @@ fn render_items(
                 // centers still enter the existing stamp path in device coordinates.
                 let stampable = inherited_clip.is_none()
                     && run >= min_run
-                    && matches!(
-                        &items[index],
-                        Prim::Circle { r, stroke_width, .. }
-                            if *r > 0.0
-                                && (*r + stroke_width.max(0.0) / 2.0)
-                                    * transform.get_scale().0 as f64
-                                    <= STAMP_MAX_DEVICE_R
-                    );
+                    && stampable_circle(&items[index], transform);
                 if stampable {
                     if let Prim::Circle {
                         r,
@@ -1488,14 +1513,7 @@ fn render_prim(
             stroke_width,
             clip,
         } => {
-            let key = (
-                clip.x.to_bits(),
-                clip.y.to_bits(),
-                clip.w.to_bits(),
-                clip.h.to_bits(),
-                transform.tx.to_bits(),
-                transform.ty.to_bits(),
-            );
+            let key = clip_mask_key(clip, transform);
             evict_clip_masks_for(clip_masks, &key, pixmap);
             if let std::collections::hash_map::Entry::Vacant(entry) = clip_masks.entry(key) {
                 let Some(rect) =
@@ -1749,14 +1767,7 @@ fn render_prim(
             stroke_width,
             clip,
         } => {
-            let key = (
-                clip.x.to_bits(),
-                clip.y.to_bits(),
-                clip.w.to_bits(),
-                clip.h.to_bits(),
-                transform.tx.to_bits(),
-                transform.ty.to_bits(),
-            );
+            let key = clip_mask_key(clip, transform);
             evict_clip_masks_for(clip_masks, &key, pixmap);
             if let std::collections::hash_map::Entry::Vacant(entry) = clip_masks.entry(key) {
                 let Some(rect) =
@@ -2085,11 +2096,7 @@ fn render_stroked_text(
         crate::ir::TextBaseline::Bottom => descender,
     };
     let baseline_y = y as f32 + baseline_offset;
-    let bold = font_weight.is_some_and(|weight| {
-        weight.eq_ignore_ascii_case("bold")
-            || weight.eq_ignore_ascii_case("bolder")
-            || weight.parse::<f32>().is_ok_and(|weight| weight >= 600.0)
-    });
+    let bold = bold_weight(font_weight);
     let italic = font_style.is_some_and(|style| {
         style.eq_ignore_ascii_case("italic") || style.eq_ignore_ascii_case("oblique")
     });
@@ -2331,22 +2338,22 @@ fn draw_text_shadow(
     );
 }
 
-/// Draws a [`Prim::Shadow`]: the children are painted, unclipped, into a buffer around
-/// their bounds, turned to the shadow color by their alpha, blurred and composited at the
-/// offset under `clip`. The offset and blur scale with the transform, as an SVG filter's
-/// do. Shadows share the text shadows' pixel budget.
-#[allow(clippy::too_many_arguments)]
-fn draw_shadow(
-    pixmap: &mut Pixmap,
+struct ShadowBuffer {
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+    ox: f64,
+    oy: f64,
+    sigma: f64,
+}
+
+fn shadow_buffer(
     shadow: &crate::scene::Shadow,
     transform: Transform,
-    clip: Option<&Mask>,
-    face: &crate::text::TextMeasurer<'_>,
-    cache: &mut GlyphCache,
-    clip_masks: &mut HashMap<ClipMaskKey, Mask>,
-    min_run: usize,
-    cap_join: StrokeCapJoin,
-) {
+    w: f64,
+    h: f64,
+) -> Option<ShadowBuffer> {
     let (left, top, right, bottom) = shadow.bounds;
     let (dx, dy) = shadow.offset;
     if shadow.color.a <= 0.0
@@ -2356,7 +2363,7 @@ fn draw_shadow(
         || right < left
         || bottom < top
     {
-        return;
+        return None;
     }
     let t = transform;
     let scale = f64::from((t.sx * t.sy - t.kx * t.ky).abs()).sqrt();
@@ -2377,7 +2384,7 @@ fn draw_shadow(
     let ox = f64::from(t.sx) * dx + f64::from(t.kx) * dy;
     let oy = f64::from(t.ky) * dx + f64::from(t.sy) * dy;
     let margin = (3.0 * sigma).ceil() + 2.0;
-    let (w, h) = (f64::from(pixmap.width()), f64::from(pixmap.height()));
+
     // Only what lands within the blur's reach of the canvas matters.
     let x0 = (f64::from(l) - margin).max(-margin - ox).floor();
     let y0 = (f64::from(tp) - margin).max(-margin - oy).floor();
@@ -2387,8 +2394,52 @@ fn draw_shadow(
         || x1 <= x0
         || y1 <= y0
     {
-        return;
+        return None;
     }
+    Some(ShadowBuffer {
+        x0,
+        y0,
+        x1,
+        y1,
+        ox,
+        oy,
+        sigma,
+    })
+}
+
+/// Draws a [`Prim::Shadow`]: the children are painted, unclipped, into a buffer around
+/// their bounds, turned to the shadow color by their alpha, blurred and composited at the
+/// offset under `clip`. The offset and blur scale with the transform, as an SVG filter's
+/// do. Shadows share the text shadows' pixel budget.
+#[allow(clippy::too_many_arguments)]
+fn draw_shadow(
+    pixmap: &mut Pixmap,
+    shadow: &crate::scene::Shadow,
+    transform: Transform,
+    clip: Option<&Mask>,
+    face: &crate::text::TextMeasurer<'_>,
+    cache: &mut GlyphCache,
+    clip_masks: &mut HashMap<ClipMaskKey, Mask>,
+    min_run: usize,
+    cap_join: StrokeCapJoin,
+) {
+    let Some(ShadowBuffer {
+        x0,
+        y0,
+        x1,
+        y1,
+        ox,
+        oy,
+        sigma,
+    }) = shadow_buffer(
+        shadow,
+        transform,
+        f64::from(pixmap.width()),
+        f64::from(pixmap.height()),
+    )
+    else {
+        return;
+    };
     let area = (x1 - x0) * (y1 - y0);
     if area > cache.shadow_pixels as f64 {
         return;

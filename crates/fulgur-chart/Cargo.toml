@@ -47,6 +47,8 @@ vegalite = ["dep:ryu-js"]
 geo = ["vegalite", "dep:d3_geo_rs", "dep:geo"]
 # Enables the dhat global allocator for the `membench` bench target only.
 dhat-heap = ["dep:dhat"]
+# Opt-in scene instrumentation for local benchmark runs.
+raster-metrics = []
 
 [dev-dependencies]
 insta = { workspace = true }
