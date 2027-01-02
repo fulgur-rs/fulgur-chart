@@ -22,6 +22,24 @@ cargo bench -p fulgur-chart --bench render            # full run
 cargo bench -p fulgur-chart --bench render -- --test  # quick smoke (each case once)
 ```
 
+## Raster work estimates
+
+To print a CSV table of the nine scene metrics as percentages of their reference
+values, run the library test with captured output enabled:
+
+```bash
+cargo test -p fulgur-chart --lib --features vegalite representative_scene_percentages -- --show-output
+```
+
+The test runs the shared benchmark cases through layout, plus a dashed line
+with area fill and labeled treemaps at 2× scale. The `vegalite` feature adds
+facet and repeat cases. Dense lines, markers and a shadow are measured directly
+as scene primitives so layout cannot simplify the input geometry.
+
+Each row must stay within 100% on every metric, and the corpus must exercise
+all nine metrics. These are estimates of the requested scene before rendering
+fallbacks. The test does not allocate an output image or measure elapsed time.
+
 ## Memory (`membench`) — deterministic gate
 
 dhat measures allocation bytes for the E2E JSON-to-SVG and JSON-to-PNG paths
