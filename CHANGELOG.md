@@ -11,6 +11,26 @@
 - SVG の出力上限を指定する `InputLimits::max_svg_bytes` を追加しました。全フィールドを明示する構造体リテラルにはこのフィールドを追加してください。
 - `render_chart_with_limits` とフォント指定版は、既定で 32 MiB を超える SVG をエラーにします。大きな出力が必要な場合は `max_svg_bytes` を変更できます。戻り値が `String` の既存 API は従来どおりです。
 
+## [0.3.0](https://github.com/fulgur-rs/fulgur-chart/compare/fulgur-chart-cli-v0.2.0...fulgur-chart-cli-v0.3.0) - 2027-01-02
+
+### Added
+
+- [**breaking**] turn the `vegalite` feature off by default
+
+### Other
+
+- say that Vega-Lite needs the vegalite feature in examples and packages
+
+## [0.15.0](https://github.com/fulgur-rs/fulgur-chart/compare/fulgur-chart-v0.14.0...fulgur-chart-v0.15.0) - 2027-01-02
+
+### Added
+
+- [**breaking**] turn the `vegalite` feature off by default
+
+### Other
+
+- say that Vega-Lite needs the vegalite feature in examples and packages
+
 ## [0.2.0](https://github.com/fulgur-rs/fulgur-chart/compare/fulgur-chart-cli-v0.1.21...fulgur-chart-cli-v0.2.0) - 2027-01-01
 
 ### Added
