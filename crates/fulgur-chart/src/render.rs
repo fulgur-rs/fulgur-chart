@@ -18,7 +18,11 @@ pub fn render_chart(spec: &crate::ir::ChartSpec) -> String {
         spec,
         &m,
         DEFAULT_SVG_FONT_FAMILY,
-        &crate::guard::InputLimits::default(),
+        &crate::guard::InputLimits {
+            // Keep the infallible API compatible with large existing charts.
+            max_svg_bytes: usize::MAX,
+            ..Default::default()
+        },
     )
     .expect("chart rendering failed")
 }
@@ -127,11 +131,12 @@ fn render_with(
     limits: &crate::guard::InputLimits,
 ) -> Result<String, String> {
     let scene = crate::layout::build_scene_checked_with_limits(spec, m, limits)?;
-    Ok(crate::svg::render_svg_with_miter_limit(
+    crate::svg::render_svg_with_miter_limit_and_max_bytes(
         &scene,
         font_family,
         crate::layout::common::stroke_miter_limit(spec),
-    ))
+        limits.max_svg_bytes,
+    )
 }
 
 #[cfg(test)]
@@ -143,6 +148,32 @@ mod tests {
     fn spec() -> crate::ir::ChartSpec {
         let json = r#"{"type":"bar","data":{"labels":["a","b"],"datasets":[{"data":[1,2]}]}}"#;
         chartjs::parse(json, false).unwrap()
+    }
+
+    #[test]
+    fn svg_limit_applies_to_both_font_paths() {
+        let spec = spec();
+        let mut limits = crate::guard::InputLimits {
+            max_svg_bytes: 1,
+            ..Default::default()
+        };
+        assert!(
+            render_chart_with_font_and_limits(&spec, TEST_FONT, &limits)
+                .unwrap_err()
+                .contains("max_svg_bytes")
+        );
+        #[cfg(feature = "default-font")]
+        assert!(
+            render_chart_with_limits(&spec, &limits)
+                .unwrap_err()
+                .contains("max_svg_bytes")
+        );
+        let expected = render_chart_with_font(&spec, TEST_FONT).unwrap();
+        limits.max_svg_bytes = expected.len();
+        assert_eq!(
+            render_chart_with_font_and_limits(&spec, TEST_FONT, &limits).unwrap(),
+            expected
+        );
     }
 
     #[test]

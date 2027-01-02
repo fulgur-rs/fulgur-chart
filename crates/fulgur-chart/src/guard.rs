@@ -76,6 +76,9 @@ pub const DEFAULT_MAX_LABEL_BYTES: usize = 4_096;
 /// Expanded byte budget for Vega-Lite text labels and escaped font-family SVG attributes.
 pub const DEFAULT_MAX_TOTAL_TEXT_BYTES: usize = 16 * 1024 * 1024;
 
+/// Maximum UTF-8 bytes in one SVG, including definitions and markup.
+pub const DEFAULT_MAX_SVG_BYTES: usize = 32 * 1024 * 1024;
+
 /// Maximum number of explicit lines in one Chart.js title or subtitle.
 pub(crate) const MAX_CHARTJS_TITLE_LINES: usize = 1_024;
 
@@ -157,6 +160,8 @@ pub struct InputLimits {
     pub max_label_bytes: usize,
     /// Vega-Lite text labels plus escaped font-family SVG attributes' expanded bytes.
     pub max_total_text_bytes: usize,
+    /// Maximum serialized SVG size in bytes. Defaults to 32 MiB.
+    pub max_svg_bytes: usize,
     /// Vega-Lite composition nesting depth (root composition has depth 1).
     pub max_vega_composition_depth: usize,
     /// Vega-Lite unit-view count across layer/concat descendants.
@@ -179,6 +184,7 @@ impl Default for InputLimits {
             max_geo_primitives: 1_000_000,
             max_label_bytes: DEFAULT_MAX_LABEL_BYTES,
             max_total_text_bytes: DEFAULT_MAX_TOTAL_TEXT_BYTES,
+            max_svg_bytes: DEFAULT_MAX_SVG_BYTES,
             max_vega_composition_depth: 32,
             max_vega_composition_views: 256,
             max_dimension_px: DEFAULT_MAX_DIMENSION_PX,

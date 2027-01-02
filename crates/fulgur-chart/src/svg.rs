@@ -4,7 +4,7 @@ use crate::ir::Color;
 use crate::num::fmt_num;
 use crate::scene::{Anchor, ClipRect, LineCap, LineJoin, Prim, Scene, visit_prims};
 use std::collections::HashMap;
-use std::fmt::Write;
+use std::fmt::{self, Write};
 use std::sync::Arc;
 
 type ClipKey = (u64, u64, u64, u64);
@@ -20,60 +20,125 @@ const SVG_MITER_LIMIT: f64 = 4.0;
 /// 10). A stroke gets a `stroke-miterlimit` only when one of its miter joins would turn
 /// out differently under the SVG default 4, so every other stroke stays byte-identical.
 pub fn render_svg_with_miter_limit(scene: &Scene, font_family: &str, miter_limit: f64) -> String {
-    let mut s = String::new();
+    render_svg_with_miter_limit_and_max_bytes(scene, font_family, miter_limit, usize::MAX)
+        .expect("writing SVG to an unlimited String")
+}
+
+struct BoundedSvgWriter {
+    buf: String,
+    max_bytes: usize,
+}
+
+impl Write for BoundedSvgWriter {
+    fn write_str(&mut self, chunk: &str) -> fmt::Result {
+        if self
+            .buf
+            .len()
+            .checked_add(chunk.len())
+            .is_none_or(|n| n > self.max_bytes)
+        {
+            return Err(fmt::Error);
+        }
+        self.buf.push_str(chunk);
+        Ok(())
+    }
+}
+
+/// Serialize a complete SVG or return an error before writing past the byte limit.
+pub fn render_svg_with_miter_limit_and_max_bytes(
+    scene: &Scene,
+    font_family: &str,
+    miter_limit: f64,
+    max_bytes: usize,
+) -> Result<String, String> {
+    let mut writer = BoundedSvgWriter {
+        buf: String::new(),
+        max_bytes,
+    };
+    write_scene(&mut writer, scene, font_family, miter_limit)
+        .map_err(|_| format!("SVG output exceeds max_svg_bytes ({max_bytes})"))?;
+    Ok(writer.buf)
+}
+
+enum Definition<'a> {
+    Path(f64, f64, &'a Color, &'a Color),
+    Rect(&'a crate::scene::GradientRect),
+    Shape(usize, &'a crate::ir::VegaGradient),
+}
+
+fn write_scene(
+    s: &mut BoundedSvgWriter,
+    scene: &Scene,
+    font_family: &str,
+    miter_limit: f64,
+) -> fmt::Result {
     let w = fmt_num(scene.width);
     let h = fmt_num(scene.height);
     write!(
         s,
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">"#
-    )
-    .unwrap();
+    )?;
 
-    let mut grad_defs = String::new();
-    let mut gi = 0usize;
-    let mut clip_defs = String::new();
-    let mut clip_ids = HashMap::<ClipKey, usize>::new();
+    // Preserve first-use order and the separate id spaces for gradients and clips.
+    let mut defs = Vec::new();
+    let mut clips = Vec::new();
+    let mut clip_ids = HashMap::new();
     let mut gradients = Gradients::default();
-    visit_prims(&scene.items, 0.0, 0.0, &mut |item, _, _| match item {
+    visit_prims(&scene.items, 0., 0., &mut |item, _, _| match item {
         Prim::GradientPath {
             x0,
             x1,
             stop0,
             stop1,
             ..
-        } => {
-            let stops = [(0.0, stop0), (1.0, stop1)];
-            write_linear_gradient(&mut grad_defs, gi, (*x0, 0.0), (*x1, 0.0), stops);
-            gi += 1;
-        }
-        Prim::GradientRect(rect) => {
-            let (from, to) = rect.ends();
-            write_linear_gradient(&mut grad_defs, gi, from, to, rect.offsets());
-            gi += 1;
-        }
+        } => defs.push(Definition::Path(*x0, *x1, stop0, stop1)),
+        Prim::GradientRect(r) => defs.push(Definition::Rect(r)),
         Prim::GradientShape(shape) => {
             let index = gradients.fills.len();
             gradients
                 .fills
                 .entry(Arc::as_ptr(&shape.gradient))
                 .or_insert_with(|| {
-                    write_shape_gradient(&mut grad_defs, index, &shape.gradient);
+                    defs.push(Definition::Shape(index, &shape.gradient));
                     index
                 });
         }
-        Prim::ClippedPath { clip, .. } | Prim::ClippedCircle { clip, .. } => {
-            add_clip_def(clip, &mut clip_ids, &mut clip_defs)
-        }
-        Prim::Group {
+        Prim::ClippedPath { clip, .. }
+        | Prim::ClippedCircle { clip, .. }
+        | Prim::Group {
             clip: Some(clip), ..
-        } => add_clip_def(clip, &mut clip_ids, &mut clip_defs),
+        } => {
+            clip_ids.entry(clip_key(clip)).or_insert_with(|| {
+                let id = clips.len();
+                clips.push(clip.as_ref());
+                id
+            });
+        }
         _ => {}
     });
-    if !grad_defs.is_empty() || !clip_ids.is_empty() {
-        s.push_str("<defs>");
-        s.push_str(&grad_defs);
-        s.push_str(&clip_defs);
-        s.push_str("</defs>");
+    if !defs.is_empty() || !clips.is_empty() {
+        s.write_str("<defs>")?;
+        let mut gi = 0;
+        for def in defs {
+            match def {
+                Definition::Path(x0, x1, a, b) => {
+                    write_linear_gradient(s, gi, (x0, 0.), (x1, 0.), [(0., a), (1., b)])?
+                }
+                Definition::Rect(r) => {
+                    let (from, to) = r.ends();
+                    write_linear_gradient(s, gi, from, to, r.offsets())?;
+                }
+                Definition::Shape(id, g) => {
+                    write_shape_gradient(s, id, g)?;
+                    continue;
+                }
+            }
+            gi += 1;
+        }
+        for (id, clip) in clips.into_iter().enumerate() {
+            write_clip_def(clip, id, s)?;
+        }
+        s.write_str("</defs>")?;
     }
 
     // 各プリミティブの出力は write_prim が担う。GradientPath は出現順に grad{n} を
@@ -81,17 +146,16 @@ pub fn render_svg_with_miter_limit(scene: &Scene, font_family: &str, miter_limit
     let mut filter_idx = 0usize;
     for item in &scene.items {
         write_prim(
-            &mut s,
+            s,
             item,
             font_family,
             &mut gradients,
             &clip_ids,
             &mut filter_idx,
             miter_limit,
-        );
+        )?;
     }
-    s.push_str("</svg>\n");
-    s
+    s.write_str("</svg>\n")
 }
 
 /// The ids of the gradients in `<defs>`.
@@ -111,37 +175,44 @@ impl Gradients {
 }
 
 fn write_linear_gradient<'a>(
-    s: &mut String,
+    s: &mut BoundedSvgWriter,
     idx: usize,
     (x1, y1): (f64, f64),
     (x2, y2): (f64, f64),
     stops: impl IntoIterator<Item = (f64, &'a Color)>,
-) {
+) -> fmt::Result {
     let [x1, y1, x2, y2] = [x1, y1, x2, y2].map(fmt_num);
     write!(
         s,
         r#"<linearGradient id="grad{idx}" gradientUnits="userSpaceOnUse" x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}">"#
-    )
-    .unwrap();
-    write_gradient_stops(s, stops);
-    s.push_str("</linearGradient>");
+    )?;
+    write_gradient_stops(s, stops)?;
+    s.write_str("</linearGradient>")?;
+    Ok(())
 }
 
 /// A gradient between corners of the bounding box of each shape that it fills.
-fn write_shape_gradient(s: &mut String, idx: usize, gradient: &crate::ir::VegaGradient) {
+fn write_shape_gradient(
+    s: &mut BoundedSvgWriter,
+    idx: usize,
+    gradient: &crate::ir::VegaGradient,
+) -> fmt::Result {
     let ((x1, y1), (x2, y2)) = (gradient.from, gradient.to);
     let [x1, y1, x2, y2] = [x1, y1, x2, y2].map(fmt_num);
     write!(
         s,
         r#"<linearGradient id="fill{idx}" x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}">"#
-    )
-    .unwrap();
+    )?;
     let stops = &gradient.stops;
-    write_gradient_stops(s, stops.iter().map(|(offset, color)| (*offset, color)));
-    s.push_str("</linearGradient>");
+    write_gradient_stops(s, stops.iter().map(|(offset, color)| (*offset, color)))?;
+    s.write_str("</linearGradient>")?;
+    Ok(())
 }
 
-fn write_gradient_stops<'a>(s: &mut String, stops: impl IntoIterator<Item = (f64, &'a Color)>) {
+fn write_gradient_stops<'a>(
+    s: &mut BoundedSvgWriter,
+    stops: impl IntoIterator<Item = (f64, &'a Color)>,
+) -> fmt::Result {
     for (offset, color) in stops {
         let offset = fmt_num(offset);
         let opacity = opacity_attr("stop-opacity", color.a);
@@ -149,9 +220,9 @@ fn write_gradient_stops<'a>(s: &mut String, stops: impl IntoIterator<Item = (f64
         write!(
             s,
             r#"<stop offset="{offset}" stop-color="{color}"{opacity}/>"#
-        )
-        .unwrap();
+        )?;
     }
+    Ok(())
 }
 
 fn clip_key(clip: &ClipRect) -> ClipKey {
@@ -163,13 +234,7 @@ fn clip_key(clip: &ClipRect) -> ClipKey {
     )
 }
 
-fn add_clip_def(clip: &ClipRect, clip_ids: &mut HashMap<ClipKey, usize>, clip_defs: &mut String) {
-    let key = clip_key(clip);
-    if clip_ids.contains_key(&key) {
-        return;
-    }
-    let idx = clip_ids.len();
-    clip_ids.insert(key, idx);
+fn write_clip_def(clip: &ClipRect, idx: usize, clip_defs: &mut BoundedSvgWriter) -> fmt::Result {
     write!(
         clip_defs,
         r#"<clipPath id="clip{idx}" clipPathUnits="userSpaceOnUse"><rect x="{}" y="{}" width="{}" height="{}"/></clipPath>"#,
@@ -177,8 +242,8 @@ fn add_clip_def(clip: &ClipRect, clip_ids: &mut HashMap<ClipKey, usize>, clip_de
         fmt_num(clip.y),
         fmt_num(clip.w),
         fmt_num(clip.h)
-    )
-    .unwrap();
+    )?;
+    Ok(())
 }
 
 /// 色を小文字 `#rrggbb` に整形する。
@@ -197,14 +262,14 @@ fn opacity_attr(name: &str, a: f32) -> String {
 }
 
 fn write_prim(
-    s: &mut String,
+    s: &mut BoundedSvgWriter,
     prim: &Prim,
     font_family: &str,
     gradients: &mut Gradients,
     clip_ids: &HashMap<ClipKey, usize>,
     filter_idx: &mut usize,
     miter_limit: f64,
-) {
+) -> fmt::Result {
     match prim {
         Prim::Rect { x, y, w, h, fill } => {
             let x = fmt_num(*x);
@@ -216,8 +281,7 @@ fn write_prim(
             write!(
                 s,
                 r#"<rect x="{x}" y="{y}" width="{w}" height="{h}" fill="{hex}"{op}/>"#
-            )
-            .unwrap();
+            )?;
         }
         Prim::Image {
             x,
@@ -234,8 +298,7 @@ fn write_prim(
                 fmt_num(*width),
                 fmt_num(*height),
                 xml_escape_attr(href),
-            )
-            .unwrap();
+            )?;
         }
         Prim::Line {
             x1,
@@ -254,36 +317,18 @@ fn write_prim(
             let sw = fmt_num(*stroke_width);
             let op = opacity_attr("stroke-opacity", stroke.a);
             // 空 Vec は実線 → stroke-dasharray を省略(既存出力と後方互換)。
-            let dash_attr = if dash.is_empty() {
-                String::new()
-            } else {
-                let joined = dash
-                    .iter()
-                    .map(|v| fmt_num(*v))
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                format!(r#" stroke-dasharray="{joined}""#)
-            };
+            let dash_attr = Dash(dash, false);
             write!(
                 s,
                 r#"<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke="{hex}" stroke-width="{sw}"{op}{dash_attr}/>"#
-            )
-            .unwrap();
+            )?;
         }
         Prim::Polyline {
             points,
             stroke,
             stroke_width,
         } => {
-            let mut pts = String::new();
-            for (i, (px, py)) in points.iter().enumerate() {
-                if i > 0 {
-                    pts.push(' ');
-                }
-                let px = fmt_num(*px);
-                let py = fmt_num(*py);
-                write!(pts, "{px},{py}").unwrap();
-            }
+            let pts = Points(points);
             let hex = color_hex(stroke);
             let sw = fmt_num(*stroke_width);
             let op = opacity_attr("stroke-opacity", stroke.a);
@@ -295,8 +340,7 @@ fn write_prim(
             write!(
                 s,
                 r#"<polyline points="{pts}" fill="none" stroke="{hex}" stroke-width="{sw}"{op}{ml}/>"#
-            )
-            .unwrap();
+            )?;
         }
         Prim::StyledPolyline {
             points,
@@ -305,21 +349,11 @@ fn write_prim(
             dash,
             dash_offset,
         } => {
-            let mut pts = String::new();
-            for (i, (px, py)) in points.iter().enumerate() {
-                if i > 0 {
-                    pts.push(' ');
-                }
-                write!(pts, "{},{}", fmt_num(*px), fmt_num(*py)).unwrap();
-            }
+            let pts = Points(points);
             let hex = color_hex(stroke);
             let sw = fmt_num(*stroke_width);
             let op = opacity_attr("stroke-opacity", stroke.a);
-            let joined = dash
-                .iter()
-                .map(|value| fmt_num(*value))
-                .collect::<Vec<_>>()
-                .join(" ");
+            let joined = Dash(dash, true);
             let offset = if *dash_offset == 0.0 {
                 String::new()
             } else {
@@ -332,9 +366,8 @@ fn write_prim(
             );
             write!(
                 s,
-                r#"<polyline points="{pts}" fill="none" stroke="{hex}" stroke-width="{sw}"{op} stroke-dasharray="{joined}"{offset}{ml}/>"#
-            )
-            .unwrap();
+                r#"<polyline points="{pts}" fill="none" stroke="{hex}" stroke-width="{sw}"{op}{joined}{offset}{ml}/>"#
+            )?;
         }
         Prim::Path {
             d,
@@ -353,7 +386,7 @@ fn write_prim(
             let mut tail = String::new();
             if stroke.is_some() {
                 let sw = fmt_num(*stroke_width);
-                write!(tail, r#" stroke-width="{sw}""#).unwrap();
+                write!(tail, r#" stroke-width="{sw}""#)?;
             }
             if let Some(c) = fill {
                 tail.push_str(&opacity_attr("fill-opacity", c.a));
@@ -362,12 +395,11 @@ fn write_prim(
                 tail.push_str(&opacity_attr("stroke-opacity", c.a));
                 tail.push_str(&miter_limit_attr(miter_limit, *stroke_width, path_joins(d)));
             }
-            let d = xml_escape_attr_cow(d);
+            let d = xml_escape_attr(d);
             write!(
                 s,
                 r#"<path d="{d}" fill="{fill_attr}" stroke="{stroke_attr}"{tail}/>"#
-            )
-            .unwrap();
+            )?;
         }
         Prim::ClippedPath {
             d,
@@ -388,7 +420,7 @@ fn write_prim(
                 .unwrap_or_else(|| "none".to_string());
             let mut tail = format!(r#" clip-path="url(#clip{clip_id})""#);
             if stroke.is_some() {
-                write!(tail, r#" stroke-width="{}""#, fmt_num(*stroke_width)).unwrap();
+                write!(tail, r#" stroke-width="{}""#, fmt_num(*stroke_width))?;
             }
             if let Some(color) = fill {
                 tail.push_str(&opacity_attr("fill-opacity", color.a));
@@ -397,12 +429,11 @@ fn write_prim(
                 tail.push_str(&opacity_attr("stroke-opacity", color.a));
                 tail.push_str(&miter_limit_attr(miter_limit, *stroke_width, path_joins(d)));
             }
-            let d = xml_escape_attr_cow(d);
+            let d = xml_escape_attr(d);
             write!(
                 s,
                 r#"<path d="{d}" fill="{fill_attr}" stroke="{stroke_attr}"{tail}/>"#
-            )
-            .unwrap();
+            )?;
         }
         Prim::StyledPath {
             d,
@@ -414,39 +445,28 @@ fn write_prim(
             let hex = color_hex(stroke);
             let sw = fmt_num(*stroke_width);
             let op = opacity_attr("stroke-opacity", stroke.a);
-            let dasharray = if dash.is_empty() {
-                String::new()
-            } else {
-                let joined = dash
-                    .iter()
-                    .map(|value| fmt_num(*value))
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                format!(r#" stroke-dasharray="{joined}""#)
-            };
+            let dasharray = Dash(dash, false);
             let offset = if *dash_offset == 0.0 {
                 String::new()
             } else {
                 format!(r#" stroke-dashoffset="{}""#, fmt_num(*dash_offset))
             };
             let ml = miter_limit_attr(miter_limit, *stroke_width, path_joins(d));
-            let d = xml_escape_attr_cow(d);
+            let d = xml_escape_attr(d);
             write!(
                 s,
                 r#"<path d="{d}" fill="none" stroke="{hex}" stroke-width="{sw}"{op}{dasharray}{offset}{ml}/>"#
-            )
-            .unwrap();
+            )?;
         }
         // GradientPath: render_svg の defs パスが出力した grad{n} を url() で参照する。
         // 採番は defs パスと同じ「出現順」で、`Gradients::take_next` で進める。
         Prim::GradientPath { d, .. } => {
-            let d = xml_escape_attr_cow(d);
+            let d = xml_escape_attr(d);
             let index = gradients.take_next();
             write!(
                 s,
                 r#"<path d="{d}" fill="url(#grad{index})" stroke="none"/>"#
-            )
-            .unwrap();
+            )?;
         }
         Prim::GradientRect(rect) => {
             let [x, y, w, h] = [rect.x, rect.y, rect.w, rect.h].map(fmt_num);
@@ -454,24 +474,22 @@ fn write_prim(
             write!(
                 s,
                 r#"<rect x="{x}" y="{y}" width="{w}" height="{h}" fill="url(#grad{index})"/>"#
-            )
-            .unwrap();
+            )?;
         }
         Prim::EvenOddPath { d, fill } => {
-            let d = xml_escape_attr_cow(d);
+            let d = xml_escape_attr(d);
             let hex = color_hex(fill);
             let opacity = opacity_attr("fill-opacity", fill.a);
             write!(
                 s,
                 r#"<path d="{d}" fill="{hex}"{opacity} fill-rule="evenodd"/>"#
-            )
-            .unwrap();
+            )?;
         }
         Prim::GradientShape(shape) => {
-            let d = xml_escape_attr_cow(&shape.d);
+            let d = xml_escape_attr(&shape.d);
             let index = gradients.fills[&Arc::as_ptr(&shape.gradient)];
             let opacity = opacity_attr("fill-opacity", shape.opacity);
-            write!(s, r#"<path d="{d}" fill="url(#fill{index})"{opacity}/>"#).unwrap();
+            write!(s, r#"<path d="{d}" fill="url(#fill{index})"{opacity}/>"#)?;
         }
         Prim::Circle {
             cx,
@@ -488,18 +506,17 @@ fn write_prim(
             write!(
                 s,
                 r#"<circle cx="{cx}" cy="{cy}" r="{r}" fill="{fill_hex}""#
-            )
-            .unwrap();
+            )?;
             if *stroke_width > 0.0 {
                 let stroke_hex = color_hex(stroke);
                 let sw = fmt_num(*stroke_width);
-                write!(s, r#" stroke="{stroke_hex}" stroke-width="{sw}""#).unwrap();
+                write!(s, r#" stroke="{stroke_hex}" stroke-width="{sw}""#)?;
             }
-            s.push_str(&opacity_attr("fill-opacity", fill.a));
+            s.write_str(&opacity_attr("fill-opacity", fill.a))?;
             if *stroke_width > 0.0 {
-                s.push_str(&opacity_attr("stroke-opacity", stroke.a));
+                s.write_str(&opacity_attr("stroke-opacity", stroke.a))?;
             }
-            s.push_str("/>");
+            s.write_str("/>")?;
         }
         Prim::ClippedCircle {
             cx,
@@ -524,18 +541,17 @@ fn write_prim(
             write!(
                 s,
                 r#"<circle cx="{cx}" cy="{cy}" r="{r}" fill="{fill_hex}" clip-path="url(#clip{clip_id})""#
-            )
-            .unwrap();
+            )?;
             if *stroke_width > 0.0 {
                 let stroke_hex = color_hex(stroke);
                 let sw = fmt_num(*stroke_width);
-                write!(s, r#" stroke="{stroke_hex}" stroke-width="{sw}""#).unwrap();
+                write!(s, r#" stroke="{stroke_hex}" stroke-width="{sw}""#)?;
             }
-            s.push_str(&opacity_attr("fill-opacity", fill.a));
+            s.write_str(&opacity_attr("fill-opacity", fill.a))?;
             if *stroke_width > 0.0 {
-                s.push_str(&opacity_attr("stroke-opacity", stroke.a));
+                s.write_str(&opacity_attr("stroke-opacity", stroke.a))?;
             }
-            s.push_str("/>");
+            s.write_str("/>")?;
         }
         Prim::Text {
             x,
@@ -566,8 +582,7 @@ fn write_prim(
             write!(
                 s,
                 r#"<text x="{xv}" y="{yv}"{transform} font-family="{fam}" font-size="{size}" text-anchor="{anchor}" fill="{hex}"{op}>{escaped}</text>"#
-            )
-            .unwrap();
+            )?;
         }
         Prim::StyledText(text) => {
             let xv = fmt_num(text.x);
@@ -582,16 +597,8 @@ fn write_prim(
             let op = opacity_attr("fill-opacity", text.fill.a);
             let escaped = xml_escape(&text.content);
             let fam = xml_escape_attr(text.font_family.as_deref().unwrap_or(font_family));
-            let weight = text
-                .font_weight
-                .as_deref()
-                .map(|weight| format!(" font-weight=\"{}\"", xml_escape_attr(weight)))
-                .unwrap_or_default();
-            let style = text
-                .font_style
-                .as_deref()
-                .map(|style| format!(" font-style=\"{}\"", xml_escape_attr(style)))
-                .unwrap_or_default();
+            let weight = FontAttr("font-weight", text.font_weight.as_deref());
+            let style = FontAttr("font-style", text.font_style.as_deref());
             let dominant_baseline = match text.baseline {
                 crate::ir::TextBaseline::Alphabetic => String::new(),
                 crate::ir::TextBaseline::Top => {
@@ -646,8 +653,7 @@ fn write_prim(
                     fmt_num(2.0 * half_w),
                     fmt_num(2.0 * half_h),
                     fmt_num(sigma)
-                )
-                .unwrap();
+                )?;
                 let color = color_hex(&shadow.color);
                 let paint = match outlined {
                     Some(stroke) => format!(
@@ -663,14 +669,12 @@ fn write_prim(
                 write!(
                     s,
                     r#"<text x="{xv}" y="{yv}"{transform} font-family="{fam}" font-size="{size}"{weight}{style} text-anchor="{anchor}"{dominant_baseline}{paint} filter="url(#tshadow{id})">{escaped}</text>"#
-                )
-                .unwrap();
+                )?;
             }
             write!(
                 s,
                 r#"<text x="{xv}" y="{yv}"{transform} font-family="{fam}" font-size="{size}"{weight}{style} text-anchor="{anchor}"{dominant_baseline} fill="{hex}"{op}{stroke}>{escaped}</text>"#
-            )
-            .unwrap();
+            )?;
         }
         Prim::Group {
             translate_x,
@@ -683,15 +687,14 @@ fn write_prim(
             write!(
                 s,
                 r#"<g transform="translate({translate_x} {translate_y})""#
-            )
-            .unwrap();
+            )?;
             if let Some(clip) = clip {
                 let id = clip_ids
                     .get(&clip_key(clip))
                     .expect("group clip definition");
-                write!(s, r#" clip-path="url(#clip{id})""#).unwrap();
+                write!(s, r#" clip-path="url(#clip{id})""#)?;
             }
-            s.push('>');
+            s.write_char('>')?;
             for child in children {
                 write_prim(
                     s,
@@ -701,9 +704,9 @@ fn write_prim(
                     clip_ids,
                     filter_idx,
                     miter_limit,
-                );
+                )?;
             }
-            s.push_str("</g>");
+            s.write_str("</g>")?;
         }
         Prim::StrokeStyle {
             cap,
@@ -720,7 +723,7 @@ fn write_prim(
                 LineJoin::Round => "round",
                 LineJoin::Bevel => "bevel",
             };
-            write!(s, r#"<g stroke-linecap="{cap}" stroke-linejoin="{join}">"#).unwrap();
+            write!(s, r#"<g stroke-linecap="{cap}" stroke-linejoin="{join}">"#)?;
             for child in children {
                 write_prim(
                     s,
@@ -730,9 +733,9 @@ fn write_prim(
                     clip_ids,
                     filter_idx,
                     miter_limit,
-                );
+                )?;
             }
-            s.push_str("</g>");
+            s.write_str("</g>")?;
         }
         Prim::Shadow(shadow) => {
             let (left, top, right, bottom) = shadow.bounds;
@@ -745,7 +748,7 @@ fn write_prim(
                 && right >= left
                 && bottom >= top;
             if !drawn {
-                return;
+                return Ok(());
             }
             // The region holds the moved, blurred shape: three standard deviations
             // (1.5 × blur) and a pixel around it.
@@ -763,15 +766,13 @@ fn write_prim(
                 fmt_num(y0),
                 fmt_num(x1 - x0),
                 fmt_num(y1 - y0),
-            )
-            .unwrap();
+            )?;
             let source = if blur > 0.0 {
                 write!(
                     s,
                     r#"<feGaussianBlur in="SourceAlpha" stdDeviation="{}" result="b"/>"#,
                     fmt_num(blur / 2.0)
-                )
-                .unwrap();
+                )?;
                 "b"
             } else {
                 "SourceAlpha"
@@ -783,8 +784,7 @@ fn write_prim(
                 fmt_num(dy),
                 color_hex(&shadow.color),
                 opacity_attr("flood-opacity", shadow.color.a),
-            )
-            .unwrap();
+            )?;
             for child in &shadow.children {
                 write_prim(
                     s,
@@ -794,11 +794,12 @@ fn write_prim(
                     clip_ids,
                     filter_idx,
                     miter_limit,
-                );
+                )?;
             }
-            s.push_str("</g>");
+            s.write_str("</g>")?;
         }
     }
+    Ok(())
 }
 
 /// ` stroke-miterlimit="…"` when a stroke of `stroke_width` with these joins (each the
@@ -1057,27 +1058,71 @@ impl PathTokens<'_> {
     }
 }
 
-/// XML テキストエスケープ。`&` を最初に処理してから `<`、`>` の順。
-fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
+// Format variable-length values directly into the output, including XML entities.
+struct Escaped<'a>(&'a str, bool);
+fn xml_escape(s: &str) -> Escaped<'_> {
+    Escaped(s, false)
+}
+fn xml_escape_attr(s: &str) -> Escaped<'_> {
+    Escaped(s, true)
+}
+impl fmt::Display for Escaped<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut start = 0;
+        for (i, ch) in self.0.char_indices() {
+            let entity = match ch {
+                '&' => "&amp;",
+                '<' => "&lt;",
+                '>' => "&gt;",
+                '"' if self.1 => "&quot;",
+                _ => continue,
+            };
+            f.write_str(&self.0[start..i])?;
+            f.write_str(entity)?;
+            start = i + 1;
+        }
+        f.write_str(&self.0[start..])
+    }
 }
 
-/// XML 属性値用エスケープ。テキスト用に加えて二重引用符 `"` も実体参照化し、
-/// 二重引用符属性の早期終端によるインジェクションを防ぐ。
-fn xml_escape_attr(s: &str) -> String {
-    xml_escape(s).replace('"', "&quot;")
+struct FontAttr<'a>(&'static str, Option<&'a str>);
+impl fmt::Display for FontAttr<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(value) = self.1 {
+            write!(f, r#" {}="{}""#, self.0, xml_escape_attr(value))?;
+        }
+        Ok(())
+    }
 }
 
-/// 属性値用エスケープの借用版。パスデータのように通常はエスケープ不要な値で、
-/// 特殊文字を含まないときはコピーせずにそのまま返す。`Prim::Path` 等の `d` は公開 API で
-/// 任意の文字列を受け取れるため、`"` による属性の早期終端・要素注入をここで防ぐ。
-fn xml_escape_attr_cow(s: &str) -> std::borrow::Cow<'_, str> {
-    if s.contains(['&', '<', '>', '"']) {
-        std::borrow::Cow::Owned(xml_escape_attr(s))
-    } else {
-        std::borrow::Cow::Borrowed(s)
+struct Points<'a>(&'a [(f64, f64)]);
+impl fmt::Display for Points<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (i, (x, y)) in self.0.iter().enumerate() {
+            if i != 0 {
+                f.write_char(' ')?;
+            }
+            write!(f, "{},{}", fmt_num(*x), fmt_num(*y))?;
+        }
+        Ok(())
+    }
+}
+
+// Styled polylines historically emit the attribute even when the list is empty.
+struct Dash<'a>(&'a [f64], bool);
+impl fmt::Display for Dash<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.0.is_empty() && !self.1 {
+            return Ok(());
+        }
+        f.write_str(" stroke-dasharray=\"")?;
+        for (i, value) in self.0.iter().enumerate() {
+            if i != 0 {
+                f.write_char(' ')?;
+            }
+            f.write_str(&fmt_num(*value))?;
+        }
+        f.write_char('"')
     }
 }
 
@@ -1098,6 +1143,64 @@ mod tests {
     use super::*;
     use crate::ir::Color;
     use crate::scene::*;
+
+    #[test]
+    fn bounded_writer_rejects_whole_utf8_chunk_before_appending() {
+        let mut writer = BoundedSvgWriter {
+            buf: String::new(),
+            max_bytes: 4,
+        };
+        writer.write_str("円").unwrap();
+        assert!(writer.write_str("ab").is_err());
+        assert_eq!(writer.buf, "円");
+        writer.write_char('!').unwrap();
+        assert_eq!(writer.buf, "円!");
+    }
+
+    #[test]
+    fn svg_limit_includes_definitions_nested_content_escaping_and_trailer() {
+        let scene = Scene {
+            width: 40.,
+            height: 20.,
+            items: vec![Prim::Group {
+                translate_x: 1.,
+                translate_y: 0.,
+                clip: Some(Box::new(ClipRect {
+                    x: 0.,
+                    y: 0.,
+                    w: 20.,
+                    h: 20.,
+                })),
+                children: vec![Prim::Text {
+                    x: 0.,
+                    y: 10.,
+                    anchor: Anchor::Start,
+                    size: 10.,
+                    fill: Color {
+                        r: 0,
+                        g: 0,
+                        b: 0,
+                        a: 1.,
+                    },
+                    content: "円&<>".into(),
+                    rotate_deg: None,
+                }],
+            }],
+        };
+        let expected = render_svg(&scene, "A&B");
+        assert!(expected.contains("円&amp;&lt;&gt;"));
+        let render =
+            |n| render_svg_with_miter_limit_and_max_bytes(&scene, "A&B", SVG_MITER_LIMIT, n);
+        for n in [
+            0,
+            expected.find("clipPath").unwrap(),
+            expected.find("円").unwrap() + 1,
+            expected.len() - 1,
+        ] {
+            assert!(render(n).unwrap_err().contains("max_svg_bytes"));
+        }
+        assert_eq!(render(expected.len()).unwrap(), expected);
+    }
 
     #[test]
     fn path_joins_follow_lines_curves_and_closed_corners() {
@@ -1675,13 +1778,16 @@ mod tests {
             assert!(svg.contains("&quot;/&gt;&lt;script&gt;"), "{kind}: {svg}");
         }
         // 通常のパスデータはそのまま。
-        assert_eq!(xml_escape_attr_cow("M0 0L10 10Z"), "M0 0L10 10Z");
+        assert_eq!(xml_escape_attr("M0 0L10 10Z").to_string(), "M0 0L10 10Z");
     }
 
     #[test]
     fn escaped_attribute_length_matches_xml_escaping() {
         for value in ["", "plain", "<&>\"", "フォント& "] {
-            assert_eq!(xml_escape_attr_len(value), xml_escape_attr(value).len());
+            assert_eq!(
+                xml_escape_attr_len(value),
+                xml_escape_attr(value).to_string().len()
+            );
         }
     }
 
