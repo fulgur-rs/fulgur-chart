@@ -658,6 +658,9 @@ fn walk(path: &tiny_skia::Path, emit: &mut dyn FnMut(XY, XY)) {
 }
 
 #[cfg(test)]
+mod corpus;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     const BLACK: Color = Color {
