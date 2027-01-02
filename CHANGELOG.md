@@ -6,6 +6,12 @@
 
 ## [Unreleased]
 
+## [0.3.1](https://github.com/fulgur-rs/fulgur-chart/compare/fulgur-chart-cli-v0.3.0...fulgur-chart-cli-v0.3.1) - 2027-01-02
+
+### Other
+
+- updated the following local packages: fulgur-chart
+
 ### Changed
 
 - SVG の出力上限を指定する `InputLimits::max_svg_bytes` を追加しました。全フィールドを明示する構造体リテラルにはこのフィールドを追加してください。

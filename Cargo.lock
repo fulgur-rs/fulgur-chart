@@ -1013,7 +1013,7 @@ dependencies = [
 
 [[package]]
 name = "fulgur-chart"
-version = "0.15.0"
+version = "0.15.1"
 dependencies = [
  "criterion",
  "d3_geo_rs",
@@ -1038,7 +1038,7 @@ dependencies = [
 
 [[package]]
 name = "fulgur-chart-cli"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "assert_cmd",
  "clap",
