@@ -6,6 +6,26 @@
 
 ## [Unreleased]
 
+## [0.3.0](https://github.com/fulgur-rs/fulgur-chart/compare/fulgur-chart-cli-v0.2.0...fulgur-chart-cli-v0.3.0) - 2027-01-02
+
+### Added
+
+- [**breaking**] turn the `vegalite` feature off by default
+
+### Other
+
+- say that Vega-Lite needs the vegalite feature in examples and packages
+
+## [0.15.0](https://github.com/fulgur-rs/fulgur-chart/compare/fulgur-chart-v0.14.0...fulgur-chart-v0.15.0) - 2027-01-02
+
+### Added
+
+- [**breaking**] turn the `vegalite` feature off by default
+
+### Other
+
+- say that Vega-Lite needs the vegalite feature in examples and packages
+
 ## [0.2.0](https://github.com/fulgur-rs/fulgur-chart/compare/fulgur-chart-cli-v0.1.21...fulgur-chart-cli-v0.2.0) - 2027-01-01
 
 ### Added
